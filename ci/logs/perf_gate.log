@@ -1,6 +1,6 @@
 == AX-021 native no-regression perf gate ==
-candidate:  be87841 (/home/runner/work/Archx-lang/Archx-lang/target/release/archx)
-baseline:   0856c07 (rebuilt from source, same machine)
+candidate:  de810af (/home/runner/work/Archx-lang/Archx-lang/target/release/archx)
+baseline:   63d4634 (rebuilt from source, same machine)
 threshold:  >1% regression on any native program fails
 runs:       best of 25 interleaved A/B pairs per program
 
@@ -8,14 +8,14 @@ runs:       best of 25 interleaved A/B pairs per program
 
 == A/B timings (best-of-25, ms; delta is new vs old) ==
 program                  dialect       old       new    delta   verdict
-arrays                   native     70.0ms     70.2ms    0.28%   
-composite                native     20.7ms     20.8ms    0.52%   
-dict_bench               native     41.1ms     41.1ms   -0.11%   
-dict_dynamic             native     73.0ms     72.6ms   -0.59%   
-nbody_float              native     52.1ms     52.1ms   -0.02%   
-primes                   native    116.0ms    116.1ms    0.01%   
-full_tour_speed          native     16.2ms     16.2ms   -0.11%   
-pipelines                compat     10.3ms     10.3ms   -0.03%   
-full_tour_pythonic       compat     16.5ms     16.5ms   -0.08%   
+arrays                   native     82.7ms     83.7ms    1.20%   flake 1.20% -> -0.21% on confirmation re-run, within threshold
+composite                native     23.8ms     23.9ms    0.24%   
+dict_bench               native     49.4ms     49.7ms    0.60%   
+dict_dynamic             native     88.2ms     88.1ms   -0.06%   
+nbody_float              native     62.5ms     62.7ms    0.27%   
+primes                   native    132.0ms    132.1ms    0.03%   
+full_tour_speed          native     19.3ms     19.3ms    0.17%   
+pipelines                compat     10.8ms     10.7ms   -0.65%   
+full_tour_pythonic       compat     19.9ms     20.0ms    0.56%   
 
 perf gate: PASS — no native-dialect regression beyond 1% (AX-021)

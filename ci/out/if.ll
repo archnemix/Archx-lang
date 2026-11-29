@@ -61,7 +61,8 @@ bool.merge.4:
 
 declare i32 @printf(ptr nocapture readonly, ...)
 
-!llvm.module.flags = !{!0, !1, !2}
+!llvm.module.flags = !{!0, !1, !2, !3}
 !0 = !{i32 1, !"archx.dialect", !"native"}
 !1 = !{i32 1, !"archx.directive_version", !"1"}
 !2 = !{i32 1, !"archx.wrapping", !"false"}
+!3 = !{i32 1, !"archx.safety_optouts", !"none"}

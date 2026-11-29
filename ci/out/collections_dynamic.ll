@@ -4131,7 +4131,8 @@ entry:
 @.fmt.nl = private unnamed_addr constant [2 x i8] c"\0A\00", align 1
 declare i32 @llvm.cttz.i32(i32, i1 immarg) nounwind readnone speculatable
 
-!llvm.module.flags = !{!0, !1, !2}
+!llvm.module.flags = !{!0, !1, !2, !3}
 !0 = !{i32 1, !"archx.dialect", !"native"}
 !1 = !{i32 1, !"archx.directive_version", !"1"}
 !2 = !{i32 1, !"archx.wrapping", !"false"}
+!3 = !{i32 1, !"archx.safety_optouts", !"none"}
