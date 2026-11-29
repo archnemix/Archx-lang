@@ -802,7 +802,7 @@ rehash_done:
         }
 
         // Generic O(1) swap-remove helper, emitted only when the module actually removes (AX-020).
-        if self.used_dict_erase {
+        if self.used_dict_erase || self.referenced_helpers.contains("archx_dict_erase_slot") {
             out.push_str(
             r#"
 define private fastcc void @archx_dict_erase_slot(ptr %hdr, i64 %sparse_slot) {
