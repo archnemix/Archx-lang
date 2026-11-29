@@ -70,8 +70,14 @@ fn normalise(bytes: &[u8]) -> String {
 fn compare(archx: &Path, probe: &Path, work: &Path) -> Result<(), String> {
     let stem = probe.file_stem().unwrap().to_string_lossy().to_string();
 
+    // Pin UTF-8 for the Python side: on Windows `python3` would otherwise encode stdout in the
+    // console code page (cp1252), turning `print('é')` into different *bytes* than the UTF-8 the
+    // compiled probe writes (and crashing on code points cp1252 cannot encode). The comparison
+    // is about program semantics, so the encoding must not depend on the host OS (AX-024).
     let python = Command::new("python3")
         .arg(probe)
+        .env("PYTHONIOENCODING", "utf-8")
+        .env("PYTHONUTF8", "1")
         .output()
         .map_err(|e| format!("cannot run python3: {e}"))?;
     if !python.status.success() {
