@@ -47,49 +47,51 @@ if.then.0:
 if.else.1:
   %t6 = extractvalue %ArchxAny %arg.val, 0
   %t7 = icmp eq i64 %t6, 2
-  br i1 %t7, label %if.then.3, label %if.else.4
+  %t8 = icmp eq i64 %t6, 8
+  %t9 = or i1 %t7, %t8
+  br i1 %t9, label %if.then.3, label %if.else.4
 if.then.3:
-  %t8 = call fastcc %ArchxStr @archx_any_to_str(%ArchxAny %arg.val, ptr null)
-  %t9 = call fastcc %ArchxStr @archx_str_concat(%ArchxStr { i64 2915076256066174980, i64 0 }, %ArchxStr %t8, ptr null)
-  %t10 = call fastcc %ArchxStr @archx_str_concat(%ArchxStr %t9, %ArchxStr { i64 176093659137, i64 0 }, ptr null)
-  %t11 = extractvalue %ArchxStr %t10, 0
-  %t12 = extractvalue %ArchxStr %t10, 1
-  %t13 = insertvalue %ArchxAny { i64 4, i64 0, i64 0 }, i64 %t11, 1
-  %t14 = insertvalue %ArchxAny %t13, i64 %t12, 2
-  call fastcc void @archx_str_drop(%ArchxStr %t9)
-  call fastcc void @archx_str_drop(%ArchxStr %t8)
-  ret %ArchxAny %t14
+  %t10 = call fastcc %ArchxStr @archx_any_to_str(%ArchxAny %arg.val, ptr null)
+  %t11 = call fastcc %ArchxStr @archx_str_concat(%ArchxStr { i64 2915076256066174980, i64 0 }, %ArchxStr %t10, ptr null)
+  %t12 = call fastcc %ArchxStr @archx_str_concat(%ArchxStr %t11, %ArchxStr { i64 176093659137, i64 0 }, ptr null)
+  %t13 = extractvalue %ArchxStr %t12, 0
+  %t14 = extractvalue %ArchxStr %t12, 1
+  %t15 = insertvalue %ArchxAny { i64 4, i64 0, i64 0 }, i64 %t13, 1
+  %t16 = insertvalue %ArchxAny %t15, i64 %t14, 2
+  call fastcc void @archx_str_drop(%ArchxStr %t11)
+  call fastcc void @archx_str_drop(%ArchxStr %t10)
+  ret %ArchxAny %t16
 if.else.4:
-  %t15 = extractvalue %ArchxAny %arg.val, 0
-  %t16 = icmp eq i64 %t15, 4
-  br i1 %t16, label %if.then.6, label %if.else.7
+  %t17 = extractvalue %ArchxAny %arg.val, 0
+  %t18 = icmp eq i64 %t17, 4
+  br i1 %t18, label %if.then.6, label %if.else.7
 if.then.6:
-  %t17 = call fastcc %ArchxStr @archx_any_to_str(%ArchxAny %arg.val, ptr null)
-  %t18 = call fastcc %ArchxStr @archx_str_concat(%ArchxStr { i64 2914519946132193284, i64 0 }, %ArchxStr %t17, ptr null)
-  %t19 = call fastcc %ArchxStr @archx_str_concat(%ArchxStr %t18, %ArchxStr { i64 176093659137, i64 0 }, ptr null)
-  %t20 = extractvalue %ArchxStr %t19, 0
-  %t21 = extractvalue %ArchxStr %t19, 1
-  %t22 = insertvalue %ArchxAny { i64 4, i64 0, i64 0 }, i64 %t20, 1
-  %t23 = insertvalue %ArchxAny %t22, i64 %t21, 2
-  call fastcc void @archx_str_drop(%ArchxStr %t18)
-  call fastcc void @archx_str_drop(%ArchxStr %t17)
-  ret %ArchxAny %t23
+  %t19 = call fastcc %ArchxStr @archx_any_to_str(%ArchxAny %arg.val, ptr null)
+  %t20 = call fastcc %ArchxStr @archx_str_concat(%ArchxStr { i64 2914519946132193284, i64 0 }, %ArchxStr %t19, ptr null)
+  %t21 = call fastcc %ArchxStr @archx_str_concat(%ArchxStr %t20, %ArchxStr { i64 176093659137, i64 0 }, ptr null)
+  %t22 = extractvalue %ArchxStr %t21, 0
+  %t23 = extractvalue %ArchxStr %t21, 1
+  %t24 = insertvalue %ArchxAny { i64 4, i64 0, i64 0 }, i64 %t22, 1
+  %t25 = insertvalue %ArchxAny %t24, i64 %t23, 2
+  call fastcc void @archx_str_drop(%ArchxStr %t20)
+  call fastcc void @archx_str_drop(%ArchxStr %t19)
+  ret %ArchxAny %t25
 if.else.7:
-  %t24 = extractvalue %ArchxAny %arg.val, 0
-  %t25 = icmp eq i64 %t24, 5
-  br i1 %t25, label %if.then.9, label %if.else.10
+  %t26 = extractvalue %ArchxAny %arg.val, 0
+  %t27 = icmp eq i64 %t26, 5
+  br i1 %t27, label %if.then.9, label %if.else.10
 if.then.9:
-  %t26 = call fastcc i64 @archx_any_len(%ArchxAny %arg.val)
-  %t27 = call fastcc %ArchxStr @archx_str_from_int(i64 %t26, ptr null)
-  %t28 = call fastcc %ArchxStr @archx_str_concat(%ArchxStr { i64 8391166443298750473, i64 263845145640 }, %ArchxStr %t27, ptr null)
-  %t29 = call fastcc %ArchxStr @archx_str_concat(%ArchxStr %t28, %ArchxStr { i64 176093659137, i64 0 }, ptr null)
-  %t30 = extractvalue %ArchxStr %t29, 0
-  %t31 = extractvalue %ArchxStr %t29, 1
-  %t32 = insertvalue %ArchxAny { i64 4, i64 0, i64 0 }, i64 %t30, 1
-  %t33 = insertvalue %ArchxAny %t32, i64 %t31, 2
-  call fastcc void @archx_str_drop(%ArchxStr %t28)
-  call fastcc void @archx_str_drop(%ArchxStr %t27)
-  ret %ArchxAny %t33
+  %t28 = call fastcc i64 @archx_any_len(%ArchxAny %arg.val)
+  %t29 = call fastcc %ArchxStr @archx_str_from_int(i64 %t28, ptr null)
+  %t30 = call fastcc %ArchxStr @archx_str_concat(%ArchxStr { i64 8391166443298750473, i64 263845145640 }, %ArchxStr %t29, ptr null)
+  %t31 = call fastcc %ArchxStr @archx_str_concat(%ArchxStr %t30, %ArchxStr { i64 176093659137, i64 0 }, ptr null)
+  %t32 = extractvalue %ArchxStr %t31, 0
+  %t33 = extractvalue %ArchxStr %t31, 1
+  %t34 = insertvalue %ArchxAny { i64 4, i64 0, i64 0 }, i64 %t32, 1
+  %t35 = insertvalue %ArchxAny %t34, i64 %t33, 2
+  call fastcc void @archx_str_drop(%ArchxStr %t30)
+  call fastcc void @archx_str_drop(%ArchxStr %t29)
+  ret %ArchxAny %t35
 if.else.10:
   br label %if.merge.11
 if.merge.11:
@@ -99,13 +101,13 @@ if.merge.8:
 if.merge.5:
   br label %if.merge.2
 if.merge.2:
-  %t34 = call fastcc %ArchxStr @archx_any_type_name(%ArchxAny %arg.val)
-  %t35 = call fastcc %ArchxStr @archx_str_clone(%ArchxStr %t34)
-  %t36 = extractvalue %ArchxStr %t35, 0
-  %t37 = extractvalue %ArchxStr %t35, 1
-  %t38 = insertvalue %ArchxAny { i64 4, i64 0, i64 0 }, i64 %t36, 1
-  %t39 = insertvalue %ArchxAny %t38, i64 %t37, 2
-  ret %ArchxAny %t39
+  %t36 = call fastcc %ArchxStr @archx_any_type_name(%ArchxAny %arg.val)
+  %t37 = call fastcc %ArchxStr @archx_str_clone(%ArchxStr %t36)
+  %t38 = extractvalue %ArchxStr %t37, 0
+  %t39 = extractvalue %ArchxStr %t37, 1
+  %t40 = insertvalue %ArchxAny { i64 4, i64 0, i64 0 }, i64 %t38, 1
+  %t41 = insertvalue %ArchxAny %t40, i64 %t39, 2
+  ret %ArchxAny %t41
 }
 
 define internal fastcc i64 @archx_fn_count_words_in_region(%ArchxVec %arg.words) {
@@ -3322,10 +3324,21 @@ d_dict:
   ret void
 chk_set:
   %is_set = icmp eq i64 %tag, 7
-  br i1 %is_set, label %d_set, label %done
+  br i1 %is_set, label %d_set, label %chk_big
 d_set:
   call fastcc void @archx_set_drop_y(i64 %w1)
   br label %done
+chk_big:
+  ; AX-027: tag 8 boxes a big int as { small, heap } — free the heap buffer if present.
+  %is_big = icmp eq i64 %tag, 8
+  br i1 %is_big, label %d_big, label %done
+d_big:
+  %bp = inttoptr i64 %w2 to ptr
+  %bz = icmp eq ptr %bp, null
+  br i1 %bz, label %done, label %d_big_do
+d_big_do:
+  call void @free(ptr %bp)
+  ret void
 done:
   ret void
 }
@@ -3373,15 +3386,50 @@ c_list_ok:
   ret %ArchxAny %al0
 chk_dict:
   %is_dict = icmp eq i64 %tag, 6
-  br i1 %is_dict, label %c_dict, label %c_set
+  br i1 %is_dict, label %c_dict, label %chk_setb
 c_dict:
   %dc = call fastcc i64 @archx_dict_clone_y_y(i64 %w1)
   %ad0 = insertvalue %ArchxAny { i64 6, i64 0, i64 0 }, i64 %dc, 1
   ret %ArchxAny %ad0
+chk_setb:
+  %is_setb = icmp eq i64 %tag, 7
+  br i1 %is_setb, label %c_set, label %chk_big
 c_set:
   %ec = call fastcc i64 @archx_set_clone_y(i64 %w1)
   %ae0 = insertvalue %ArchxAny { i64 7, i64 0, i64 0 }, i64 %ec, 1
   ret %ArchxAny %ae0
+chk_big:
+  ; AX-027: tag 8 (big int) — a small form (heap == null) clones as itself; otherwise copy limbs.
+  %is_big = icmp eq i64 %tag, 8
+  br i1 %is_big, label %c_big, label %c_self
+c_self:
+  ret %ArchxAny %v
+c_big:
+  %bp = inttoptr i64 %w2 to ptr
+  %bz = icmp eq ptr %bp, null
+  br i1 %bz, label %c_self, label %c_big_do
+c_big_do:
+  %bln = load i64, ptr %bp, align 8
+  %blneg = icmp slt i64 %bln, 0
+  %blabs0 = sub i64 0, %bln
+  %blabs = select i1 %blneg, i64 %blabs0, i64 %bln
+  %bbytes = mul i64 %blabs, 8
+  %bsz = add i64 %bbytes, 8
+  %nb = call noalias ptr @malloc(i64 %bsz)
+  %nbz = icmp eq ptr %nb, null
+  br i1 %nbz, label %boom, label %bcopy
+boom:
+  call void @archx_oom_fail()
+  unreachable
+bcopy:
+  %nbb = getelementptr i8, ptr %nb, i64 8
+  %pbb = getelementptr i8, ptr %bp, i64 8
+  call void @llvm.memcpy.p0.p0.i64(ptr %nbb, ptr %pbb, i64 %bbytes, i1 false)
+  store i64 %bln, ptr %nb, align 8
+  %nbi = ptrtoint ptr %nb to i64
+  %ab0 = insertvalue %ArchxAny { i64 8, i64 0, i64 0 }, i64 %w1, 1
+  %ab1 = insertvalue %ArchxAny %ab0, i64 %nbi, 2
+  ret %ArchxAny %ab1
 }
 
 define private fastcc i64 @archx_any_hash(%ArchxAny %v) {
@@ -3411,13 +3459,66 @@ h_flt:
   ret i64 %hf
 chk_str:
   %is4 = icmp eq i64 %tag, 4
-  br i1 %is4, label %h_str, label %unhash
+  br i1 %is4, label %h_str, label %chk_big
 h_str:
   %w2 = extractvalue %ArchxAny %v, 2
   %s0 = insertvalue %ArchxStr poison, i64 %w1, 0
   %s1 = insertvalue %ArchxStr %s0, i64 %w2, 1
   %hs = call fastcc i64 @archx_hash_str(%ArchxStr %s1)
   ret i64 %hs
+chk_big:
+  ; AX-027: a big int that fits one limb hashes exactly like the equal `int` (tag 2), so
+  ; `d[2**40]` and `d[1099511627776]` collide correctly; larger values fold limbs.
+  %is_big = icmp eq i64 %tag, 8
+  br i1 %is_big, label %h_big, label %unhash
+h_big:
+  %bw2 = extractvalue %ArchxAny %v, 2
+  %bhp = inttoptr i64 %bw2 to ptr
+  %bhz = icmp eq ptr %bhp, null
+  br i1 %bhz, label %h_big_small, label %h_big_heap
+h_big_small:
+  %hsm = call fastcc i64 @archx_hash_i64(i64 %w1)
+  ret i64 %hsm
+h_big_heap:
+  %bl = load i64, ptr %bhp, align 8
+  %blneg = icmp slt i64 %bl, 0
+  %bl0 = sub i64 0, %bl
+  %blen = select i1 %blneg, i64 %bl0, i64 %bl
+  %is1 = icmp eq i64 %blen, 1
+  br i1 %is1, label %h_big_one, label %h_big_many
+h_big_one:
+  %l1p = getelementptr i64, ptr %bhp, i64 1
+  %l1 = load i64, ptr %l1p, align 8
+  %l1n = sub i64 0, %l1
+  %l1s = select i1 %blneg, i64 %l1n, i64 %l1
+  %h1 = call fastcc i64 @archx_hash_i64(i64 %l1s)
+  ret i64 %h1
+h_big_many:
+  %hbi = alloca i64, align 8
+  %h = alloca i64, align 8
+  store i64 %blen, ptr %hbi, align 8
+  store i64 %blen, ptr %h, align 8
+  br label %h_big_loop
+h_big_loop:
+  %hbiv = load i64, ptr %hbi, align 8
+  %more = icmp sgt i64 %hbiv, 0
+  br i1 %more, label %h_big_body, label %h_big_fin
+h_big_body:
+  %lp = getelementptr i64, ptr %bhp, i64 %hbiv
+  %lv = load i64, ptr %lp, align 8
+  %hv = load i64, ptr %h, align 8
+  %hm = mul i64 %hv, 1000003
+  %hx = xor i64 %hm, %lv
+  store i64 %hx, ptr %h, align 8
+  %inext = sub i64 %hbiv, 1
+  store i64 %inext, ptr %hbi, align 8
+  br label %h_big_loop
+h_big_fin:
+  %hbf = load i64, ptr %h, align 8
+  %hbfn = sub i64 0, %hbf
+  %hbfs = select i1 %blneg, i64 %hbfn, i64 %hbf
+  %h2 = call fastcc i64 @archx_hash_i64(i64 %hbfs)
+  ret i64 %h2
 unhash:
   call void @archx_type_fail(ptr @.any.unhash)
   unreachable
@@ -3590,7 +3691,11 @@ t5:
   ret %ArchxStr %s5
 c6:
   %is6 = icmp eq i64 %tag, 6
-  br i1 %is6, label %t6, label %t7
+  br i1 %is6, label %t6, label %c8
+c8:
+  ; AX-027: a boxed big int is still an `int`.
+  %is8 = icmp eq i64 %tag, 8
+  br i1 %is8, label %t2, label %t7
 t6:
   %s6 = call fastcc %ArchxStr @archx_str_from_slice(ptr @.tn.dict, i64 4, ptr null)
   ret %ArchxStr %s6
