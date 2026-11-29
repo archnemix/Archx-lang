@@ -13,6 +13,7 @@ on:
       - "benchmarks/**"
       - "Cargo.toml"
       - "ci/trigger"
+      - "ci/perf_gate.sh"
       - ".github/workflows/ci.yml"
   workflow_dispatch:
 
@@ -28,6 +29,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The AX-021 perf gate rebuilds the previous commit's compiler as its A/B baseline.
+          fetch-depth: 2
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -230,6 +234,15 @@ jobs:
           ./target/release/archx examples/comparison/full_tour_speed.archx.lang --emit-ir > /tmp/bench_full_tour.ll
           clang -O2 -Wno-override-module -S -emit-llvm /tmp/bench_full_tour.ll -o ci/out/bench_full_tour.opt.ll
           bash benchmarks/run.sh 7 3 2>&1 | tee ci/logs/benchmarks.log
+
+      - name: Native no-regression perf gate (AX-021)
+        # A/B against the previous commit's compiler, rebuilt and timed on this same runner:
+        # wall-clock numbers are only comparable within one machine and one moment. Fails when any
+        # native-dialect suite's best-of-9 time regresses by more than 1%, so a compat-only feature
+        # cannot quietly slow the native dialect down.
+        run: |
+          set -o pipefail
+          bash ci/perf_gate.sh ./target/release/archx 2>&1 | tee ci/logs/perf_gate.log
 
       - name: Stage Linux CI outputs
         if: always()
