@@ -99,6 +99,7 @@ fn resolve_func(f: &Func, enum_names: &HashSet<String>) -> Func {
             .map(|s| resolve_stmt(s, enum_names))
             .collect(),
         globals: f.globals.clone(),
+        abi: f.abi,
         span: f.span,
     }
 }

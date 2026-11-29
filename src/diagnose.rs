@@ -65,6 +65,7 @@ const RULES: &[(&str, &str)] = &[
     ("expected a match pattern", "E0301"),
     ("must have at least one `case` arm", "E0301"),
     ("must take `self`", "E0301"),
+    ("`def` or `fn`", "E0301"),
     ("must name its first parameter", "E0301"),
     ("`self` in", "E0301"),
     ("must have at least one variant", "E0301"),

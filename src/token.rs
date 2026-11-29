@@ -6,6 +6,8 @@ use crate::diag::Span;
 pub enum TokenKind {
     // Keywords
     Func,
+    /// `fn`: a native function definition (AX-015), distinct from compat `def`.
+    NativeFn,
     Struct,
     Region,
     With,
@@ -91,6 +93,7 @@ impl TokenKind {
     pub fn describe(&self) -> String {
         match self {
             TokenKind::Func => "`def` / `func`".to_string(),
+            TokenKind::NativeFn => "`fn`".to_string(),
             TokenKind::Struct => "`class` / `struct`".to_string(),
             TokenKind::Region => "`region`".to_string(),
             TokenKind::With => "`with`".to_string(),

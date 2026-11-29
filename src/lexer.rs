@@ -411,7 +411,13 @@ impl<'a> Lexer<'a> {
         }
         let text = std::str::from_utf8(&self.src[start..self.pos]).unwrap_or("");
         match text {
+            // AX-015: `def` is the compat keyword, `fn` the native one. `func` remains accepted
+            // as a synonym for `def` in the compat dialect (pre-AX-015 sources).
             "def" | "func" => TokenKind::Func,
+            "fn" => TokenKind::NativeFn,
+            // `pub` stays an identifier everywhere except immediately before a function
+            // definition (`pub fn ...`); a plain `pub` as an expression or name keeps working.
+            "pub" => TokenKind::Ident("pub".to_string()),
             "class" | "struct" => TokenKind::Struct,
             "region" => TokenKind::Region,
             "with" => TokenKind::With,

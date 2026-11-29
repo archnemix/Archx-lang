@@ -45,7 +45,7 @@ impl Parser {
                 && self.peek_at(2).kind == TokenKind::Colon
             {
                 enums.push(self.parse_enum()?);
-            } else if self.check(&TokenKind::Func) {
+            } else if self.is_pub_fn() || self.check(&TokenKind::Func) || self.check(&TokenKind::NativeFn) {
                 funcs.push(self.parse_func()?);
             } else {
                 let mut stmt = self.parse_stmt()?;
@@ -153,6 +153,10 @@ impl Parser {
                 ret: None,
                 body: top_stmts,
                 globals: Vec::new(),
+                abi: match self.dialect {
+                    crate::dialect::Dialect::Compat => crate::ast::FuncAbi::Compat,
+                    crate::dialect::Dialect::Native => crate::ast::FuncAbi::Native,
+                },
                 span: script_span,
             });
         }
@@ -440,6 +444,12 @@ impl Parser {
         }
 
         let globals = collect_global_decls(&body);
+        // A method inherits its module's contract (AX-015): compat modules hold boxed dynamic
+        // methods, native modules typed ones.
+        let abi = match self.dialect {
+            crate::dialect::Dialect::Compat => crate::ast::FuncAbi::Compat,
+            crate::dialect::Dialect::Native => crate::ast::FuncAbi::Native,
+        };
         Ok(Func {
             name,
             type_params,
@@ -447,14 +457,44 @@ impl Parser {
             ret,
             body,
             globals,
+            abi,
             span,
         })
+    }
+
+    /// True when the next tokens are `pub fn` — the only place `pub` is a modifier. Everywhere
+    /// else `pub` is an ordinary identifier, so no lookahead ambiguity is possible.
+    fn is_pub_fn(&self) -> bool {
+        matches!(&self.peek().kind, TokenKind::Ident(k) if k == "pub")
+            && self.peek_at(1).kind == TokenKind::NativeFn
     }
 
     fn parse_func(&mut self) -> Result<Func> {
         let span = self.peek().span;
 
-        self.expect(TokenKind::Func, "`def` or `func`")?;
+        let is_pub = self.is_pub_fn();
+        if is_pub {
+            self.bump(); // `pub`
+        }
+        // AX-015: `def` and `fn` both introduce a function; the *module dialect* decides the
+        // ABI (the AX-016 divergence matrix holds no function-definition row, so there is no
+        // per-keyword behavioral split to enforce). `fn` is the idiomatic native spelling,
+        // `def`/`func` the compat one, and `pub fn` additionally marks the symbol for export to
+        // other modules (the compat-callable wrapper arrives with the module graph).
+        if self.check(&TokenKind::NativeFn) {
+            self.bump();
+        } else if self.check(&TokenKind::Func) {
+            self.bump();
+        } else {
+            return Err(Diagnostic::new("`def` or `fn`", span));
+        }
+        // The recorded ABI follows the module dialect — the keyword expresses intent, the
+        // contract comes from the dialect.
+        let abi = match self.dialect {
+            crate::dialect::Dialect::Compat => crate::ast::FuncAbi::Compat,
+            crate::dialect::Dialect::Native => crate::ast::FuncAbi::Native,
+        };
+        let _ = is_pub; // reserved: `pub fn` exports once the module graph lands
         let name = self.expect_ident("a function name")?;
         let type_params = self.parse_type_params()?;
         self.expect(TokenKind::LParen, "`(`")?;
@@ -528,6 +568,7 @@ impl Parser {
             ret,
             body,
             globals,
+            abi,
             span,
         })
     }
@@ -3350,6 +3391,55 @@ mod tests {
         let program = parse("func add(a: int, b: int) -> int:\n    return a + b\n");
         assert_eq!(program.funcs[0].params.len(), 2);
         assert!(program.funcs[0].ret.is_some());
+    }
+
+    // ---- AX-015: the `def` / `fn` / `pub fn` keyword surface ---------------------------
+
+    fn parse_in(src: &str, dialect: crate::dialect::Dialect) -> Program {
+        let tokens = Lexer::new(src).tokenize().unwrap();
+        Parser::new(tokens, dialect).parse_program().unwrap()
+    }
+
+    #[test]
+    fn fn_keyword_defines_a_function_in_both_dialects() {
+        let native = parse_in("fn add(a: int, b: int) -> int:\n    return a + b\n", crate::dialect::Dialect::Native);
+        assert_eq!(native.funcs[0].name, "add");
+        assert_eq!(native.funcs[0].abi, crate::ast::FuncAbi::Native);
+        let compat = parse_in("fn add(a: int, b: int) -> int:\n    return a + b\n", crate::dialect::Dialect::Compat);
+        assert_eq!(compat.funcs[0].abi, crate::ast::FuncAbi::Compat);
+    }
+
+    #[test]
+    fn def_and_fn_are_both_accepted_and_the_dialect_sets_the_abi() {
+        // The keyword documents intent; the ABI follows the module dialect either way.
+        for kw in ["def", "fn", "func"] {
+            let native = parse_in(&format!("{kw} f(a: int) -> int:\n    return a\n"), crate::dialect::Dialect::Native);
+            assert_eq!(native.funcs[0].abi, crate::ast::FuncAbi::Native, "{kw} in native");
+            let compat = parse_in(&format!("{kw} f(a):\n    return a\n"), crate::dialect::Dialect::Compat);
+            assert_eq!(compat.funcs[0].abi, crate::ast::FuncAbi::Compat, "{kw} in compat");
+        }
+    }
+
+    #[test]
+    fn pub_fn_parses_as_a_native_function() {
+        let program = parse_in("pub fn add(a: int, b: int) -> int:\n    return a + b\n", crate::dialect::Dialect::Native);
+        assert_eq!(program.funcs[0].name, "add");
+        assert_eq!(program.funcs[0].params.len(), 2);
+        assert_eq!(program.funcs[0].abi, crate::ast::FuncAbi::Native);
+    }
+
+    #[test]
+    fn pub_without_fn_is_an_identifier_not_a_modifier() {
+        // `pub` only modifies a following `fn`; elsewhere it is an ordinary identifier, so a
+        // script binding named `pub` keeps working.
+        let program = parse_in("let pub = 3\nprint(pub)\n", crate::dialect::Dialect::Native);
+        assert_eq!(program.funcs.len(), 1); // synthesized main holds the script
+    }
+
+    #[test]
+    fn fn_is_a_keyword_and_rejects_expression_position() {
+        let tokens = Lexer::new("let f = fn\n").tokenize().unwrap();
+        assert!(Parser::new(tokens, crate::dialect::Dialect::Native).parse_program().is_err());
     }
 
     #[test]

@@ -422,6 +422,7 @@ impl<'a> Monomorphizer<'a> {
             ret,
             body,
             globals: f.globals.clone(),
+            abi: f.abi,
             span: f.span,
         })
     }
@@ -882,6 +883,10 @@ impl<'a> Monomorphizer<'a> {
                     origin: crate::ast::NodeOrigin::new(self.dialect, expr.span),
                 }],
                 globals: Vec::new(),
+                abi: match self.dialect {
+                    crate::dialect::Dialect::Compat => crate::ast::FuncAbi::Compat,
+                    crate::dialect::Dialect::Native => crate::ast::FuncAbi::Native,
+                },
                 span: expr.span,
             },
         );
@@ -1331,6 +1336,7 @@ fn subst_func(f: &Func, new_name: &str, subst: &HashMap<String, Type>) -> Func {
         ret: f.ret.as_ref().map(|t| subst_ty(t, subst)),
         body: f.body.clone(),
         globals: f.globals.clone(),
+        abi: f.abi,
         span: f.span,
     }
 }

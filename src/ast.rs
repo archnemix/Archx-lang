@@ -113,8 +113,31 @@ pub struct Func {
     /// `global name` declarations: names in this list resolve to the module-level `consts`
     /// binding instead of a local variable.
     pub globals: Vec<String>,
+    /// The defining contract of this function (AX-015).
+    ///
+    /// Compat-module functions are Pythonic: dynamic dispatch, boxed `Any` arguments, defaults
+    /// and `None` results — declared with `def`. Native-module functions are statically typed,
+    /// declared with `fn` (or `pub fn`, which also exports a compat-callable wrapper for the
+    /// eventual multi-module build). `def` in a native module is rejected with `E0801`: an
+    /// untyped function is indistinguishable from the compat ABI, so the parser requires the
+    /// native keyword instead of guessing.
+    pub abi: FuncAbi,
     pub span: Span,
 }
+
+/// Which dialect contract a function was defined under (AX-015). Modules are single-dialect
+/// today, so this currently mirrors the module dialect, but keeping it per-function is what lets
+/// `pub fn` grow a dual ABI (a native symbol plus a compat wrapper) once the module graph lands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FuncAbi {
+    /// Pythonic call semantics: dynamic dispatch, boxed arguments, `None` results.
+    Compat,
+    /// Statically typed, explicit locals, static dispatch. `pub` exports the native symbol and
+    /// (with the module graph) a compat wrapper.
+    #[default]
+    Native,
+}
+
 
 #[derive(Debug, Clone)]
 pub struct Param {

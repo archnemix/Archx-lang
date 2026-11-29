@@ -77,6 +77,31 @@ an object file can be attributed to a contract without the source:
 Behaviour bit `1` (`Error`) means linking a compat module against a native one is an error rather
 than a silent choice between two incompatible `int` definitions.
 
+### Defining functions: `def`, `fn`, and `pub fn`
+
+Both function keywords are accepted in either dialect; the **module dialect** decides the calling
+contract (ABI), not the keyword. `def` is the idiomatic compat spelling, `fn` the native one, and
+`func` remains a synonym for `def`:
+
+* `dialect=compat` — every function uses Pythonic call semantics: dynamic dispatch, boxed `any`
+  arguments, defaults, and `None` results.
+* `dialect=native` — every function is statically typed: explicit locals, static dispatch, and a
+  direct `fastcc` symbol call with **no wrapper cost** on internal calls (the AX-021 perf gate
+  verifies this).
+
+Prefixing `fn` with `pub` marks a native symbol for export to other modules:
+
+```archx
+# archx: dialect=native, version=1
+pub fn add(a: int, b: int) -> int:
+    return a + b
+```
+
+A `pub fn` generates the fast native symbol plus (once the module graph, AX-030, lands) a
+compat-callable wrapper, the Cython `cpdef` model — so a compat module can call into a native one
+and match CPython output. Within a single module today, `pub fn` is identical to `fn`. `pub` is
+only a modifier immediately before `fn`; everywhere else it is an ordinary identifier.
+
 ### CLI commands & flags
 
 `-O <0|1|2|3|s>` selects the `clang` optimisation level (default `-O2`). Every level is
