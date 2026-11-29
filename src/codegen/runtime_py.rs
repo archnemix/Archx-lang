@@ -7,7 +7,8 @@ use super::*;
 
 impl Codegen {
     pub(super) fn needs_str_from_slice(&self) -> bool {
-        self.used_str_from_int
+        self.used_str_from_slice
+            || self.used_str_from_int
             || self.used_str_from_float
             || self.used_input
             || self.used_str_repeat
@@ -16,8 +17,6 @@ impl Codegen {
             || self.used_str_split_ws
             || self.used_str_split_sep
             || self.used_str_replace
-            || self.used_slice_rt
-            || self.used_any_rt
             || self.used_int_to_base_str
             || self.used_str_pad
             || self.used_sprintf_fmt

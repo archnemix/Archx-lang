@@ -20,6 +20,33 @@ impl Codegen {
         }
     }
 
+    /// Record that the module emits a dict/set probe for this key type, so the runtime emits exactly
+    /// the typed families that are called and nothing more (AX-020). The `any` family stays gated on
+    /// `used_any_rt` wholesale: a module dynamic enough for `any` keys pays for the whole family.
+    pub(super) fn mark_dict_upsert(&mut self, k_ty: &Type) {
+        match Self::dict_family_suffix(k_ty) {
+            "i64" => self.used_dict_i64_upsert = true,
+            "str" => self.used_dict_str_upsert = true,
+            _ => {}
+        }
+    }
+
+    pub(super) fn mark_dict_lookup(&mut self, k_ty: &Type) {
+        match Self::dict_family_suffix(k_ty) {
+            "i64" => self.used_dict_i64_lookup = true,
+            "str" => self.used_dict_str_lookup = true,
+            _ => {}
+        }
+    }
+
+    pub(super) fn mark_dict_find(&mut self, k_ty: &Type) {
+        match Self::dict_family_suffix(k_ty) {
+            "i64" => self.used_dict_i64_find = true,
+            "str" => self.used_dict_str_find = true,
+            _ => {}
+        }
+    }
+
     pub(super) fn dict_family_suffix(k_ty: &Type) -> &'static str {
         match k_ty {
             Type::Int | Type::Bool => "i64",
@@ -364,6 +391,7 @@ impl Codegen {
 
         let kstore = Self::dict_key_storage_ir(k_ty);
         let fam = Self::dict_family_suffix(k_ty);
+        self.mark_dict_upsert(k_ty);
         let kp = self.next_tmp();
         let _ = writeln!(
             h,
@@ -539,6 +567,7 @@ impl Codegen {
 
         let d = self.emit_new_empty_dict_or_set(&unified_k, Some(&unified_v), out);
         let fam = Self::dict_family_suffix(&unified_k);
+        self.mark_dict_upsert(&unified_k);
         let kstore = Self::dict_key_storage_ir(&unified_k);
         let vmem = elem_mem_ir_type(&unified_v);
 
@@ -627,6 +656,7 @@ impl Codegen {
             validate_type(&Type::Set(exp_e.clone()), &self.structs, &self.enums, span)?;
             let s = self.emit_new_empty_dict_or_set(exp_e, None, out);
             let fam = Self::dict_family_suffix(exp_e);
+            self.mark_dict_upsert(exp_e);
             for e in elems {
                 let (kir, kval) = self.eval_key_for_dict(exp_e, e, out)?;
                 let up = self.next_tmp();
@@ -667,6 +697,7 @@ impl Codegen {
 
         let s = self.emit_new_empty_dict_or_set(&unified_e, None, out);
         let fam = Self::dict_family_suffix(&unified_e);
+        self.mark_dict_upsert(&unified_e);
         let kstore = Self::dict_key_storage_ir(&unified_e);
         for (et, ev, espan) in eval_es {
             let (k_arg, drop_ka) = if unified_e == Type::Any {
@@ -720,6 +751,7 @@ impl Codegen {
         out: &mut String,
     ) -> Result<()> {
         let fam = Self::dict_family_suffix(k_ty);
+        self.mark_dict_upsert(k_ty);
         let (kir, kval) = self.eval_key_for_dict(k_ty, key_expr, out)?;
         let owned_v = self.eval_owned_for_slot(v_ty, val_expr, out)?;
         let up = self.next_tmp();
@@ -817,6 +849,7 @@ impl Codegen {
         self.used_dict_rt = true;
         self.used_key_fail = true;
         let fam = Self::dict_family_suffix(k_ty);
+        self.mark_dict_lookup(k_ty);
         let (kir, kval) = self.eval_key_for_dict(k_ty, idx_expr, out)?;
         let didx = self.next_tmp();
         let _ = writeln!(
@@ -881,6 +914,7 @@ impl Codegen {
         if let Some(bin_op) = op {
             self.used_key_fail = true;
             let fam = Self::dict_family_suffix(k_ty);
+            self.mark_dict_lookup(k_ty);
             let (kir, kval) = self.eval_key_for_dict(k_ty, idx_expr, out)?;
             let didx = self.next_tmp();
             let _ = writeln!(
@@ -1023,6 +1057,7 @@ impl Codegen {
     ) -> Result<(Type, String)> {
         self.used_dict_rt = true;
         let fam = Self::dict_family_suffix(k_ty);
+        self.mark_dict_lookup(k_ty);
         let (kir, kval) = self.eval_key_for_dict(k_ty, needle_expr, out)?;
         let didx = self.next_tmp();
         let _ = writeln!(
@@ -1056,6 +1091,7 @@ impl Codegen {
                     ));
                 }
                 let fam = Self::dict_family_suffix(k_ty);
+                self.mark_dict_lookup(k_ty);
                 let (kir, kval) = self.eval_key_for_dict(k_ty, &args[0], out)?;
                 let didx = self.next_tmp();
                 let _ = writeln!(
@@ -1176,6 +1212,7 @@ impl Codegen {
                     ));
                 }
                 let fam = Self::dict_family_suffix(k_ty);
+                self.mark_dict_find(k_ty);
                 let (kir, kval) = self.eval_key_for_dict(k_ty, &args[0], out)?;
                 let pair = self.next_tmp();
                 let _ = writeln!(
@@ -1320,6 +1357,7 @@ impl Codegen {
                 }
                 let (kir, kval) = self.eval_key_for_dict(elem_ty, &args[0], out)?;
                 let up = self.next_tmp();
+                self.mark_dict_upsert(elem_ty);
                 let _ = writeln!(
                     out,
                     "  {up} = call fastcc {{ i64, i1 }} @archx_dict_upsert_{fam}(i64 {s_val}, {kir} {kval})"
@@ -1335,6 +1373,7 @@ impl Codegen {
                 }
                 let (kir, kval) = self.eval_key_for_dict(elem_ty, &args[0], out)?;
                 let pair = self.next_tmp();
+                self.mark_dict_find(elem_ty);
                 let _ = writeln!(
                     out,
                     "  {pair} = call fastcc {{ i64, i64 }} @archx_dict_find_{fam}(i64 {s_val}, {kir} {kval})"
@@ -1381,6 +1420,7 @@ impl Codegen {
                     let old_k = self.emit_load_dict_key(elem_ty, &kep, out);
                     self.emit_drop_value(elem_ty, &old_k, out);
                 }
+                    self.used_dict_erase = true;
                 let _ = writeln!(
                     out,
                     "  call fastcc void @archx_dict_erase_slot(ptr {hdr}, i64 {sp_slot})"
@@ -1524,6 +1564,7 @@ impl Codegen {
 
         let insert_into_res = |cg: &mut Self, key: &str, out: &mut String| -> String {
             let up = cg.next_tmp();
+            cg.mark_dict_upsert(elem_ty);
             let _ = writeln!(
                 out,
                 "  {up} = call fastcc {{ i64, i1 }} @archx_dict_upsert_{fam}(i64 {res}, {kstore} {key})"
@@ -1546,6 +1587,7 @@ impl Codegen {
                 iterate_operand(self, a_val, &|cg, _s, k, out| {
                     let (kir, kval) = cg.emit_unpack_dict_key(elem_ty, &packed_ty, k, out);
                     let pair = cg.next_tmp();
+                    cg.mark_dict_find(elem_ty);
                     let _ = writeln!(
                         out,
                         "  {pair} = call fastcc {{ i64, i64 }} @archx_dict_find_{fam}(i64 {b_val}, {kir} {kval})"
@@ -1573,6 +1615,7 @@ impl Codegen {
                 iterate_operand(self, a_val, &|cg, _s, k, out| {
                     let (kir, kval) = cg.emit_unpack_dict_key(elem_ty, &packed_ty, k, out);
                     let pair = cg.next_tmp();
+                    cg.mark_dict_find(elem_ty);
                     let _ = writeln!(
                         out,
                         "  {pair} = call fastcc {{ i64, i64 }} @archx_dict_find_{fam}(i64 {b_val}, {kir} {kval})"
@@ -1601,6 +1644,7 @@ impl Codegen {
                 iterate_operand(self, a_val, &|cg, _s, k, out| {
                     let (kir, kval) = cg.emit_unpack_dict_key(elem_ty, &packed_ty, k, out);
                     let pair = cg.next_tmp();
+                    cg.mark_dict_find(elem_ty);
                     let _ = writeln!(
                         out,
                         "  {pair} = call fastcc {{ i64, i64 }} @archx_dict_find_{fam}(i64 {b_val}, {kir} {kval})"
@@ -1974,6 +2018,7 @@ impl Codegen {
                 self.used_str_type = true;
                 let rarg = self.active_region_arg();
                 let res = self.next_tmp();
+                self.used_str_slice = true;
                 let _ = writeln!(
                     out,
                     "  {res} = call fastcc %ArchxStr @archx_str_slice(%ArchxStr {tval}, i64 {start_val}, i1 {has_start}, i64 {stop_val}, i1 {has_stop}, i64 {step_val}, ptr {rarg})"
@@ -2031,6 +2076,7 @@ impl Codegen {
                 let _ = writeln!(out, "  {ss1} = insertvalue %ArchxStr {ss0}, i64 {w2}, 1");
                 let rarg = self.active_region_arg();
                 let sr = self.next_tmp();
+                self.used_str_slice = true;
                 let _ = writeln!(
                     out,
                     "  {sr} = call fastcc %ArchxStr @archx_str_slice(%ArchxStr {ss1}, i64 {start_val}, i1 {has_start}, i64 {stop_val}, i1 {has_stop}, i64 {step_val}, ptr {rarg})"

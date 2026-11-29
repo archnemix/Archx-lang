@@ -1754,6 +1754,7 @@ impl Codegen {
                 }
                 let s = self.emit_new_empty_dict_or_set(&elem_ty, None, out);
                 let fam = Self::dict_family_suffix(&elem_ty);
+                self.mark_dict_upsert(&elem_ty);
                 let kstore = Self::dict_key_storage_ir(&elem_ty);
                 let len = self.next_tmp();
                 let _ = writeln!(out, "  {len} = extractvalue %ArchxVec {val}, 0");

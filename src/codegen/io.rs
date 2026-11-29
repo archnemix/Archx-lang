@@ -166,7 +166,7 @@ impl Codegen {
                         "  call fastcc void @archx_str_print(%ArchxStr {sv}, i1 false)"
                     );
                 } else {
-                    self.used_str_print = true;
+                    self.used_putchar = true;
                     let pc = self.next_tmp();
                     let _ = writeln!(out, "  {pc} = call i32 @putchar(i32 32)");
                 }
@@ -181,7 +181,7 @@ impl Codegen {
                 "  call fastcc void @archx_str_print(%ArchxStr {ev}, i1 false)"
             );
         } else {
-            self.used_str_print = true;
+            self.used_putchar = true;
             let nl = self.next_tmp();
             let _ = writeln!(out, "  {nl} = call i32 @putchar(i32 10)");
         }
@@ -207,6 +207,7 @@ impl Codegen {
             Type::Str => {
                 if in_container && self.dialect.container_repr() {
                     self.used_str_print = true;
+                    self.used_str_print_repr = true;
                     let _ = writeln!(
                         out,
                         "  call fastcc void @archx_str_print_repr(%ArchxStr {val})"
@@ -676,6 +677,7 @@ impl Codegen {
                 self.used_slice_rt = true;
                 let reg = self.active_region_arg();
                 let r = self.next_tmp();
+                self.used_str_slice = true;
                 let _ = writeln!(
                     out,
                     "  {r} = call fastcc %ArchxStr @archx_str_slice(%ArchxStr {body}, i64 0, i1 true, i64 {p}, i1 true, i64 1, ptr {reg})"

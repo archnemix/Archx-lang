@@ -515,7 +515,20 @@ fn lower_module(raw_program: &Program) -> Result<String> {
         used_str_type: any_sig_uses_str,
         used_dict_type: any_sig_uses_dict,
         used_any_type: any_sig_uses_any,
+        referenced_helpers: std::collections::BTreeSet::new(),
+        helper_preamble: String::new(),
         used_dict_rt: false,
+        used_dict_i64_upsert: false,
+        used_dict_i64_lookup: false,
+        used_dict_i64_find: false,
+        used_dict_str_upsert: false,
+        used_dict_str_lookup: false,
+        used_dict_str_find: false,
+        used_dict_erase: false,
+        used_str_print_repr: false,
+        used_str_from_slice: false,
+        used_str_slice: false,
+        used_putchar: false,
         used_any_rt: false,
         used_slice_rt: false,
         used_key_fail: false,
@@ -615,7 +628,25 @@ fn lower_module(raw_program: &Program) -> Result<String> {
         cg.gen_func(func, &mut bodies)?;
     }
 
-    cg.finalize_hash_any_runtime_flags();
+    cg.referenced_helpers = collect_referenced_helpers(&[&bodies, &cg.extra_helpers, &global_slot_defs]);
+    cg.propagate_any_rt_flags();
+    // AX-020: helpers reference helpers, and `finalize_hash_any_runtime_flags` both reads
+    // `referenced_helpers` (to derive the support-runtime flags) and appends per-type clone/drop
+    // helpers to `extra_helpers` (adding new references). Everything here is monotonic and the
+    // `ensure_*` calls are idempotent, so loop to a fixpoint: the gates and the emitted helper
+    // text are then consistent by construction.
+    loop {
+        let before = cg.referenced_helpers.len();
+        cg.collect_helper_references();
+        cg.finalize_hash_any_runtime_flags();
+        for name in collect_referenced_helpers(&[&cg.extra_helpers]) {
+            cg.referenced_helpers.insert(name);
+        }
+        if cg.referenced_helpers.len() == before {
+            break;
+        }
+    }
+    cg.collect_helper_references();
     cg.finalize_runtime_flags();
 
     if cg.used_str_eq
@@ -623,6 +654,7 @@ fn lower_module(raw_program: &Program) -> Result<String> {
         || cg.used_str_print
         || cg.used_str_drop
         || cg.used_str_clone
+        || cg.used_str_from_slice
         || cg.used_str_promote
         || cg.used_str_from_int
         || cg.used_str_from_float
@@ -750,6 +782,25 @@ fn lower_module(raw_program: &Program) -> Result<String> {
 
     out.push_str(&dialect_flag_defs(&program.dialect, cg.used_wrapping));
     Ok(out)
+}
+
+/// Every `@archx_*` helper name referenced by already-emitted IR chunks (AX-020).
+pub(super) fn collect_referenced_helpers(chunks: &[&str]) -> std::collections::BTreeSet<String> {
+    let mut set = std::collections::BTreeSet::new();
+    for chunk in chunks {
+        let mut rest = *chunk;
+        while let Some(at) = rest.find('@') {
+            rest = &rest[at + 1..];
+            let name: String = rest
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+            if name.starts_with("archx_") {
+                set.insert(name);
+            }
+        }
+    }
+    set
 }
 
 /// The module flag that records which contract this IR was lowered against (AX-013).
@@ -1162,7 +1213,36 @@ pub(super) struct Codegen {
     pub(super) used_str_type: bool,
     pub(super) used_dict_type: bool,
     pub(super) used_any_type: bool,
+    /// Every `@archx_*` helper the emitted function bodies actually reference (AX-020). Computed by
+    /// scanning the finished IR rather than tracked at call sites, so the set cannot drift from
+    /// reality, and the per-helper emission gates read exactly what is needed.
+    pub(super) referenced_helpers: std::collections::BTreeSet<String>,
+    /// The hash/dict/any helpers, emitted during `collect_helper_references` so their own
+    /// cross-references are visible to the emission gates; appended verbatim afterwards (AX-020).
+    pub(super) helper_preamble: String,
     pub(super) used_dict_rt: bool,
+    /// Per-family, per-operation dict/set probe usage (AX-020): a module that only inserts `str`
+    /// keys never carries the `i64` probe or the lookup wrapper.
+    pub(super) used_dict_i64_upsert: bool,
+    pub(super) used_dict_i64_lookup: bool,
+    pub(super) used_dict_i64_find: bool,
+    pub(super) used_dict_str_upsert: bool,
+    pub(super) used_dict_str_lookup: bool,
+    pub(super) used_dict_str_find: bool,
+    /// `dict.pop` / set removal needs the swap-remove helper; nothing else does.
+    pub(super) used_dict_erase: bool,
+    /// Compat `repr()` spelling of a `str` inside a printed container — the only caller of
+    /// `@archx_str_print_repr`.
+    pub(super) used_str_print_repr: bool,
+    /// `@archx_str_from_slice` is also reachable from the `any` runtime (`type_name`, `to_str`), so
+    /// it gets its own flag instead of piggy-backing on the str helpers that feed it (AX-020).
+    pub(super) used_str_from_slice: bool,
+    /// `@archx_str_slice` — str slicing, as opposed to the container slicing the rest of the slice
+    /// runtime serves (AX-020).
+    pub(super) used_str_slice: bool,
+    /// `print()` with default `sep`/`end` emits `putchar` directly instead of going through
+    /// `@archx_str_print`, so the declaration follows its own flag (AX-020).
+    pub(super) used_putchar: bool,
     pub(super) used_any_rt: bool,
     pub(super) used_slice_rt: bool,
     pub(super) used_key_fail: bool,

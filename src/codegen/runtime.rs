@@ -395,9 +395,11 @@ ret_len:
         if self.used_str_print {
             emit_cstr_global(out, "@.fmt.pstr.nl", "%.*s\n");
             emit_cstr_global(out, "@.fmt.pstr", "%.*s");
-            out.push_str(
-                r#"
-; Compat `repr()` spelling for an element inside a container: CPython shows quotes around a string.
+            // Compat `repr()` spelling for an element inside a container (CPython shows quotes around
+            // a string) is emitted only when a container print can actually reach it (AX-020).
+            if self.used_str_print_repr {
+                out.push_str(
+                    r#"
 define private void @archx_str_print_repr(%ArchxStr %s) nounwind {
 entry:
   %q1 = call i32 @putchar(i32 39)
@@ -405,7 +407,11 @@ entry:
   %q2 = call i32 @putchar(i32 39)
   ret void
 }
-
+"#,
+                );
+            }
+            out.push_str(
+                r#"
 define private fastcc void @archx_str_print(%ArchxStr %s, i1 %newline) {
 entry:
   %tmp = alloca [12 x i8], align 4
@@ -765,6 +771,8 @@ entry:
         }
         if self.used_str_print {
             out.push_str("declare ptr @memchr(ptr nocapture, i32, i64) nounwind readonly\n");
+        }
+        if self.used_str_print || self.used_putchar {
             out.push_str("declare i32 @putchar(i32)\n");
         }
         if needs_abort_io {

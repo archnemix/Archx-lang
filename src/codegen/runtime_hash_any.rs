@@ -6,64 +6,13 @@
 use super::*;
 
 impl Codegen {
-    pub(super) fn finalize_hash_any_runtime_flags(&mut self) {
+    /// The `any` runtime needs the dict runtime and the raw allocators even before the reference
+    /// fixpoint runs — the fixpoint only sees the dict helpers (and their `@archx_any_*` calls)
+    /// once `used_dict_rt` is set (AX-020).
+    pub(super) fn propagate_any_rt_flags(&mut self) {
         if self.used_any_rt {
             self.mark_runtime_type(&Type::Any);
             self.used_dict_rt = true;
-            self.used_slice_rt = true;
-            self.used_key_fail = true;
-            self.used_type_fail = true;
-            self.used_bounds_fail = true;
-            self.used_pop_empty_fail = true;
-            self.used_div_zero_fail = true;
-            self.used_neg_exp_fail = true;
-            self.used_zero_step_fail = true;
-            self.used_str_eq = true;
-            self.used_str_drop = true;
-            self.used_str_clone = true;
-            self.used_str_promote = true;
-            self.used_str_print = true;
-            self.used_str_concat = true;
-            self.used_str_repeat = true;
-            self.used_str_find = true;
-            self.used_str_byte_at = true;
-            self.used_str_from_int = true;
-            self.used_str_from_float = true;
-            self.used_print_float = true;
-            self.used_print_inline = true;
-            self.used_array_print = true;
-            self.used_pow_f64 = true;
-            self.used_floor_f64 = true;
-            self.used_fptosi_sat = true;
-            self.used_malloc = true;
-            self.used_calloc = true;
-            self.used_realloc = true;
-            self.used_free = true;
-            self.used_memset = true;
-            self.used_memcpy = true;
-            self.used_oom_fail = true;
-
-            let _ = self.ensure_vec_drop_helper(&Type::Any);
-            let _ = self.ensure_vec_clone_helper(&Type::Any);
-            let _ = self.ensure_dict_drop_helper(&Type::Any, Some(&Type::Any));
-            let _ = self.ensure_dict_clone_helper(&Type::Any, Some(&Type::Any));
-            let _ = self.ensure_dict_drop_helper(&Type::Any, None);
-            let _ = self.ensure_dict_clone_helper(&Type::Any, None);
-        }
-
-        if self.used_slice_rt {
-            self.used_zero_step_fail = true;
-            self.used_malloc = true;
-            self.used_free = true;
-            self.used_memcpy = true;
-            self.used_oom_fail = true;
-        }
-
-        if self.used_dict_rt {
-            self.used_dict_type = true;
-            self.used_str_type = true;
-            self.used_str_eq = true;
-            self.used_str_clone = true;
             self.used_malloc = true;
             self.used_calloc = true;
             self.used_realloc = true;
@@ -74,7 +23,146 @@ impl Codegen {
         }
     }
 
+    pub(super) fn finalize_hash_any_runtime_flags(&mut self) {
+
+        // AX-020: the `any` runtime is per-helper, not wholesale. The seed set is what the function
+        // bodies actually reference; the closure adds the helpers those helpers call, and the flags
+        // for the non-any support runtime (previously this whole list was forced on, so a dynamic
+        // `x + 1` dragged in string formatting, container printing, and float math it never used).
+        let needed = self.referenced_helpers.clone();
+        let has = |name: &str| needed.contains(name);
+        if has("archx_any_drop") {
+            self.used_str_drop = true;
+            let _ = self.ensure_vec_drop_helper(&Type::Any);
+            let _ = self.ensure_dict_drop_helper(&Type::Any, Some(&Type::Any));
+            let _ = self.ensure_dict_drop_helper(&Type::Any, None);
+        }
+        if has("archx_any_clone") {
+            self.used_str_clone = true;
+            let _ = self.ensure_vec_clone_helper(&Type::Any);
+            let _ = self.ensure_dict_clone_helper(&Type::Any, Some(&Type::Any));
+            let _ = self.ensure_dict_clone_helper(&Type::Any, None);
+        }
+        if has("archx_any_hash") {
+            self.used_type_fail = true;
+        }
+        if has("archx_any_eq") {
+            self.used_str_eq = true;
+        }
+        if has("archx_any_type_name") {
+            self.used_str_from_slice = true;
+        }
+        if has("archx_any_to_str") {
+            self.used_str_clone = true;
+            self.used_str_from_float = true;
+            self.used_str_from_int = true;
+            self.used_str_from_slice = true;
+            self.used_print_inline = true; // @.fmt.str.elem, @.str.none
+        }
+        if has("archx_any_print") {
+            self.used_print_float = true;
+            self.used_str_print = true;
+            self.used_print_inline = true; // @.fmt.lbrack / lbrace / colon / nl / str.elem, @.str.none
+            self.used_array_print = true;  // @.fmt.lbrace / rbrace / colon / nl in emit_hash_any
+        }
+        if has("archx_any_len") {
+            self.used_type_fail = true;
+        }
+        if has("archx_any_get_idx") {
+            self.used_bounds_fail = true;
+            self.used_key_fail = true;
+            self.used_str_byte_at = true;
+            self.used_type_fail = true;
+        }
+        if has("archx_any_set_idx") {
+            self.used_bounds_fail = true;
+            self.used_type_fail = true;
+        }
+        if has("archx_any_in") {
+            self.used_str_find = true;
+            self.used_type_fail = true;
+        }
+        if self.used_str_slice {
+            self.used_str_from_slice = true;
+        }
+        if has("archx_zero_step_fail") {
+            self.used_zero_step_fail = true;
+        }
+        if has("archx_any_neg") || has("archx_any_cmp") {
+            self.used_type_fail = true;
+        }
+        if has("archx_any_binop") {
+            self.used_div_zero_fail = true;
+            self.used_neg_exp_fail = true;
+            self.used_str_concat = true;
+            self.used_str_repeat = true;
+            self.used_type_fail = true;
+        }
+
+        if self.used_slice_rt {
+            self.used_malloc = true;
+            self.used_free = true;
+            self.used_memcpy = true;
+            self.used_oom_fail = true;
+        }
+
+        if self.used_dict_rt {
+            self.used_dict_type = true;
+            self.used_str_type = true;
+            self.used_malloc = true;
+            self.used_calloc = true;
+            self.used_realloc = true;
+            self.used_free = true;
+            self.used_memset = true;
+            self.used_memcpy = true;
+            self.used_oom_fail = true;
+        }
+
+        // The str probe family compares with `archx_str_eq` and clones on insert; i64-only dicts
+        // need neither (AX-020).
+        if self.used_dict_str_upsert || self.used_dict_str_lookup || self.used_dict_str_find {
+            self.used_str_eq = true;
+        }
+        if self.used_dict_str_upsert {
+            self.used_str_clone = true;
+        }
+    }
+
+    /// AX-020: runtime helpers reference other runtime helpers, but they are appended to the
+    /// module *after* the function bodies are scanned. This pre-pass emits the (flag-decided)
+    /// slice/dict/any helpers gated on the current `referenced_helpers` set, scans the result for
+    /// the `@archx_*` names it calls, grows the set, and repeats until a fixpoint: the gates and
+    /// the emitted text are then consistent by construction, with no hand-maintained edge table.
+    pub(super) fn collect_helper_references(&mut self) {
+        loop {
+            let mut buf = String::new();
+            if self.used_slice_rt {
+                self.emit_slice_runtime(&mut buf);
+            }
+            if self.used_dict_rt {
+                self.emit_dict_runtime(&mut buf);
+            }
+            if self.used_any_rt {
+                self.emit_any_runtime(&mut buf);
+            }
+            let mut grew = false;
+            for name in collect_referenced_helpers(&[&buf]) {
+                grew |= self.referenced_helpers.insert(name);
+            }
+            self.helper_preamble = buf;
+            if !grew {
+                break;
+            }
+        }
+    }
+
     pub(super) fn emit_hash_any_runtime_helpers(&self, out: &mut String) {
+        // Pre-emitted by `collect_helper_references` so the reference scan could see the helpers.
+        out.push_str(&self.helper_preamble);
+        self.emit_dict_declarations(out);
+    }
+
+    fn emit_dict_declarations(&self, out: &mut String) {
         if self.used_key_fail {
             emit_cstr_global(
                 out,
@@ -111,23 +199,15 @@ entry:
             );
         }
 
-        if self.used_slice_rt {
-            self.emit_slice_runtime(out);
-        }
-
-        if self.used_dict_rt {
-            self.emit_dict_runtime(out);
-        }
+        // `emit_dict_runtime` / `emit_slice_runtime` / `emit_any_runtime` already ran inside
+        // `collect_helper_references` (buffered into `helper_preamble`) so the reference scan could
+        // see them; here we only emit the error helpers and shared globals that gates consult.
 
         if self.used_any_rt || self.used_array_print {
             emit_cstr_global(out, "@.fmt.lbrace", "{");
             emit_cstr_global(out, "@.fmt.rbrace", "}");
             emit_cstr_global(out, "@.fmt.colon", ": ");
             emit_cstr_global(out, "@.fmt.nl", "\n");
-        }
-
-        if self.used_any_rt {
-            self.emit_any_runtime(out);
         }
 
         if self.used_dict_rt {
@@ -241,6 +321,11 @@ finish:
   ret { i64, i64 } %r1
 }
 
+"#,
+        );
+        if self.used_str_slice {
+            out.push_str(
+                r#"
 define private fastcc %ArchxStr @archx_str_slice(%ArchxStr %s, i64 %start, i1 %has_start, i64 %stop, i1 %has_stop, i64 %step, ptr %reg) {
 entry:
   %sso = alloca [16 x i8], align 8
@@ -301,12 +386,17 @@ sdone:
   ret %ArchxStr %res_s
 }
 "#,
-        );
+            );
+        }
     }
 
     fn emit_dict_runtime(&self, out: &mut String) {
-        out.push_str(
-            r#"
+        // AX-020: the hash functions and dict infrastructure are emitted iff the module actually
+        // references them (directly from a body or transitively through a gated helper); the
+        // fixpoint in `collect_helper_references` makes that set exact.
+        if self.referenced_helpers.contains("archx_hash_i64") {
+            out.push_str(
+                r#"
 define private fastcc i64 @archx_hash_i64(i64 %k) alwaysinline nounwind {
 entry:
   %s1 = lshr i64 %k, 30
@@ -319,7 +409,12 @@ entry:
   %x3 = xor i64 %m2, %s3
   ret i64 %x3
 }
-
+"#,
+            );
+        }
+        if self.referenced_helpers.contains("archx_hash_str") {
+            out.push_str(
+                r#"
 define private fastcc i64 @archx_hash_str(%ArchxStr %s) alwaysinline nounwind {
 entry:
   %w0 = extractvalue %ArchxStr %s, 0
@@ -396,7 +491,12 @@ l_done:
   %res_l = call fastcc i64 @archx_hash_i64(i64 %tacc)
   ret i64 %res_l
 }
-
+"#,
+            );
+        }
+        if self.referenced_helpers.contains("archx_dict_set_ctrl") {
+            out.push_str(
+                r#"
 define private fastcc void @archx_dict_set_ctrl(ptr %ctrl, i64 %scap, i64 %slot, i8 %val) alwaysinline nounwind {
 entry:
   %p = getelementptr inbounds i8, ptr %ctrl, i64 %slot
@@ -412,10 +512,12 @@ done:
   ret void
 }
 "#,
-        );
+            );
+        }
 
         // `@archx_dict_new(i64 %meta, ptr %reg) -> i64`
-        out.push_str(
+        if self.referenced_helpers.contains("archx_dict_new") {
+            out.push_str(
             r#"
 define private fastcc i64 @archx_dict_new(i64 %meta, ptr %reg) {
 entry:
@@ -454,10 +556,12 @@ ok:
   ret i64 %htag
 }
 "#,
-        );
+            );
+        }
 
         // `@archx_dict_key_hash_at`
-        out.push_str(
+        if self.referenced_helpers.contains("archx_dict_key_hash_at") {
+            out.push_str(
             r#"
 define private fastcc i64 @archx_dict_key_hash_at(ptr %keys, i64 %idx, i64 %kind) {
 entry:
@@ -493,10 +597,12 @@ k_any:
   ret i64 %hs
 }
 "#,
-        );
+            );
+        }
 
         // `@archx_dict_grow(ptr %hdr)`
-        out.push_str(
+        if self.referenced_helpers.contains("archx_dict_grow") {
+            out.push_str(
             r#"
 define private fastcc void @archx_dict_grow(ptr %hdr) noinline {
 entry:
@@ -660,17 +766,44 @@ rehash_done:
   ret void
 }
 "#,
-        );
-
-        // Emit specialized `<16 x i8>` SIMD lookup, find_slot, and upsert for i64, str, and (if used) any!
-        self.emit_dict_typed_family(out, "i64", "i64", 0);
-        self.emit_dict_typed_family(out, "str", "%ArchxStr", 1);
-        if self.used_any_rt {
-            self.emit_dict_typed_family(out, "any", "%ArchxAny", 2);
+            );
         }
 
-        // Generic O(1) swap-remove helper `@archx_dict_erase_slot(ptr %hdr, i64 %sparse_slot)`
-        out.push_str(
+        // Emit specialized `<16 x i8>` SIMD probes for exactly the (key type, operation) pairs the
+        // module uses (AX-020): an str-insert-only module never carries the i64 probe or a lookup
+        // wrapper. The `any` family stays wholesale: `used_any_rt` means the module is already dynamic.
+        self.emit_dict_typed_family(
+            out,
+            "i64",
+            "i64",
+            0,
+            self.used_dict_i64_lookup || self.used_dict_i64_find,
+            self.used_dict_i64_lookup,
+            self.used_dict_i64_upsert,
+        );
+        self.emit_dict_typed_family(
+            out,
+            "str",
+            "%ArchxStr",
+            1,
+            self.used_dict_str_lookup || self.used_dict_str_find,
+            self.used_dict_str_lookup,
+            self.used_dict_str_upsert,
+        );
+        if self.used_any_rt {
+            let want_find = self.referenced_helpers.contains("archx_dict_find_any");
+            let want_lookup = self.referenced_helpers.contains("archx_dict_lookup_any")
+                || self.referenced_helpers.contains("archx_any_get_idx")
+                || self.referenced_helpers.contains("archx_any_in")
+                || self.referenced_helpers.contains("archx_any_eq");
+            let want_upsert = self.referenced_helpers.contains("archx_dict_upsert_any")
+                || self.referenced_helpers.contains("archx_any_set_idx");
+            self.emit_dict_typed_family(out, "any", "%ArchxAny", 2, want_find, want_lookup, want_upsert);
+        }
+
+        // Generic O(1) swap-remove helper, emitted only when the module actually removes (AX-020).
+        if self.used_dict_erase {
+            out.push_str(
             r#"
 define private fastcc void @archx_dict_erase_slot(ptr %hdr, i64 %sparse_slot) {
 entry:
@@ -769,9 +902,23 @@ done:
 }
 "#,
         );
+        }
     }
 
-    fn emit_dict_typed_family(&self, out: &mut String, suffix: &str, key_ir: &str, kind: u8) {
+    fn emit_dict_typed_family(
+        &self,
+        out: &mut String,
+        suffix: &str,
+        key_ir: &str,
+        kind: u8,
+        need_find: bool,
+        need_lookup: bool,
+        need_upsert: bool,
+    ) {
+        if !need_find && !need_lookup && !need_upsert {
+            // find_h is the shared probe: with no operation it has no caller (AX-020).
+            return;
+        }
         let hash_call = match kind {
             0 => "call fastcc i64 @archx_hash_i64(i64 %key)",
             1 => "call fastcc i64 @archx_hash_str(%ArchxStr %key)",
@@ -790,6 +937,8 @@ done:
         let inline_attr = if kind != 2 { "alwaysinline " } else { "" };
 
         use std::fmt::Write as _;
+        // Per-op emission (AX-020): find_h is the shared probe; find wraps it for membership;
+        // lookup wraps find; upsert is standalone apart from the probe.
         let _ = write!(
             out,
             r#"
@@ -886,21 +1035,38 @@ not_found_empty:
   ret {{ i64, i64 }} {{ i64 -1, i64 -1 }}
 }}
 
-define private fastcc {{ i64, i64 }} @archx_dict_find_{suffix}(i64 %d, {key_ir} %key) {inline_attr}{{
+"#
+        );
+        if need_find {
+            let _ = write!(
+                out,
+                r#"define private fastcc {{ i64, i64 }} @archx_dict_find_{suffix}(i64 %d, {key_ir} %key) {inline_attr}{{
 entry:
   %h = {hash_call}
   %res = call fastcc {{ i64, i64 }} @archx_dict_find_h_{suffix}(i64 %d, {key_ir} %key, i64 %h)
   ret {{ i64, i64 }} %res
 }}
 
-define private fastcc i64 @archx_dict_lookup_{suffix}(i64 %d, {key_ir} %key) {inline_attr}{{
+"#
+            );
+        }
+        if need_lookup {
+            let _ = write!(
+                out,
+                r#"define private fastcc i64 @archx_dict_lookup_{suffix}(i64 %d, {key_ir} %key) {inline_attr}{{
 entry:
   %pair = call fastcc {{ i64, i64 }} @archx_dict_find_{suffix}(i64 %d, {key_ir} %key)
   %didx = extractvalue {{ i64, i64 }} %pair, 0
   ret i64 %didx
 }}
 
-define private fastcc {{ i64, i1 }} @archx_dict_upsert_{suffix}(i64 %d, {key_ir} %key) {{
+"#
+            );
+        }
+        if need_upsert {
+            let _ = write!(
+                out,
+                r#"define private fastcc {{ i64, i1 }} @archx_dict_upsert_{suffix}(i64 %d, {key_ir} %key) {{
 entry:
   %h = {hash_call}
   %raw = and i64 %d, -4
@@ -1013,7 +1179,8 @@ iput_commit:
   ret {{ i64, i1 }} %rn1
 }}
 "#
-        );
+            );
+        }
     }
 
     fn emit_any_runtime(&self, out: &mut String) {
@@ -1024,24 +1191,67 @@ iput_commit:
         let set_drop_a = format!("@archx_set_drop_{}", type_mangle_key(&Type::Any));
         let set_clone_a = format!("@archx_set_clone_{}", type_mangle_key(&Type::Any));
 
-        emit_cstr_global(out, "@.any.unhash", "mutable list/dict/set is unhashable");
-        emit_cstr_global(out, "@.any.badop", "unsupported operand types for dynamic operation");
-        emit_cstr_global(out, "@.any.badidx", "dynamic value is not subscriptable or index has wrong type");
-        emit_cstr_global(out, "@.any.badlen", "object of this dynamic type has no len()");
-        emit_cstr_global(out, "@.any.badin", "argument of dynamic 'in' is not a container");
-        emit_cstr_global(out, "@.tn.none", "NoneType");
-        emit_cstr_global(out, "@.tn.bool", "bool");
-        emit_cstr_global(out, "@.tn.int", "int");
-        emit_cstr_global(out, "@.tn.float", "float");
-        emit_cstr_global(out, "@.tn.str", "str");
-        emit_cstr_global(out, "@.tn.list", "list");
-        emit_cstr_global(out, "@.tn.dict", "dict");
-        emit_cstr_global(out, "@.tn.set", "set");
-
         use std::fmt::Write as _;
-        let _ = write!(
-            out,
-            r#"
+        // AX-020: each helper is emitted only when the finished function bodies reference it (plus
+        // the helper-to-helper edges closed over in finalize_hash_any_runtime_flags). The cstr
+        // globals follow the helpers that reference them.
+
+        if self.referenced_helpers.contains("archx_any_hash") {
+            emit_cstr_global(out, "@.any.unhash", "mutable list/dict/set is unhashable");
+        }
+
+        if self.referenced_helpers.contains("archx_any_neg") || self.referenced_helpers.contains("archx_any_cmp") || self.referenced_helpers.contains("archx_any_binop") {
+            emit_cstr_global(out, "@.any.badop", "unsupported operand types for dynamic operation");
+        }
+
+        if self.referenced_helpers.contains("archx_any_get_idx") || self.referenced_helpers.contains("archx_any_set_idx") {
+            emit_cstr_global(out, "@.any.badidx", "dynamic value is not subscriptable or index has wrong type");
+        }
+
+        if self.referenced_helpers.contains("archx_any_len") {
+            emit_cstr_global(out, "@.any.badlen", "object of this dynamic type has no len()");
+        }
+
+        if self.referenced_helpers.contains("archx_any_in") {
+            emit_cstr_global(out, "@.any.badin", "argument of dynamic 'in' is not a container");
+        }
+
+        if self.referenced_helpers.contains("archx_any_type_name") {
+            emit_cstr_global(out, "@.tn.none", "NoneType");
+        }
+
+        if self.referenced_helpers.contains("archx_any_type_name") {
+            emit_cstr_global(out, "@.tn.bool", "bool");
+        }
+
+        if self.referenced_helpers.contains("archx_any_type_name") {
+            emit_cstr_global(out, "@.tn.int", "int");
+        }
+
+        if self.referenced_helpers.contains("archx_any_type_name") {
+            emit_cstr_global(out, "@.tn.float", "float");
+        }
+
+        if self.referenced_helpers.contains("archx_any_type_name") {
+            emit_cstr_global(out, "@.tn.str", "str");
+        }
+
+        if self.referenced_helpers.contains("archx_any_type_name") {
+            emit_cstr_global(out, "@.tn.list", "list");
+        }
+
+        if self.referenced_helpers.contains("archx_any_type_name") {
+            emit_cstr_global(out, "@.tn.dict", "dict");
+        }
+
+        if self.referenced_helpers.contains("archx_any_type_name") {
+            emit_cstr_global(out, "@.tn.set", "set");
+        }
+
+        if self.referenced_helpers.contains("archx_any_drop") {
+            let _ = write!(
+                out,
+                r#"
 define private fastcc void @archx_any_drop(%ArchxAny %v) {{
 entry:
   %tag = extractvalue %ArchxAny %v, 0
@@ -1089,7 +1299,14 @@ d_set:
 done:
   ret void
 }}
+"#
+            );
+        }
 
+        if self.referenced_helpers.contains("archx_any_clone") {
+            let _ = write!(
+                out,
+                r#"
 define private fastcc %ArchxAny @archx_any_clone(%ArchxAny %v) {{
 entry:
   %tag = extractvalue %ArchxAny %v, 0
@@ -1143,7 +1360,14 @@ c_set:
   %ae0 = insertvalue %ArchxAny {{ i64 7, i64 0, i64 0 }}, i64 %ec, 1
   ret %ArchxAny %ae0
 }}
+"#
+            );
+        }
 
+        if self.referenced_helpers.contains("archx_any_promote") {
+            let _ = write!(
+                out,
+                r#"
 define private fastcc %ArchxAny @archx_any_promote(%ArchxAny %v) {{
 entry:
   %tag = extractvalue %ArchxAny %v, 0
@@ -1156,7 +1380,14 @@ do_prom:
   call fastcc void @archx_any_drop(%ArchxAny %v)
   ret %ArchxAny %c
 }}
+"#
+            );
+        }
 
+        if self.referenced_helpers.contains("archx_any_truthy") {
+            let _ = write!(
+                out,
+                r#"
 define private fastcc i1 @archx_any_truthy(%ArchxAny %v) nounwind {{
 entry:
   %tag = extractvalue %ArchxAny %v, 0
@@ -1195,7 +1426,14 @@ t_load_len:
   %cnz = icmp sgt i64 %clen, 0
   ret i1 %cnz
 }}
+"#
+            );
+        }
 
+        if self.referenced_helpers.contains("archx_any_hash") {
+            let _ = write!(
+                out,
+                r#"
 define private fastcc i64 @archx_any_hash(%ArchxAny %v) {{
 entry:
   %tag = extractvalue %ArchxAny %v, 0
@@ -1234,7 +1472,14 @@ unhash:
   call void @archx_type_fail(ptr @.any.unhash)
   unreachable
 }}
+"#
+            );
+        }
 
+        if self.referenced_helpers.contains("archx_any_eq") {
+            let _ = write!(
+                out,
+                r#"
 define private fastcc i1 @archx_any_eq(%ArchxAny %a, %ArchxAny %b) {{
 entry:
   %ta = extractvalue %ArchxAny %a, 0
@@ -1361,7 +1606,14 @@ dloop_next:
   %di_next = add nuw nsw i64 %di, 1
   br label %dloop_cond
 }}
+"#
+            );
+        }
 
+        if self.referenced_helpers.contains("archx_any_type_name") {
+            let _ = write!(
+                out,
+                r#"
 define private fastcc %ArchxStr @archx_any_type_name(%ArchxAny %v) {{
 entry:
   %tag = extractvalue %ArchxAny %v, 0
@@ -1410,7 +1662,14 @@ t7:
   %s7 = call fastcc %ArchxStr @archx_str_from_slice(ptr @.tn.set, i64 3, ptr null)
   ret %ArchxStr %s7
 }}
+"#
+            );
+        }
 
+        if self.referenced_helpers.contains("archx_any_to_str") {
+            let _ = write!(
+                out,
+                r#"
 define private fastcc %ArchxStr @archx_any_to_str(%ArchxAny %v, ptr %reg) {{
 entry:
   %tag = extractvalue %ArchxAny %v, 0
@@ -1455,7 +1714,14 @@ s_other:
   %rt = call fastcc %ArchxStr @archx_any_type_name(%ArchxAny %v)
   ret %ArchxStr %rt
 }}
+"#
+            );
+        }
 
+        if self.referenced_helpers.contains("archx_any_print") {
+            let _ = write!(
+                out,
+                r#"
 define private fastcc void @archx_any_print(%ArchxAny %v, i1 %newline) {{
 entry:
   %tag = extractvalue %ArchxAny %v, 0
@@ -1574,7 +1840,14 @@ do_nl:
 ret_done:
   ret void
 }}
+"#
+            );
+        }
 
+        if self.referenced_helpers.contains("archx_any_len") {
+            let _ = write!(
+                out,
+                r#"
 define private fastcc i64 @archx_any_len(%ArchxAny %v) {{
 entry:
   %tag = extractvalue %ArchxAny %v, 0
@@ -1603,7 +1876,14 @@ bad:
   call void @archx_type_fail(ptr @.any.badlen)
   unreachable
 }}
+"#
+            );
+        }
 
+        if self.referenced_helpers.contains("archx_any_get_idx") {
+            let _ = write!(
+                out,
+                r#"
 define private fastcc %ArchxAny @archx_any_get_idx(%ArchxAny %target, %ArchxAny %idx) {{
 entry:
   %ttag = extractvalue %ArchxAny %target, 0
@@ -1682,7 +1962,14 @@ bad_idx:
   call void @archx_type_fail(ptr @.any.badidx)
   unreachable
 }}
+"#
+            );
+        }
 
+        if self.referenced_helpers.contains("archx_any_set_idx") {
+            let _ = write!(
+                out,
+                r#"
 define private fastcc void @archx_any_set_idx(%ArchxAny %target, %ArchxAny %idx, %ArchxAny %val) {{
 entry:
   %ttag = extractvalue %ArchxAny %target, 0
@@ -1740,7 +2027,14 @@ bad_idx:
   call void @archx_type_fail(ptr @.any.badidx)
   unreachable
 }}
+"#
+            );
+        }
 
+        if self.referenced_helpers.contains("archx_any_in") {
+            let _ = write!(
+                out,
+                r#"
 define private fastcc i1 @archx_any_in(%ArchxAny %needle, %ArchxAny %hay) {{
 entry:
   %htag = extractvalue %ArchxAny %hay, 0
@@ -1800,7 +2094,14 @@ bad:
   call void @archx_type_fail(ptr @.any.badin)
   unreachable
 }}
+"#
+            );
+        }
 
+        if self.referenced_helpers.contains("archx_any_neg") {
+            let _ = write!(
+                out,
+                r#"
 define private fastcc %ArchxAny @archx_any_neg(%ArchxAny %v) {{
 entry:
   %tag = extractvalue %ArchxAny %v, 0
@@ -1826,7 +2127,14 @@ bad:
   call void @archx_type_fail(ptr @.any.badop)
   unreachable
 }}
+"#
+            );
+        }
 
+        if self.referenced_helpers.contains("archx_any_cmp") {
+            let _ = write!(
+                out,
+                r#"
 define private fastcc i1 @archx_any_cmp(%ArchxAny %a, %ArchxAny %b, i64 %op) {{
 entry:
   %ta = extractvalue %ArchxAny %a, 0
@@ -1881,7 +2189,14 @@ bad:
   call void @archx_type_fail(ptr @.any.badop)
   unreachable
 }}
+"#
+            );
+        }
 
+        if self.referenced_helpers.contains("archx_any_binop") {
+            let _ = write!(
+                out,
+                r#"
 define private fastcc %ArchxAny @archx_any_binop(%ArchxAny %a, %ArchxAny %b, i64 %op, ptr %reg) {{
 entry:
   %ta = extractvalue %ArchxAny %a, 0
@@ -2121,6 +2436,9 @@ bad_op:
   unreachable
 }}
 "#
-        );
+            );
+        }
+
     }
+
 }
