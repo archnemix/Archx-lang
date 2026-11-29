@@ -2788,7 +2788,8 @@ fn main() -> int:
     assert!(build.status.success(), "compiler stderr: {}", String::from_utf8_lossy(&build.stderr));
     let run = Command::new(&exe).output().unwrap();
     assert!(run.status.success());
-    let stdout = String::from_utf8_lossy(&run.stdout);
+    // Windows text-mode stdout writes \r\n; the assertion is about content, not line endings.
+    let stdout = String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n");
     assert_eq!(
         stdout,
         "bool=true
