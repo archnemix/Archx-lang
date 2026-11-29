@@ -47,7 +47,8 @@ Keep these documents synchronized with the codebase after each milestone or stru
 
 1. **Finish and verify before advancing**: Never start a new feature while an existing feature is partial or has failing tests/leaks.
 2. **Verify APIs & versions before coding**: Check current Rust/LLVM behavior before writing code and record external findings in `docs/Research.json`.
-3. **Never guess**: If a requirement is genuinely ambiguous, ask; if a performance claim is empirical, benchmark it head-to-head in CI (`benchmarks/run.sh`) and verify the `-O2` LLVM IR (`ci/out/*.opt.ll`).
+3. **Comparative implementation research (mandatory for every backlog item)**: Before implementing any feature, research how the same thing is done in the three reference languages — **Rust**, **C**, and **Python** (and, where relevant, Cython/Mojo) — enumerate every viable implementation strategy, evaluate each against the semantics of **latest raw LLVM IR** (poison/UB rules, `getelementptr inbounds`, `!range`, overflow intrinsics, vectorizer behavior), and then choose the approach that is **safe first, best second**: a faster approach that can turn a violated assumption into silent UB loses to a defined-behavior approach. Record the comparison, the options considered, and the chosen design (with reasons) in `docs/Research.json` and `docs/Thinking.md` *before* writing the implementation.
+4. **Never guess**: If a requirement is genuinely ambiguous, ask; if a performance claim is empirical, benchmark it head-to-head in CI (`benchmarks/run.sh`) and verify the `-O2` LLVM IR (`ci/out/*.opt.ll`).
 
 ---
 

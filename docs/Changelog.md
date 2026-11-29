@@ -4,6 +4,9 @@
 
 ## `v0.9.1` — Pythonic Call & Loop Semantics
 - **Added**:
+  - **Signed safety opt-outs (AX-022)**: `@archx.boundscheck(False)`, `@archx.negative_index(False)` and `@archx.overflow(assume)` decorators remove the corresponding runtime check inside one native-dialect function. Every opt-out requires a signed `@archx.unsafe("reason")` proof marker (`E0803` without it), compat rejects them (`E0802`), and each is recorded in the `archx.safety_optouts` IR module flag and a `<output>.opt-outs.json` manifest. Assumed arithmetic emits plain wrapping ops (no `nsw`, never poison); allocation sizes and the `abs(i64::MIN)` guard stay checked.
+  - **`def` / `fn` / `pub fn` keyword split (AX-015)**: `fn` is a keyword alongside `def`/`func`; `pub fn` marks a native symbol for export. Every function records its ABI (`FuncAbi`) from the module dialect; internal native calls stay direct `fastcc` with no wrapper.
+  - **Native no-regression perf gate (AX-021)**: CI rebuilds the previous commit's compiler in a scratch worktree, requires byte-identical stdout from both, then interleaved best-of-25 microsecond timing fails the build on a >1% native regression (with a confirmation re-run, so shared-runner spikes cannot fail the build).
   - **Dialect module flag**: `--emit-ir` now records the contract the module was lowered against as
     `llvm.module.flags` (`archx.dialect`, `archx.directive_version`, behaviour `Error`), so two
     dialect builds never produce identical objects and a mismatched link fails.

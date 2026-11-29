@@ -33,6 +33,12 @@ pub enum Rule {
     ContainerRepr,
     /// Whether the explicit `wrapping_*` opt-out is available at all.
     WrappingOptOut,
+    /// Whether `@archx.boundscheck(False)` may disable the index-in-range test (AX-022).
+    BoundsCheckOptOut,
+    /// Whether `@archx.negative_index(False)` may disable negative-index wraparound (AX-022).
+    NegativeIndexOptOut,
+    /// Whether `@archx.overflow(assume)` may silence trapping arithmetic (AX-022).
+    OverflowAssumeOptOut,
     /// How `int / int` is typed and evaluated.
     IntDivision,
     /// Whether `str` indexes by byte or by Unicode code point.
@@ -146,6 +152,24 @@ pub const ROWS: &[Row] = &[
         enforced: true,
     },
     Row {
+        rule: Rule::BoundsCheckOptOut,
+        compat: RuleValue::Rejected,
+        native: RuleValue::Allowed,
+        enforced: true,
+    },
+    Row {
+        rule: Rule::NegativeIndexOptOut,
+        compat: RuleValue::Rejected,
+        native: RuleValue::Allowed,
+        enforced: true,
+    },
+    Row {
+        rule: Rule::OverflowAssumeOptOut,
+        compat: RuleValue::Rejected,
+        native: RuleValue::Allowed,
+        enforced: true,
+    },
+    Row {
         rule: Rule::IntDivision,
         compat: RuleValue::TrueDivision,
         native: RuleValue::TrueDivision,
@@ -211,6 +235,9 @@ impl Rule {
             Rule::BoolRepr => "bool repr",
             Rule::ContainerRepr => "container repr",
             Rule::WrappingOptOut => "wrapping opt-out",
+            Rule::BoundsCheckOptOut => "bounds-check opt-out",
+            Rule::NegativeIndexOptOut => "negative-index opt-out",
+            Rule::OverflowAssumeOptOut => "overflow-assume opt-out",
             Rule::IntDivision => "int division",
             Rule::StrIndexUnit => "str index unit",
             Rule::MixedNumericArithmetic => "mixed numeric arithmetic",
@@ -225,6 +252,9 @@ impl Rule {
             Rule::BoolRepr => "printing or stringifying a `bool`",
             Rule::ContainerRepr => "printing a `list`, `tuple`, `dict` or `set` that contains strings",
             Rule::WrappingOptOut => "calling `wrapping_add` / `wrapping_sub` / `wrapping_mul`",
+            Rule::BoundsCheckOptOut => "`@archx.boundscheck(False)` on a function",
+            Rule::NegativeIndexOptOut => "`@archx.negative_index(False)` on a function",
+            Rule::OverflowAssumeOptOut => "`@archx.overflow(assume)` on a function",
             Rule::IntDivision => "`int / int`",
             Rule::StrIndexUnit => "indexing or slicing a `str`",
             Rule::MixedNumericArithmetic => "an arithmetic operator with one `int` and one `float`",
@@ -306,7 +336,7 @@ mod tests {
 
     #[test]
     fn the_matrix_is_complete_and_enforcement_flags_are_honest() {
-        assert_eq!(all().len(), 8, "update the docs generator when this changes");
+        assert_eq!(all().len(), 11, "update the docs generator when this changes");
         assert!(
             !all_enforced(),
             "if every row is now enforced, update the wording in render_matrix and docs/DIALECTS.md"

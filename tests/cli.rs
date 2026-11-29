@@ -2524,7 +2524,15 @@ fn dialect_matrix_is_the_table_the_compiler_obeys() {
     );
 
     // The summary count is derived from the rows, so it cannot go stale.
-    assert!(text.contains("of 8 rules differ between the contracts"), "{text}");
+    assert!(text.contains("of 11 rules differ between the contracts"), "{text}");
+
+    // AX-022: the three safety opt-outs are rows, and each is compat-rejected / native-allowed.
+    for row in ["bounds-check opt-out", "negative-index opt-out", "overflow-assume opt-out"] {
+        let section = text.split(row).nth(1).unwrap_or_else(|| panic!("missing row {row}:\n{text}"));
+        assert!(section.contains("compat: rejected with `E0802`"), "{row} compat cell:\n{text}");
+        assert!(section.contains("native: available"), "{row} native cell:\n{text}");
+        assert!(section.contains("status: enforced"), "{row} must be enforced:\n{text}");
+    }
 }
 
 /// Writes `source` into a fresh temp directory under `name` and returns the directory.
@@ -2713,4 +2721,47 @@ fn explain_perf_names_each_costly_construct_and_offers_a_native_fix() {
     let json = String::from_utf8_lossy(&out.stdout);
     let first = json.lines().next().unwrap_or("");
     assert!(first.starts_with('{') && first.contains("\"tier\":"), "{json}");
+}
+
+
+/// AX-022: every safety opt-out is recorded in `<output>.opt-outs.json` next to the binary —
+/// the trade is auditable from the build output alone. No opt-outs, no manifest.
+#[test]
+fn safety_opt_outs_are_recorded_in_a_manifest() {
+    let dir = temp_src("optout-manifest", "m.archx.lang", r#"# archx: dialect=native, version=1
+@archx.unsafe("i < len(xs) by the loop header")
+@archx.boundscheck(False)
+@archx.overflow(assume)
+fn fast(xs: list[int]) -> int:
+    i = 0
+    acc = 0
+    while i < len(xs):
+        acc = acc + xs[i]
+        i = i + 1
+    return acc
+
+fn main() -> int:
+    print(fast([1, 2, 3]))
+    return 0
+"#);
+    let src = dir.join("m.archx.lang");
+    let exe = exe_path(&dir, "m");
+    let build = Command::new(archx()).arg(&src).arg("-o").arg(&exe).output().unwrap();
+    assert!(build.status.success(), "compiler stderr: {}", String::from_utf8_lossy(&build.stderr));
+
+    let manifest = fs::read_to_string(exe.with_extension("opt-outs.json"))
+        .expect("manifest must be written next to the binary");
+    assert!(manifest.contains("\"function\": \"fast\""), "{manifest}");
+    assert!(manifest.contains("\"rule\": \"boundscheck\""), "{manifest}");
+    assert!(manifest.contains("\"rule\": \"overflow_assume\""), "{manifest}");
+    assert!(manifest.contains("i < len(xs) by the loop header"), "{manifest}");
+    assert!(manifest.contains("\"line\": 3"), "{manifest}");
+
+    // A module with no opt-outs writes no manifest.
+    let plain_dir = temp_src("optout-none", "p.archx.lang", "# archx: dialect=native, version=1\nfn main() -> int:\n    print(1)\n    return 0\n");
+    let plain_src = plain_dir.join("p.archx.lang");
+    let plain_exe = exe_path(&plain_dir, "p");
+    let build = Command::new(archx()).arg(&plain_src).arg("-o").arg(&plain_exe).output().unwrap();
+    assert!(build.status.success(), "compiler stderr: {}", String::from_utf8_lossy(&build.stderr));
+    assert!(!plain_exe.with_extension("opt-outs.json").exists(), "manifest must not exist without opt-outs");
 }

@@ -1288,27 +1288,38 @@ impl Codegen {
                     ));
                 };
 
+                // AX-022: `negative_index(False)` drops the wraparound, `boundscheck(False)`
+                // drops the compare+branch — same contract as the read path in expr.rs.
                 let eff_idx = if *elem_ty == Type::Any {
                     self.used_bounds_fail = true;
                     let len = self.next_tmp();
                     let _ = writeln!(out, "  {len} = extractvalue %ArchxVec {vec_val}, 0");
-                    let neg = self.next_tmp();
-                    let _ = writeln!(out, "  {neg} = icmp slt i64 {idx_val}, 0");
-                    let adj = self.next_tmp();
-                    let _ = writeln!(out, "  {adj} = add i64 {idx_val}, {len}");
-                    let eff = self.next_tmp();
-                    let _ = writeln!(out, "  {eff} = select i1 {neg}, i64 {adj}, i64 {idx_val}");
-                    let oob = self.next_tmp();
-                    let _ = writeln!(out, "  {oob} = icmp uge i64 {eff}, {len}");
-                    let oob_lbl = self.fresh_label("asgn.oob");
-                    let ok_lbl = self.fresh_label("asgn.ok");
-                    self.emit_cond_br(&oob, &oob_lbl, &ok_lbl, out);
-                    self.start_block(&oob_lbl, out);
-                    let _ = writeln!(out, "  call void @archx_bounds_fail(i64 {idx_val}, i64 {len})");
-                    let _ = writeln!(out, "  unreachable");
-                    self.start_block(&ok_lbl, out);
+                    let eff = if self.cur_safety.negative_index_off.is_some() {
+                        idx_val.clone()
+                    } else {
+                        let neg = self.next_tmp();
+                        let _ = writeln!(out, "  {neg} = icmp slt i64 {idx_val}, 0");
+                        let adj = self.next_tmp();
+                        let _ = writeln!(out, "  {adj} = add i64 {idx_val}, {len}");
+                        let eff = self.next_tmp();
+                        let _ = writeln!(out, "  {eff} = select i1 {neg}, i64 {adj}, i64 {idx_val}");
+                        eff
+                    };
+                    if self.cur_safety.boundscheck_off.is_none() {
+                        let oob = self.next_tmp();
+                        let _ = writeln!(out, "  {oob} = icmp uge i64 {eff}, {len}");
+                        let oob_lbl = self.fresh_label("asgn.oob");
+                        let ok_lbl = self.fresh_label("asgn.ok");
+                        self.emit_cond_br(&oob, &oob_lbl, &ok_lbl, out);
+                        self.start_block(&oob_lbl, out);
+                        let _ = writeln!(out, "  call void @archx_bounds_fail(i64 {idx_val}, i64 {len})");
+                        let _ = writeln!(out, "  unreachable");
+                        self.start_block(&ok_lbl, out);
+                    }
                     eff
-                } else if eval_const_int(idx_expr).map_or(false, |c| c < 0) {
+                } else if eval_const_int(idx_expr).map_or(false, |c| c < 0)
+                    && self.cur_safety.negative_index_off.is_none()
+                {
                     self.used_bounds_fail = true;
                     let len = self.next_tmp();
                     let _ = writeln!(out, "  {len} = extractvalue %ArchxVec {vec_val}, 0");

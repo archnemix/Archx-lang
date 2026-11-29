@@ -673,26 +673,39 @@ impl Codegen {
                 };
 
                 let eff_idx = if *elem_ty == Type::Any {
+                    // AX-022: the two decorators apply independently here — `negative_index(False)`
+                    // drops the wraparound select, `boundscheck(False)` drops the compare+branch.
                     self.used_bounds_fail = true;
                     let len = self.next_tmp();
                     let _ = writeln!(out, "  {len} = extractvalue %ArchxVec {vec_val}, 0");
-                    let neg = self.next_tmp();
-                    let _ = writeln!(out, "  {neg} = icmp slt i64 {idx_val}, 0");
-                    let adj = self.next_tmp();
-                    let _ = writeln!(out, "  {adj} = add i64 {idx_val}, {len}");
-                    let eff = self.next_tmp();
-                    let _ = writeln!(out, "  {eff} = select i1 {neg}, i64 {adj}, i64 {idx_val}");
-                    let oob = self.next_tmp();
-                    let _ = writeln!(out, "  {oob} = icmp uge i64 {eff}, {len}");
-                    let oob_lbl = self.fresh_label("aidx.oob");
-                    let ok_lbl = self.fresh_label("aidx.ok");
-                    self.emit_cond_br(&oob, &oob_lbl, &ok_lbl, out);
-                    self.start_block(&oob_lbl, out);
-                    let _ = writeln!(out, "  call void @archx_bounds_fail(i64 {idx_val}, i64 {len})");
-                    let _ = writeln!(out, "  unreachable");
-                    self.start_block(&ok_lbl, out);
+                    let eff = if self.cur_safety.negative_index_off.is_some() {
+                        idx_val.clone()
+                    } else {
+                        let neg = self.next_tmp();
+                        let _ = writeln!(out, "  {neg} = icmp slt i64 {idx_val}, 0");
+                        let adj = self.next_tmp();
+                        let _ = writeln!(out, "  {adj} = add i64 {idx_val}, {len}");
+                        let eff = self.next_tmp();
+                        let _ =
+                            writeln!(out, "  {eff} = select i1 {neg}, i64 {adj}, i64 {idx_val}");
+                        eff
+                    };
+                    if self.cur_safety.boundscheck_off.is_none() {
+                        let oob = self.next_tmp();
+                        let _ = writeln!(out, "  {oob} = icmp uge i64 {eff}, {len}");
+                        let oob_lbl = self.fresh_label("aidx.oob");
+                        let ok_lbl = self.fresh_label("aidx.ok");
+                        self.emit_cond_br(&oob, &oob_lbl, &ok_lbl, out);
+                        self.start_block(&oob_lbl, out);
+                        let _ =
+                            writeln!(out, "  call void @archx_bounds_fail(i64 {idx_val}, i64 {len})");
+                        let _ = writeln!(out, "  unreachable");
+                        self.start_block(&ok_lbl, out);
+                    }
                     eff
-                } else if analysis::eval_const_int(index).map_or(false, |c| c < 0) {
+                } else if analysis::eval_const_int(index).map_or(false, |c| c < 0)
+                    && self.cur_safety.negative_index_off.is_none()
+                {
                     self.used_bounds_fail = true;
                     let len = self.next_tmp();
                     let _ = writeln!(out, "  {len} = extractvalue %ArchxVec {vec_val}, 0");
@@ -2287,26 +2300,46 @@ impl Codegen {
             // `2 ** 63` used to multiply with a plain `mul` and print `-9223372036854775808`. The
             // squaring step has to be checked as well, otherwise a base that overflows on a bit the
             // exponent never uses would trap for an answer that is perfectly representable.
-            self.used_int_overflow_fail = true;
-            self.used_smul_ovf = true;
-            let acc_pair = self.next_tmp();
-            let _ = writeln!(
-                out,
-                "  {acc_pair} = call {{ i64, i1 }} @llvm.smul.with.overflow.i64(i64 {acc}, i64 {b})"
-            );
-            let prod = self.next_tmp();
-            let _ = writeln!(out, "  {prod} = extractvalue {{ i64, i1 }} {acc_pair}, 0");
-            let acc_ovf = self.next_tmp();
-            let _ = writeln!(out, "  {acc_ovf} = extractvalue {{ i64, i1 }} {acc_pair}, 1");
-            let base_pair = self.next_tmp();
-            let _ = writeln!(
-                out,
-                "  {base_pair} = call {{ i64, i1 }} @llvm.smul.with.overflow.i64(i64 {b}, i64 {b})"
-            );
-            let b2 = self.next_tmp();
-            let _ = writeln!(out, "  {b2} = extractvalue {{ i64, i1 }} {base_pair}, 0");
-            let base_ovf = self.next_tmp();
-            let _ = writeln!(out, "  {base_ovf} = extractvalue {{ i64, i1 }} {base_pair}, 1");
+            // AX-022: with `@archx.overflow(assume)` these are plain wrapping multiplies — no
+            // trap and no `nsw`, so a violated assumption wraps (defined) instead of becoming
+            // poison the optimizer could exploit.
+            let assume = self.cur_safety.overflow_assume.is_some();
+            if !assume {
+                self.used_int_overflow_fail = true;
+                self.used_smul_ovf = true;
+            }
+            let (prod, acc_ovf) = if assume {
+                let prod = self.next_tmp();
+                let _ = writeln!(out, "  {prod} = mul i64 {acc}, {b}");
+                (prod, String::new())
+            } else {
+                let acc_pair = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "  {acc_pair} = call {{ i64, i1 }} @llvm.smul.with.overflow.i64(i64 {acc}, i64 {b})"
+                );
+                let prod = self.next_tmp();
+                let _ = writeln!(out, "  {prod} = extractvalue {{ i64, i1 }} {acc_pair}, 0");
+                let acc_ovf = self.next_tmp();
+                let _ = writeln!(out, "  {acc_ovf} = extractvalue {{ i64, i1 }} {acc_pair}, 1");
+                (prod, acc_ovf)
+            };
+            let (b2, base_ovf) = if assume {
+                let b2 = self.next_tmp();
+                let _ = writeln!(out, "  {b2} = mul i64 {b}, {b}");
+                (b2, String::new())
+            } else {
+                let base_pair = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "  {base_pair} = call {{ i64, i1 }} @llvm.smul.with.overflow.i64(i64 {b}, i64 {b})"
+                );
+                let b2 = self.next_tmp();
+                let _ = writeln!(out, "  {b2} = extractvalue {{ i64, i1 }} {base_pair}, 0");
+                let base_ovf = self.next_tmp();
+                let _ = writeln!(out, "  {base_ovf} = extractvalue {{ i64, i1 }} {base_pair}, 1");
+                (b2, base_ovf)
+            };
             let next_acc = self.next_tmp();
             let _ = writeln!(out, "  {next_acc} = select i1 {odd}, i64 {prod}, i64 {acc}");
             let _ = writeln!(out, "  store i64 {next_acc}, ptr {acc_slot}, align 8");
@@ -2318,22 +2351,24 @@ impl Codegen {
             // without this, `(2 ** 40) ** 2` would trap on a dead square instead of answering, and
             // `2 ** 40` (base squared past the top bit, never read again) would trap on a correct
             // result. Being conservative here would make the check *wrong*, not just slower.
-            let again = self.next_tmp();
-            let _ = writeln!(out, "  {again} = icmp ne i64 {e2}, 0");
-            let use_acc = self.next_tmp();
-            let _ = writeln!(out, "  {use_acc} = and i1 {odd}, {acc_ovf}");
-            let use_base = self.next_tmp();
-            let _ = writeln!(out, "  {use_base} = and i1 {again}, {base_ovf}");
-            let ovf = self.next_tmp();
-            let _ = writeln!(out, "  {ovf} = or i1 {use_acc}, {use_base}");
-            let ovf_lbl = self.fresh_label("pow.overflow");
-            let step_lbl = self.fresh_label("pow.step");
-            self.emit_cond_br(&ovf, &ovf_lbl, &step_lbl, out);
-            self.start_block(&ovf_lbl, out);
-            let _ = writeln!(out, "  call void @archx_int_overflow_fail()");
-            let _ = writeln!(out, "  unreachable");
-            self.terminated = true;
-            self.start_block(&step_lbl, out);
+            if !assume {
+                let again = self.next_tmp();
+                let _ = writeln!(out, "  {again} = icmp ne i64 {e2}, 0");
+                let use_acc = self.next_tmp();
+                let _ = writeln!(out, "  {use_acc} = and i1 {odd}, {acc_ovf}");
+                let use_base = self.next_tmp();
+                let _ = writeln!(out, "  {use_base} = and i1 {again}, {base_ovf}");
+                let ovf = self.next_tmp();
+                let _ = writeln!(out, "  {ovf} = or i1 {use_acc}, {use_base}");
+                let ovf_lbl = self.fresh_label("pow.overflow");
+                let step_lbl = self.fresh_label("pow.step");
+                self.emit_cond_br(&ovf, &ovf_lbl, &step_lbl, out);
+                self.start_block(&ovf_lbl, out);
+                let _ = writeln!(out, "  call void @archx_int_overflow_fail()");
+                let _ = writeln!(out, "  unreachable");
+                self.terminated = true;
+                self.start_block(&step_lbl, out);
+            }
             let _ = writeln!(out, "  store i64 {e2}, ptr {exp_slot}, align 8");
             self.emit_br(&cond_lbl, out);
 
@@ -2489,6 +2524,22 @@ impl Codegen {
         // but it makes the wrapped value observable — `print(MAX + 1)` would print
         // `-9223372036854775808` and *then* panic. A trapping language must not expose that value at
         // all. The cost this buys is measured and recorded in `docs/Change.md`.
+        // AX-022: `@archx.overflow(assume)` signs away the trap. The ops are emitted WITHOUT
+        // `nsw`: a violated assumption then wraps two's-complement (fully defined at the machine
+        // level) instead of producing poison the optimizer could exploit — the safe form of
+        // "assume" (see docs/Research.json `safety_opt_outs_ax022`). Allocation sizes and the
+        // `abs` corner guard stay checked regardless; this only covers `+` / `-` / `*` / `**`.
+        if self.cur_safety.overflow_assume.is_some() {
+            let instr = match op {
+                BinOp::Add => "add",
+                BinOp::Sub => "sub",
+                BinOp::Mul => "mul",
+                _ => unreachable!(),
+            };
+            let res = self.next_tmp();
+            let _ = writeln!(out, "  {res} = {instr} i64 {lhs_val}, {rhs_val}");
+            return res;
+        }
         let (intr, name) = match op {
             BinOp::Add => ("sadd.with.overflow", "overflow.add"),
             BinOp::Sub => ("ssub.with.overflow", "overflow.sub"),

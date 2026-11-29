@@ -45,7 +45,11 @@ impl Parser {
                 && self.peek_at(2).kind == TokenKind::Colon
             {
                 enums.push(self.parse_enum()?);
-            } else if self.is_pub_fn() || self.check(&TokenKind::Func) || self.check(&TokenKind::NativeFn) {
+            } else if self.is_pub_fn()
+                || self.check(&TokenKind::Func)
+                || self.check(&TokenKind::NativeFn)
+                || self.check(&TokenKind::At)
+            {
                 funcs.push(self.parse_func()?);
             } else {
                 let mut stmt = self.parse_stmt()?;
@@ -157,6 +161,7 @@ impl Parser {
                     crate::dialect::Dialect::Compat => crate::ast::FuncAbi::Compat,
                     crate::dialect::Dialect::Native => crate::ast::FuncAbi::Native,
                 },
+                safety: crate::ast::SafetyOptOuts::default(),
                 span: script_span,
             });
         }
@@ -315,7 +320,7 @@ impl Parser {
                 self.expect(TokenKind::Newline, "a newline after `pass`")?;
                 continue;
             }
-            if self.check(&TokenKind::Func) {
+            if self.check(&TokenKind::Func) || self.check(&TokenKind::At) {
                 methods.push(self.parse_method(&name)?);
                 continue;
             }
@@ -353,6 +358,7 @@ impl Parser {
     }
 
     fn parse_method(&mut self, struct_name: &str) -> Result<Func> {
+        let safety = self.parse_decorators()?;
         let span = self.peek().span;
         self.expect(TokenKind::Func, "`def`")?;
         let name = self.expect_ident("a method name")?;
@@ -458,6 +464,7 @@ impl Parser {
             body,
             globals,
             abi,
+            safety,
             span,
         })
     }
@@ -469,7 +476,166 @@ impl Parser {
             && self.peek_at(1).kind == TokenKind::NativeFn
     }
 
+    /// Parses the `@archx.*` decorator lines that may precede a function or method (AX-022).
+    ///
+    /// Three safety opt-outs exist — `@archx.boundscheck(False)`,
+    /// `@archx.negative_index(False)`, `@archx.overflow(assume)` — and every one of them requires
+    /// an `@archx.unsafe("reason")` marker on the same function (the proof obligation; `E0803`
+    /// when missing). The compat dialect rejects the opt-outs with `E0802`, decided by the
+    /// divergence matrix rather than by a local `if`.
+    fn parse_decorators(&mut self) -> Result<crate::ast::SafetyOptOuts> {
+        let mut safety = crate::ast::SafetyOptOuts::default();
+        let mut first_span: Option<Span> = None;
+        while self.check(&TokenKind::At) {
+            let span = self.peek().span;
+            first_span.get_or_insert(span);
+            self.bump(); // `@`
+            let ns = self.expect_ident("a decorator (only `@archx.<name>(...)` decorators exist)")?;
+            if ns != "archx" {
+                return Err(Diagnostic::new(
+                    format!("unknown decorator namespace `@{ns}`: only `@archx.*` decorators exist"),
+                    span,
+                ));
+            }
+            self.expect(TokenKind::Dot, "`.` after `@archx`")?;
+            let name_span = self.peek().span;
+            let name = self.expect_ident("the decorator name after `@archx.`")?;
+            self.expect(TokenKind::LParen, "`(` after the decorator name")?;
+
+            // Compat rejection goes through the matrix row, exactly like `wrapping_*` (AX-016).
+            let reject_in_compat = |rule: crate::dialect_rules::Rule,
+                                    what: &str,
+                                    span: Span|
+             -> Result<()> {
+                if matches!(
+                    crate::dialect_rules::value(rule, self.dialect),
+                    crate::dialect_rules::RuleValue::Rejected
+                ) {
+                    return Err(Diagnostic::new(
+                        format!(
+                            "`@archx.{what}` is native-only: a `compat` module promises CPython \
+                             semantics, where this check is not optional. Change the directive to \
+                             `dialect=native`, or remove the opt-out"
+                        ),
+                        span,
+                    ));
+                }
+                Ok(())
+            };
+
+            match name.as_str() {
+                "unsafe" => {
+                    let text = match self.peek().kind.clone() {
+                        TokenKind::Str(v) => {
+                            self.bump();
+                            v
+                        }
+                        _ => {
+                            return Err(Diagnostic::new(
+                                "`@archx.unsafe` takes a string: the proof obligation, e.g. \
+                                 `@archx.unsafe(\"i < len(xs) from the loop range\")`",
+                                name_span,
+                            ))
+                        }
+                    };
+                    if text.trim().is_empty() {
+                        return Err(Diagnostic::new(
+                            "`@archx.unsafe` requires a non-empty proof: say *why* the disabled check cannot fire",
+                            name_span,
+                        ));
+                    }
+                    if safety.unsafe_proof.is_some() {
+                        return Err(Diagnostic::new("duplicate `@archx.unsafe` marker", name_span));
+                    }
+                    safety.unsafe_proof = Some((text, span));
+                }
+                "boundscheck" | "negative_index" => {
+                    let (slot, rule): (
+                        &mut Option<Span>,
+                        crate::dialect_rules::Rule,
+                    ) = if name == "boundscheck" {
+                        (
+                            &mut safety.boundscheck_off,
+                            crate::dialect_rules::Rule::BoundsCheckOptOut,
+                        )
+                    } else {
+                        (
+                            &mut safety.negative_index_off,
+                            crate::dialect_rules::Rule::NegativeIndexOptOut,
+                        )
+                    };
+                    reject_in_compat(rule, &format!("{name}(False)"), span)?;
+                    match self.peek().kind {
+                        TokenKind::Bool(false) => {
+                            self.bump();
+                        }
+                        _ => {
+                            return Err(Diagnostic::new(
+                                format!(
+                                    "`@archx.{name}` only accepts `False`: the checks are on by \
+                                     default, so only disabling them needs a decorator"
+                                ),
+                                name_span,
+                            ))
+                        }
+                    }
+                    if slot.is_some() {
+                        return Err(Diagnostic::new(
+                            format!("duplicate `@archx.{name}` decorator"),
+                            name_span,
+                        ));
+                    }
+                    *slot = Some(span);
+                }
+                "overflow" => {
+                    reject_in_compat(
+                        crate::dialect_rules::Rule::OverflowAssumeOptOut,
+                        "overflow(assume)",
+                        span,
+                    )?;
+                    let arg = self.expect_ident("`assume` (the only `@archx.overflow` argument)")?;
+                    if arg != "assume" {
+                        return Err(Diagnostic::new(
+                            format!("`@archx.overflow` only accepts `assume`, found `{arg}`"),
+                            name_span,
+                        ));
+                    }
+                    if safety.overflow_assume.is_some() {
+                        return Err(Diagnostic::new(
+                            "duplicate `@archx.overflow` decorator",
+                            name_span,
+                        ));
+                    }
+                    safety.overflow_assume = Some(span);
+                }
+                other => {
+                    return Err(Diagnostic::new(
+                        format!(
+                            "unknown decorator `@archx.{other}`: the decorators are \
+                             `@archx.unsafe`, `@archx.boundscheck`, `@archx.negative_index`, \
+                             `@archx.overflow`"
+                        ),
+                        name_span,
+                    ));
+                }
+            }
+            self.expect(TokenKind::RParen, "`)` after the decorator argument")?;
+            self.expect(TokenKind::Newline, "a newline after the decorator")?;
+        }
+
+        if !safety.is_default() && safety.unsafe_proof.is_none() {
+            return Err(Diagnostic::new(
+                "safety opt-outs require an `@archx.unsafe(\"reason\")` marker on the same \
+                 function: the reason is the proof obligation and is recorded in the build \
+                 manifest. See `archx explain E0803`",
+                first_span.unwrap_or_else(|| self.peek().span),
+            ));
+        }
+        Ok(safety)
+    }
+
     fn parse_func(&mut self) -> Result<Func> {
+        let safety = self.parse_decorators()?;
         let span = self.peek().span;
 
         let is_pub = self.is_pub_fn();
@@ -569,6 +735,7 @@ impl Parser {
             body,
             globals,
             abi,
+            safety,
             span,
         })
     }
@@ -3440,6 +3607,72 @@ mod tests {
     fn fn_is_a_keyword_and_rejects_expression_position() {
         let tokens = Lexer::new("let f = fn\n").tokenize().unwrap();
         assert!(Parser::new(tokens, crate::dialect::Dialect::Native).parse_program().is_err());
+    }
+
+    // ---- AX-022: `@archx.*` safety opt-out decorators ----------------------------------------
+
+    #[test]
+    fn parses_safety_opt_out_decorators() {
+        let program = parse_in(
+            "@archx.unsafe(\"i < len(xs) by the loop\")\n@archx.boundscheck(False)\n@archx.negative_index(False)\n@archx.overflow(assume)\nfn f(xs: list[int]) -> int:\n    return xs[0]\n",
+            crate::dialect::Dialect::Native,
+        );
+        let safety = &program.funcs[0].safety;
+        assert!(safety.boundscheck_off.is_some());
+        assert!(safety.negative_index_off.is_some());
+        assert!(safety.overflow_assume.is_some());
+        assert_eq!(safety.unsafe_proof.as_ref().unwrap().0, "i < len(xs) by the loop");
+        assert!(!program.funcs[0].safety.is_default());
+    }
+
+    #[test]
+    fn opt_out_without_unsafe_marker_is_e0803() {
+        let tokens = Lexer::new("@archx.boundscheck(False)\nfn f(xs: list[int]) -> int:\n    return xs[0]\n").tokenize().unwrap();
+        let err = Parser::new(tokens, crate::dialect::Dialect::Native).parse_program().unwrap_err();
+        assert_eq!(err.code, Some(crate::error_codes::Code::UnsafeOptOutWithoutMarker));
+    }
+
+    #[test]
+    fn empty_proof_is_rejected() {
+        let tokens = Lexer::new("@archx.unsafe(\"\")\n@archx.overflow(assume)\nfn f(a: int) -> int:\n    return a * 2\n").tokenize().unwrap();
+        let err = Parser::new(tokens, crate::dialect::Dialect::Native).parse_program().unwrap_err();
+        assert_eq!(err.code, Some(crate::error_codes::Code::UnsafeOptOutWithoutMarker));
+    }
+
+    #[test]
+    fn compat_rejects_safety_opt_outs() {
+        for dec in ["boundscheck(False)", "negative_index(False)", "overflow(assume)"] {
+            let src = format!("@archx.unsafe(\"reason\")\n@archx.{dec}\ndef f(xs):\n    return xs[0]\n");
+            let tokens = Lexer::new(&src).tokenize().unwrap();
+            let err = Parser::new(tokens, crate::dialect::Dialect::Compat).parse_program().unwrap_err();
+            assert_eq!(err.code, Some(crate::error_codes::Code::UnsafeOptOutInDialect), "{dec} in compat");
+        }
+    }
+
+    #[test]
+    fn unknown_and_malformed_decorators_are_syntax_errors() {
+        for src in [
+            "@archx.magic(False)\nfn f() -> int:\n    return 0\n",
+            "@foo.boundscheck(False)\nfn f() -> int:\n    return 0\n",
+            "@archx.boundscheck(True)\nfn f() -> int:\n    return 0\n",
+            "@archx.overflow(always)\nfn f() -> int:\n    return 0\n",
+            "@archx.unsafe(\"r\")\n@archx.boundscheck(False)\n@archx.boundscheck(False)\nfn f() -> int:\n    return 0\n",
+        ] {
+            let tokens = Lexer::new(src).tokenize().unwrap();
+            assert!(
+                Parser::new(tokens, crate::dialect::Dialect::Native).parse_program().is_err(),
+                "{src:?} must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn methods_accept_decorators_too() {
+        let program = parse_in(
+            "class P:\n    x: int\n    @archx.unsafe(\"single-element cache\")\n    @archx.boundscheck(False)\n    def get(self) -> int:\n        return self.x\n",
+            crate::dialect::Dialect::Native,
+        );
+        assert!(program.structs[0].methods[0].safety.boundscheck_off.is_some());
     }
 
     #[test]

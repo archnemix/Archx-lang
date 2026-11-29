@@ -58,6 +58,21 @@ wrapping opt-out — calling `wrapping_add` / `wrapping_sub` / `wrapping_mul`
   native: available
   status: enforced
 
+bounds-check opt-out — `@archx.boundscheck(False)` on a function
+  compat: rejected with `E0802`
+  native: available
+  status: enforced
+
+negative-index opt-out — `@archx.negative_index(False)` on a function
+  compat: rejected with `E0802`
+  native: available
+  status: enforced
+
+overflow-assume opt-out — `@archx.overflow(assume)` on a function
+  compat: rejected with `E0802`
+  native: available
+  status: enforced
+
 int division — `int / int`
   compat: `float`, true division (`7 / 2 == 3.5`)
   native: `float`, true division (`7 / 2 == 3.5`)
@@ -78,7 +93,7 @@ runtime failure — division by zero, an out-of-range index, or a missing dict k
   native: traps: panic message and exit 101
   status: enforced
 
-6 of 8 rules differ between the contracts.
+9 of 11 rules differ between the contracts.
 Some rules are documented but not enforced yet; they are marked `planned` above and listed in docs/LIMITATIONS.md.
 ```
 

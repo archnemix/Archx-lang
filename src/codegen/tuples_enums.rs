@@ -100,6 +100,7 @@ fn resolve_func(f: &Func, enum_names: &HashSet<String>) -> Func {
             .collect(),
         globals: f.globals.clone(),
         abi: f.abi,
+        safety: f.safety.clone(),
         span: f.span,
     }
 }
@@ -905,21 +906,30 @@ impl Codegen {
             ));
         };
         self.used_bounds_fail = true;
-        let neg = self.next_tmp();
-        let _ = writeln!(out, "  {neg} = icmp slt i64 {idx_val}, 0");
-        let adj = self.next_tmp();
-        let _ = writeln!(out, "  {adj} = add i64 {idx_val}, {n}");
-        let eff = self.next_tmp();
-        let _ = writeln!(out, "  {eff} = select i1 {neg}, i64 {adj}, i64 {idx_val}");
-        let oob = self.next_tmp();
-        let _ = writeln!(out, "  {oob} = icmp uge i64 {eff}, {n}");
+        // AX-022: same opt-out contract as array indexing, with one refinement: the `switch`
+        // below needs a default label anyway, so the OOB trap moves *into* the dispatch — the
+        // pre-switch compare+branch is redundant with it. `boundscheck(False)` removes that
+        // redundant compare; the jump-table default still traps, so tuple indexing stays memory
+        // safe even under the opt-out (unlike Cython, where it reads raw memory).
+        let eff = if self.cur_safety.negative_index_off.is_some() {
+            idx_val.clone()
+        } else {
+            let neg = self.next_tmp();
+            let _ = writeln!(out, "  {neg} = icmp slt i64 {idx_val}, 0");
+            let adj = self.next_tmp();
+            let _ = writeln!(out, "  {adj} = add i64 {idx_val}, {n}");
+            let eff = self.next_tmp();
+            let _ = writeln!(out, "  {eff} = select i1 {neg}, i64 {adj}, i64 {idx_val}");
+            eff
+        };
         let oob_lbl = self.fresh_label("tidx.oob");
-        let ok_lbl = self.fresh_label("tidx.ok");
-        self.emit_cond_br(&oob, &oob_lbl, &ok_lbl, out);
-        self.start_block(&oob_lbl, out);
-        let _ = writeln!(out, "  call void @archx_bounds_fail(i64 {idx_val}, i64 {n})");
-        let _ = writeln!(out, "  unreachable");
-        self.start_block(&ok_lbl, out);
+        if self.cur_safety.boundscheck_off.is_none() {
+            let oob = self.next_tmp();
+            let _ = writeln!(out, "  {oob} = icmp uge i64 {eff}, {n}");
+            let ok_lbl = self.fresh_label("tidx.ok");
+            self.emit_cond_br(&oob, &oob_lbl, &ok_lbl, out);
+            self.start_block(&ok_lbl, out);
+        }
 
         let res_slot = self.next_slot("tidx.res");
         let ty_ir = ir_type(first_ty);
@@ -943,6 +953,10 @@ impl Codegen {
             let _ = writeln!(out, "  store {ty_ir} {ex}, ptr {res_slot}, align {align}");
             self.emit_br(&done_lbl, out);
         }
+        self.start_block(&oob_lbl, out);
+        let _ = writeln!(out, "  call void @archx_bounds_fail(i64 {idx_val}, i64 {n})");
+        let _ = writeln!(out, "  unreachable");
+        self.terminated = true;
         self.start_block(&done_lbl, out);
         let loaded = self.next_tmp();
         let _ = writeln!(out, "  {loaded} = load {ty_ir}, ptr {res_slot}, align {align}");

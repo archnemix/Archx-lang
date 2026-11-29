@@ -122,7 +122,44 @@ pub struct Func {
     /// untyped function is indistinguishable from the compat ABI, so the parser requires the
     /// native keyword instead of guessing.
     pub abi: FuncAbi,
+    /// Explicit safety opt-outs declared by `@archx.*` decorators (AX-022). All `None` means the
+    /// full default contract: bounds-checked indexing, negative-index wraparound, trapping
+    /// arithmetic.
+    pub safety: SafetyOptOuts,
     pub span: Span,
+}
+
+/// The explicit safety opt-outs a function declared through decorators (AX-022).
+///
+/// Every opt-out requires the `@archx.unsafe("proof")` marker on the same function, and the proof
+/// text is recorded in the build manifest: an opt-out is a signed claim by the programmer, and the
+/// claim must be auditable from the artifact. The compat dialect rejects all of them (E0802) — a
+/// compat module promises CPython semantics, where none of these checks are optional.
+///
+/// The fields store the decorator span so diagnostics and the manifest can point at the source.
+#[derive(Debug, Clone, Default)]
+pub struct SafetyOptOuts {
+    /// `@archx.boundscheck(False)`: omit the runtime index-in-range test. A violated assumption
+    /// reads or writes outside the allocation (never LLVM poison: the GEP stays non-inbounds).
+    pub boundscheck_off: Option<Span>,
+    /// `@archx.negative_index(False)`: treat every index as-is instead of adding `len` to
+    /// negative values (`xs[-1]` no longer means the last element).
+    pub negative_index_off: Option<Span>,
+    /// `@archx.overflow(assume)`: arithmetic emits plain `add`/`sub`/`mul` with **no** `nsw`
+    /// flag — a violated assumption wraps two's-complement (defined), it is never poison.
+    pub overflow_assume: Option<Span>,
+    /// `@archx.unsafe("reason")`: the required marker and proof obligation. Empty when no
+    /// opt-out is declared; the parser rejects opt-outs without it (E0803).
+    pub unsafe_proof: Option<(String, Span)>,
+}
+
+impl SafetyOptOuts {
+    /// True when no opt-out is declared — the overwhelmingly common case.
+    pub fn is_default(&self) -> bool {
+        self.boundscheck_off.is_none()
+            && self.negative_index_off.is_none()
+            && self.overflow_assume.is_none()
+    }
 }
 
 /// Which dialect contract a function was defined under (AX-015). Modules are single-dialect

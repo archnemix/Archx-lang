@@ -89,5 +89,6 @@ Dialect contract (E01xx)
   E0704  invalid range
   E0801  construct not available in this dialect
   E0802  safety opt-out not allowed in this dialect
+  E0803  safety opt-out without an `@archx.unsafe` marker
   E0901  internal compiler error
 ```

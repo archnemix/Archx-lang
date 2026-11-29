@@ -54,6 +54,8 @@ pub enum TokenKind {
     RBracket,
     LBrace,
     RBrace,
+    /// `@`: introduces a decorator line (AX-022 safety opt-outs are the first decorators).
+    At,
     Comma,
     Plus,
     Minus,
@@ -137,6 +139,7 @@ impl TokenKind {
             TokenKind::RParen => "`)`".to_string(),
             TokenKind::LBracket => "`[`".to_string(),
             TokenKind::RBracket => "`]`".to_string(),
+            TokenKind::At => "`@`".to_string(),
             TokenKind::LBrace => "`{`".to_string(),
             TokenKind::RBrace => "`}`".to_string(),
             TokenKind::Comma => "`,`".to_string(),

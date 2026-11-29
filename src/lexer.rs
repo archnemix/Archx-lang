@@ -116,6 +116,10 @@ impl<'a> Lexer<'a> {
                     self.bump();
                     tokens.push(Token::new(TokenKind::Semicolon, span));
                 }
+                b'@' => {
+                    self.bump();
+                    tokens.push(Token::new(TokenKind::At, span));
+                }
                 b',' => {
                     self.bump();
                     tokens.push(Token::new(TokenKind::Comma, span));

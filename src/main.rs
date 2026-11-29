@@ -468,6 +468,8 @@ fn run(args: &[String], json: bool) -> DriverResult<i32> {
         ));
     }
 
+    write_opt_out_manifest(&program, &input, &output);
+
     if options.run {
         let run_path = if output.parent().map_or(true, |p| p.as_os_str().is_empty()) {
             PathBuf::from(".").join(&output)
@@ -576,6 +578,67 @@ fn source_name_for_debug(input: &Path) -> String {
         .file_name()
         .map(|name| name.to_string_lossy().to_string())
         .unwrap_or_else(|| "archx-module".to_string())
+}
+
+/// AX-022: every safety opt-out a function declared is recorded in `<output>.opt-outs.json`, so
+/// the trade is auditable from the build output alone (the IR also carries the summary in the
+/// `archx.safety_optouts` module flag). No opt-outs, no manifest.
+fn write_opt_out_manifest(program: &ast::Program, input: &Path, output: &Path) {
+    fn json_escape(text: &str) -> String {
+        let mut out = String::with_capacity(text.len());
+        for c in text.chars() {
+            match c {
+                '"' => out.push_str("\\\""),
+                '\\' => out.push_str("\\\\"),
+                c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+                c => out.push(c),
+            }
+        }
+        out
+    }
+
+    let mut entries: Vec<String> = Vec::new();
+    let collect = |f: &ast::Func, entries: &mut Vec<String>| {
+        let proof = f
+            .safety
+            .unsafe_proof
+            .as_ref()
+            .map(|(p, _)| p.as_str())
+            .unwrap_or("");
+        for (rule, at) in [
+            ("boundscheck", f.safety.boundscheck_off),
+            ("negative_index", f.safety.negative_index_off),
+            ("overflow_assume", f.safety.overflow_assume),
+        ] {
+            if let Some(span) = at {
+                entries.push(format!(
+                    "    {{\"function\": \"{}\", \"rule\": \"{}\", \"line\": {}, \"proof\": \"{}\"}}",
+                    json_escape(&f.name),
+                    rule,
+                    span.line,
+                    json_escape(proof)
+                ));
+            }
+        }
+    };
+    for f in &program.funcs {
+        collect(f, &mut entries);
+    }
+    for s in &program.structs {
+        for m in &s.methods {
+            collect(m, &mut entries);
+        }
+    }
+    if entries.is_empty() {
+        return;
+    }
+    let manifest = format!(
+        "{{\n  \"module\": \"{}\",\n  \"opt_outs\": [\n{}\n  ]\n}}\n",
+        json_escape(&input.display().to_string()),
+        entries.join(",\n")
+    );
+    let path = output.with_extension("opt-outs.json");
+    let _ = fs::write(&path, manifest);
 }
 
 fn find_clang() -> Option<PathBuf> {

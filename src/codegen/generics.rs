@@ -423,6 +423,7 @@ impl<'a> Monomorphizer<'a> {
             body,
             globals: f.globals.clone(),
             abi: f.abi,
+            safety: f.safety.clone(),
             span: f.span,
         })
     }
@@ -887,6 +888,7 @@ impl<'a> Monomorphizer<'a> {
                     crate::dialect::Dialect::Compat => crate::ast::FuncAbi::Compat,
                     crate::dialect::Dialect::Native => crate::ast::FuncAbi::Native,
                 },
+                safety: crate::ast::SafetyOptOuts::default(),
                 span: expr.span,
             },
         );
@@ -1337,6 +1339,7 @@ fn subst_func(f: &Func, new_name: &str, subst: &HashMap<String, Type>) -> Func {
         body: f.body.clone(),
         globals: f.globals.clone(),
         abi: f.abi,
+        safety: f.safety.clone(),
         span: f.span,
     }
 }

@@ -123,6 +123,8 @@ pub enum Code {
     DialectSpecific,
     /// `E0802`: an explicit opt-out from a safety check was used where the contract forbids it.
     UnsafeOptOutInDialect,
+    /// `E0803`: a safety opt-out decorator without the required `@archx.unsafe` proof marker.
+    UnsafeOptOutWithoutMarker,
 
     // ---- E09xx: internal --------------------------------------------------------------------
     /// `E0901`: a compiler invariant was violated. Always an Archx bug.
@@ -170,6 +172,7 @@ impl Code {
             Code::BadRange => "E0704",
             Code::DialectSpecific => "E0801",
             Code::UnsafeOptOutInDialect => "E0802",
+            Code::UnsafeOptOutWithoutMarker => "E0803",
             Code::InternalInvariant => "E0901",
         }
     }
@@ -214,6 +217,7 @@ impl Code {
             Code::BadRange => "invalid range",
             Code::DialectSpecific => "construct not available in this dialect",
             Code::UnsafeOptOutInDialect => "safety opt-out not allowed in this dialect",
+            Code::UnsafeOptOutWithoutMarker => "safety opt-out without an `@archx.unsafe` marker",
             Code::InternalInvariant => "internal compiler error",
         }
     }
@@ -394,6 +398,15 @@ impl Code {
                  if the other contract is what you want. See `docs/LIMITATIONS.md` for what each \
                  dialect provides."
             }
+            Code::UnsafeOptOutWithoutMarker => {
+                "A safety opt-out (`@archx.boundscheck(False)`, `@archx.negative_index(False)`, \
+                 `@archx.overflow(assume)`) disables a check the language normally guarantees, so \
+                 it must be signed: put `@archx.unsafe(\"reason\")` on the same function. The \
+                 reason is the proof obligation — it says *why* the check cannot fire here — and \
+                 it is recorded in the build manifest (`<output>.opt-outs.json`) so the trade is \
+                 auditable from the artifact. An opt-out without the marker is rejected because a \
+                 silent one is how memory bugs hide."
+            }
             Code::InternalInvariant => {
                 "A compiler invariant was violated. This is an Archx bug, not a mistake in your \
                  program: the message names the invariant. Please report it with the source that \
@@ -447,6 +460,7 @@ impl Code {
             Code::BadRange,
             Code::DialectSpecific,
             Code::UnsafeOptOutInDialect,
+            Code::UnsafeOptOutWithoutMarker,
             Code::InternalInvariant,
         ]
     }

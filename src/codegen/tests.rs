@@ -23,6 +23,85 @@
         assert!(ir.contains("call i32 (ptr, ...) @printf"));
     }
 
+    // ---- AX-022: explicit safety opt-outs --------------------------------------------------
+
+    /// Splits emitted IR into `define ...` chunks and returns the one defining `name`.
+    fn fn_ir<'a>(ir: &'a str, name: &str) -> &'a str {
+        let needle = format!("@archx_fn_{name}(");
+        let mut start = None;
+        let mut spans = Vec::new();
+        for (i, _) in ir.match_indices("\ndefine ") {
+            spans.push(i + 1);
+        }
+        spans.push(ir.len());
+        for w in spans.windows(2) {
+            let chunk = &ir[w[0]..w[1]];
+            if chunk.contains(&needle) {
+                start = Some(chunk);
+                break;
+            }
+        }
+        start.unwrap_or_else(|| panic!("no function chunk for {name}"))
+    }
+
+    #[test]
+    fn safety_opt_outs_remove_the_checks_in_that_function_only() {
+        let src = "\
+@archx.unsafe(\"i < n and n == len(xs) at the call site\")
+@archx.boundscheck(False)
+@archx.overflow(assume)
+fn fast(xs: list[int], n: int) -> int:
+    acc = 0
+    i = 0
+    while i < n:
+        acc = acc + xs[i]
+        i = i + 1
+    return acc
+
+fn slow(xs: list[int], n: int) -> int:
+    acc = 0
+    i = 0
+    while i < n:
+        acc = acc + xs[i]
+        i = i + 1
+    return acc
+
+fn main() -> int:
+    xs = [1, 2, 3]
+    print(fast(xs, 3))
+    print(slow(xs, 3))
+    return 0
+";
+        let ir = lower_src(src).unwrap();
+        let fast = fn_ir(&ir, "fast");
+        assert!(!fast.contains("archx_bounds_fail"), "fast kept a bounds check:\n{fast}");
+        assert!(!fast.contains("with.overflow"), "fast kept a trapping op:\n{fast}");
+        assert!(fast.contains(" mul i64 ") || fast.contains(" add i64 "), "fast must use plain wrapping ops:\n{fast}");
+        let slow = fn_ir(&ir, "slow");
+        assert!(slow.contains("with.overflow"), "slow lost its trapping ops");
+        // The artifact records the trade (AX-022 manifest-in-IR).
+        assert!(ir.contains("archx.safety_optouts\", !\"boundscheck,overflow_assume\""));
+    }
+
+    #[test]
+    fn overflow_assume_never_emits_nsw() {
+        // The safe form of "assume": wrapping is defined, `nsw` would make a violated promise
+        // poison. The plain op must carry no flags.
+        let src = "\
+@archx.unsafe(\"values stay below 2^62 by construction\")
+@archx.overflow(assume)
+fn mix(a: int, b: int) -> int:
+    return a * b + a
+
+fn main() -> int:
+    print(mix(3, 4))
+    return 0
+";
+        let ir = lower_src(src).unwrap();
+        let mix = fn_ir(&ir, "mix");
+        assert!(!mix.contains("nsw"), "assume emitted poison-capable flags:\n{mix}");
+    }
+
     #[test]
     fn lowers_recursion_and_arithmetic_with_fastcc() {
         let src = "\

@@ -426,6 +426,14 @@ impl Codegen {
             return Ok(());
         }
 
+        // AX-022: `@archx.boundscheck(False)` removes the runtime compare+branch. The GEP stays
+        // non-inbounds on purpose: a violated assumption must not become LLVM poison the
+        // optimizer could exploit, it is a plain out-of-allocation access. (Compile-time
+        // constant OOB above is a proof, not a check, and still errors.)
+        if self.cur_safety.boundscheck_off.is_some() {
+            return Ok(());
+        }
+
         self.used_bounds_fail = true;
         let len_val = self.next_tmp();
         let _ = writeln!(out, "  {len_val} = extractvalue %ArchxVec {vec_val}, 0");
@@ -475,6 +483,10 @@ impl Codegen {
             }
         }
         if self.can_elide_bounds_check(arr_expr, idx_expr) {
+            return Ok(());
+        }
+        // AX-022: `@archx.boundscheck(False)` — see the note in `emit_bounds_check_if_needed`.
+        if self.cur_safety.boundscheck_off.is_some() {
             return Ok(());
         }
         self.used_bounds_fail = true;

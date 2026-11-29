@@ -583,6 +583,7 @@ fn lower_module(raw_program: &Program) -> Result<String> {
         used_div_zero_fail: false,
         used_int_overflow_fail: false,
         used_wrapping: false,
+        cur_safety: crate::ast::SafetyOptOuts::default(),
         used_neg_exp_fail: false,
         used_zero_step_fail: false,
         used_parse_fail: false,
@@ -780,7 +781,11 @@ fn lower_module(raw_program: &Program) -> Result<String> {
     cg.emit_pythonic_runtime_helpers(&mut out);
     cg.emit_hash_any_runtime_helpers(&mut out);
 
-    out.push_str(&dialect_flag_defs(&program.dialect, cg.used_wrapping));
+    out.push_str(&dialect_flag_defs(
+        &program.dialect,
+        cg.used_wrapping,
+        &module_safety_opt_outs(&program),
+    ));
     Ok(out)
 }
 
@@ -826,20 +831,62 @@ fn dialect_flag(spec: &crate::dialect::DialectSpec) -> String {
 /// survives `llvm-as`/`opt`/`clang` without being attached to a declaration. Behaviour bit 1 means
 /// `Error`: a linker that sees two modules claiming different dialects fails instead of silently
 /// picking one — exactly the mistake this flag exists to prevent.
-fn dialect_flag_defs(spec: &crate::dialect::DialectSpec, wrapping: bool) -> String {
+fn dialect_flag_defs(
+    spec: &crate::dialect::DialectSpec,
+    wrapping: bool,
+    safety_opt_outs: &[&str],
+) -> String {
     // `archx.wrapping` records that this module deliberately uses modular arithmetic through
     // `wrapping_*`. It is part of the artifact, so a binary that opted out of trapping `int`
     // arithmetic is identifiable from its IR alone — the opt-out cannot be a silent property of a
     // source file nobody kept (AX-002).
+    // `archx.safety_optouts` names every safety check a function in this module opted out of
+    // through `@archx.*` decorators (AX-022): like `archx.wrapping`, the trade must be visible in
+    // the artifact, not just in source nobody kept.
+    let opt_outs = if safety_opt_outs.is_empty() {
+        "none".to_string()
+    } else {
+        safety_opt_outs.join(",")
+    };
     format!(
-        "\n!llvm.module.flags = !{{!0, !1, !2}}\n\
+        "\n!llvm.module.flags = !{{!0, !1, !2, !3}}\n\
          !0 = !{{i32 1, !\"archx.dialect\", !\"{}\"}}\n\
          !1 = !{{i32 1, !\"archx.directive_version\", !\"{}\"}}\n\
-         !2 = !{{i32 1, !\"archx.wrapping\", !\"{}\"}}\n",
+         !2 = !{{i32 1, !\"archx.wrapping\", !\"{}\"}}\n\
+         !3 = !{{i32 1, !\"archx.safety_optouts\", !\"{}\"}}\n",
         spec.dialect.name(),
         spec.version,
-        if wrapping { "true" } else { "false" }
+        if wrapping { "true" } else { "false" },
+        opt_outs
     )
+}
+
+/// The sorted, de-duplicated names of the safety checks any function in this module opted out of
+/// (AX-022) — the value recorded in the `archx.safety_optouts` module flag.
+pub(crate) fn module_safety_opt_outs(program: &crate::ast::Program) -> Vec<&'static str> {
+    let mut names: Vec<&'static str> = Vec::new();
+    let mut collect = |f: &crate::ast::Func| {
+        if f.safety.boundscheck_off.is_some() {
+            names.push("boundscheck");
+        }
+        if f.safety.negative_index_off.is_some() {
+            names.push("negative_index");
+        }
+        if f.safety.overflow_assume.is_some() {
+            names.push("overflow_assume");
+        }
+    };
+    for f in &program.funcs {
+        collect(f);
+    }
+    for s in &program.structs {
+        for m in &s.methods {
+            collect(m);
+        }
+    }
+    names.sort_unstable();
+    names.dedup();
+    names
 }
 
 pub(super) fn validate_type<V>(
@@ -1307,6 +1354,9 @@ pub(super) struct Codegen {
     /// The module called `wrapping_add/sub/mul`, i.e. it deliberately opted out of trapping `int`
     /// arithmetic on at least one path. Recorded in the module flags (AX-002).
     pub(super) used_wrapping: bool,
+    /// The safety opt-outs of the function currently being lowered (AX-022). Reset by `gen_func`;
+    /// default (all checks on) outside any function.
+    pub(super) cur_safety: crate::ast::SafetyOptOuts,
     pub(super) used_neg_exp_fail: bool,
     pub(super) used_zero_step_fail: bool,
     pub(super) used_parse_fail: bool,
@@ -1334,6 +1384,7 @@ impl Codegen {
     }
 
     pub(super) fn gen_func(&mut self, func: &Func, out: &mut String) -> Result<()> {
+        self.cur_safety = func.safety.clone();
         self.scopes = vec![Scope::default()];
         self.stmt_temps.clear();
         self.adaptive_hints = compute_adaptive_hints(

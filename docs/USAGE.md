@@ -160,6 +160,41 @@ Three properties make this an opt-out rather than a hole in the guarantee:
 Constant operands are folded with the same modular semantics, so `wrapping_add(MAX, 1)` costs nothing
 at run time.
 
+### Safety opt-outs: `@archx.boundscheck(False)`, `@archx.negative_index(False)`, `@archx.overflow(assume)`
+
+Native-dialect functions may sign away individual safety checks with decorators (AX-022). Each
+opt-out requires an `@archx.unsafe("reason")` marker on the same function — the reason is the
+proof obligation, and it is recorded in the build:
+
+```archx
+# archx: dialect=native, version=1
+@archx.unsafe("i < n and n == len(xs) at the call site")
+@archx.boundscheck(False)
+@archx.overflow(assume)
+fn sum_fast(xs: list[int], n: int) -> int:
+    acc = 0
+    i = 0
+    while i < n:
+        acc = acc + xs[i]
+        i = i + 1
+    return acc
+```
+
+* `@archx.boundscheck(False)` removes the runtime index-in-range compare+branch on array reads
+  and writes in that function. Compile-time out-of-range constants still error. (Dynamic *tuple*
+  indexing keeps its trap through the switch's default label, which is free — only the redundant
+  pre-check is removed.)
+* `@archx.negative_index(False)` treats every index as-is: `xs[-1]` no longer means the last
+  element (a negative *constant* is a compile-time error, since wraparound is off).
+* `@archx.overflow(assume)` lowers `+`, `-`, `*` and `**` to plain wrapping ops with no trap and
+  no `nsw` — a violated assumption wraps two's-complement (defined), it is never UB. Allocation
+  sizes and the `abs(i64::MIN)` corner guard stay checked regardless.
+
+The compat dialect rejects all of them with `E0802` (a compat module promises CPython semantics).
+Every opt-out is recorded in `archx.safety_optouts` in the module's IR flags and in
+`<output>.opt-outs.json` next to the binary, so the trade is auditable from the artifact. A
+missing or empty `@archx.unsafe` proof is `E0803`.
+
 ### Diagnostics and error codes
 
 Every error carries a stable code, printed as `error[E0402]: …` with the source line and a caret:

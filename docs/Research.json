@@ -82,6 +82,16 @@
         "tests/cli.rs"
       ],
       "url": "https://llvm.org/docs/LangRef.html#getelementptr-instruction"
+    },
+    "safety_opt_outs_ax022": {
+      "summary": "AX-022 comparative research for boundscheck/negative_index/overflow opt-outs. Cython: module directives `# cython: boundscheck=False, wraparound=False` and per-function decorators; disabling wraparound makes a[-1] read raw memory (top source of Cython memory bugs); nothing is recorded in the artifact. Rust: no per-function switch \u2014 per-expression unsafe `get_unchecked`/`get_unchecked_mut` inside `unsafe {}`; release integer overflow wraps by default (defined two's complement, `overflow-checks=off`), debug panics; a violated assumption is full UB and the artifact records nothing. C: no checks at all; checking is opt-IN via `-fsanitize=bounds,signed-integer-overflow`; signed overflow is UB and optimizers exploit it (loop deletion). LLVM (latest): the safe check pattern is `icmp` + conditional branch to a trap block (Archx's existing emission); LoopVectorize/IndVarSimplify eliminate provably redundant checks; `getelementptr inbounds` turns an out-of-bounds index into POISON which the optimizer may exploit to delete surrounding code; `add nsw` likewise yields poison on overflow. SAFEST DESIGN CHOSEN: opt-outs are per-function decorators requiring an explicit `@archx.unsafe(\"proof\")` marker (the proof obligation); the emitted IR omits the compare+branch but keeps PLAIN non-inbounds GEP so a violated assumption cannot be exploited as poison; `@archx.overflow(assume)` emits plain `add/sub/mul` WITHOUT `nsw` (defined two's-complement wrap, never poison/UB); compat dialect rejects all opt-outs with E0802 via the divergence matrix; every opt-out is recorded in an `<output>.opt-outs.json` manifest and in an `archx.safety_optouts` module flag so the trade is auditable from the artifact.",
+      "applied_in": [
+        "src/parser.rs",
+        "src/codegen/memory.rs",
+        "src/codegen/expr.rs",
+        "src/dialect_rules.rs"
+      ],
+      "url": "https://cython.readthedocs.io/en/latest/src/reference/compilation.html; https://doc.rust-lang.org/std/primitive.slice.html#method.get_unchecked; https://llvm.org/docs/LangRef.html#getelementptr-instruction"
     }
   }
 }
