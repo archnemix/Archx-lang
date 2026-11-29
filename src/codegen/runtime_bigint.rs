@@ -265,7 +265,7 @@ tail:
   ret ptr %res
 }
 
-; Magnitude multiply (schoolbook, i128 limb products): fresh normalized buffer.
+; Magnitude multiply (schoolbook, comba limb products split at 2^63): fresh normalized buffer.
 define private fastcc ptr @archx_big_mag_mul(ptr %a, i64 %an, ptr %b, i64 %bn) {
 entry:
   %rn = add i64 %an, %bn
@@ -297,11 +297,13 @@ obody:
   %api = add i64 %iv, 1
   %ap = getelementptr i64, ptr %a, i64 %api
   %av = load i64, ptr %ap, align 8
-  %aw = zext i64 %av to i128
   %j = alloca i64, align 8
-  %carry = alloca i128, align 16
+  ; Carry is hi:lo (u64 each) — products/sums are split at 2^63 so no i128 or carry flags.
+  %cahi = alloca i64, align 8
+  %calo = alloca i64, align 8
   store i64 0, ptr %j, align 8
-  store i128 0, ptr %carry, align 16
+  store i64 0, ptr %cahi, align 8
+  store i64 0, ptr %calo, align 8
   br label %iloop
 iloop:
   %jv = load i64, ptr %j, align 8
@@ -311,30 +313,74 @@ ibody:
   %bpi = add i64 %jv, 1
   %bp = getelementptr i64, ptr %b, i64 %bpi
   %bv = load i64, ptr %bp, align 8
-  %bw = zext i64 %bv to i128
   %ij = add i64 %iv, %jv
   %rpi = add i64 %ij, 1
   %rp = getelementptr i64, ptr %r, i64 %rpi
   %rv = load i64, ptr %rp, align 8
-  %rw = zext i64 %rv to i128
-  %cw = load i128, ptr %carry, align 16
-  %p0 = mul i128 %aw, %bw
-  %p1 = add i128 %p0, %rw
-  %p2 = add i128 %p1, %cw
-  %lo = trunc i128 %p2 to i64
-  store i64 %lo, ptr %rp, align 8
-  %hi = lshr i128 %p2, 64
-  store i128 %hi, ptr %carry, align 16
+  ; limb product av*bv via 32-bit halves (comba)
+  %alo32 = and i64 %av, 4294967295
+  %ahi32 = lshr i64 %av, 32
+  %blo32 = and i64 %bv, 4294967295
+  %bhi32 = lshr i64 %bv, 32
+  %pp0 = mul i64 %alo32, %blo32
+  %pp1 = mul i64 %ahi32, %blo32
+  %pp2 = mul i64 %alo32, %bhi32
+  %pp3 = mul i64 %ahi32, %bhi32
+  %m0 = lshr i64 %pp0, 32
+  %m1 = and i64 %pp1, 4294967295
+  %m2 = add i64 %m0, %m1
+  %m3 = and i64 %pp2, 4294967295
+  %m4 = add i64 %m2, %m3
+  %p_lo0 = shl i64 %m4, 32
+  %p_lo1 = and i64 %pp0, 4294967295
+  %p_lo = or i64 %p_lo0, %p_lo1
+  %c0a = lshr i64 %m4, 32
+  %c0b = lshr i64 %pp1, 32
+  %c0c = lshr i64 %pp2, 32
+  %c0d = add i64 %c0b, %c0c
+  %c0e = add i64 %c0d, %c0a
+  %p_hi = add i64 %pp3, %c0e
+  ; limb = (p_lo + rv + C) mod 2^64, newC = p_hi + overflow + (C >> 64), with the carry C
+  ; held as (cahi:calo) = cahi*2^63 + calo. Two wrapped adds detect their own overflow.
+  %clov = load i64, ptr %calo, align 8
+  %chiv = load i64, ptr %cahi, align 8
+  %cbit = and i64 %chiv, 1
+  %cbith = shl i64 %cbit, 63
+  %cm64 = or i64 %cbith, %clov
+  %s0 = add i64 %p_lo, %rv
+  %s0c = icmp ult i64 %s0, %p_lo
+  %s0ca = zext i1 %s0c to i64
+  %s1 = add i64 %s0, %cm64
+  %s1c = icmp ult i64 %s1, %s0
+  %s1ca = zext i1 %s1c to i64
+  %lowcy = add i64 %s0ca, %s1ca
+  store i64 %s1, ptr %rp, align 8
+  ; newC = p_hi + lowcy + (chiv >> 1), accumulated 63-split so nothing wraps
+  %chi64 = lshr i64 %chiv, 1
+  %tadd = add i64 %lowcy, %chi64
+  %phlo = and i64 %p_hi, 9223372036854775807
+  %phhi = lshr i64 %p_hi, 63
+  %talo = and i64 %tadd, 9223372036854775807
+  %tahi = lshr i64 %tadd, 63
+  %sa = add i64 %phlo, %talo
+  %sac = lshr i64 %sa, 63
+  %nclo = and i64 %sa, 9223372036854775807
+  %nchi0 = add i64 %phhi, %tahi
+  %nchi = add i64 %nchi0, %sac
+  store i64 %nchi, ptr %cahi, align 8
+  store i64 %nclo, ptr %calo, align 8
   %jnext = add i64 %jv, 1
   store i64 %jnext, ptr %j, align 8
   br label %iloop
 itail:
-  %cfin = load i128, ptr %carry, align 16
-  %clo = trunc i128 %cfin to i64
+  %cfh = load i64, ptr %cahi, align 8
+  %cfl = load i64, ptr %calo, align 8
+  %cfh1 = shl i64 %cfh, 63
+  %cfin = or i64 %cfh1, %cfl
   %ib = add i64 %iv, %bn
   %cpi = add i64 %ib, 1
   %cp = getelementptr i64, ptr %r, i64 %cpi
-  store i64 %clo, ptr %cp, align 8
+  store i64 %cfin, ptr %cp, align 8
   %inext = add i64 %iv, 1
   store i64 %inext, ptr %i, align 8
   br label %oloop
@@ -348,10 +394,14 @@ define private fastcc { ptr, i64 } @archx_big_mag_divmod_small(ptr %a, i64 %an, 
 entry:
   %q = call ptr @archx_big_alloc(i64 %an)
   %i = alloca i64, align 8
-  %rem = alloca i128, align 16
+  ; Bit-serial long division: 64 iterations per limb, every intermediate a plain u64.
+  ; d is the divisor magnitude as raw bits (callers pass |d|, so i64::MIN reads as 2^63);
+  ; the invariant r < d <= 2^63 keeps r*2+1 inside u64.
+  %r = alloca i64, align 8
+  %bit = alloca i64, align 8
+  %qd_acc = alloca i64, align 8
   store i64 %an, ptr %i, align 8
-  store i128 0, ptr %rem, align 16
-  %dw = zext i64 %d to i128
+  store i64 0, ptr %r, align 8
   br label %loop
 loop:
   %iv = load i64, ptr %i, align 8
@@ -362,23 +412,41 @@ body:
   store i64 %im1, ptr %i, align 8
   %ap = getelementptr i64, ptr %a, i64 %iv
   %av = load i64, ptr %ap, align 8
-  %aw = zext i64 %av to i128
-  %r0 = load i128, ptr %rem, align 16
-  %r1 = shl i128 %r0, 64
-  %cur = or i128 %r1, %aw
-  %qd = udiv i128 %cur, %dw
-  %rd = urem i128 %cur, %dw
-  store i128 %rd, ptr %rem, align 16
-  %ql = trunc i128 %qd to i64
+  store i64 64, ptr %bit, align 8
+  store i64 0, ptr %qd_acc, align 8
+  br label %bitloop
+bitloop:
+  %bv = load i64, ptr %bit, align 8
+  %bcont = icmp sgt i64 %bv, 0
+  br i1 %bcont, label %bitbody, label %bitfin
+bitbody:
+  %bm1 = sub i64 %bv, 1
+  store i64 %bm1, ptr %bit, align 8
+  %rv = load i64, ptr %r, align 8
+  %r2 = shl i64 %rv, 1
+  %shf = lshr i64 %av, %bm1
+  %b1 = and i64 %shf, 1
+  %rn = add i64 %r2, %b1
+  %ge = icmp uge i64 %rn, %d
+  %rsub = sub i64 %rn, %d
+  %rfin = select i1 %ge, i64 %rsub, i64 %rn
+  store i64 %rfin, ptr %r, align 8
+  %qb = zext i1 %ge to i64
+  %qsh = shl i64 %qb, %bm1
+  %qa = load i64, ptr %qd_acc, align 8
+  %qn2 = or i64 %qa, %qsh
+  store i64 %qn2, ptr %qd_acc, align 8
+  br label %bitloop
+bitfin:
+  %qd = load i64, ptr %qd_acc, align 8
   %qp = getelementptr i64, ptr %q, i64 %iv
-  store i64 %ql, ptr %qp, align 8
+  store i64 %qd, ptr %qp, align 8
   br label %loop
 fin:
   %qn = call fastcc ptr @archx_big_mag_finish(ptr %q, i64 %an)
-  %rfin = load i128, ptr %rem, align 16
-  %rl = trunc i128 %rfin to i64
+  %rf = load i64, ptr %r, align 8
   %out0 = insertvalue { ptr, i64 } poison, ptr %qn, 0
-  %out1 = insertvalue { ptr, i64 } %out0, i64 %rl, 1
+  %out1 = insertvalue { ptr, i64 } %out0, i64 %rf, 1
   ret { ptr, i64 } %out1
 }
 
@@ -1040,7 +1108,14 @@ body:
   store i64 %im1, ptr %i, align 8
   %lp = getelementptr i64, ptr %h, i64 %iv
   %lv = load i64, ptr %lp, align 8
-  %lf = uitofp i64 %lv to double
+  ; u64 limb as double without uitofp (MSVC toolchain compatibility): split into two
+  ; signed halves and recombine at 2^32.
+  %llo = and i64 %lv, 4294967295
+  %lhi = lshr i64 %lv, 32
+  %llof = sitofp i64 %llo to double
+  %lhif = sitofp i64 %lhi to double
+  %lhis = fmul double %lhif, 0x41F0000000000000
+  %lf = fadd double %lhis, %llof
   %a0 = load double, ptr %acc, align 8
   %a1 = fmul double %a0, 0x43F0000000000000
   %a2 = fadd double %a1, %lf
@@ -1182,7 +1257,8 @@ entry:
   store ptr %acc0, ptr %accslot, align 8
   %i = alloca i64, align 8
   %j = alloca i64, align 8
-  %cry = alloca i128, align 16
+  %cryh = alloca i64, align 8
+  %cryl = alloca i64, align 8
   store i64 0, ptr %i, align 8
   br label %loop
 loop:
@@ -1201,8 +1277,10 @@ body:
   %rn = add i64 %an, 1
   %r = call ptr @archx_big_alloc(i64 %rn)
   store i64 0, ptr %j, align 8
-  %dz = zext i64 %d to i128
-  store i128 %dz, ptr %cry, align 16
+  %dh2 = lshr i64 %d, 63
+  %dl2 = and i64 %d, 9223372036854775807
+  store i64 %dh2, ptr %cryh, align 8
+  store i64 %dl2, ptr %cryl, align 8
   br label %iloop
 iloop:
   %jv = load i64, ptr %j, align 8
@@ -1212,25 +1290,42 @@ ibody:
   %jpi = add i64 %jv, 1
   %ap = getelementptr i64, ptr %acc, i64 %jpi
   %av = load i64, ptr %ap, align 8
-  %aw = zext i64 %av to i128
-  %t0 = mul i128 %aw, 10
-  %cw = load i128, ptr %cry, align 16
-  %t1 = add i128 %t0, %cw
-  %lo = trunc i128 %t1 to i64
+  ; av*10 + carry in 32-bit chunks: 10*(2^32-1) fits u64 with room to spare. The carry
+  ; is held as (cryh:cryl) = cryh*2^63 + cryl and stays tiny (< 12), but the shifts are
+  ; written for the general 63-split anyway.
+  %a_lo32 = and i64 %av, 4294967295
+  %a_hi32 = lshr i64 %av, 32
+  %ch = load i64, ptr %cryh, align 8
+  %cl = load i64, ptr %cryl, align 8
+  %cbit = and i64 %ch, 1
+  %c_lo32 = and i64 %cl, 4294967295
+  %c_hi0 = lshr i64 %cl, 32
+  %c_hih = shl i64 %cbit, 31
+  %c_hi32 = or i64 %c_hi0, %c_hih
+  %pl = mul i64 %a_lo32, 10
+  %s0 = add i64 %pl, %c_lo32
+  %k1 = lshr i64 %s0, 32
+  %ph = mul i64 %a_hi32, 10
+  %s1a = add i64 %ph, %c_hi32
+  %s1 = add i64 %s1a, %k1
+  %lo32 = and i64 %s0, 4294967295
+  %hi32 = and i64 %s1, 4294967295
+  %hi32s = shl i64 %hi32, 32
+  %wv = or i64 %hi32s, %lo32
   %rpi = add i64 %jv, 1
   %rp = getelementptr i64, ptr %r, i64 %rpi
-  store i64 %lo, ptr %rp, align 8
-  %hi = lshr i128 %t1, 64
-  store i128 %hi, ptr %cry, align 16
+  store i64 %wv, ptr %rp, align 8
+  %nc = lshr i64 %s1, 32
+  store i64 0, ptr %cryh, align 8
+  store i64 %nc, ptr %cryl, align 8
   %jnext = add i64 %jv, 1
   store i64 %jnext, ptr %j, align 8
   br label %iloop
 itail:
-  %cfin = load i128, ptr %cry, align 16
-  %clo = trunc i128 %cfin to i64
+  %cfin = load i64, ptr %cryl, align 8
   %tpi = add i64 %an, 1
   %tp = getelementptr i64, ptr %r, i64 %tpi
-  store i64 %clo, ptr %tp, align 8
+  store i64 %cfin, ptr %tp, align 8
   %rf = call fastcc ptr @archx_big_mag_finish(ptr %r, i64 %rn)
   ; note: %r is freed by mag_finish when it shrinks; %rf is canonical
   call void @free(ptr %acc)
