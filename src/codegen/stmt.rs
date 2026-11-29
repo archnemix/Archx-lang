@@ -35,6 +35,11 @@ impl Codegen {
         }
 
         match &stmt.kind {
+            StmtKind::DelIndex { target, index } => {
+                self.gen_del_index(target, index, stmt.span, out)?;
+                self.flush_stmt_temps(out);
+                Ok(())
+            }
             StmtKind::Pass => Ok(()),
 
             // `global NAME` is resolved at variable lookup (see `Codegen::gen_func`); the
@@ -349,7 +354,14 @@ impl Codegen {
 
             StmtKind::Match { subject, cases } => self.gen_match(subject, cases, stmt.span, out),
 
-            StmtKind::While { cond, body } => self.gen_while(cond, body, out),
+            StmtKind::While {
+                cond,
+                body,
+                else_body,
+            } => match else_body {
+                Some(eb) => self.gen_while_else(cond, body, eb, out),
+                None => self.gen_while(cond, body, out),
+            },
 
             StmtKind::For {
                 var,
@@ -916,6 +928,7 @@ impl Codegen {
     pub(super) fn gen_global_store(
         &mut self,
         name: &str,
+        op: Option<BinOp>,
         value: &Expr,
         span: Span,
         out: &mut String,
@@ -926,6 +939,133 @@ impl Codegen {
                 span,
             ));
         };
+        // Augmented assignment (AX-026): load the slot, apply the operator, store it back —
+        // the same cases as the local-variable path, except an `int` slot cannot promote to
+        // `float` (the module slot's type is fixed), which is a clear diagnostic.
+        if let Some(bin_op) = op {
+            match &slot_ty {
+                Type::Int | Type::Float | Type::Str | Type::Any => {}
+                other => {
+                    return Err(Diagnostic::new(
+                        format!(
+                            "operator `{}=` requires an `int` or `float` target, found `{}`",
+                            bin_op.symbol(),
+                            other.name()
+                        ),
+                        span,
+                    ))
+                }
+            }
+            if slot_ty == Type::Any {
+                // Evaluate the right-hand side exactly once, as `%ArchxAny`.
+                let code = match bin_op {
+                    BinOp::Add => 0,
+                    BinOp::Sub => 1,
+                    BinOp::Mul => 2,
+                    BinOp::Div => 3,
+                    BinOp::FloorDiv => 4,
+                    BinOp::Mod => 5,
+                    BinOp::Pow => 6,
+                    _ => {
+                        return Err(Diagnostic::new(
+                            format!("unsupported compound assignment `{}=`", bin_op.symbol()),
+                            span,
+                        ))
+                    }
+                };
+                let old_val = self.next_tmp();
+                let _ = writeln!(out, "  {old_val} = load %ArchxAny, ptr {sym}, align 8");
+                let ra = self.eval_expr_as_any(value, out)?;
+                let rarg = self.active_region_arg();
+                let nv = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "  {nv} = call fastcc %ArchxAny @archx_any_binop(%ArchxAny {old_val}, %ArchxAny {ra}, i64 {code}, ptr {rarg})"
+                );
+                self.emit_drop_value(&Type::Any, &old_val, out);
+                let _ = writeln!(out, "  store %ArchxAny {nv}, ptr {sym}, align 8");
+                self.flush_stmt_temps(out);
+                return Ok(());
+            }
+            let old_val = self.next_tmp();
+            let _ = writeln!(
+                out,
+                "  {old_val} = load {}, ptr {sym}, align {}",
+                ir_type(&slot_ty),
+                ir_align(&slot_ty)
+            );
+            let (rhs_ty, raw_rhs) = self.eval_expr(value, out)?;
+            let new_val = match (&slot_ty, bin_op) {
+                (Type::Str, BinOp::Add) => {
+                    if rhs_ty != Type::Str {
+                        return Err(Diagnostic::new(
+                            format!(
+                                "operator `+=` on `string` requires a `string` right-hand side, found `{}`",
+                                rhs_ty.name()
+                            ),
+                            value.span,
+                        ));
+                    }
+                    let nv = self.emit_str_concat_call(&old_val, &raw_rhs, out);
+                    self.emit_drop_value(&Type::Str, &old_val, out);
+                    nv
+                }
+                (Type::Str, _) => {
+                    return Err(Diagnostic::new(
+                        format!("unsupported compound assignment `{}=` on `string`", bin_op.symbol()),
+                        span,
+                    ))
+                }
+                (Type::Float, _) => {
+                    if rhs_ty != Type::Float {
+                        return Err(Diagnostic::new(
+                            format!(
+                                "operator `{}=` requires a `float` right-hand side, found `{}`",
+                                bin_op.symbol(),
+                                rhs_ty.name()
+                            ),
+                            value.span,
+                        ));
+                    }
+                    self.emit_float_arith(bin_op, &old_val, &raw_rhs, out)
+                }
+                (Type::Int, _) => {
+                    if rhs_ty == Type::Float {
+                        return Err(Diagnostic::new(
+                            format!(
+                                "operator `{}=` on module-level `int` `{name}` cannot promote it to `float`; assign a `float` binding at module level first",
+                                bin_op.symbol()
+                            ),
+                            span,
+                        ));
+                    }
+                    let rhs_val = if rhs_ty == Type::Int {
+                        raw_rhs.clone()
+                    } else if rhs_ty == Type::Any {
+                        self.emit_unbox_any(&Type::Int, &raw_rhs, value.span, out)?
+                    } else {
+                        return Err(Diagnostic::new(
+                            format!(
+                                "operator `{}=` requires an `int` right-hand side, found `{}`",
+                                bin_op.symbol(),
+                                rhs_ty.name()
+                            ),
+                            value.span,
+                        ));
+                    };
+                    self.emit_int_arith(bin_op, &old_val, &rhs_val, out)
+                }
+                _ => unreachable!(),
+            };
+            let _ = writeln!(
+                out,
+                "  store {} {new_val}, ptr {sym}, align {}",
+                ir_type(&slot_ty),
+                ir_align(&slot_ty)
+            );
+            self.flush_stmt_temps(out);
+            return Ok(());
+        }
         let (vty, val) = self.eval_expr(value, out)?;
         if vty != slot_ty {
             return Err(Diagnostic::new(
@@ -970,7 +1110,7 @@ impl Codegen {
                 // slot; no local variable is introduced.
                 if self.global_slots.contains_key(name) {
                     if self.lookup_var(name).is_none() || self.declared_globals.contains(name) {
-                        return self.gen_global_store(name, value, span, out);
+                        return self.gen_global_store(name, op, value, span, out);
                     }
                 }
                 let entry = self.lookup_var(name).cloned().ok_or_else(|| {
@@ -1147,6 +1287,14 @@ impl Codegen {
                 field,
             } => self.gen_field_assign(base_expr, field, op, value, span, out),
 
+            AssignTarget::Slice {
+                target,
+                start,
+                stop,
+                step,
+            } => {
+                return self.gen_slice_assign(target, start, stop, step, op, value, span, out);
+            }
             AssignTarget::Index {
                 target: arr_expr,
                 index: idx_expr,

@@ -433,11 +433,25 @@ fn lower_module(raw_program: &Program) -> Result<String> {
     fn find_global_assigns(stmts: &[Stmt], globals: &[String], out: &mut Vec<(String, Expr, Option<Type>)>) {
         for s in stmts {
             match &s.kind {
+                // Plain and augmented assignment both need a module slot: an augmented op
+                // reads the (zero-initialized) slot and writes it back in place (AX-026).
                 StmtKind::Assign {
                     target: AssignTarget::Var(name),
                     op: None,
                     value,
                 } if globals.contains(name) => out.push((name.clone(), value.clone(), None)),
+                StmtKind::Assign {
+                    target: AssignTarget::Var(name),
+                    op: Some(_),
+                    ..
+                } if globals.contains(name) => out.push((
+                    name.clone(),
+                    Expr {
+                        kind: ExprKind::Int(0),
+                        origin: s.origin.clone(),
+                    },
+                    None,
+                )),
                 StmtKind::If {
                     then_body,
                     else_body,
@@ -540,6 +554,7 @@ fn lower_module(raw_program: &Program) -> Result<String> {
         used_free: false,
         used_memset: false,
         used_memcpy: false,
+        used_memmove: false,
         used_smul_ovf: false,
         used_array_print: false,
         used_print_inline: false,
@@ -1301,6 +1316,8 @@ pub(super) struct Codegen {
     pub(super) used_free: bool,
     pub(super) used_memset: bool,
     pub(super) used_memcpy: bool,
+    /// `@llvm.memmove` for slice-assignment tail moves (AX-026).
+    pub(super) used_memmove: bool,
     pub(super) used_smul_ovf: bool,
     pub(super) used_array_print: bool,
     pub(super) used_print_inline: bool,

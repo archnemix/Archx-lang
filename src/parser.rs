@@ -1042,6 +1042,24 @@ impl Parser {
         if self.check(&TokenKind::Del) {
             self.bump();
             let name = self.expect_ident("a variable name")?;
+            // `del xs[i]` / `del d[k]` removes one element/entry (AX-026).
+            if self.check(&TokenKind::LBracket) {
+                self.bump();
+                let index = self.parse_expr()?;
+                self.expect(TokenKind::RBracket, "`]` after the `del` index")?;
+                self.expect(TokenKind::Newline, "a newline after `del`")?;
+                let ispan = self.tag(span);
+                return Ok(Stmt {
+                    kind: StmtKind::DelIndex {
+                        target: Box::new(Expr {
+                            kind: ExprKind::Var(name),
+                            origin: ispan,
+                        }),
+                        index: Box::new(index),
+                    },
+                    origin: ispan,
+                });
+            }
             self.expect(TokenKind::Newline, "a newline after `del`")?;
             return Ok(Stmt {
                 kind: StmtKind::Del { name },
@@ -1177,10 +1195,16 @@ impl Parser {
             if body.is_empty() {
                 return Err(Diagnostic::new("`while` body cannot be empty", span));
             }
-            return Ok(Stmt {
-                kind: StmtKind::While { cond, body },
+            let loop_stmt = Stmt {
+                kind: StmtKind::While {
+                    cond,
+                    body,
+                    else_body: None,
+                },
                 origin: self.tag(span),
-            });
+            };
+            // `while ... else:` attaches exactly like `for ... else:` (AX-026).
+            return self.maybe_parse_loop_else(loop_stmt);
         }
 
         if self.check(&TokenKind::For) {
@@ -1537,6 +1561,18 @@ impl Parser {
                 ExprKind::Var(name) => AssignTarget::Var(name),
                 ExprKind::Index { target, index } => AssignTarget::Index { target, index },
                 ExprKind::Field { target, field } => AssignTarget::Field { target, field },
+                // `xs[a:b] = ys` (AX-026)
+                ExprKind::Slice {
+                    target,
+                    start,
+                    stop,
+                    step,
+                } => AssignTarget::Slice {
+                    target,
+                    start,
+                    stop,
+                    step,
+                },
                 _ => {
                     return Err(Diagnostic::new(
                         "left-hand side of assignment must be a variable, field, or array element",
@@ -1858,12 +1894,12 @@ impl Parser {
             return Err(Diagnostic::new("`else` body cannot be empty", span));
         }
         match &mut loop_stmt.kind {
-            StmtKind::For { else_body: slot, .. } | StmtKind::ForEach { else_body: slot, .. } => {
-                *slot = Some(else_body)
-            }
+            StmtKind::For { else_body: slot, .. }
+            | StmtKind::ForEach { else_body: slot, .. }
+            | StmtKind::While { else_body: slot, .. } => *slot = Some(else_body),
             _ => {
                 return Err(Diagnostic::new(
-                    "`else` is only supported on `for` loops",
+                    "`else` is only supported on `for` and `while` loops",
                     span,
                 ))
             }
@@ -3084,10 +3120,25 @@ fn rewrite_main_calls_in_stmts(stmts: &mut [Stmt]) {
                         rewrite_main_calls_in_expr(index);
                     }
                     AssignTarget::Field { target, .. } => rewrite_main_calls_in_expr(target),
+                    AssignTarget::Slice {
+                        target,
+                        start,
+                        stop,
+                        step,
+                    } => {
+                        rewrite_main_calls_in_expr(target);
+                        for b in [start, stop, step].into_iter().flatten() {
+                            rewrite_main_calls_in_expr(b);
+                        }
+                    }
                 }
                 rewrite_main_calls_in_expr(value);
             }
             StmtKind::Return(Some(e)) | StmtKind::Expr(e) => rewrite_main_calls_in_expr(e),
+            StmtKind::DelIndex { target, index } => {
+                rewrite_main_calls_in_expr(target);
+                rewrite_main_calls_in_expr(index);
+            }
             StmtKind::Del { .. } | StmtKind::Global { .. } => {}
             StmtKind::Assert { cond, msg } => {
                 rewrite_main_calls_in_expr(cond);
@@ -3106,9 +3157,16 @@ fn rewrite_main_calls_in_stmts(stmts: &mut [Stmt]) {
                     rewrite_main_calls_in_stmts(eb);
                 }
             }
-            StmtKind::While { cond, body } => {
+            StmtKind::While {
+                cond,
+                body,
+                else_body,
+            } => {
                 rewrite_main_calls_in_expr(cond);
                 rewrite_main_calls_in_stmts(body);
+                if let Some(eb) = else_body {
+                    rewrite_main_calls_in_stmts(eb);
+                }
             }
             StmtKind::For {
                 start,

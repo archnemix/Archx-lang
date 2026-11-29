@@ -147,9 +147,16 @@ fn resolve_stmt(stmt: &Stmt, enum_names: &HashSet<String>) -> Stmt {
                 .as_ref()
                 .map(|b| b.iter().map(|s| resolve_stmt(s, enum_names)).collect()),
         },
-        StmtKind::While { cond, body } => StmtKind::While {
+        StmtKind::While {
+            cond,
+            body,
+            else_body,
+        } => StmtKind::While {
             cond: cond.clone(),
             body: body.iter().map(|s| resolve_stmt(s, enum_names)).collect(),
+            else_body: else_body
+                .as_ref()
+                .map(|eb| eb.iter().map(|s| resolve_stmt(s, enum_names)).collect()),
         },
         StmtKind::For {
             var,

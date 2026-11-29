@@ -1755,6 +1755,438 @@ impl Codegen {
         popped_v
     }
 
+    /// `del xs[i]` / `del d[k]` (AX-026): remove one element with Python semantics —
+    /// negative index wraps, out of range raises the same failure the index-read path uses,
+    /// a missing dict key is a `KeyError`.
+    pub(super) fn gen_del_index(
+        &mut self,
+        target: &Expr,
+        index: &Expr,
+        span: Span,
+        out: &mut String,
+    ) -> Result<()> {
+        if !matches!(&target.kind, ExprKind::Var(_)) {
+            return Err(Diagnostic::new(
+                "`del` on a nested element is not supported; bind it to a variable first",
+                span,
+            ));
+        }
+        let Some(root) = root_var_of_expr(target) else {
+            return Err(Diagnostic::new("`del` target must be a variable's element", span));
+        };
+        let Some(entry) = self.lookup_var(root).cloned() else {
+            return Err(Diagnostic::new(
+                format!("undefined variable `{root}`"),
+                target.span,
+            ));
+        };
+        match entry.ty.clone() {
+            Type::Array(elem_ty) => {
+                let (idx_ty, raw_idx) = self.eval_expr(index, out)?;
+                let idx_val = match idx_ty {
+                    Type::Int => raw_idx,
+                    Type::Any => self.emit_unbox_any(&Type::Int, &raw_idx, index.span, out)?,
+                    other => {
+                        return Err(Diagnostic::new(
+                            format!("array index must be `int`, found `{}`", other.name()),
+                            index.span,
+                        ))
+                    }
+                };
+                let VarStorage::Slot(slot_ptr) = entry.storage.clone() else {
+                    return Err(Diagnostic::new(
+                        format!("internal error: `del` list `{root}` lacked a slot"),
+                        span,
+                    ));
+                };
+                let vec = self.next_tmp();
+                let _ = writeln!(out, "  {vec} = load %ArchxVec, ptr {slot_ptr}, align 8");
+                let len = self.next_tmp();
+                let _ = writeln!(out, "  {len} = extractvalue %ArchxVec {vec}, 0");
+                let data = self.next_tmp();
+                let _ = writeln!(out, "  {data} = extractvalue %ArchxVec {vec}, 2");
+                // Negative index wraps (CPython), then the usual bounds test.
+                let neg = self.next_tmp();
+                let _ = writeln!(out, "  {neg} = icmp slt i64 {idx_val}, 0");
+                let wrapped = self.next_tmp();
+                let _ = writeln!(out, "  {wrapped} = add i64 {len}, {idx_val}");
+                let eff = self.next_tmp();
+                let _ = writeln!(out, "  {eff} = select i1 {neg}, i64 {wrapped}, i64 {idx_val}");
+                self.used_bounds_fail = true;
+                let lo = self.next_tmp();
+                let _ = writeln!(out, "  {lo} = icmp slt i64 {eff}, 0");
+                let hi = self.next_tmp();
+                let _ = writeln!(out, "  {hi} = icmp sge i64 {eff}, {len}");
+                let bad = self.next_tmp();
+                let _ = writeln!(out, "  {bad} = or i1 {lo}, {hi}");
+                let ok_lbl = self.fresh_label("deli.ok");
+                let bad_lbl = self.fresh_label("deli.bad");
+                self.emit_cond_br(&bad, &bad_lbl, &ok_lbl, out);
+                self.start_block(&bad_lbl, out);
+                let _ = writeln!(out, "  call void @archx_bounds_fail(i64 {idx_val}, i64 {len})");
+                let _ = writeln!(out, "  unreachable");
+                self.terminated = true;
+                self.start_block(&ok_lbl, out);
+
+                // Free the removed element before it is overwritten.
+                let mem_ty = elem_mem_ir_type(&elem_ty);
+                if self.type_needs_drop(&elem_ty) {
+                    let ep0 = self.next_tmp();
+                    let _ = writeln!(
+                        out,
+                        "  {ep0} = getelementptr inbounds {mem_ty}, ptr {data}, i64 {eff}"
+                    );
+                    let old = self.emit_elem_load(&elem_ty, &ep0, out);
+                    self.emit_drop_value(&elem_ty, &old, out);
+                }
+                // Shift the tail left by one: data[i] = data[i+1] for i in eff..len-1.
+                let idx_slot = self.next_slot("deli.idx");
+                let _ = writeln!(self.allocas, "  {idx_slot} = alloca i64, align 8");
+                let _ = writeln!(out, "  store i64 {eff}, ptr {idx_slot}, align 8");
+                let last = self.next_tmp();
+                let _ = writeln!(out, "  {last} = sub i64 {len}, 1");
+                let cond_lbl = self.fresh_label("deli.cond");
+                let body_lbl = self.fresh_label("deli.body");
+                let end_lbl = self.fresh_label("deli.end");
+                self.emit_br(&cond_lbl, out);
+                self.start_block(&cond_lbl, out);
+                let i = self.next_tmp();
+                let _ = writeln!(out, "  {i} = load i64, ptr {idx_slot}, align 8");
+                let more = self.next_tmp();
+                let _ = writeln!(out, "  {more} = icmp slt i64 {i}, {last}");
+                self.emit_cond_br(&more, &body_lbl, &end_lbl, out);
+                self.start_block(&body_lbl, out);
+                let ip1 = self.next_tmp();
+                let _ = writeln!(out, "  {ip1} = add i64 {i}, 1");
+                let sp = self.next_tmp();
+                let _ = writeln!(out, "  {sp} = getelementptr inbounds {mem_ty}, ptr {data}, i64 {ip1}");
+                let sv = self.emit_elem_load(&elem_ty, &sp, out);
+                let dp = self.next_tmp();
+                let _ = writeln!(out, "  {dp} = getelementptr inbounds {mem_ty}, ptr {data}, i64 {i}");
+                self.emit_elem_store(&elem_ty, &sv, &dp, out);
+                let _ = writeln!(out, "  store i64 {ip1}, ptr {idx_slot}, align 8");
+                self.emit_br(&cond_lbl, out);
+                self.start_block(&end_lbl, out);
+                let new_len = self.next_tmp();
+                let _ = writeln!(out, "  {new_len} = sub i64 {len}, 1");
+                let vec2 = self.next_tmp();
+                let _ = writeln!(out, "  {vec2} = insertvalue %ArchxVec {vec}, i64 {new_len}, 0");
+                let _ = writeln!(out, "  store %ArchxVec {vec2}, ptr {slot_ptr}, align 8");
+                Ok(())
+            }
+            Type::Dict(k_ty, v_ty) => {
+                let d_val = match &entry.storage {
+                    VarStorage::Slot(p) => {
+                        let r = self.next_tmp();
+                        let _ = writeln!(out, "  {r} = load i64, ptr {p}, align 8");
+                        r
+                    }
+                    VarStorage::Imm(v) => v.clone(),
+                    _ => {
+                        return Err(Diagnostic::new(
+                            format!("internal error: `del` dict `{root}` lacked storage"),
+                            span,
+                        ))
+                    }
+                };
+                self.used_dict_type = true;
+                let fam = Self::dict_family_suffix(&k_ty);
+                self.mark_dict_find(&k_ty);
+                let (kir, kval) = self.eval_key_for_dict(&k_ty, index, out)?;
+                let pair = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "  {pair} = call fastcc {{ i64, i64 }} @archx_dict_find_{fam}(i64 {d_val}, {kir} {kval})"
+                );
+                let didx = self.next_tmp();
+                let _ = writeln!(out, "  {didx} = extractvalue {{ i64, i64 }} {pair}, 0");
+                let sp_slot = self.next_tmp();
+                let _ = writeln!(out, "  {sp_slot} = extractvalue {{ i64, i64 }} {pair}, 1");
+                let ok = self.next_tmp();
+                let _ = writeln!(out, "  {ok} = icmp sge i64 {didx}, 0");
+                self.used_key_fail = true;
+                let hit_lbl = self.fresh_label("deld.hit");
+                let miss_lbl = self.fresh_label("deld.miss");
+                self.emit_cond_br(&ok, &hit_lbl, &miss_lbl, out);
+                self.start_block(&miss_lbl, out);
+                let _ = writeln!(out, "  call void @archx_key_fail()");
+                let _ = writeln!(out, "  unreachable");
+                self.terminated = true;
+                self.start_block(&hit_lbl, out);
+                let popped_v = self.emit_pop_dict_entry_at(&k_ty, &v_ty, &d_val, &didx, &sp_slot, out);
+                if self.type_needs_drop(&v_ty) {
+                    self.emit_drop_value(&v_ty, &popped_v, out);
+                }
+                Ok(())
+            }
+            other => Err(Diagnostic::new(
+                format!("`del` on `{}` is only supported for list elements and dict keys", other.name()),
+                target.span,
+            )),
+        }
+    }
+
+
+    /// `xs[a:b] = ys` (AX-026): Python's slice assignment for step-1 slices — the replaced
+    /// span and the source may differ in length. Extended slices (step != 1) are rejected at
+    /// compile time rather than silently misbehaving.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn gen_slice_assign(
+        &mut self,
+        target: &Expr,
+        start: &Option<Box<Expr>>,
+        stop: &Option<Box<Expr>>,
+        step: &Option<Box<Expr>>,
+        op: Option<BinOp>,
+        value: &Expr,
+        span: Span,
+        out: &mut String,
+    ) -> Result<()> {
+        if op.is_some() {
+            return Err(Diagnostic::new(
+                "compound assignment on a slice is not supported",
+                span,
+            ));
+        }
+        if let Some(se) = step {
+            if eval_const_int(se) != Some(1) {
+                return Err(Diagnostic::new(
+                    "extended slice assignment (step other than 1) is not supported",
+                    se.span,
+                ));
+            }
+        }
+        if !matches!(&target.kind, ExprKind::Var(_)) {
+            return Err(Diagnostic::new(
+                "slice assignment on a nested target is not supported; bind it to a variable first",
+                span,
+            ));
+        }
+        let Some(root) = root_var_of_expr(target) else {
+            return Err(Diagnostic::new(
+                "slice assignment target must be a list variable",
+                span,
+            ));
+        };
+        let Some(entry) = self.lookup_var(root).cloned() else {
+            return Err(Diagnostic::new(
+                format!("undefined variable `{root}`"),
+                target.span,
+            ));
+        };
+        let Type::Array(elem_ty) = entry.ty.clone() else {
+            return Err(Diagnostic::new(
+                format!("slice assignment requires a `list`, found `{}`", entry.ty.name()),
+                target.span,
+            ));
+        };
+        self.check_region_escape_target(root, &elem_ty, span)?;
+        let VarStorage::Slot(slot_ptr) = entry.storage.clone() else {
+            return Err(Diagnostic::new(
+                format!("internal error: slice-assigned list `{root}` lacked a slot"),
+                span,
+            ));
+        };
+
+        // Bounds from the same normalizer the read path uses (AX-026: one rule for both).
+        let vec = self.next_tmp();
+        let _ = writeln!(out, "  {vec} = load %ArchxVec, ptr {slot_ptr}, align 8");
+        let len = self.next_tmp();
+        let _ = writeln!(out, "  {len} = extractvalue %ArchxVec {vec}, 0");
+        let cap = self.next_tmp();
+        let _ = writeln!(out, "  {cap} = extractvalue %ArchxVec {vec}, 1");
+        let data0 = self.next_tmp();
+        let _ = writeln!(out, "  {data0} = extractvalue %ArchxVec {vec}, 2");
+        let (start_val, has_start) = match start {
+            Some(se) => (self.eval_range_int_arg(se, out)?, "true"),
+            None => ("0".to_string(), "false"),
+        };
+        let (stop_val, has_stop) = match stop {
+            Some(se) => (self.eval_range_int_arg(se, out)?, "true"),
+            None => ("0".to_string(), "false"),
+        };
+        self.used_slice_rt = true;
+        let bnds = self.next_tmp();
+        let _ = writeln!(
+            out,
+            "  {bnds} = call fastcc {{ i64, i64 }} @archx_slice_bounds(i64 {len}, i64 {start_val}, i1 {has_start}, i64 {stop_val}, i1 {has_stop}, i64 1)"
+        );
+        let s_idx = self.next_tmp();
+        let _ = writeln!(out, "  {s_idx} = extractvalue {{ i64, i64 }} {bnds}, 0");
+        let cnt = self.next_tmp();
+        let _ = writeln!(out, "  {cnt} = extractvalue {{ i64, i64 }} {bnds}, 1");
+        let e_idx = self.next_tmp();
+        let _ = writeln!(out, "  {e_idx} = add i64 {s_idx}, {cnt}");
+
+        // Source list; an aliased source (`xs[:1] = xs`) is cloned first so the grow below can
+        // never free the buffer being copied from.
+        let (src_ty, src_val0) = self.eval_expr(value, out)?;
+        let Type::Array(src_elem) = src_ty.clone() else {
+            return Err(Diagnostic::new(
+                format!("slice assignment source must be a `list`, found `{}`", src_ty.name()),
+                value.span,
+            ));
+        };
+        // An empty literal has no elements to store, so its (uninferred) element type is
+        // irrelevant — `xs[1:] = []` clears the span regardless of how `[]` was inferred.
+        let empty_src = matches!(&value.kind, ExprKind::ArrayLit(es) if es.is_empty());
+        if src_elem != elem_ty && !empty_src {
+            return Err(Diagnostic::new(
+                format!(
+                    "slice assignment source is `list[{}]` but `{root}` is `list[{}]`",
+                    src_elem.name(),
+                    elem_ty.name()
+                ),
+                value.span,
+            ));
+        }
+        let aliased = matches!(root_var_of_expr(value), Some(rv) if rv == root);
+        let (src_val, src_owned) = if aliased {
+            (self.emit_clone_value(&src_ty, &src_val0, out), true)
+        } else {
+            let owned = self.claim_stmt_temp(&src_val0);
+            (src_val0, owned)
+        };
+        let src_len = self.next_tmp();
+        let _ = writeln!(out, "  {src_len} = extractvalue %ArchxVec {src_val}, 0");
+        let src_data = self.next_tmp();
+        let _ = writeln!(out, "  {src_data} = extractvalue %ArchxVec {src_val}, 2");
+
+        let rem = self.next_tmp();
+        let _ = writeln!(out, "  {rem} = sub i64 {e_idx}, {s_idx}");
+        let shrunk = self.next_tmp();
+        let _ = writeln!(out, "  {shrunk} = sub i64 {len}, {rem}");
+        let nl2 = self.next_tmp();
+        let _ = writeln!(out, "  {nl2} = add i64 {shrunk}, {src_len}");
+        let tail = self.next_tmp();
+        let _ = writeln!(out, "  {tail} = sub i64 {len}, {e_idx}");
+
+        // Grow only when the source is longer than the replaced span. Region-backed lists
+        // (negative capacity) cannot reallocate: a growing splice traps OOM. The merge reloads
+        // the vector from the slot, so no phi is needed.
+        let esz = self.emit_elem_sizeof(&elem_ty, out);
+        let need_grow = self.next_tmp();
+        let _ = writeln!(out, "  {need_grow} = icmp sgt i64 {src_len}, {rem}");
+        let grow_lbl = self.fresh_label("slc.grow");
+        let merge_lbl = self.fresh_label("slc.merge");
+        self.emit_cond_br(&need_grow, &grow_lbl, &merge_lbl, out);
+
+        self.start_block(&grow_lbl, out);
+        let is_reg = self.next_tmp();
+        let _ = writeln!(out, "  {is_reg} = icmp slt i64 {cap}, 0");
+        let reg_lbl = self.fresh_label("slc.grow.region");
+        let heap_lbl = self.fresh_label("slc.grow.heap");
+        self.emit_cond_br(&is_reg, &reg_lbl, &heap_lbl, out);
+
+        self.start_block(&reg_lbl, out);
+        self.used_oom_fail = true;
+        let _ = writeln!(out, "  call void @archx_oom_fail()");
+        let _ = writeln!(out, "  unreachable");
+        self.terminated = true;
+
+        self.start_block(&heap_lbl, out);
+        let bytes = self.emit_elem_bytes_val_mul(&nl2, &esz, out);
+        let grown = self.emit_checked_realloc(&data0, &bytes, out);
+        let gvec = self.build_vec_val(&len, &nl2, &grown, out);
+        let _ = writeln!(out, "  store %ArchxVec {gvec}, ptr {slot_ptr}, align 8");
+        self.emit_br(&merge_lbl, out);
+
+        self.start_block(&merge_lbl, out);
+        let vec_c = self.next_tmp();
+        let _ = writeln!(out, "  {vec_c} = load %ArchxVec, ptr {slot_ptr}, align 8");
+        let data_c = self.next_tmp();
+        let _ = writeln!(out, "  {data_c} = extractvalue %ArchxVec {vec_c}, 2");
+
+        // Free the removed elements before the tail overwrites their slots.
+        let mem_ty = elem_mem_ir_type(&elem_ty);
+        if self.type_needs_drop(&elem_ty) {
+            let dslot = self.next_slot("slc.didx");
+            let _ = writeln!(self.allocas, "  {dslot} = alloca i64, align 8");
+            let _ = writeln!(out, "  store i64 {s_idx}, ptr {dslot}, align 8");
+            let dc = self.fresh_label("slc.drop.cond");
+            let db = self.fresh_label("slc.drop.body");
+            let dd = self.fresh_label("slc.drop.done");
+            self.emit_br(&dc, out);
+            self.start_block(&dc, out);
+            let di = self.next_tmp();
+            let _ = writeln!(out, "  {di} = load i64, ptr {dslot}, align 8");
+            let dmore = self.next_tmp();
+            let _ = writeln!(out, "  {dmore} = icmp slt i64 {di}, {e_idx}");
+            self.emit_cond_br(&dmore, &db, &dd, out);
+            self.start_block(&db, out);
+            let dep = self.next_tmp();
+            let _ = writeln!(out, "  {dep} = getelementptr inbounds {mem_ty}, ptr {data_c}, i64 {di}");
+            let dv = self.emit_elem_load(&elem_ty, &dep, out);
+            self.emit_drop_value(&elem_ty, &dv, out);
+            let dn = self.next_tmp();
+            let _ = writeln!(out, "  {dn} = add i64 {di}, 1");
+            let _ = writeln!(out, "  store i64 {dn}, ptr {dslot}, align 8");
+            self.emit_br(&dc, out);
+            self.start_block(&dd, out);
+        }
+
+        // Move the tail [e, len) to its new home [s+ins, ...). memmove: the ranges can overlap.
+        self.used_memmove = true;
+        let dst_off = self.next_tmp();
+        let _ = writeln!(out, "  {dst_off} = add i64 {s_idx}, {src_len}");
+        let dst_b = self.next_tmp();
+        let _ = writeln!(out, "  {dst_b} = mul i64 {dst_off}, {esz}");
+        let src_b = self.next_tmp();
+        let _ = writeln!(out, "  {src_b} = mul i64 {e_idx}, {esz}");
+        let tail_b = self.next_tmp();
+        let _ = writeln!(out, "  {tail_b} = mul i64 {tail}, {esz}");
+        let dst_p = self.next_tmp();
+        let _ = writeln!(out, "  {dst_p} = getelementptr inbounds i8, ptr {data_c}, i64 {dst_b}");
+        let src_p = self.next_tmp();
+        let _ = writeln!(out, "  {src_p} = getelementptr inbounds i8, ptr {data_c}, i64 {src_b}");
+        let _ = writeln!(
+            out,
+            "  call void @llvm.memmove.p0.p0.i64(ptr {dst_p}, ptr {src_p}, i64 {tail_b}, i1 false)"
+        );
+
+        // Copy the source elements in (cloning heap values: the list owns them afterwards).
+        let cslot = self.next_slot("slc.cidx");
+        let _ = writeln!(self.allocas, "  {cslot} = alloca i64, align 8");
+        let _ = writeln!(out, "  store i64 0, ptr {cslot}, align 8");
+        let cc = self.fresh_label("slc.copy.cond");
+        let cb = self.fresh_label("slc.copy.body");
+        let cd = self.fresh_label("slc.copy.done");
+        self.emit_br(&cc, out);
+        self.start_block(&cc, out);
+        let ci = self.next_tmp();
+        let _ = writeln!(out, "  {ci} = load i64, ptr {cslot}, align 8");
+        let cmore = self.next_tmp();
+        let _ = writeln!(out, "  {cmore} = icmp slt i64 {ci}, {src_len}");
+        self.emit_cond_br(&cmore, &cb, &cd, out);
+        self.start_block(&cb, out);
+        let sep = self.next_tmp();
+        let _ = writeln!(out, "  {sep} = getelementptr inbounds {mem_ty}, ptr {src_data}, i64 {ci}");
+        let cv0 = self.emit_elem_load(&elem_ty, &sep, out);
+        let cv = if self.type_needs_drop(&elem_ty) {
+            self.emit_clone_value(&elem_ty, &cv0, out)
+        } else {
+            cv0
+        };
+        let doff = self.next_tmp();
+        let _ = writeln!(out, "  {doff} = add i64 {s_idx}, {ci}");
+        let dep2 = self.next_tmp();
+        let _ = writeln!(out, "  {dep2} = getelementptr inbounds {mem_ty}, ptr {data_c}, i64 {doff}");
+        self.emit_elem_store(&elem_ty, &cv, &dep2, out);
+        let cn = self.next_tmp();
+        let _ = writeln!(out, "  {cn} = add i64 {ci}, 1");
+        let _ = writeln!(out, "  store i64 {cn}, ptr {cslot}, align 8");
+        self.emit_br(&cc, out);
+        self.start_block(&cd, out);
+
+        let vec_f = self.next_tmp();
+        let _ = writeln!(out, "  {vec_f} = insertvalue %ArchxVec {vec_c}, i64 {nl2}, 0");
+        let _ = writeln!(out, "  store %ArchxVec {vec_f}, ptr {slot_ptr}, align 8");
+        if src_owned {
+            self.emit_drop_value(&src_ty, &src_val, out);
+        }
+        Ok(())
+    }
+
     fn emit_extract_dict_plane(
         &mut self,
         elem_ty: &Type,

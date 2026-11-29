@@ -637,7 +637,7 @@ impl Codegen {
     // ---------------- AX-025: `range`/`enumerate` as first-class values ------------------
 
     /// Evaluates one `range` argument as `i64` (`int` directly, `any` unboxed), like `gen_for`.
-    fn eval_range_int_arg(&mut self, expr: &Expr, out: &mut String) -> Result<String> {
+    pub(super) fn eval_range_int_arg(&mut self, expr: &Expr, out: &mut String) -> Result<String> {
         let (ty, raw) = self.eval_expr(expr, out)?;
         match ty {
             Type::Int => Ok(raw),

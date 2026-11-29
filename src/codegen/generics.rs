@@ -568,9 +568,17 @@ impl<'a> Monomorphizer<'a> {
                     None => None,
                 },
             },
-            StmtKind::While { cond, body } => StmtKind::While {
+            StmtKind::While {
+                cond,
+                body,
+                else_body,
+            } => StmtKind::While {
                 cond: self.rewrite_expr(cond)?,
                 body: self.rewrite_block(body)?,
+                else_body: match else_body {
+                    Some(eb) => Some(self.rewrite_block(eb)?),
+                    None => None,
+                },
             },
             StmtKind::For {
                 var,
@@ -739,6 +747,10 @@ impl<'a> Monomorphizer<'a> {
                 },
             },
             StmtKind::Del { name } => StmtKind::Del { name: name.clone() },
+            StmtKind::DelIndex { target, index } => StmtKind::DelIndex {
+                target: Box::new(self.rewrite_expr(target)?),
+                index: Box::new(self.rewrite_expr(index)?),
+            },
             StmtKind::Global { names } => StmtKind::Global {
                 names: names.clone(),
             },
@@ -759,6 +771,25 @@ impl<'a> Monomorphizer<'a> {
             AssignTarget::Field { target, field } => AssignTarget::Field {
                 target: Box::new(self.rewrite_expr(target)?),
                 field: field.clone(),
+            },            AssignTarget::Slice {
+                target,
+                start,
+                stop,
+                step,
+            } => AssignTarget::Slice {
+                target: Box::new(self.rewrite_expr(target)?),
+                start: start
+                    .as_ref()
+                    .map(|e| self.rewrite_expr(e).map(Box::new))
+                    .transpose()?,
+                stop: stop
+                    .as_ref()
+                    .map(|e| self.rewrite_expr(e).map(Box::new))
+                    .transpose()?,
+                step: step
+                    .as_ref()
+                    .map(|e| self.rewrite_expr(e).map(Box::new))
+                    .transpose()?,
             },
         })
     }

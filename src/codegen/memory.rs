@@ -638,6 +638,17 @@ impl Codegen {
                         }
                         self.scan_expr_for_iv_arrays(iv, loop_body, base, out);
                     }
+                    AssignTarget::Slice {
+                        target: arr,
+                        start,
+                        stop,
+                        step,
+                    } => {
+                        self.scan_expr_for_iv_arrays(iv, loop_body, arr, out);
+                        for b in [start, stop, step].into_iter().flatten() {
+                            self.scan_expr_for_iv_arrays(iv, loop_body, b, out);
+                        }
+                    }
                     AssignTarget::Var(_) => {}
                 }
                 self.scan_expr_for_iv_arrays(iv, loop_body, value, out);

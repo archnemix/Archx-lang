@@ -43,7 +43,7 @@ PROBES: list[tuple[str, str, str | None]] = [
     ("func_varargs", "def total(*args):\n    s = 0\n    for a in args:\n        s += a\n    return s\n\nprint(total(1, 2, 3))\n", "*args is not implemented"),
     ("func_kwargs_star", "def show(**kw):\n    return len(kw)\n\nprint(show(a=1, b=2))\n", "**kwargs is not implemented"),
     ("func_lambda", "f = lambda x: x * 3\nprint(f(4), sorted([3, 1, 2], key=lambda v: -v))\n", None),
-    ("func_global", "count = 0\n\ndef bump():\n    global count\n    count += 1\n\nbump()\nbump()\nprint(count)\n", "`global` is not implemented"),
+    ("func_global", "count = 0\n\ndef bump():\n    global count\n    count += 1\n\nbump()\nbump()\nprint(count)\n", None),
     # --- 3. operators ----------------------------------------------------
     ("ops_arithmetic", "a = 17\nb = 5\nprint(a + b, a - b, a * b, a / b, a // b, a % b, a ** 2)\n", None),
     ("ops_floordiv_negative", "print(-7 // 2, -7 % 2, 7 // -2, 7 % -2)\n", None),
@@ -114,7 +114,7 @@ PROBES: list[tuple[str, str, str | None]] = [
     ("dict_get_set", "d = {}\nd['x'] = 1\nd['x'] += 1\nprint(d['x'], d.get('x'), d.get('y', 0))\n", None),
     ("dict_keys_values", "d = {'a': 1, 'b': 2}\nprint(sorted(d.keys()), sorted(d.values()))\n", None),
     ("dict_items", "d = {'a': 1, 'b': 2}\nfor k, v in sorted(d.items()):\n    print(k, v)\n", "`dict.items()` is not implemented (only `get`, `pop`, `keys`, `values`, `clear`)"),
-    ("dict_delete", "d = {'a': 1, 'b': 2}\ndel d['a']\nprint(len(d), 'a' in d)\n", "`del d[k]` is not implemented; `del` only accepts a variable name"),
+    ("dict_delete", "d = {'a': 1, 'b': 2}\ndel d['a']\nprint(len(d), 'a' in d)\n", None),
     ("set_basic", "s = {1, 2, 3}\ns.add(4)\nprint(len(s), 2 in s, 9 in s)\n", None),
     ("set_ops", "print(sorted({1, 2} | {2, 3}), sorted({1, 2} & {2, 3}), sorted({1, 2} - {2}))\n", "`sorted()` accepts only lists, not sets"),
     ("tuple_basic", "t = (1, 2, 3)\nprint(t, len(t), t[0], t[-1], t[1:])\n", "tuple slicing is not implemented"),
@@ -152,6 +152,15 @@ PROBES: list[tuple[str, str, str | None]] = [
     # --- 6. dialect-aware formatting (AX-024) ------------------------------
     ("str_fstring_containers", 'xs = [1, 2]\nys = [\'a\', \'b\']\nd = {\'k\': 1}\nt = (\'x\', 1)\nprint(f"bool={True} {False}")\nprint(f"ints={xs} strs={ys}")\nprint(f"dict={d}")\nprint(f"tup={t}")\nprint(str(xs))\nprint(str(d))\nprint(f"uni={[\'é\', \'世\']}")\nprint(f"empty={str([])}")\n', None),
     ("range_enumerate_materialize", "print(list(range(3)))\nprint(list(range(5, 0, -1)))\nprint(list(range(2, 8, 2)))\nprint(sum(range(5)))\nprint(len(range(10)))\nprint(list(enumerate(['a', 'b'])))\nprint(list(enumerate([10, 20], 5)))\nprint(list(range(0)))\nprint(list(zip(['a', 'b'], [1, 2])))\n", None),
+    # --- 7. loop else, indexed del, slice assignment, global augmented assign (AX-026) --
+    ("while_else_completes", "i = 0\ntotal = 0\nwhile i < 4:\n    i += 1\n    if i == 2:\n        continue\n    total += i\nelse:\n    print('finished', i, total)\n", None),
+    ("while_else_break_skips", "n = 0\nwhile n < 10:\n    n += 1\n    if n == 3:\n        break\nelse:\n    print('no break')\nprint('done', n)\nn = 0\nwhile n < 3:\n    n += 1\nelse:\n    print('completed', n)\n", None),
+    ("del_list_element", "xs = [10, 20, 30, 40]\ndel xs[1]\nprint(xs)\ndel xs[-1]\nprint(xs)\ndel xs[0]\nprint(xs)\nprint(len(xs))\n", None),
+    ("del_list_str", "words = ['a', 'b', 'c']\ndel words[0]\nprint(words)\nwords.append('d')\ndel words[-1]\nprint(words)\n", None),
+    ("slice_assign_grow", "xs = [1, 2, 3]\nxs[1:2] = [7, 8, 9]\nprint(xs)\nxs[:0] = [0]\nprint(xs)\nxs[6:] = [10, 11]\nprint(xs)\n", None),
+    ("slice_assign_shrink", "xs = [1, 2, 3, 4, 5]\nxs[1:4] = [0]\nprint(xs)\nys = [1, 2, 3]\nys[1:] = []\nprint(ys)\n", None),
+    ("slice_assign_alias_full", "xs = [1, 2, 3, 4]\nxs[1:3] = xs[:2]\nprint(xs)\nxs[:] = [9]\nprint(xs)\nxs[:] = []\nprint(xs)\n", None),
+    ("global_augmented_assign", "count = 0\nratio = 1.0\ntag = 'x'\n\ndef bump():\n    global count\n    global ratio\n    global tag\n    count += 2\n    count -= 1\n    ratio += 0.5\n    tag += 'y'\n\nbump()\nbump()\nprint(count, ratio, tag)\n", None),
 ]
 
 

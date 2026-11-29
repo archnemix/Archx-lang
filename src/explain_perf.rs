@@ -549,9 +549,16 @@ impl<'a> Walker<'a> {
                     self.stmts(body);
                 }
             }
-            StmtKind::While { cond, body } => {
+            StmtKind::While {
+                cond,
+                body,
+                else_body,
+            } => {
                 self.truthiness(cond);
                 self.stmts(body);
+                if let Some(eb) = else_body {
+                    self.stmts(eb);
+                }
             }
             StmtKind::For { body, .. } => {
                 // `for i in start..end` compiles to an induction variable: no per-iteration storage.

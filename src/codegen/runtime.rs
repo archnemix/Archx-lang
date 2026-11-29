@@ -750,6 +750,11 @@ entry:
                 "declare void @llvm.memcpy.p0.p0.i64(ptr noalias nocapture writeonly, ptr noalias nocapture readonly, i64, i1 immarg)\n",
             );
         }
+        if self.used_memmove {
+            out.push_str(
+                "declare void @llvm.memmove.p0.p0.i64(ptr nocapture writeonly, ptr nocapture readonly, i64, i1 immarg)\n",
+            );
+        }
         // `smul` is also used directly for allocation-size math, so declare each intrinsic once and
         // only when the module actually references it.
         if self.used_smul_ovf {

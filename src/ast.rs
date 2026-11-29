@@ -238,6 +238,13 @@ pub enum AssignTarget {
         target: Box<Expr>,
         field: String,
     },
+    /// `xs[a:b] = ys` — replace the slice with the elements of `ys` (AX-026).
+    Slice {
+        target: Box<Expr>,
+        start: Option<Box<Expr>>,
+        stop: Option<Box<Expr>>,
+        step: Option<Box<Expr>>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -262,6 +269,8 @@ pub enum StmtKind {
     While {
         cond: Expr,
         body: Vec<Stmt>,
+        /// `while ...: ... else: ...` — runs only when the loop finished without `break` (AX-026).
+        else_body: Option<Vec<Stmt>>,
     },
     For {
         var: String,
@@ -321,6 +330,11 @@ pub enum StmtKind {
     /// the way Python raises `UnboundLocalError`.
     Del {
         name: String,
+    },
+    /// `del xs[i]` / `del d[k]` — remove one element from a list or entry from a dict (AX-026).
+    DelIndex {
+        target: Box<Expr>,
+        index: Box<Expr>,
     },
     /// `global NAME` — resolve `NAME` against the module-level constants rather than a local.
     Global {

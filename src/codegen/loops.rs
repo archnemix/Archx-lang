@@ -252,6 +252,47 @@ impl Codegen {
         Ok(())
     }
 
+    /// `while cond: ... else: ...` — the `else` body runs only when the loop left through normal
+    /// completion (Python's `while/else`, AX-026). Same completion-flag pattern as `gen_for_else`.
+    pub(super) fn gen_while_else(
+        &mut self,
+        cond: &Expr,
+        body: &[Stmt],
+        else_body: &[Stmt],
+        out: &mut String,
+    ) -> Result<()> {
+        let needs_flag = stmts_contain_break(body);
+        let flag = if needs_flag {
+            let f = self.next_slot("whileelse.flag");
+            let _ = writeln!(self.allocas, "  {f} = alloca i1, align 8");
+            let _ = writeln!(out, "  store i1 true, ptr {f}, align 8");
+            self.pending_break_flag = Some(f.clone());
+            Some(f)
+        } else {
+            None
+        };
+        self.gen_while(cond, body, out)?;
+        match &flag {
+            Some(f) => {
+                let ok = self.next_tmp();
+                let _ = writeln!(out, "  {ok} = load i1, ptr {f}, align 8");
+                let else_lbl = self.fresh_label("whileelse.then");
+                let done_lbl = self.fresh_label("whileelse.done");
+                self.emit_cond_br(&ok, &else_lbl, &done_lbl, out);
+                self.start_block(&else_lbl, out);
+                self.gen_block(else_body, out)?;
+                if !self.terminated {
+                    self.emit_br(&done_lbl, out);
+                }
+                self.start_block(&done_lbl, out);
+            }
+            None => {
+                self.gen_block(else_body, out)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn gen_for(
         &mut self,
         var: &str,

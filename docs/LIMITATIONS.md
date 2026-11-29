@@ -2,9 +2,9 @@
 
 # Known limitations
 
-Every claim here is measured, not remembered. `tests/conformance/` holds 107 programs that are simultaneously legal Python and legal Archx; each is executed by `python3` and compiled by `archx`, and stdout is compared byte for byte (`cargo test --test conformance`).
+Every claim here is measured, not remembered. `tests/conformance/` holds 115 programs that are simultaneously legal Python and legal Archx; each is executed by `python3` and compiled by `archx`, and stdout is compared byte for byte (`cargo test --test conformance`).
 
-40 of those 107 programs are known **not** to reproduce CPython yet. Each one is marked `# conformance: xfail <reason>` in its own source file, and this document is generated from those markers.
+38 of those 115 programs are known **not** to reproduce CPython yet. Each one is marked `# conformance: xfail <reason>` in its own source file, and this document is generated from those markers.
 
 A gap is removed from this list only by making the probe pass, which turns it into an *unexpected pass* and fails CI until the marker is deleted. A new gap cannot be added by editing this file: it needs a probe and a reason.
 
@@ -15,7 +15,6 @@ These constructs are rejected at compile time. Rejection is a documented limitat
 | Area | Probe | What is missing |
 |---|---|---|
 | `dict` | `073-dict_items` | `dict.items()` is not implemented (only `get`, `pop`, `keys`, `values`, `clear`) |
-| `dict` | `074-dict_delete` | `del d[k]` is not implemented; `del` only accepts a variable name |
 | `err` | `082-err_try_except` | try/except is not implemented |
 | `err` | `083-err_raise` | raise is not implemented |
 | `err` | `084-err_zero_division` | compat division by zero traps instead of raising ZeroDivisionError |
@@ -26,7 +25,6 @@ These constructs are rejected at compile time. Rejection is a documented limitat
 | `func` | `016-func_multiple_return` | `min(seq)`/`max(seq)` accept only `list[int]`/`list[float]`, not a general iterable |
 | `func` | `017-func_varargs` | *args is not implemented |
 | `func` | `018-func_kwargs_star` | **kwargs is not implemented |
-| `func` | `020-func_global` | `global` is not implemented |
 | `list` | `060-list_append_pop` | arguments to one call are formatted before later ones run, so `print(xs, xs.pop())` shows the post-pop list |
 | `list` | `061-list_insert_remove` | internal error: `list.insert` rejects a list that has no storage slot (a `list()` call result) |
 | `list` | `064-list_reverse` | `reversed()` is not implemented |

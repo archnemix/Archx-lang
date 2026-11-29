@@ -314,7 +314,7 @@ n_empty:
   br label %finish
 
 finish:
-  %out_s = phi i64 [ %s_pos, %p_calc ], [ 0, %p_empty ], [ %s_neg, %n_calc ], [ 0, %n_empty ]
+  %out_s = phi i64 [ %s_pos, %p_calc ], [ %s_pos, %p_empty ], [ %s_neg, %n_calc ], [ %s_neg, %n_empty ]
   %out_c = phi i64 [ %p_cnt, %p_calc ], [ 0, %p_empty ], [ %n_cnt, %n_calc ], [ 0, %n_empty ]
   %r0 = insertvalue { i64, i64 } poison, i64 %out_s, 0
   %r1 = insertvalue { i64, i64 } %r0, i64 %out_c, 1

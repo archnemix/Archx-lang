@@ -59,6 +59,23 @@ pub(super) fn stmt_escapes_soa(
                         return true;
                     }
                 }
+                AssignTarget::Slice {
+                    target: t,
+                    start,
+                    stop,
+                    step,
+                } => {
+                    if !matches!(&t.kind, ExprKind::Var(n) if n == var)
+                        && expr_escapes_soa(t, var, mutating_methods)
+                    {
+                        return true;
+                    }
+                    for b in [start, stop, step].into_iter().flatten() {
+                        if expr_escapes_soa(b, var, mutating_methods) {
+                            return true;
+                        }
+                    }
+                }
                 AssignTarget::Field { target: t, .. } => {
                     if let ExprKind::Index {
                         target: arr,
@@ -91,6 +108,10 @@ pub(super) fn stmt_escapes_soa(
         // `del x` frees the value and `global x` only names a module constant; neither lets SoA
         // planes escape.
         StmtKind::Del { .. } | StmtKind::Global { .. } => false,
+        StmtKind::DelIndex { target, index } => {
+            expr_escapes_soa(target, var, mutating_methods)
+                || expr_escapes_soa(index, var, mutating_methods)
+        }
         StmtKind::Return(None) | StmtKind::Pass | StmtKind::Break | StmtKind::Continue => false,
         StmtKind::If {
             cond,
@@ -103,9 +124,16 @@ pub(super) fn stmt_escapes_soa(
                     .as_ref()
                     .map_or(false, |b| var_escapes_soa(b, var, mutating_methods))
         }
-        StmtKind::While { cond, body } => {
+        StmtKind::While {
+            cond,
+            body,
+            else_body,
+        } => {
             expr_escapes_soa(cond, var, mutating_methods)
                 || var_escapes_soa(body, var, mutating_methods)
+                || else_body
+                    .as_deref()
+                    .is_some_and(|eb| var_escapes_soa(eb, var, mutating_methods))
         }
         StmtKind::For {
             start,
@@ -613,6 +641,24 @@ pub(super) fn walk_mutations(
                         walk_expr_mutations(t, mutated, mutating_methods);
                         walk_expr_mutations(index, mutated, mutating_methods);
                     }
+                    AssignTarget::Slice {
+                        target: t,
+                        start,
+                        stop,
+                        step,
+                    } => {
+                        // Slice assignment writes a new vector header (length changes), so the
+                        // root needs a mutable slot rather than immediate storage (AX-026).
+                        if matches!(&t.kind, ExprKind::Var(_)) {
+                            if let Some(root) = root_var_of_expr(t) {
+                                mutated.insert(root.to_string());
+                            }
+                        }
+                        walk_expr_mutations(t, mutated, mutating_methods);
+                        for b in [start, stop, step].into_iter().flatten() {
+                            walk_expr_mutations(b, mutated, mutating_methods);
+                        }
+                    }
                 }
             }
             StmtKind::Expr(e) | StmtKind::Return(Some(e)) => {
@@ -626,6 +672,16 @@ pub(super) fn walk_mutations(
             }
             StmtKind::Del { name } => {
                 bound.remove(name);
+            }
+            StmtKind::DelIndex { target, index } => {
+                // `del xs[i]` shortens the vector: the root needs a mutable slot (AX-026).
+                if matches!(&target.kind, ExprKind::Var(_)) {
+                    if let Some(root) = root_var_of_expr(target) {
+                        mutated.insert(root.to_string());
+                    }
+                }
+                walk_expr_mutations(target, mutated, mutating_methods);
+                walk_expr_mutations(index, mutated, mutating_methods);
             }
             // A module-level constant is never a local mutation target.
             StmtKind::Global { .. } => {}
@@ -643,10 +699,18 @@ pub(super) fn walk_mutations(
                     walk_mutations(eb, &mut else_bound, mutated, mutating_methods);
                 }
             }
-            StmtKind::While { cond, body } => {
+            StmtKind::While {
+                cond,
+                body,
+                else_body,
+            } => {
                 walk_expr_mutations(cond, mutated, mutating_methods);
                 let mut inner = bound.clone();
                 walk_mutations(body, &mut inner, mutated, mutating_methods);
+                if let Some(eb) = else_body {
+                    let mut inner = bound.clone();
+                    walk_mutations(eb, &mut inner, mutated, mutating_methods);
+                }
             }
             StmtKind::For {
                 var,
@@ -1074,6 +1138,17 @@ pub(super) fn compute_adaptive_hints(
                         AssignTarget::Field { target: t, .. } => {
                             walk_expr_hints(t, env, list_elems, dict_keys, dict_vals, set_elems, structs, sigs);
                         }
+                        AssignTarget::Slice {
+                            target: t,
+                            start,
+                            stop,
+                            step,
+                        } => {
+                            walk_expr_hints(t, env, list_elems, dict_keys, dict_vals, set_elems, structs, sigs);
+                            for b in [start, stop, step].into_iter().flatten() {
+                                walk_expr_hints(b, env, list_elems, dict_keys, dict_vals, set_elems, structs, sigs);
+                            }
+                        }
                     }
                 }
                 StmtKind::Expr(e) | StmtKind::Return(Some(e)) => {
@@ -1091,6 +1166,10 @@ pub(super) fn compute_adaptive_hints(
                     dict_keys.remove(name);
                     dict_vals.remove(name);
                     set_elems.remove(name);
+                }
+                StmtKind::DelIndex { target, index } => {
+                    walk_expr_hints(target, env, list_elems, dict_keys, dict_vals, set_elems, structs, sigs);
+                    walk_expr_hints(index, env, list_elems, dict_keys, dict_vals, set_elems, structs, sigs);
                 }
                 // `global` names bind to module constants that carry their own literal type.
                 StmtKind::Global { names } => {
@@ -1113,9 +1192,16 @@ pub(super) fn compute_adaptive_hints(
                         walk(eb, env, explicitly_typed, dynamic_vars, empty_inits, list_elems, dict_keys, dict_vals, set_elems, structs, sigs);
                     }
                 }
-                StmtKind::While { cond, body } => {
+                StmtKind::While {
+                    cond,
+                    body,
+                    else_body,
+                } => {
                     walk_expr_hints(cond, env, list_elems, dict_keys, dict_vals, set_elems, structs, sigs);
                     walk(body, env, explicitly_typed, dynamic_vars, empty_inits, list_elems, dict_keys, dict_vals, set_elems, structs, sigs);
+                    if let Some(eb) = else_body {
+                        walk(eb, env, explicitly_typed, dynamic_vars, empty_inits, list_elems, dict_keys, dict_vals, set_elems, structs, sigs);
+                    }
                 }
                 StmtKind::For {
                     var,
@@ -1970,6 +2056,7 @@ pub(super) fn collect_deleted_vars(stmts: &[Stmt]) -> HashSet<String> {
             StmtKind::Del { name } => {
                 out.insert(name.clone());
             }
+            StmtKind::DelIndex { .. } => {}
             StmtKind::If {
                 then_body,
                 else_body,

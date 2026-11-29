@@ -4,14 +4,14 @@
 is one file that is legal Python and legal Archx; the same bytes are run by `python3` and
 compiled by `archx`, and stdout is compared byte-for-byte. Do not edit by hand. -->
 
-* probes: 107
-* match CPython: 67
+* probes: 115
+* match CPython: 77
 * diverged: 0
-* documented gaps (xfail): 40
+* documented gaps (xfail): 38
 * unexpected passes (xpass): 0
 * skipped: 0
 
-Reproducible probes matching CPython: **100.0%** (67 of 67).
+Reproducible probes matching CPython: **100.0%** (77 of 77).
 
 ## Documented gaps
 
@@ -20,7 +20,6 @@ Reproducible probes matching CPython: **100.0%** (67 of 67).
 * `016-func_multiple_return` — `min(seq)`/`max(seq)` accept only `list[int]`/`list[float]`, not a general iterable (archx rejected the program: error[E0402]: single-argument `min(seq)` requires `list[int]` or `list[float]`   --> 4:14    |   4 |     lo = min(xs)    |              ^)
 * `017-func_varargs` — *args is not implemented (archx rejected the program: error[E0901]: expected a parameter name, found `*`   --> 3:11    |   3 | def total(*args):    |           ^)
 * `018-func_kwargs_star` — **kwargs is not implemented (archx rejected the program: error[E0901]: expected a parameter name, found `**`   --> 3:10    |   3 | def show(**kw):    |          ^)
-* `020-func_global` — `global` is not implemented (archx rejected the program: error[E0501]: undefined variable `count`   --> 7:5    |   7 |     count += 1    |     ^)
 * `035-num_bases` — `int(x, base)` is not implemented (archx rejected the program: error[E0403]: `int()` takes at most 1 argument   --> 3:7    |   3 | print(int('ff', 16), int('101', 2))    |       ^)
 * `040-num_bool_is_int` — `bool` is not a subtype of `int` (`True + 1` is rejected) (archx rejected the program: error[E0401]: operator `+` requires matching `int` or `float` operands, found `bool` and `int`   --> 3:12    |   3 | print(True + 1, False + 1, isinstance(True, int), int(True), int(False))    |            ^)
 * `044-str_methods` — `str.title` is not implemented (archx rejected the program: error[E0504]: `str` has no method `title`   --> 4:30    |   4 | print(s.lower(), s.upper(), s.title(), s.strip())    |                              ^)
@@ -35,7 +34,6 @@ Reproducible probes matching CPython: **100.0%** (67 of 67).
 * `065-list_concat_repeat` — `list * int` repetition is not implemented (archx rejected the program: error[E0401]: operator `*` requires matching `int` or `float` operands, found `list[int]` and `int`   --> 3:37    |   3 | print([1, 2] + [3], [0] * 3, [1, 2] * 2)    |                                     ^)
 * `066-list_index_count` — internal error: `list.index`/`list.count` reject a list that has no storage slot (archx rejected the program: error[E0901]: internal error: scan slot missing   --> 4:9    |   4 | print(xs.index(2), xs.count(2), xs.count(9))    |         ^)
 * `073-dict_items` — `dict.items()` is not implemented (only `get`, `pop`, `keys`, `values`, `clear`) (archx rejected the program: error[E0504]: `dict[str, int]` has no method `items` (supported: `get`, `pop`, `keys`, `values`, `clear`)   --> 4:21    |   4 | for k, v in sorted(d.items()):    |                     ^)
-* `074-dict_delete` — `del d[k]` is not implemented; `del` only accepts a variable name (archx rejected the program: error[E0901]: expected a newline after `del`, found `[`   --> 4:6    |   4 | del d['a']    |      ^)
 * `076-set_ops` — `sorted()` accepts only lists, not sets (archx rejected the program: error[E0402]: `sorted(...)` expects a list, found `set[int]`   --> 3:21    |   3 | print(sorted({1, 2} | {2, 3}), sorted({1, 2} & {2, 3}), sorted({1, 2} - {2}))    |                     ^)
 * `077-tuple_basic` — tuple slicing is not implemented (archx rejected the program: error[E0602]: cannot slice value of type `tuple[int, int, int]`   --> 4:32    |   4 | print(t, len(t), t[0], t[-1], t[1:])    |                                ^)
 * `079-sorted_key` — `key=` accepts only a `lambda`, not a named function such as `len` (archx rejected the program: error[E0403]: `key=` must be a `lambda` (e.g. `key=lambda x: -x`)   --> 3:38    |   3 | print(sorted(['bb', 'a', 'ccc'], key=len), sorted([3, 1, 2], key=lambda v: -v))    |                                      ^)
