@@ -389,6 +389,28 @@ b = 2.5
 print(f"result={{ok}}: {a} * {b} = {float(a) * b}")
 ```
 
+### One formatting entry point, two rule sets (AX-024)
+`print(x)`, `str(x)` and `f"{x}"` all go through the **same formatter**, so they can never
+disagree. What the formatter prints depends only on the module's dialect:
+
+| value | compat (CPython-identical) | native (systems) |
+|---|---|---|
+| `True` / `False` | `True` / `False` | `true` / `false` |
+| `str` inside a container | repr-quoted: `['a', 'b']` | raw: `[a, b]` |
+| `str` on its own | as-is (no quotes) | as-is (no quotes) |
+| Unicode | code points, byte-identical to CPython | code points |
+
+```python
+xs = ['a', 'b']
+print(f"vals={xs}")     # compat: vals=['a', 'b']   native: vals=[a, b]
+print(str({'k': 1}))    # compat: {'k': 1}          native: {k: 1}
+```
+
+Divergences are pinned by the `bool repr` and `container repr` rows of the
+[dialect matrix](DIALECTS.md); conformance probe
+`tests/conformance/106-str_fstring_containers.py` byte-compares the compat rule set
+against CPython.
+
 ---
 
 ## 6. Operators, Math & Built-in Conversions

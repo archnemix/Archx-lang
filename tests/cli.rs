@@ -2765,3 +2765,37 @@ fn main() -> int:
     assert!(build.status.success(), "compiler stderr: {}", String::from_utf8_lossy(&build.stderr));
     assert!(!plain_exe.with_extension("opt-outs.json").exists(), "manifest must not exist without opt-outs");
 }
+
+/// AX-024: native dialect `str()`/f-strings use the systems rule set — `true`/`false` and
+/// unquoted strings inside containers, kept stable by this test (compat parity lives in
+/// `tests/conformance/106-str_fstring_containers.py`).
+#[test]
+fn native_fstrings_render_compact_container_form() {
+    let dir = temp_src("ax024-native-fmt", "m.archx.lang", r#"# archx: dialect=native, version=1
+fn main() -> int:
+    xs = [1, 2]
+    ys = ['a', 'b']
+    d = {'k': 1}
+    print(f"bool={True}")
+    print(f"ints={xs} strs={ys}")
+    print(f"dict={d}")
+    print(str(xs))
+    return 0
+"#);
+    let src = dir.join("m.archx.lang");
+    let exe = exe_path(&dir, "m");
+    let build = Command::new(archx()).arg(&src).arg("-o").arg(&exe).output().unwrap();
+    assert!(build.status.success(), "compiler stderr: {}", String::from_utf8_lossy(&build.stderr));
+    let run = Command::new(&exe).output().unwrap();
+    assert!(run.status.success());
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    assert_eq!(
+        stdout,
+        "bool=true
+ints=[1, 2] strs=[a, b]
+dict={k: 1}
+[1, 2]
+",
+        "native compact form must stay stable"
+    );
+}

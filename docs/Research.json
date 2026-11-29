@@ -92,6 +92,13 @@
         "src/dialect_rules.rs"
       ],
       "url": "https://cython.readthedocs.io/en/latest/src/reference/compilation.html; https://doc.rust-lang.org/std/primitive.slice.html#method.get_unchecked; https://llvm.org/docs/LangRef.html#getelementptr-instruction"
+    },
+    "dialect_aware_formatting_ax024": {
+      "summary": "AX-024 comparative research for f-string/str()/print formatting. Python: str.format/f-strings call __format__ then __str__; containers repr their ELEMENTS (repr quotes strings, True/False words) \u2014 CPython has one formatting protocol with repr/str duality. Rust: Display vs Debug traits are the same duality ({}, {:?}); container Debug impls quote strings. C: no protocol \u2014 printf per type, quoting manual. LLVM latest: irrelevant to semantics, but the SSO-packed %ArchxStr constants (pack_sso_str_words) make literal punctuation free at runtime. CHOSEN DESIGN: keep one formatting entry point (emit_value_to_str) used by str(), f-strings, %-format and format spec padding, and give it the dialect rule set (BoolRepr row -> bool_words(), ContainerRepr row -> container_repr()): bool interpolations were hardcoded to the systems words (bug: f'{True}' printed 'true' in compat), and containers had no arm at all (E0402). New Array/Dict/Set arms build the repr string element-by-element at codegen time, reusing the print path's loop skeletons and quoting rule (strings single-quoted in containers in compat, raw in native) so print, str() and f-strings cannot disagree.",
+      "applied_in": [
+        "src/codegen/io.rs"
+      ],
+      "url": "https://docs.python.org/3/library/string.html#format-string-syntax; https://doc.rust-lang.org/std/fmt/"
     }
   }
 }

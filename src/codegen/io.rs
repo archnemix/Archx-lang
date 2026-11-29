@@ -753,8 +753,11 @@ impl Codegen {
                 Ok(r)
             }
             Type::Bool => {
-                let (tw0, tw1) = pack_sso_str_words(b"true");
-                let (fw0, fw1) = pack_sso_str_words(b"false");
+                // AX-024: the dialect's words, not always the systems ones — `f"{True}"` in a
+                // compat module must render `True` exactly as `print(True)` does.
+                let (tw, fw) = self.dialect.bool_words();
+                let (tw0, tw1) = pack_sso_str_words(tw.as_bytes());
+                let (fw0, fw1) = pack_sso_str_words(fw.as_bytes());
                 let r = self.next_tmp();
                 let _ = writeln!(
                     out,
@@ -814,7 +817,7 @@ impl Codegen {
                     }
                     let fv = self.next_tmp();
                     let _ = writeln!(out, "  {fv} = extractvalue {tup_ir} {val}, {i}");
-                    let es = self.emit_value_to_str(item_ty, &fv, span, out)?;
+                    let es = self.emit_elem_to_repr_str(item_ty, &fv, span, out)?;
                     acc = self.emit_str_concat_call(&acc, &es, out);
                 }
                 let close_bytes: &[u8] = if items.len() == 1 { b",)" } else { b")" };
@@ -837,11 +840,271 @@ impl Codegen {
                 });
                 Ok(r)
             }
+            Type::Array(elem_ty) => self.emit_array_to_str(elem_ty, val, span, out),
+            Type::Dict(k_ty, v_ty) => {
+                self.emit_dict_or_set_to_str(k_ty, Some(v_ty), val, span, out)
+            }
+            Type::Set(elem_ty) => self.emit_dict_or_set_to_str(elem_ty, None, val, span, out),
             other => Err(Diagnostic::new(
                 format!("cannot convert `{}` to `str`", other.name()),
                 span,
             )),
         }
+    }
+
+    /// Renders one container *element* for `str()`/`f"..."` (AX-024): same rendering rule the
+    /// print path uses — a `str` inside a container is repr'd (single-quoted) in compat and raw
+    /// in native, everything else goes through the one entry point unchanged.
+    fn emit_elem_to_repr_str(
+        &mut self,
+        ty: &Type,
+        val: &str,
+        span: Span,
+        out: &mut String,
+    ) -> Result<String> {
+        let es = self.emit_value_to_str(ty, val, span, out)?;
+        if matches!(ty, Type::Str) && self.dialect.container_repr() {
+            let (q0, q1) = pack_sso_str_words(b"'");
+            let q = format!("{{ i64 {q0}, i64 {q1} }}");
+            let quoted = self.emit_str_concat_call(&q, &es, out);
+            self.claim_stmt_temp(&es);
+            let quoted2 = self.emit_str_concat_call(&quoted, &q, out);
+            self.claim_stmt_temp(&quoted);
+            return Ok(quoted2);
+        }
+        Ok(es)
+    }
+
+    /// `str(list)` / `f"{list}"` — builds `[e0, e1, ...]` as a string, mirroring
+    /// `emit_print_array`'s loop but accumulating with `archx_str_concat` (AX-024).
+    fn emit_array_to_str(
+        &mut self,
+        elem_ty: &Type,
+        val: &str,
+        span: Span,
+        out: &mut String,
+    ) -> Result<String> {
+        if matches!(elem_ty, Type::Struct(_) | Type::GenericInst { .. }) {
+            return Err(Diagnostic::new(
+                "`str` does not format lists of structs automatically; format fields in a loop",
+                span,
+            ));
+        }
+        let (ob0, ob1) = pack_sso_str_words(b"[");
+        let acc_slot = self.next_slot("lstr.acc");
+        let _ = writeln!(self.allocas, "  {acc_slot} = alloca %ArchxStr, align 8");
+        let _ = writeln!(
+            out,
+            "  store %ArchxStr {{ i64 {ob0}, i64 {ob1} }}, ptr {acc_slot}, align 8"
+        );
+        let len = self.next_tmp();
+        let _ = writeln!(out, "  {len} = extractvalue %ArchxVec {val}, 0");
+        let data = self.next_tmp();
+        let _ = writeln!(out, "  {data} = extractvalue %ArchxVec {val}, 2");
+        // Loop-iteration concat links are dropped inside the iteration's own blocks so the
+        // drop sites dominate (a function-end drop could not see them from earlier blocks).
+        let temps_mark = self.stmt_temps.len();
+
+        let idx_slot = self.next_slot("lstr.idx");
+        let _ = writeln!(self.allocas, "  {idx_slot} = alloca i64, align 8");
+        let _ = writeln!(out, "  store i64 0, ptr {idx_slot}, align 8");
+        let cond_lbl = self.fresh_label("lstr.cond");
+        let body_lbl = self.fresh_label("lstr.body");
+        let sep_lbl = self.fresh_label("lstr.sep");
+        let elem_lbl = self.fresh_label("lstr.elem");
+        let end_lbl = self.fresh_label("lstr.end");
+        self.emit_br(&cond_lbl, out);
+
+        self.start_block(&cond_lbl, out);
+        let i = self.next_tmp();
+        let _ = writeln!(out, "  {i} = load i64, ptr {idx_slot}, align 8");
+        let more = self.next_tmp();
+        let _ = writeln!(out, "  {more} = icmp slt i64 {i}, {len}");
+        self.emit_cond_br(&more, &body_lbl, &end_lbl, out);
+
+        self.start_block(&body_lbl, out);
+        let gt0 = self.next_tmp();
+        let _ = writeln!(out, "  {gt0} = icmp sgt i64 {i}, 0");
+        self.emit_cond_br(&gt0, &sep_lbl, &elem_lbl, out);
+
+        // The separator is added in the element block, not its own block: every concat temp
+        // must be created and dropped within one block (LLVM dominance — AX-024).
+        self.start_block(&sep_lbl, out);
+        self.emit_br(&elem_lbl, out);
+
+        self.start_block(&elem_lbl, out);
+        let mem_ty = elem_mem_ir_type(elem_ty);
+        let ep = self.next_tmp();
+        let _ = writeln!(out, "  {ep} = getelementptr inbounds {mem_ty}, ptr {data}, i64 {i}");
+        let elem_val = self.emit_elem_load(elem_ty, &ep, out);
+        let es = self.emit_elem_to_repr_str(elem_ty, &elem_val, span, out)?;
+        let acc1 = self.next_tmp();
+        let _ = writeln!(out, "  {acc1} = load %ArchxStr, ptr {acc_slot}, align 8");
+        let sep_gt0 = self.next_tmp();
+        let _ = writeln!(out, "  {sep_gt0} = icmp sgt i64 {i}, 0");
+        let (sp0, sp1) = pack_sso_str_words(b", ");
+        let sep_sso = format!("{{ i64 {sp0}, i64 {sp1} }}");
+        let sep_sel = self.next_tmp();
+        let _ = writeln!(
+            out,
+            "  {sep_sel} = select i1 {sep_gt0}, %ArchxStr {sep_sso}, %ArchxStr {{ i64 0, i64 0 }}"
+        );
+        let acc_sep = self.emit_str_concat_call(&acc1, &sep_sel, out);
+        let acc2 = self.emit_str_concat_call(&acc_sep, &es, out);
+        self.claim_stmt_temp(&acc2);
+        self.stmt_temps.push(TempDrop {
+            val: acc2.clone(),
+            ty: Type::Str,
+        });
+        let _ = writeln!(out, "  store %ArchxStr {acc2}, ptr {acc_slot}, align 8");
+        let inext = self.next_tmp();
+        let _ = writeln!(out, "  {inext} = add i64 {i}, 1");
+        let _ = writeln!(out, "  store i64 {inext}, ptr {idx_slot}, align 8");
+        self.flush_stmt_temps_from(temps_mark, out);
+        self.emit_br(&cond_lbl, out);
+
+        self.start_block(&end_lbl, out);
+        let accf = self.next_tmp();
+        let _ = writeln!(out, "  {accf} = load %ArchxStr, ptr {acc_slot}, align 8");
+        let (cb0, cb1) = pack_sso_str_words(b"]");
+        let done = self.emit_str_concat_call(&accf, &format!("{{ i64 {cb0}, i64 {cb1} }}"), out);
+        self.claim_stmt_temp(&done);
+        Ok(done)
+    }
+
+    /// `str(dict)` / `str(set)` — builds `{k: v, ...}` / `{e, ...}`, mirroring
+    /// `emit_print_dict_or_set` (AX-024).
+    fn emit_dict_or_set_to_str(
+        &mut self,
+        k_ty: &Type,
+        v_ty: Option<&Type>,
+        d_val: &str,
+        span: Span,
+        out: &mut String,
+    ) -> Result<String> {
+        if let Some(Type::Struct(sname)) = v_ty {
+            return Err(Diagnostic::new(
+                format!("`str` does not format dict values of struct `{sname}` automatically"),
+                span,
+            ));
+        }
+        self.used_dict_type = true;
+        let (ob0, ob1) = pack_sso_str_words(b"{");
+        let acc_slot = self.next_slot("dstr.acc");
+        let _ = writeln!(self.allocas, "  {acc_slot} = alloca %ArchxStr, align 8");
+        let _ = writeln!(
+            out,
+            "  store %ArchxStr {{ i64 {ob0}, i64 {ob1} }}, ptr {acc_slot}, align 8"
+        );
+        let len = self.emit_dict_len(d_val, out);
+        let temps_mark = self.stmt_temps.len();
+        let idx_slot = self.next_slot("dstr.idx");
+        let _ = writeln!(self.allocas, "  {idx_slot} = alloca i64, align 8");
+        let _ = writeln!(out, "  store i64 0, ptr {idx_slot}, align 8");
+        let cond_lbl = self.fresh_label("dstr.cond");
+        let body_lbl = self.fresh_label("dstr.body");
+        let sep_lbl = self.fresh_label("dstr.sep");
+        let item_lbl = self.fresh_label("dstr.item");
+        let end_lbl = self.fresh_label("dstr.end");
+        self.emit_br(&cond_lbl, out);
+
+        self.start_block(&cond_lbl, out);
+        let i = self.next_tmp();
+        let _ = writeln!(out, "  {i} = load i64, ptr {idx_slot}, align 8");
+        let more = self.next_tmp();
+        let _ = writeln!(out, "  {more} = icmp slt i64 {i}, {len}");
+        self.emit_cond_br(&more, &body_lbl, &end_lbl, out);
+
+        self.start_block(&body_lbl, out);
+        let gt0 = self.next_tmp();
+        let _ = writeln!(out, "  {gt0} = icmp sgt i64 {i}, 0");
+        self.emit_cond_br(&gt0, &sep_lbl, &item_lbl, out);
+
+        self.start_block(&sep_lbl, out);
+        self.emit_br(&item_lbl, out);
+
+        self.start_block(&item_lbl, out);
+        let sep_gt0 = self.next_tmp();
+        let _ = writeln!(out, "  {sep_gt0} = icmp sgt i64 {i}, 0");
+        let (sp0, sp1) = pack_sso_str_words(b", ");
+        let sep_sso = format!("{{ i64 {sp0}, i64 {sp1} }}");
+        let raw = self.next_tmp();
+        let _ = writeln!(out, "  {raw} = and i64 {d_val}, -4");
+        let hdr = self.next_tmp();
+        let _ = writeln!(out, "  {hdr} = inttoptr i64 {raw} to ptr");
+        let kg = self.next_tmp();
+        let _ = writeln!(
+            out,
+            "  {kg} = getelementptr inbounds %ArchxDictHdr, ptr {hdr}, i32 0, i32 5"
+        );
+        let kp = self.next_tmp();
+        let _ = writeln!(out, "  {kp} = load ptr, ptr {kg}, align 8");
+        let kstore = Self::dict_key_storage_ir(k_ty);
+        let kep = self.next_tmp();
+        let _ = writeln!(out, "  {kep} = getelementptr inbounds {kstore}, ptr {kp}, i64 {i}");
+        let kv = self.emit_load_dict_key(k_ty, &kep, out);
+        let ks = self.emit_elem_to_repr_str(k_ty, &kv, span, out)?;
+        let acc1 = self.next_tmp();
+        let _ = writeln!(out, "  {acc1} = load %ArchxStr, ptr {acc_slot}, align 8");
+        let sep_sel = self.next_tmp();
+        let _ = writeln!(
+            out,
+            "  {sep_sel} = select i1 {sep_gt0}, %ArchxStr {sep_sso}, %ArchxStr {{ i64 0, i64 0 }}"
+        );
+        let acc_sep = self.emit_str_concat_call(&acc1, &sep_sel, out);
+        let acc2 = self.emit_str_concat_call(&acc_sep, &ks, out);
+        self.claim_stmt_temp(&acc2);
+        self.stmt_temps.push(TempDrop {
+            val: acc2.clone(),
+            ty: Type::Str,
+        });
+        let _ = writeln!(out, "  store %ArchxStr {acc2}, ptr {acc_slot}, align 8");
+
+        if let Some(vt) = v_ty {
+            let accc = self.next_tmp();
+            let _ = writeln!(out, "  {accc} = load %ArchxStr, ptr {acc_slot}, align 8");
+            let (co0, co1) = pack_sso_str_words(b": ");
+            let acc3 =
+                self.emit_str_concat_call(&accc, &format!("{{ i64 {co0}, i64 {co1} }}"), out);
+            self.claim_stmt_temp(&acc3);
+            self.stmt_temps.push(TempDrop {
+                val: acc3.clone(),
+                ty: Type::Str,
+            });
+            let vg = self.next_tmp();
+            let _ = writeln!(
+                out,
+                "  {vg} = getelementptr inbounds %ArchxDictHdr, ptr {hdr}, i32 0, i32 6"
+            );
+            let vp = self.next_tmp();
+            let _ = writeln!(out, "  {vp} = load ptr, ptr {vg}, align 8");
+            let vmem = elem_mem_ir_type(vt);
+            let vep = self.next_tmp();
+            let _ = writeln!(out, "  {vep} = getelementptr inbounds {vmem}, ptr {vp}, i64 {i}");
+            let vv = self.emit_elem_load(vt, &vep, out);
+            let vs = self.emit_elem_to_repr_str(vt, &vv, span, out)?;
+            let acc4 = self.emit_str_concat_call(&acc3, &vs, out);
+            self.claim_stmt_temp(&acc4);
+            self.stmt_temps.push(TempDrop {
+                val: acc4.clone(),
+                ty: Type::Str,
+            });
+            let _ = writeln!(out, "  store %ArchxStr {acc4}, ptr {acc_slot}, align 8");
+        }
+
+        let inext = self.next_tmp();
+        let _ = writeln!(out, "  {inext} = add i64 {i}, 1");
+        let _ = writeln!(out, "  store i64 {inext}, ptr {idx_slot}, align 8");
+        self.flush_stmt_temps_from(temps_mark, out);
+        self.emit_br(&cond_lbl, out);
+
+        self.start_block(&end_lbl, out);
+        let accf = self.next_tmp();
+        let _ = writeln!(out, "  {accf} = load %ArchxStr, ptr {acc_slot}, align 8");
+        let (cb0, cb1) = pack_sso_str_words(b"}");
+        let done = self.emit_str_concat_call(&accf, &format!("{{ i64 {cb0}, i64 {cb1} }}"), out);
+        self.claim_stmt_temp(&done);
+        Ok(done)
     }
 
     pub(super) fn gen_fstring(

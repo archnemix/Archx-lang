@@ -149,6 +149,8 @@ PROBES: list[tuple[str, str, str | None]] = [
     ("misc_isinstance", "print(isinstance(1, int), isinstance('s', str), isinstance(1.0, float))\n", None),
     ("misc_idiom_fizzbuzz", "for i in range(1, 16):\n    if i % 15 == 0:\n        print('FizzBuzz')\n    elif i % 3 == 0:\n        print('Fizz')\n    elif i % 5 == 0:\n        print('Buzz')\n    else:\n        print(i)\n", None),
     ("misc_idiom_wordcount", "text = 'a b a c b a'\ncounts = {}\nfor w in text.split():\n    counts[w] = counts.get(w, 0) + 1\nfor k in sorted(counts):\n    print(k, counts[k])\n", "`sorted()` accepts only lists, not a dict's keys"),
+    # --- 6. dialect-aware formatting (AX-024) ------------------------------
+    ("str_fstring_containers", 'xs = [1, 2]\nys = [\'a\', \'b\']\nd = {\'k\': 1}\nt = (\'x\', 1)\nprint(f"bool={True} {False}")\nprint(f"ints={xs} strs={ys}")\nprint(f"dict={d}")\nprint(f"tup={t}")\nprint(str(xs))\nprint(str(d))\nprint(f"uni={[\'é\', \'世\']}")\nprint(f"empty={str([])}")\n', None),
 ]
 
 
