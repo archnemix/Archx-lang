@@ -2524,7 +2524,16 @@ fn dialect_matrix_is_the_table_the_compiler_obeys() {
     );
 
     // The summary count is derived from the rows, so it cannot go stale.
-    assert!(text.contains("of 11 rules differ between the contracts"), "{text}");
+    assert!(text.contains("of 12 rules differ between the contracts"), "{text}");
+
+    // AX-025: `range`/`enumerate` as values — compat materializes, native keeps fused loops.
+    let fci = text
+        .split("first-class iterables")
+        .nth(1)
+        .unwrap_or_else(|| panic!("missing row first-class iterables:\n{text}"));
+    assert!(fci.contains("compat: materialized eagerly to a list"), "fci compat cell:\n{text}");
+    assert!(fci.contains("native: loop-position only"), "fci native cell:\n{text}");
+    assert!(fci.contains("status: enforced"), "fci must be enforced:\n{text}");
 
     // AX-022: the three safety opt-outs are rows, and each is compat-rejected / native-allowed.
     for row in ["bounds-check opt-out", "negative-index opt-out", "overflow-assume opt-out"] {
@@ -2799,4 +2808,23 @@ dict={k: 1}
 ",
         "native compact form must stay stable"
     );
+}
+
+/// AX-025: native keeps `range`/`enumerate` loop-fused — value use is a targeted E0801, while
+/// compat materializes (`tests/conformance/107-range_enumerate_materialize.py` pins CPython parity).
+#[test]
+fn native_rejects_range_and_enumerate_in_value_position() {
+    for (name, call) in [("range", "range(3)"), ("enumerate", "enumerate([1, 2])")] {
+        let dir = temp_src(&format!("ax025-{name}"), "m.archx.lang", &format!(r#"# archx: dialect=native, version=1
+fn main() -> int:
+    print(list({call}))
+    return 0
+"#));
+        let src = dir.join("m.archx.lang");
+        let out = Command::new(archx()).arg(&src).arg("-o").arg(exe_path(&dir, "m")).output().unwrap();
+        assert!(!out.status.success(), "native `{call}` as a value must be rejected");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("E0801"), "{name} must carry E0801:\n{stderr}");
+        assert!(stderr.contains("compat-dialect feature"), "{name} message:\n{stderr}");
+    }
 }

@@ -99,6 +99,15 @@
         "src/codegen/io.rs"
       ],
       "url": "https://docs.python.org/3/library/string.html#format-string-syntax; https://doc.rust-lang.org/std/fmt/"
+    },
+    "first_class_iterables_ax025": {
+      "summary": "AX-025 comparative research for range/enumerate/zip as first-class values. Python: range is a lazy immutable sequence (O(1) memory, supports len/index/contains); enumerate/zip are lazy iterators; list() materializes. Rust: 0..n is a lazy Range iterator, .enumerate()/.zip() are lazy adapters, .collect::<Vec<_>>() materializes \u2014 laziness with explicit materialization. C: no such thing; loops only. LLVM: nothing builtin. CHOSEN DESIGN: compat materializes eagerly to list[int] / list[(int, T)] at codegen time (simple, safe, memory-safe with the standard checked allocation; the lazy range object is a future optimization since CPython range's observable surface is mostly len/index, which a list satisfies). Native deliberately keeps fused loops only: `range(...)`/`enumerate(...)` in value position are rejected with a targeted diagnostic pointing at `0..n`/list comprehensions, pinned by a new enforced divergence-matrix row (FirstClassIterables). zip() already materialized in both dialects and stays as is. Trip count mirrors the for-loop lowering: full ceil-division formula for negative steps, cheap (b-a+s-1)/s for constant-positive steps, step==0 rejected statically or via archx_zero_step_fail.",
+      "applied_in": [
+        "src/codegen/calls.rs",
+        "src/codegen/zip_loops.rs",
+        "src/dialect_rules.rs"
+      ],
+      "url": "https://docs.python.org/3/library/stdtypes.html#range; https://doc.rust-lang.org/std/ops/struct.Range.html"
     }
   }
 }

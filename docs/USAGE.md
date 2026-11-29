@@ -450,6 +450,15 @@ names = ["ada", "grace", "linus"]
 for idx, name in enumerate(names, 1):
     print(f"{idx}. {name}")
 
+# 3. Compat dialect: range/enumerate are also first-class values (AX-025) — they
+#    materialize eagerly to a list, matching CPython byte-for-byte:
+print(list(range(5, 0, -1)))      # [5, 4, 3, 2, 1]
+print(sum(range(5)))              # 10
+print(list(enumerate(["a", "b"])))  # [(0, 'a'), (1, 'b')]
+#    Native keeps loops fused: `range(...)`/`enumerate(...)` in value position are
+#    rejected with `E0801` (use `[i for i in 0..n]`); see the `first-class iterables`
+#    row of the dialect matrix (docs/DIALECTS.md).
+
 # 3. Direct element & character iteration:
 for ch in "archx":              # yields 1-byte SSO strings with zero heap allocation!
     print(ch, end=" ")

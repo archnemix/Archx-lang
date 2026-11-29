@@ -27,6 +27,14 @@ impl Codegen {
             if name == "zip" {
                 return self.eval_zip_value(args, None, span, out);
             }
+            // AX-025: compat materializes `range`/`enumerate` values; native rejects them here
+            // with a targeted diagnostic (the fused loop forms never reach this dispatch).
+            if name == "range" {
+                return self.eval_range_value(args, span, out);
+            }
+            if name == "enumerate" {
+                return self.eval_enumerate_value(args, span, out);
+            }
             if name == "sorted" {
                 return self.gen_sorted(args, &[], span, out);
             }

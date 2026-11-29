@@ -224,6 +224,7 @@ const RULES: &[(&str, &str)] = &[
     ("has no supported method", "E0504"),
     ("does not format", "E0402"),
     ("is native-only", "E0802"),
+    ("is a compat-dialect feature", "E0801"),
     ("safety opt-outs require an `@archx.unsafe", "E0803"),
     ("requires a non-empty proof", "E0803"),
     ("unknown decorator", "E0301"),

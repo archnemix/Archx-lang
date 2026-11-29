@@ -93,7 +93,12 @@ runtime failure — division by zero, an out-of-range index, or a missing dict k
   native: traps: panic message and exit 101
   status: enforced
 
-9 of 11 rules differ between the contracts.
+first-class iterables — `range(...)` or `enumerate(...)` in value position
+  compat: materialized eagerly to a list (`list(range(3))` == `[0, 1, 2]`)
+  native: loop-position only; value use rejected (`E0801`)
+  status: enforced
+
+10 of 12 rules differ between the contracts.
 Some rules are documented but not enforced yet; they are marked `planned` above and listed in docs/LIMITATIONS.md.
 ```
 

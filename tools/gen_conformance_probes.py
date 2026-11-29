@@ -151,6 +151,7 @@ PROBES: list[tuple[str, str, str | None]] = [
     ("misc_idiom_wordcount", "text = 'a b a c b a'\ncounts = {}\nfor w in text.split():\n    counts[w] = counts.get(w, 0) + 1\nfor k in sorted(counts):\n    print(k, counts[k])\n", "`sorted()` accepts only lists, not a dict's keys"),
     # --- 6. dialect-aware formatting (AX-024) ------------------------------
     ("str_fstring_containers", 'xs = [1, 2]\nys = [\'a\', \'b\']\nd = {\'k\': 1}\nt = (\'x\', 1)\nprint(f"bool={True} {False}")\nprint(f"ints={xs} strs={ys}")\nprint(f"dict={d}")\nprint(f"tup={t}")\nprint(str(xs))\nprint(str(d))\nprint(f"uni={[\'é\', \'世\']}")\nprint(f"empty={str([])}")\n', None),
+    ("range_enumerate_materialize", "print(list(range(3)))\nprint(list(range(5, 0, -1)))\nprint(list(range(2, 8, 2)))\nprint(sum(range(5)))\nprint(len(range(10)))\nprint(list(enumerate(['a', 'b'])))\nprint(list(enumerate([10, 20], 5)))\nprint(list(range(0)))\nprint(list(zip(['a', 'b'], [1, 2])))\n", None),
 ]
 
 

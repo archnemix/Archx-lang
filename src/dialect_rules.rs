@@ -47,6 +47,8 @@ pub enum Rule {
     MixedNumericArithmetic,
     /// How a runtime failure (division by zero, bad index, missing key) is reported.
     RuntimeFailure,
+    /// Whether `range(...)`/`enumerate(...)` may appear in value position (AX-025).
+    FirstClassIterables,
 }
 
 /// The value of a rule for a dialect.
@@ -84,6 +86,10 @@ pub enum RuleValue {
     Raises,
     /// A failure traps with `archx runtime panic` and exit 101.
     TrapsProcess,
+    /// `range(...)`/`enumerate(...)` materialize eagerly to a list.
+    Materialized,
+    /// `range(...)`/`enumerate(...)` exist in loop position only; value use is rejected.
+    FusedOnly,
 }
 
 impl RuleValue {
@@ -104,6 +110,8 @@ impl RuleValue {
             RuleValue::Widens => "widens to `float`",
             RuleValue::Raises => "raises a Python exception",
             RuleValue::TrapsProcess => "traps: panic message and exit 101",
+            RuleValue::Materialized => "materialized eagerly to a list (`list(range(3))` == `[0, 1, 2]`)",
+            RuleValue::FusedOnly => "loop-position only; value use rejected (`E0801`)",
         }
     }
 }
@@ -193,6 +201,12 @@ pub const ROWS: &[Row] = &[
         native: RuleValue::TrapsProcess,
         enforced: true,
     },
+    Row {
+        rule: Rule::FirstClassIterables,
+        compat: RuleValue::Materialized,
+        native: RuleValue::FusedOnly,
+        enforced: true,
+    },
 ];
 
 /// Reads the value of `rule` for `dialect`.
@@ -242,6 +256,7 @@ impl Rule {
             Rule::StrIndexUnit => "str index unit",
             Rule::MixedNumericArithmetic => "mixed numeric arithmetic",
             Rule::RuntimeFailure => "runtime failure",
+            Rule::FirstClassIterables => "first-class iterables",
         }
     }
 
@@ -259,6 +274,7 @@ impl Rule {
             Rule::StrIndexUnit => "indexing or slicing a `str`",
             Rule::MixedNumericArithmetic => "an arithmetic operator with one `int` and one `float`",
             Rule::RuntimeFailure => "division by zero, an out-of-range index, or a missing dict key",
+            Rule::FirstClassIterables => "`range(...)` or `enumerate(...)` in value position",
         }
     }
 }
@@ -336,7 +352,7 @@ mod tests {
 
     #[test]
     fn the_matrix_is_complete_and_enforcement_flags_are_honest() {
-        assert_eq!(all().len(), 11, "update the docs generator when this changes");
+        assert_eq!(all().len(), 12, "update the docs generator when this changes");
         assert!(
             !all_enforced(),
             "if every row is now enforced, update the wording in render_matrix and docs/DIALECTS.md"

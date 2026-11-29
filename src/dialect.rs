@@ -47,6 +47,14 @@ impl Dialect {
         }
     }
 
+    /// Whether `range(...)`/`enumerate(...)` may be used as first-class values (AX-025).
+    pub fn first_class_iterables(self) -> bool {
+        matches!(
+            self.rule(crate::dialect_rules::Rule::FirstClassIterables),
+            crate::dialect_rules::RuleValue::Materialized
+        )
+    }
+
     /// Whether a container's elements are printed with `repr()` (quoting strings) or as raw values.
     pub fn container_repr(self) -> bool {
         matches!(

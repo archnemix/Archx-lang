@@ -4,14 +4,14 @@
 is one file that is legal Python and legal Archx; the same bytes are run by `python3` and
 compiled by `archx`, and stdout is compared byte-for-byte. Do not edit by hand. -->
 
-* probes: 106
-* match CPython: 66
+* probes: 107
+* match CPython: 67
 * diverged: 0
 * documented gaps (xfail): 40
 * unexpected passes (xpass): 0
 * skipped: 0
 
-Reproducible probes matching CPython: **100.0%** (66 of 66).
+Reproducible probes matching CPython: **100.0%** (67 of 67).
 
 ## Documented gaps
 

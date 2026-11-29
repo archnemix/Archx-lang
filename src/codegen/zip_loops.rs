@@ -20,12 +20,21 @@ struct ZipSrc {
     value: String,
     data: String,
     len: String,
+    /// A `str` source iterates its characters; a `list[str]` source iterates whole strings.
+    /// Both have `elem_ty == Type::Str`, so the distinction must be carried (AX-025).
+    str_src: bool,
 }
 
 impl Codegen {
 
     /// Evaluates one zip source, extracting data pointer and length.
     fn eval_zip_source(&mut self, expr: &Expr, out: &mut String) -> Result<ZipSrc> {
+        self.eval_iter_source("zip(...)", expr, out)
+    }
+
+    /// Shared list/string source lowering for `zip(...)` and `enumerate(...)` (AX-025); the
+    /// `what` parameter is the builtin name used in diagnostics.
+    fn eval_iter_source(&mut self, what: &str, expr: &Expr, out: &mut String) -> Result<ZipSrc> {
         let (ty, value) = self.eval_expr(expr, out)?;
         match ty {
             Type::Array(elem) => {
@@ -38,6 +47,7 @@ impl Codegen {
                     value,
                     data,
                     len,
+                    str_src: false,
                 })
             }
             Type::Str => {
@@ -52,13 +62,11 @@ impl Codegen {
                     value,
                     data,
                     len,
+                    str_src: true,
                 })
             }
             other => Err(Diagnostic::new(
-                format!(
-                    "`zip(...)` requires lists or strings, found `{}`",
-                    other.name()
-                ),
+                format!("`{what}` requires lists or strings, found `{}`", other.name()),
                 expr.span,
             )),
         }
@@ -66,7 +74,7 @@ impl Codegen {
 
     /// Reads element `idx` of a zip source, yielding the unboxed value.
     fn load_zip_element(&mut self, src: &ZipSrc, idx: &str, out: &mut String) -> String {
-        if src.elem_ty == Type::Str {
+        if src.str_src {
             self.used_str_byte_at = true;
             let ch = self.next_tmp();
             let _ = writeln!(
@@ -619,6 +627,292 @@ impl Codegen {
         let _ = writeln!(out, "  {res} = load %ArchxVec, ptr {out_slot}, align 8");
         let filled = self.next_tmp();
         let _ = writeln!(out, "  {filled} = insertvalue %ArchxVec {res}, i64 {len_val}, 0");
+        self.stmt_temps.push(TempDrop {
+            val: filled.clone(),
+            ty: arr_ty.clone(),
+        });
+        Ok((arr_ty, filled))
+    }
+
+    // ---------------- AX-025: `range`/`enumerate` as first-class values ------------------
+
+    /// Evaluates one `range` argument as `i64` (`int` directly, `any` unboxed), like `gen_for`.
+    fn eval_range_int_arg(&mut self, expr: &Expr, out: &mut String) -> Result<String> {
+        let (ty, raw) = self.eval_expr(expr, out)?;
+        match ty {
+            Type::Int => Ok(raw),
+            Type::Any => self.emit_unbox_any(&Type::Int, &raw, expr.span, out),
+            _ => Err(Diagnostic::new(
+                format!("`range()` arguments must be `int`, found `{}`", ty.name()),
+                expr.span,
+            )),
+        }
+    }
+
+    /// Trip count of `range(start, end, step)`: `0` when the range is empty, otherwise
+    /// `(span - 1) / |step| + 1` (CPython's `ceil(span / |step|)`, overflow-safe). Every path
+    /// ends with a `>= 0` clamp, so the value is always a legal allocation count.
+    fn emit_range_len(
+        &mut self,
+        start: &str,
+        end: &str,
+        step: &str,
+        const_step: Option<i64>,
+        out: &mut String,
+    ) -> String {
+        // One path: `d = b - a` (or `a - b` for a negative step), len = d > 0 ? (d-1)/|step| + 1 : 0.
+        let emit_formula = |cg: &mut Self, d_expr: String, abs_step: String, out: &mut String| {
+            let d = cg.next_tmp();
+            let _ = writeln!(out, "  {d} = {d_expr}");
+            let pos = cg.next_tmp();
+            let _ = writeln!(out, "  {pos} = icmp sgt i64 {d}, 0");
+            let dm1 = cg.next_tmp();
+            let _ = writeln!(out, "  {dm1} = add i64 {d}, -1");
+            let q = cg.next_tmp();
+            let _ = writeln!(out, "  {q} = sdiv i64 {dm1}, {abs_step}");
+            let qp1 = cg.next_tmp();
+            let _ = writeln!(out, "  {qp1} = add i64 {q}, 1");
+            let len = cg.next_tmp();
+            let _ = writeln!(out, "  {len} = select i1 {pos}, i64 {qp1}, i64 0");
+            len
+        };
+        let len = match const_step {
+            Some(c) if c > 0 => emit_formula(self, format!("sub i64 {end}, {start}"), c.to_string(), out),
+            Some(c) => {
+                // c < 0 (zero was rejected); |c| fits because c != i64::MIN would be a literal.
+                let abs = c.unsigned_abs().to_string();
+                emit_formula(self, format!("sub i64 {start}, {end}"), abs, out)
+            }
+            None => {
+                // Dynamic step: trap on zero (same runtime check `for` uses), then pick the
+                // formula by the step's sign. i64::MIN wraps to itself; the clamp keeps it safe.
+                self.used_zero_step_fail = true;
+                let is_zero = self.next_tmp();
+                let _ = writeln!(out, "  {is_zero} = icmp eq i64 {step}, 0");
+                let ok_lbl = self.fresh_label("rangev.step.ok");
+                let bad_lbl = self.fresh_label("rangev.step.bad");
+                self.emit_cond_br(&is_zero, &bad_lbl, &ok_lbl, out);
+                self.start_block(&bad_lbl, out);
+                let _ = writeln!(out, "  call void @archx_zero_step_fail()");
+                let _ = writeln!(out, "  unreachable");
+                self.terminated = true;
+                self.start_block(&ok_lbl, out);
+                let is_pos = self.next_tmp();
+                let _ = writeln!(out, "  {is_pos} = icmp sgt i64 {step}, 0");
+                let pos_lbl = self.fresh_label("rangev.pos");
+                let neg_lbl = self.fresh_label("rangev.neg");
+                let join_lbl = self.fresh_label("rangev.join");
+                self.emit_cond_br(&is_pos, &pos_lbl, &neg_lbl, out);
+                self.start_block(&pos_lbl, out);
+                let pos_len = emit_formula(self, format!("sub i64 {end}, {start}"), step.to_string(), out);
+                self.emit_br(&join_lbl, out);
+                self.start_block(&neg_lbl, out);
+                let abs_step = self.next_tmp();
+                let _ = writeln!(out, "  {abs_step} = sub i64 0, {step}");
+                let neg_len = emit_formula(self, format!("sub i64 {start}, {end}"), abs_step, out);
+                self.emit_br(&join_lbl, out);
+                self.start_block(&join_lbl, out);
+                let len = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "  {len} = phi i64 [ {pos_len}, %{pos_lbl} ], [ {neg_len}, %{neg_lbl} ]"
+                );
+                len
+            }
+        };
+        // Allocation-count clamp: a wrapped length can never reach the allocator.
+        let nn = self.next_tmp();
+        let _ = writeln!(out, "  {nn} = icmp sgt i64 {len}, 0");
+        let clamped = self.next_tmp();
+        let _ = writeln!(out, "  {clamped} = select i1 {nn}, i64 {len}, i64 0");
+        clamped
+    }
+
+    /// Compat `range(...)` in value position materializes eagerly to `list[int]` (AX-025).
+    /// Native keeps `for i in 0..n` fused and rejects this with a targeted diagnostic.
+    pub(super) fn eval_range_value(
+        &mut self,
+        args: &[Expr],
+        span: Span,
+        out: &mut String,
+    ) -> Result<(Type, String)> {
+        if !self.dialect.first_class_iterables() {
+            return Err(Diagnostic::new(
+                "`range(...)` as a value is a compat-dialect feature; native keeps `for i in 0..n`                  loops fused — materialize with a comprehension such as `[i for i in 0..n]`",
+                span,
+            ));
+        }
+        if args.is_empty() || args.len() > 3 {
+            return Err(Diagnostic::new("`range()` expects 1, 2, or 3 arguments", span));
+        }
+        let mut vals = Vec::with_capacity(args.len());
+        for a in args {
+            vals.push(self.eval_range_int_arg(a, out)?);
+        }
+        let (start, end) = if vals.len() == 1 {
+            ("0".to_string(), vals[0].clone())
+        } else {
+            (vals[0].clone(), vals[1].clone())
+        };
+        let (step, const_step) = if vals.len() == 3 {
+            let c = eval_const_int(&args[2]);
+            if c == Some(0) {
+                return Err(Diagnostic::new("`range()` step cannot be zero", args[2].span));
+            }
+            (vals[2].clone(), c)
+        } else {
+            ("1".to_string(), Some(1))
+        };
+        let len_val = self.emit_range_len(&start, &end, &step, const_step, out);
+        self.flush_stmt_temps(out);
+        self.used_vec_type = true;
+
+        // Materialize: pre-sized buffer, then `data[i] = start + i * step`.
+        let bytes = self.emit_elem_bytes_val_mul(&len_val, "8", out);
+        let data = self.emit_checked_malloc(&bytes, out);
+        let v0 = self.build_vec_val("0", &len_val, &data, out);
+        let out_slot = self.next_slot("rangev.out");
+        let _ = writeln!(self.allocas, "  {out_slot} = alloca %ArchxVec, align 8");
+        let _ = writeln!(out, "  store %ArchxVec {v0}, ptr {out_slot}, align 8");
+
+        let idx_slot = self.next_slot("rangev.idx");
+        let _ = writeln!(self.allocas, "  {idx_slot} = alloca i64, align 8");
+        let _ = writeln!(out, "  store i64 0, ptr {idx_slot}, align 8");
+        let cond_lbl = self.fresh_label("rangev.cond");
+        let body_lbl = self.fresh_label("rangev.body");
+        let end_lbl = self.fresh_label("rangev.end");
+        self.emit_br(&cond_lbl, out);
+
+        self.start_block(&cond_lbl, out);
+        let i = self.next_tmp();
+        let _ = writeln!(out, "  {i} = load i64, ptr {idx_slot}, align 8");
+        let more = self.next_tmp();
+        let _ = writeln!(out, "  {more} = icmp slt i64 {i}, {len_val}");
+        self.emit_cond_br(&more, &body_lbl, &end_lbl, out);
+
+        self.start_block(&body_lbl, out);
+        let off = self.next_tmp();
+        let _ = writeln!(out, "  {off} = mul i64 {i}, {step}");
+        let val = self.next_tmp();
+        let _ = writeln!(out, "  {val} = add i64 {start}, {off}");
+        let ep = self.next_tmp();
+        let _ = writeln!(out, "  {ep} = getelementptr inbounds i64, ptr {data}, i64 {i}");
+        let _ = writeln!(out, "  store i64 {val}, ptr {ep}, align 8");
+        let inext = self.next_tmp();
+        let _ = writeln!(out, "  {inext} = add nuw nsw i64 {i}, 1");
+        let _ = writeln!(out, "  store i64 {inext}, ptr {idx_slot}, align 8");
+        self.emit_br(&cond_lbl, out);
+
+        self.start_block(&end_lbl, out);
+        let res = self.next_tmp();
+        let _ = writeln!(out, "  {res} = load %ArchxVec, ptr {out_slot}, align 8");
+        let filled = self.next_tmp();
+        let _ = writeln!(out, "  {filled} = insertvalue %ArchxVec {res}, i64 {len_val}, 0");
+        let arr_ty = Type::Array(Box::new(Type::Int));
+        self.stmt_temps.push(TempDrop {
+            val: filled.clone(),
+            ty: arr_ty.clone(),
+        });
+        Ok((arr_ty, filled))
+    }
+
+    /// Compat `enumerate(xs[, start])` in value position materializes to `list[(int, T)]` (AX-025).
+    pub(super) fn eval_enumerate_value(
+        &mut self,
+        args: &[Expr],
+        span: Span,
+        out: &mut String,
+    ) -> Result<(Type, String)> {
+        if !self.dialect.first_class_iterables() {
+            return Err(Diagnostic::new(
+                "`enumerate(...)` as a value is a compat-dialect feature; native keeps                  `for i, x in enumerate(xs)` fused — materialize with a comprehension",
+                span,
+            ));
+        }
+        if args.is_empty() || args.len() > 2 {
+            return Err(Diagnostic::new("`enumerate()` expects 1 or 2 arguments", span));
+        }
+        let start_val = if args.len() == 2 {
+            self.eval_range_int_arg(&args[1], out)?
+        } else {
+            "0".to_string()
+        };
+        let src = self.eval_iter_source("enumerate(...)", &args[0], out)?;
+        // Keep a temp source alive across the build loop, exactly as `eval_zip_value` does.
+        if self.claim_stmt_temp(&src.value) {
+            let ty = self.infer_ty(&args[0]).unwrap_or(Type::Any);
+            let slot = self.next_slot("enumv.src");
+            let ty_ir = ir_type(&ty);
+            let _ = writeln!(self.allocas, "  {slot} = alloca {ty_ir}, align 8");
+            let _ = writeln!(out, "  store {ty_ir} {}, ptr {slot}, align 8", src.value);
+            self.scopes
+                .last_mut()
+                .unwrap()
+                .owned_buffers
+                .push(DropTarget::TypedSlot {
+                    ptr: slot,
+                    ty,
+                });
+        }
+        self.flush_stmt_temps(out);
+
+        self.used_vec_type = true;
+        let elem_ty = Type::Tuple(vec![Type::Int, src.elem_ty.clone()]);
+        let arr_ty = Type::Array(Box::new(elem_ty.clone()));
+        let tup_ir = ir_type(&elem_ty);
+        let mem = elem_mem_ir_type(&elem_ty);
+        let elem_sz = self.emit_elem_sizeof(&elem_ty, out);
+        let bytes = self.emit_elem_bytes_val_mul(&src.len, &elem_sz, out);
+        let data = self.emit_checked_malloc(&bytes, out);
+        let v0 = self.build_vec_val("0", &src.len, &data, out);
+        let out_slot = self.next_slot("enumv.out");
+        let _ = writeln!(self.allocas, "  {out_slot} = alloca %ArchxVec, align 8");
+        let _ = writeln!(out, "  store %ArchxVec {v0}, ptr {out_slot}, align 8");
+
+        let idx_slot = self.next_slot("enumv.idx");
+        let _ = writeln!(self.allocas, "  {idx_slot} = alloca i64, align 8");
+        let _ = writeln!(out, "  store i64 0, ptr {idx_slot}, align 8");
+        let cond_lbl = self.fresh_label("enumv.cond");
+        let body_lbl = self.fresh_label("enumv.body");
+        let end_lbl = self.fresh_label("enumv.end");
+        self.emit_br(&cond_lbl, out);
+
+        self.start_block(&cond_lbl, out);
+        let i = self.next_tmp();
+        let _ = writeln!(out, "  {i} = load i64, ptr {idx_slot}, align 8");
+        let more = self.next_tmp();
+        let _ = writeln!(out, "  {more} = icmp slt i64 {i}, {}", src.len);
+        self.emit_cond_br(&more, &body_lbl, &end_lbl, out);
+
+        self.start_block(&body_lbl, out);
+        let tag = self.next_tmp();
+        let _ = writeln!(out, "  {tag} = add i64 {i}, {start_val}");
+        let agg0 = self.next_tmp();
+        let _ = writeln!(out, "  {agg0} = insertvalue {tup_ir} poison, i64 {tag}, 0");
+        let elem = self.load_zip_element(&src, &i, out);
+        let agg = self.next_tmp();
+        let _ = writeln!(
+            out,
+            "  {agg} = insertvalue {tup_ir} {agg0}, {} {elem}, 1",
+            ir_type(&src.elem_ty)
+        );
+        let ep = self.next_tmp();
+        let _ = writeln!(out, "  {ep} = getelementptr inbounds {mem}, ptr {data}, i64 {i}");
+        self.emit_elem_store(&elem_ty, &agg, &ep, out);
+        let inext = self.next_tmp();
+        let _ = writeln!(out, "  {inext} = add nuw nsw i64 {i}, 1");
+        let _ = writeln!(out, "  store i64 {inext}, ptr {idx_slot}, align 8");
+        self.emit_br(&cond_lbl, out);
+
+        self.start_block(&end_lbl, out);
+        let res = self.next_tmp();
+        let _ = writeln!(out, "  {res} = load %ArchxVec, ptr {out_slot}, align 8");
+        let filled = self.next_tmp();
+        let _ = writeln!(
+            out,
+            "  {filled} = insertvalue %ArchxVec {res}, i64 {}, 0",
+            src.len
+        );
         self.stmt_temps.push(TempDrop {
             val: filled.clone(),
             ty: arr_ty.clone(),
