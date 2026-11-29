@@ -1,4 +1,2 @@
-FAIL (link)  benchmarks/dict_bench.archx.lang
-FAIL (link)  benchmarks/dict_dynamic.archx.lang
-reproducible: 18 sources (IR + binary byte-identical across two compilations)
-checked 18 sources
+reproducible: 20 sources (IR + binary byte-identical across two compilations)
+checked 20 sources

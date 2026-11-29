@@ -2051,14 +2051,6 @@ declare void @exit(i32) local_unnamed_addr #3
 ; Function Attrs: nofree nounwind
 declare noundef i32 @sprintf(ptr noalias noundef writeonly captures(none), ptr noundef readonly captures(none), ...) local_unnamed_addr #4
 
-; Function Attrs: cold nofree noreturn nounwind
-define private fastcc void @archx_key_fail() unnamed_addr #3 {
-entry:
-  %puts = tail call i32 @puts(ptr nonnull dereferenceable(1) @str.2)
-  tail call void @exit(i32 101)
-  unreachable
-}
-
 ; Function Attrs: nofree norecurse nosync nounwind memory(read, inaccessiblemem: none)
 define private fastcc i64 @archx_dict_key_hash_at(ptr readonly captures(none) %keys, i64 %idx, i64 range(i64 0, 256) %kind) unnamed_addr #12 {
 entry:
@@ -3215,6 +3207,14 @@ archx_str_clone.exit:                             ; preds = %archx_dict_set_ctrl
   %kp.repack1 = getelementptr inbounds nuw i8, ptr %kp, i64 8
   store i64 %stored_k.elt2.pre-phi, ptr %kp.repack1, align 8
   br label %common.ret
+}
+
+; Function Attrs: cold nofree noreturn nounwind
+define private fastcc void @archx_key_fail() unnamed_addr #3 {
+entry:
+  %puts = tail call i32 @puts(ptr nonnull dereferenceable(1) @str.2)
+  tail call void @exit(i32 101)
+  unreachable
 }
 
 ; Function Attrs: mustprogress nocallback nofree nosync nounwind speculatable willreturn memory(none)

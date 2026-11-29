@@ -664,15 +664,6 @@ ret_same:
 @.fmt.pstr.nl = private unnamed_addr constant [6 x i8] c"%.*s\0A\00", align 1
 @.fmt.pstr = private unnamed_addr constant [5 x i8] c"%.*s\00", align 1
 
-; Compat `repr()` spelling for an element inside a container: CPython shows quotes around a string.
-define private void @archx_str_print_repr(%ArchxStr %s) nounwind {
-entry:
-  %q1 = call i32 @putchar(i32 39)
-  call fastcc void @archx_str_print(%ArchxStr %s, i1 false)
-  %q2 = call i32 @putchar(i32 39)
-  ret void
-}
-
 define private fastcc void @archx_str_print(%ArchxStr %s, i1 %newline) {
 entry:
   %tmp = alloca [12 x i8], align 4

@@ -1102,6 +1102,93 @@ done:
   ret void
 }
 
+define private fastcc void @archx_dict_drop_y_y(i64 %d) {
+entry:
+  %raw = and i64 %d, -4
+  %is_z = icmp eq i64 %raw, 0
+  br i1 %is_z, label %done, label %body
+body:
+  %hdr = inttoptr i64 %raw to ptr
+  %len = load i64, ptr %hdr, align 8
+  %ctrl_p = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 4
+  %keys_p = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 5
+  %vals_p = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 6
+  %ctrl = load ptr, ptr %ctrl_p, align 8
+  %keys = load ptr, ptr %keys_p, align 8
+  %vals = load ptr, ptr %vals_p, align 8
+  %i_slot = alloca i64, align 8
+  store i64 0, ptr %i_slot, align 8
+  br label %d_cond
+d_cond:
+  %i = load i64, ptr %i_slot, align 8
+  %more = icmp slt i64 %i, %len
+  br i1 %more, label %d_elem, label %free_hdr
+d_elem:
+  %t0 = getelementptr inbounds %ArchxAny, ptr %keys, i64 %i
+  %t1 = load %ArchxAny, ptr %t0, align 8
+  call fastcc void @archx_any_drop(%ArchxAny %t1)
+  %t2 = getelementptr inbounds %ArchxAny, ptr %vals, i64 %i
+  %t3 = load %ArchxAny, ptr %t2, align 8
+  call fastcc void @archx_any_drop(%ArchxAny %t3)
+  %inext = add nuw nsw i64 %i, 1
+  store i64 %inext, ptr %i_slot, align 8
+  br label %d_cond
+free_hdr:
+  %tag = and i64 %d, 3
+  %is_heap = icmp eq i64 %tag, 1
+  br i1 %is_heap, label %do_free, label %done
+do_free:
+  call void @free(ptr %ctrl)
+  call void @free(ptr %keys)
+  call void @free(ptr %vals)
+  call void @free(ptr %hdr)
+  br label %done
+done:
+  ret void
+}
+
+define private fastcc void @archx_set_drop_y(i64 %d) {
+entry:
+  %raw = and i64 %d, -4
+  %is_z = icmp eq i64 %raw, 0
+  br i1 %is_z, label %done, label %body
+body:
+  %hdr = inttoptr i64 %raw to ptr
+  %len = load i64, ptr %hdr, align 8
+  %ctrl_p = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 4
+  %keys_p = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 5
+  %vals_p = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 6
+  %ctrl = load ptr, ptr %ctrl_p, align 8
+  %keys = load ptr, ptr %keys_p, align 8
+  %vals = load ptr, ptr %vals_p, align 8
+  %i_slot = alloca i64, align 8
+  store i64 0, ptr %i_slot, align 8
+  br label %d_cond
+d_cond:
+  %i = load i64, ptr %i_slot, align 8
+  %more = icmp slt i64 %i, %len
+  br i1 %more, label %d_elem, label %free_hdr
+d_elem:
+  %t0 = getelementptr inbounds %ArchxAny, ptr %keys, i64 %i
+  %t1 = load %ArchxAny, ptr %t0, align 8
+  call fastcc void @archx_any_drop(%ArchxAny %t1)
+  %inext = add nuw nsw i64 %i, 1
+  store i64 %inext, ptr %i_slot, align 8
+  br label %d_cond
+free_hdr:
+  %tag = and i64 %d, 3
+  %is_heap = icmp eq i64 %tag, 1
+  br i1 %is_heap, label %do_free, label %done
+do_free:
+  call void @free(ptr %ctrl)
+  call void @free(ptr %keys)
+  call void @free(ptr %vals)
+  call void @free(ptr %hdr)
+  br label %done
+done:
+  ret void
+}
+
 define private fastcc %ArchxVec @archx_vec_clone_y(%ArchxVec %v) {
 entry:
   %len = extractvalue %ArchxVec %v, 0
@@ -1150,51 +1237,6 @@ finish:
   ret %ArchxVec %t11
 }
 
-define private fastcc void @archx_dict_drop_y_y(i64 %d) {
-entry:
-  %raw = and i64 %d, -4
-  %is_z = icmp eq i64 %raw, 0
-  br i1 %is_z, label %done, label %body
-body:
-  %hdr = inttoptr i64 %raw to ptr
-  %len = load i64, ptr %hdr, align 8
-  %ctrl_p = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 4
-  %keys_p = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 5
-  %vals_p = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 6
-  %ctrl = load ptr, ptr %ctrl_p, align 8
-  %keys = load ptr, ptr %keys_p, align 8
-  %vals = load ptr, ptr %vals_p, align 8
-  %i_slot = alloca i64, align 8
-  store i64 0, ptr %i_slot, align 8
-  br label %d_cond
-d_cond:
-  %i = load i64, ptr %i_slot, align 8
-  %more = icmp slt i64 %i, %len
-  br i1 %more, label %d_elem, label %free_hdr
-d_elem:
-  %t0 = getelementptr inbounds %ArchxAny, ptr %keys, i64 %i
-  %t1 = load %ArchxAny, ptr %t0, align 8
-  call fastcc void @archx_any_drop(%ArchxAny %t1)
-  %t2 = getelementptr inbounds %ArchxAny, ptr %vals, i64 %i
-  %t3 = load %ArchxAny, ptr %t2, align 8
-  call fastcc void @archx_any_drop(%ArchxAny %t3)
-  %inext = add nuw nsw i64 %i, 1
-  store i64 %inext, ptr %i_slot, align 8
-  br label %d_cond
-free_hdr:
-  %tag = and i64 %d, 3
-  %is_heap = icmp eq i64 %tag, 1
-  br i1 %is_heap, label %do_free, label %done
-do_free:
-  call void @free(ptr %ctrl)
-  call void @free(ptr %keys)
-  call void @free(ptr %vals)
-  call void @free(ptr %hdr)
-  br label %done
-done:
-  ret void
-}
-
 define private fastcc i64 @archx_dict_clone_y_y(i64 %d) {
 entry:
   %dst = call fastcc i64 @archx_dict_new(i64 103079221250, ptr null)
@@ -1234,48 +1276,6 @@ c_body:
   br label %c_cond
 done:
   ret i64 %dst
-}
-
-define private fastcc void @archx_set_drop_y(i64 %d) {
-entry:
-  %raw = and i64 %d, -4
-  %is_z = icmp eq i64 %raw, 0
-  br i1 %is_z, label %done, label %body
-body:
-  %hdr = inttoptr i64 %raw to ptr
-  %len = load i64, ptr %hdr, align 8
-  %ctrl_p = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 4
-  %keys_p = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 5
-  %vals_p = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 6
-  %ctrl = load ptr, ptr %ctrl_p, align 8
-  %keys = load ptr, ptr %keys_p, align 8
-  %vals = load ptr, ptr %vals_p, align 8
-  %i_slot = alloca i64, align 8
-  store i64 0, ptr %i_slot, align 8
-  br label %d_cond
-d_cond:
-  %i = load i64, ptr %i_slot, align 8
-  %more = icmp slt i64 %i, %len
-  br i1 %more, label %d_elem, label %free_hdr
-d_elem:
-  %t0 = getelementptr inbounds %ArchxAny, ptr %keys, i64 %i
-  %t1 = load %ArchxAny, ptr %t0, align 8
-  call fastcc void @archx_any_drop(%ArchxAny %t1)
-  %inext = add nuw nsw i64 %i, 1
-  store i64 %inext, ptr %i_slot, align 8
-  br label %d_cond
-free_hdr:
-  %tag = and i64 %d, 3
-  %is_heap = icmp eq i64 %tag, 1
-  br i1 %is_heap, label %do_free, label %done
-do_free:
-  call void @free(ptr %ctrl)
-  call void @free(ptr %keys)
-  call void @free(ptr %vals)
-  call void @free(ptr %hdr)
-  br label %done
-done:
-  ret void
 }
 
 define private fastcc i64 @archx_set_clone_y(i64 %d) {
@@ -1514,36 +1514,6 @@ ret_same:
   ret %ArchxStr %s
 }
 
-define private fastcc %ArchxStr @archx_str_promote(%ArchxStr %s) {
-entry:
-  %w0 = extractvalue %ArchxStr %s, 0
-  %len = and i64 %w0, 4294967295
-  %long = icmp ugt i64 %len, 12
-  br i1 %long, label %chk_reg, label %ret_same
-chk_reg:
-  %w1 = extractvalue %ArchxStr %s, 1
-  %tag = and i64 %w1, 3
-  %is_reg = icmp eq i64 %tag, 2
-  br i1 %is_reg, label %dup_heap, label %ret_same
-dup_heap:
-  %src_i = and i64 %w1, -4
-  %src = inttoptr i64 %src_i to ptr
-  %dst = call noalias align 16 ptr @malloc(i64 %len)
-  %isnull = icmp eq ptr %dst, null
-  br i1 %isnull, label %oom, label %copy
-oom:
-  call void @archx_oom_fail()
-  unreachable
-copy:
-  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 1 %dst, ptr nonnull align 1 %src, i64 %len, i1 false)
-  %dst_i = ptrtoint ptr %dst to i64
-  %tagged = or i64 %dst_i, 1
-  %out = insertvalue %ArchxStr %s, i64 %tagged, 1
-  ret %ArchxStr %out
-ret_same:
-  ret %ArchxStr %s
-}
-
 define private fastcc i1 @archx_str_eq(%ArchxStr %a, %ArchxStr %b) alwaysinline nounwind {
 entry:
   %aw0 = extractvalue %ArchxStr %a, 0
@@ -1581,15 +1551,6 @@ ret_false:
 
 @.fmt.pstr.nl = private unnamed_addr constant [6 x i8] c"%.*s\0A\00", align 1
 @.fmt.pstr = private unnamed_addr constant [5 x i8] c"%.*s\00", align 1
-
-; Compat `repr()` spelling for an element inside a container: CPython shows quotes around a string.
-define private void @archx_str_print_repr(%ArchxStr %s) nounwind {
-entry:
-  %q1 = call i32 @putchar(i32 39)
-  call fastcc void @archx_str_print(%ArchxStr %s, i1 false)
-  %q2 = call i32 @putchar(i32 39)
-  ret void
-}
 
 define private fastcc void @archx_str_print(%ArchxStr %s, i1 %newline) {
 entry:
@@ -1775,15 +1736,6 @@ copy_long:
 define private void @archx_bounds_fail(i64 %idx, i64 %len) cold noreturn nounwind {
 entry:
   %c = call i32 (ptr, ...) @printf(ptr @.err.bounds, i64 %idx, i64 %len)
-  call void @exit(i32 101)
-  unreachable
-}
-
-@.err.pop = private unnamed_addr constant [46 x i8] c"archx runtime panic: pop from an empty array\0A\00", align 1
-
-define private void @archx_pop_empty_fail() cold noreturn nounwind {
-entry:
-  %c = call i32 (ptr, ...) @printf(ptr @.err.pop)
   call void @exit(i32 101)
   unreachable
 }
@@ -2016,78 +1968,6 @@ load_b:
 }
 
 
-define private fastcc i64 @archx_str_find(%ArchxStr %hay, %ArchxStr %needle) nounwind {
-entry:
-  %atmp = alloca [12 x i8], align 4
-  %btmp = alloca [12 x i8], align 4
-  %hw0 = extractvalue %ArchxStr %hay, 0
-  %nw0 = extractvalue %ArchxStr %needle, 0
-  %hlen = and i64 %hw0, 4294967295
-  %nlen = and i64 %nw0, 4294967295
-  %nz = icmp eq i64 %nlen, 0
-  br i1 %nz, label %ret_zero, label %chk_len
-ret_zero:
-  ret i64 0
-chk_len:
-  %too_long = icmp ugt i64 %nlen, %hlen
-  br i1 %too_long, label %ret_neg1, label %mat_a
-mat_a:
-  %hw1 = extractvalue %ArchxStr %hay, 1
-  %hshort = icmp ule i64 %hlen, 12
-  br i1 %hshort, label %mat_as, label %mat_al
-mat_as:
-  %hp4 = lshr i64 %hw0, 32
-  %hp32 = trunc i64 %hp4 to i32
-  store i32 %hp32, ptr %atmp, align 4
-  %at4 = getelementptr inbounds i8, ptr %atmp, i64 4
-  store i64 %hw1, ptr %at4, align 4
-  br label %mat_b
-mat_al:
-  %hraw = and i64 %hw1, -4
-  %hlp = inttoptr i64 %hraw to ptr
-  br label %mat_b
-mat_b:
-  %hptr = phi ptr [ %atmp, %mat_as ], [ %hlp, %mat_al ]
-  %nw1 = extractvalue %ArchxStr %needle, 1
-  %nshort = icmp ule i64 %nlen, 12
-  br i1 %nshort, label %mat_bs, label %mat_bl
-mat_bs:
-  %np4 = lshr i64 %nw0, 32
-  %np32 = trunc i64 %np4 to i32
-  store i32 %np32, ptr %btmp, align 4
-  %bt4 = getelementptr inbounds i8, ptr %btmp, i64 4
-  store i64 %nw1, ptr %bt4, align 4
-  br label %loop_pre
-mat_bl:
-  %nraw = and i64 %nw1, -4
-  %nlp = inttoptr i64 %nraw to ptr
-  br label %loop_pre
-loop_pre:
-  %nptr = phi ptr [ %btmp, %mat_bs ], [ %nlp, %mat_bl ]
-  %max_i = sub nuw nsw i64 %hlen, %nlen
-  %first_b = load i8, ptr %nptr, align 1
-  br label %loop
-loop:
-  %i = phi i64 [ 0, %loop_pre ], [ %inext, %step ]
-  %hp = getelementptr inbounds i8, ptr %hptr, i64 %i
-  %hb = load i8, ptr %hp, align 1
-  %b_eq = icmp eq i8 %hb, %first_b
-  br i1 %b_eq, label %do_mc, label %step
-do_mc:
-  %mc = call i32 @memcmp(ptr nonnull %hp, ptr nonnull %nptr, i64 %nlen)
-  %hit = icmp eq i32 %mc, 0
-  br i1 %hit, label %found, label %step
-found:
-  ret i64 %i
-step:
-  %inext = add nuw nsw i64 %i, 1
-  %more = icmp ule i64 %inext, %max_i
-  br i1 %more, label %loop, label %ret_neg1
-ret_neg1:
-  ret i64 -1
-}
-
-
 define private fastcc %ArchxStr @archx_str_repeat(%ArchxStr %s, i64 %n, ptr %reg) {
 entry:
   %tmp = alloca [12 x i8], align 4
@@ -2176,25 +2056,6 @@ entry:
 
 declare i32 @sprintf(ptr nocapture writeonly, ptr nocapture readonly, ...) nounwind
 declare double @strtod(ptr nocapture readonly, ptr nocapture writeonly) nounwind
-declare double @llvm.pow.f64(double, double) nounwind readnone speculatable
-declare double @llvm.floor.f64(double) nounwind readnone speculatable
-declare i64 @llvm.fptosi.sat.i64.f64(double) nounwind readnone speculatable
-@.err.key = private unnamed_addr constant [58 x i8] c"archx runtime panic: KeyError: key not found in dict/set\0A\00", align 1
-
-define private void @archx_key_fail() cold noreturn nounwind {
-entry:
-  %c = call i32 (ptr, ...) @printf(ptr @.err.key)
-  call void @exit(i32 101)
-  unreachable
-}
-@.err.type = private unnamed_addr constant [36 x i8] c"archx runtime panic: TypeError: %s\0A\00", align 1
-
-define private void @archx_type_fail(ptr %msg) cold noreturn nounwind {
-entry:
-  %c = call i32 (ptr, ...) @printf(ptr @.err.type, ptr %msg)
-  call void @exit(i32 101)
-  unreachable
-}
 
 define private fastcc { i64, i64 } @archx_slice_bounds(i64 %len, i64 %start, i1 %has_start, i64 %stop, i1 %has_stop, i64 %step) {
 entry:
@@ -2296,6 +2157,7 @@ finish:
   %r1 = insertvalue { i64, i64 } %r0, i64 %out_c, 1
   ret { i64, i64 } %r1
 }
+
 
 define private fastcc %ArchxStr @archx_str_slice(%ArchxStr %s, i64 %start, i1 %has_start, i64 %stop, i1 %has_stop, i64 %step, ptr %reg) {
 entry:
@@ -3407,15 +3269,10 @@ fupdate:
 done:
   ret void
 }
-@.fmt.lbrace = private unnamed_addr constant [2 x i8] c"{\00", align 1
-@.fmt.rbrace = private unnamed_addr constant [2 x i8] c"}\00", align 1
-@.fmt.colon = private unnamed_addr constant [3 x i8] c": \00", align 1
-@.fmt.nl = private unnamed_addr constant [2 x i8] c"\0A\00", align 1
 @.any.unhash = private unnamed_addr constant [36 x i8] c"mutable list/dict/set is unhashable\00", align 1
 @.any.badop = private unnamed_addr constant [48 x i8] c"unsupported operand types for dynamic operation\00", align 1
 @.any.badidx = private unnamed_addr constant [59 x i8] c"dynamic value is not subscriptable or index has wrong type\00", align 1
 @.any.badlen = private unnamed_addr constant [41 x i8] c"object of this dynamic type has no len()\00", align 1
-@.any.badin = private unnamed_addr constant [44 x i8] c"argument of dynamic 'in' is not a container\00", align 1
 @.tn.none = private unnamed_addr constant [9 x i8] c"NoneType\00", align 1
 @.tn.bool = private unnamed_addr constant [5 x i8] c"bool\00", align 1
 @.tn.int = private unnamed_addr constant [4 x i8] c"int\00", align 1
@@ -3525,58 +3382,6 @@ c_set:
   %ec = call fastcc i64 @archx_set_clone_y(i64 %w1)
   %ae0 = insertvalue %ArchxAny { i64 7, i64 0, i64 0 }, i64 %ec, 1
   ret %ArchxAny %ae0
-}
-
-define private fastcc %ArchxAny @archx_any_promote(%ArchxAny %v) {
-entry:
-  %tag = extractvalue %ArchxAny %v, 0
-  %pod = icmp ult i64 %tag, 4
-  br i1 %pod, label %ret_self, label %do_prom
-ret_self:
-  ret %ArchxAny %v
-do_prom:
-  %c = call fastcc %ArchxAny @archx_any_clone(%ArchxAny %v)
-  call fastcc void @archx_any_drop(%ArchxAny %v)
-  ret %ArchxAny %c
-}
-
-define private fastcc i1 @archx_any_truthy(%ArchxAny %v) nounwind {
-entry:
-  %tag = extractvalue %ArchxAny %v, 0
-  %w1 = extractvalue %ArchxAny %v, 1
-  %is0 = icmp eq i64 %tag, 0
-  br i1 %is0, label %ret_f, label %chk_num
-ret_f:
-  ret i1 false
-chk_num:
-  %le2 = icmp ule i64 %tag, 2
-  br i1 %le2, label %t_int, label %chk_flt
-t_int:
-  %nz = icmp ne i64 %w1, 0
-  ret i1 %nz
-chk_flt:
-  %is3 = icmp eq i64 %tag, 3
-  br i1 %is3, label %t_flt, label %chk_str
-t_flt:
-  %fv = bitcast i64 %w1 to double
-  %fnz = fcmp une double %fv, 0.0
-  ret i1 %fnz
-chk_str:
-  %is4 = icmp eq i64 %tag, 4
-  br i1 %is4, label %t_str, label %t_ptr
-t_str:
-  %slen = and i64 %w1, 4294967295
-  %snz = icmp ne i64 %slen, 0
-  ret i1 %snz
-t_ptr:
-  %raw = and i64 %w1, -4
-  %pz = icmp eq i64 %raw, 0
-  br i1 %pz, label %ret_f, label %t_load_len
-t_load_len:
-  %hp = inttoptr i64 %raw to ptr
-  %clen = load i64, ptr %hp, align 8
-  %cnz = icmp sgt i64 %clen, 0
-  ret i1 %cnz
 }
 
 define private fastcc i64 @archx_any_hash(%ArchxAny %v) {
@@ -4066,205 +3871,6 @@ bad_idx:
   unreachable
 }
 
-define private fastcc void @archx_any_set_idx(%ArchxAny %target, %ArchxAny %idx, %ArchxAny %val) {
-entry:
-  %ttag = extractvalue %ArchxAny %target, 0
-  %tw1 = extractvalue %ArchxAny %target, 1
-  %itag = extractvalue %ArchxAny %idx, 0
-  %iw1 = extractvalue %ArchxAny %idx, 1
-  %is_list = icmp eq i64 %ttag, 5
-  br i1 %is_list, label %s_list, label %chk_dict
-s_list:
-  %i_ok = icmp eq i64 %itag, 2
-  br i1 %i_ok, label %sl_do, label %bad_idx
-sl_do:
-  %lraw = and i64 %tw1, -4
-  %lp = inttoptr i64 %lraw to ptr
-  %lvec = load %ArchxVec, ptr %lp, align 8
-  %llen = extractvalue %ArchxVec %lvec, 0
-  %neg = icmp slt i64 %iw1, 0
-  %adj = add i64 %iw1, %llen
-  %eff = select i1 %neg, i64 %adj, i64 %iw1
-  %oob = icmp uge i64 %eff, %llen
-  br i1 %oob, label %sl_oob, label %sl_ok
-sl_oob:
-  call void @archx_bounds_fail(i64 %iw1, i64 %llen)
-  unreachable
-sl_ok:
-  %ldat = extractvalue %ArchxVec %lvec, 2
-  %ep = getelementptr inbounds %ArchxAny, ptr %ldat, i64 %eff
-  %old = load %ArchxAny, ptr %ep, align 8
-  %vc = call fastcc %ArchxAny @archx_any_clone(%ArchxAny %val)
-  call fastcc void @archx_any_drop(%ArchxAny %old)
-  store %ArchxAny %vc, ptr %ep, align 8
-  ret void
-chk_dict:
-  %is_dict = icmp eq i64 %ttag, 6
-  br i1 %is_dict, label %s_dict, label %bad_idx
-s_dict:
-  %up = call fastcc { i64, i1 } @archx_dict_upsert_any(i64 %tw1, %ArchxAny %idx)
-  %didx = extractvalue { i64, i1 } %up, 0
-  %existed = extractvalue { i64, i1 } %up, 1
-  %draw = and i64 %tw1, -4
-  %dh = inttoptr i64 %draw to ptr
-  %dvp = getelementptr inbounds %ArchxDictHdr, ptr %dh, i32 0, i32 6
-  %dvals = load ptr, ptr %dvp, align 8
-  %vp = getelementptr inbounds %ArchxAny, ptr %dvals, i64 %didx
-  %vc2 = call fastcc %ArchxAny @archx_any_clone(%ArchxAny %val)
-  br i1 %existed, label %sd_drop_old, label %sd_store
-sd_drop_old:
-  %oldv = load %ArchxAny, ptr %vp, align 8
-  call fastcc void @archx_any_drop(%ArchxAny %oldv)
-  br label %sd_store
-sd_store:
-  store %ArchxAny %vc2, ptr %vp, align 8
-  ret void
-bad_idx:
-  call void @archx_type_fail(ptr @.any.badidx)
-  unreachable
-}
-
-define private fastcc i1 @archx_any_in(%ArchxAny %needle, %ArchxAny %hay) {
-entry:
-  %htag = extractvalue %ArchxAny %hay, 0
-  %hw1 = extractvalue %ArchxAny %hay, 1
-  %hw2 = extractvalue %ArchxAny %hay, 2
-  %is_list = icmp eq i64 %htag, 5
-  br i1 %is_list, label %in_list, label %chk_ds
-in_list:
-  %lraw = and i64 %hw1, -4
-  %lp = inttoptr i64 %lraw to ptr
-  %lvec = load %ArchxVec, ptr %lp, align 8
-  %llen = extractvalue %ArchxVec %lvec, 0
-  %ldat = extractvalue %ArchxVec %lvec, 2
-  br label %ll_cond
-ll_cond:
-  %li = phi i64 [ 0, %in_list ], [ %li_next, %ll_next ]
-  %lmore = icmp slt i64 %li, %llen
-  br i1 %lmore, label %ll_body, label %ret_f
-ll_body:
-  %ep = getelementptr inbounds %ArchxAny, ptr %ldat, i64 %li
-  %ev = load %ArchxAny, ptr %ep, align 8
-  %eq = call fastcc i1 @archx_any_eq(%ArchxAny %needle, %ArchxAny %ev)
-  br i1 %eq, label %ret_t, label %ll_next
-ll_next:
-  %li_next = add nuw nsw i64 %li, 1
-  br label %ll_cond
-chk_ds:
-  %is_d = icmp eq i64 %htag, 6
-  %is_s = icmp eq i64 %htag, 7
-  %is_ds = or i1 %is_d, %is_s
-  br i1 %is_ds, label %in_ds, label %chk_str
-in_ds:
-  %didx = call fastcc i64 @archx_dict_lookup_any(i64 %hw1, %ArchxAny %needle)
-  %fnd = icmp sge i64 %didx, 0
-  ret i1 %fnd
-chk_str:
-  %nt = extractvalue %ArchxAny %needle, 0
-  %is_hs = icmp eq i64 %htag, 4
-  %is_ns = icmp eq i64 %nt, 4
-  %both_s = and i1 %is_hs, %is_ns
-  br i1 %both_s, label %in_str, label %bad
-in_str:
-  %nw1 = extractvalue %ArchxAny %needle, 1
-  %nw2 = extractvalue %ArchxAny %needle, 2
-  %hs0 = insertvalue %ArchxStr poison, i64 %hw1, 0
-  %hs = insertvalue %ArchxStr %hs0, i64 %hw2, 1
-  %ns0 = insertvalue %ArchxStr poison, i64 %nw1, 0
-  %ns = insertvalue %ArchxStr %ns0, i64 %nw2, 1
-  %pos = call fastcc i64 @archx_str_find(%ArchxStr %hs, %ArchxStr %ns)
-  %sfnd = icmp sge i64 %pos, 0
-  ret i1 %sfnd
-ret_t:
-  ret i1 true
-ret_f:
-  ret i1 false
-bad:
-  call void @archx_type_fail(ptr @.any.badin)
-  unreachable
-}
-
-define private fastcc %ArchxAny @archx_any_neg(%ArchxAny %v) {
-entry:
-  %tag = extractvalue %ArchxAny %v, 0
-  %w1 = extractvalue %ArchxAny %v, 1
-  %le2 = icmp uge i64 %tag, 1
-  %le2b = icmp ule i64 %tag, 2
-  %is_i = and i1 %le2, %le2b
-  br i1 %is_i, label %n_int, label %chk_f
-n_int:
-  %ni = sub i64 0, %w1
-  %ri = insertvalue %ArchxAny { i64 2, i64 0, i64 0 }, i64 %ni, 1
-  ret %ArchxAny %ri
-chk_f:
-  %is_f = icmp eq i64 %tag, 3
-  br i1 %is_f, label %n_flt, label %bad
-n_flt:
-  %fv = bitcast i64 %w1 to double
-  %nf = fneg double %fv
-  %nfi = bitcast double %nf to i64
-  %rf = insertvalue %ArchxAny { i64 3, i64 0, i64 0 }, i64 %nfi, 1
-  ret %ArchxAny %rf
-bad:
-  call void @archx_type_fail(ptr @.any.badop)
-  unreachable
-}
-
-define private fastcc i1 @archx_any_cmp(%ArchxAny %a, %ArchxAny %b, i64 %op) {
-entry:
-  %ta = extractvalue %ArchxAny %a, 0
-  %tb = extractvalue %ArchxAny %b, 0
-  %wa1 = extractvalue %ArchxAny %a, 1
-  %wb1 = extractvalue %ArchxAny %b, 1
-  %na1 = icmp uge i64 %ta, 1
-  %na2 = icmp ule i64 %ta, 3
-  %na = and i1 %na1, %na2
-  %nb1 = icmp uge i64 %tb, 1
-  %nb2 = icmp ule i64 %tb, 3
-  %nb = and i1 %nb1, %nb2
-  %both_num = and i1 %na, %nb
-  br i1 %both_num, label %num_cmp, label %bad
-num_cmp:
-  %fa_is = icmp eq i64 %ta, 3
-  %fb_is = icmp eq i64 %tb, 3
-  %any_f = or i1 %fa_is, %fb_is
-  br i1 %any_f, label %f_cmp, label %i_cmp
-i_cmp:
-  %ilt = icmp slt i64 %wa1, %wb1
-  %igt = icmp sgt i64 %wa1, %wb1
-  %ile = icmp sle i64 %wa1, %wb1
-  %ige = icmp sge i64 %wa1, %wb1
-  %is0 = icmp eq i64 %op, 0
-  %is1 = icmp eq i64 %op, 1
-  %is2 = icmp eq i64 %op, 2
-  %r01 = select i1 %is0, i1 %ilt, i1 %igt
-  %r012 = select i1 %is2, i1 %ile, i1 %r01
-  %is3 = icmp eq i64 %op, 3
-  %ri = select i1 %is3, i1 %ige, i1 %r012
-  ret i1 %ri
-f_cmp:
-  %da_b = bitcast i64 %wa1 to double
-  %da_i = sitofp i64 %wa1 to double
-  %da = select i1 %fa_is, double %da_b, double %da_i
-  %db_b = bitcast i64 %wb1 to double
-  %db_i = sitofp i64 %wb1 to double
-  %db = select i1 %fb_is, double %db_b, double %db_i
-  %flt = fcmp olt double %da, %db
-  %fgt = fcmp ogt double %da, %db
-  %fle = fcmp ole double %da, %db
-  %fge = fcmp oge double %da, %db
-  %fs0 = icmp eq i64 %op, 0
-  %fs2 = icmp eq i64 %op, 2
-  %fs3 = icmp eq i64 %op, 3
-  %fr01 = select i1 %fs0, i1 %flt, i1 %fgt
-  %fr012 = select i1 %fs2, i1 %fle, i1 %fr01
-  %rf = select i1 %fs3, i1 %fge, i1 %fr012
-  ret i1 %rf
-bad:
-  call void @archx_type_fail(ptr @.any.badop)
-  unreachable
-}
-
 define private fastcc %ArchxAny @archx_any_binop(%ArchxAny %a, %ArchxAny %b, i64 %op, ptr %reg) {
 entry:
   %ta = extractvalue %ArchxAny %a, 0
@@ -4503,6 +4109,26 @@ bad_op:
   call void @archx_type_fail(ptr @.any.badop)
   unreachable
 }
+@.err.key = private unnamed_addr constant [58 x i8] c"archx runtime panic: KeyError: key not found in dict/set\0A\00", align 1
+
+define private void @archx_key_fail() cold noreturn nounwind {
+entry:
+  %c = call i32 (ptr, ...) @printf(ptr @.err.key)
+  call void @exit(i32 101)
+  unreachable
+}
+@.err.type = private unnamed_addr constant [36 x i8] c"archx runtime panic: TypeError: %s\0A\00", align 1
+
+define private void @archx_type_fail(ptr %msg) cold noreturn nounwind {
+entry:
+  %c = call i32 (ptr, ...) @printf(ptr @.err.type, ptr %msg)
+  call void @exit(i32 101)
+  unreachable
+}
+@.fmt.lbrace = private unnamed_addr constant [2 x i8] c"{\00", align 1
+@.fmt.rbrace = private unnamed_addr constant [2 x i8] c"}\00", align 1
+@.fmt.colon = private unnamed_addr constant [3 x i8] c": \00", align 1
+@.fmt.nl = private unnamed_addr constant [2 x i8] c"\0A\00", align 1
 declare i32 @llvm.cttz.i32(i32, i1 immarg) nounwind readnone speculatable
 
 !llvm.module.flags = !{!0, !1, !2}

@@ -27,12 +27,12 @@ target triple = "x86_64-pc-linux-gnu"
 @.fmt.pstr = private unnamed_addr constant [5 x i8] c"%.*s\00", align 1
 @.err.bounds = private unnamed_addr constant [63 x i8] c"archx runtime panic: index %lld out of bounds for length %lld\0A\00", align 1
 @.fmt.i64s = private unnamed_addr constant [5 x i8] c"%lld\00", align 1
-@.err.type = private unnamed_addr constant [36 x i8] c"archx runtime panic: TypeError: %s\0A\00", align 1
-@.fmt.colon = private unnamed_addr constant [3 x i8] c": \00", align 1
 @.any.unhash = private unnamed_addr constant [36 x i8] c"mutable list/dict/set is unhashable\00", align 1
 @.any.badop = private unnamed_addr constant [48 x i8] c"unsupported operand types for dynamic operation\00", align 1
 @.any.badidx = private unnamed_addr constant [59 x i8] c"dynamic value is not subscriptable or index has wrong type\00", align 1
 @.any.badlen = private unnamed_addr constant [41 x i8] c"object of this dynamic type has no len()\00", align 1
+@.err.type = private unnamed_addr constant [36 x i8] c"archx runtime panic: TypeError: %s\0A\00", align 1
+@.fmt.colon = private unnamed_addr constant [3 x i8] c": \00", align 1
 @str = private unnamed_addr constant [38 x i8] c"archx runtime panic: integer overflow\00", align 1
 @str.1 = private unnamed_addr constant [35 x i8] c"archx runtime panic: out of memory\00", align 1
 @str.3 = private unnamed_addr constant [57 x i8] c"archx runtime panic: KeyError: key not found in dict/set\00", align 1
@@ -3423,25 +3423,6 @@ declare noundef i32 @sprintf(ptr noalias noundef writeonly captures(none), ptr n
 ; Function Attrs: mustprogress nocallback nofree nounwind willreturn
 declare double @strtod(ptr readonly captures(none), ptr writeonly captures(none)) local_unnamed_addr #13
 
-; Function Attrs: mustprogress nocallback nofree nosync nounwind speculatable willreturn memory(none)
-declare i64 @llvm.fptosi.sat.i64.f64(double) #11
-
-; Function Attrs: cold nofree noreturn nounwind
-define private fastcc void @archx_key_fail() unnamed_addr #3 {
-entry:
-  %puts = tail call i32 @puts(ptr nonnull dereferenceable(1) @str.3)
-  tail call void @exit(i32 101)
-  unreachable
-}
-
-; Function Attrs: cold nofree noreturn nounwind
-define private fastcc void @archx_type_fail(ptr %msg) unnamed_addr #3 {
-entry:
-  %c = tail call i32 (ptr, ...) @printf(ptr nonnull dereferenceable(1) @.err.type, ptr %msg)
-  tail call void @exit(i32 101)
-  unreachable
-}
-
 ; Function Attrs: nofree nounwind
 define private fastcc i64 @archx_dict_key_hash_at(ptr readonly captures(none) %keys, i64 %idx, i64 range(i64 0, 256) %kind) unnamed_addr #4 {
 entry:
@@ -6304,8 +6285,27 @@ bad_idx:                                          ; preds = %entry
   unreachable
 }
 
+; Function Attrs: cold nofree noreturn nounwind
+define private fastcc void @archx_key_fail() unnamed_addr #3 {
+entry:
+  %puts = tail call i32 @puts(ptr nonnull dereferenceable(1) @str.3)
+  tail call void @exit(i32 101)
+  unreachable
+}
+
+; Function Attrs: cold nofree noreturn nounwind
+define private fastcc void @archx_type_fail(ptr %msg) unnamed_addr #3 {
+entry:
+  %c = tail call i32 (ptr, ...) @printf(ptr nonnull dereferenceable(1) @.err.type, ptr %msg)
+  tail call void @exit(i32 101)
+  unreachable
+}
+
 ; Function Attrs: mustprogress nocallback nofree nosync nounwind speculatable willreturn memory(none)
 declare i32 @llvm.cttz.i32(i32, i1 immarg) #11
+
+; Function Attrs: mustprogress nocallback nofree nosync nounwind speculatable willreturn memory(none)
+declare i64 @llvm.fptosi.sat.i64.f64(double) #11
 
 ; Function Attrs: nocallback nofree nosync nounwind speculatable willreturn memory(none)
 declare i64 @llvm.abs.i64(i64, i1 immarg) #14

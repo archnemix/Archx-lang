@@ -13,8 +13,8 @@ target triple = "x86_64-pc-linux-gnu"
 @.str.3 = private unnamed_addr constant [16 x i8] c"match_dispatch=\00", align 4
 @.fmt.pstr.nl = private unnamed_addr constant [6 x i8] c"%.*s\0A\00", align 1
 @.fmt.i64s = private unnamed_addr constant [5 x i8] c"%lld\00", align 1
-@.err.type = private unnamed_addr constant [36 x i8] c"archx runtime panic: TypeError: %s\0A\00", align 1
 @.any.unhash = private unnamed_addr constant [36 x i8] c"mutable list/dict/set is unhashable\00", align 1
+@.err.type = private unnamed_addr constant [36 x i8] c"archx runtime panic: TypeError: %s\0A\00", align 1
 @str.1 = private unnamed_addr constant [38 x i8] c"archx runtime panic: integer overflow\00", align 1
 @str.2 = private unnamed_addr constant [35 x i8] c"archx runtime panic: out of memory\00", align 1
 @str.4 = private unnamed_addr constant [57 x i8] c"archx runtime panic: KeyError: key not found in dict/set\00", align 1
@@ -7232,22 +7232,6 @@ declare noundef i32 @sprintf(ptr noalias noundef writeonly captures(none), ptr n
 ; Function Attrs: mustprogress nocallback nofree nosync nounwind speculatable willreturn memory(none)
 declare i64 @llvm.fptosi.sat.i64.f64(double) #11
 
-; Function Attrs: cold nofree noreturn nounwind
-define private fastcc void @archx_key_fail() unnamed_addr #3 {
-entry:
-  %puts = tail call i32 @puts(ptr nonnull dereferenceable(1) @str.4)
-  tail call void @exit(i32 101)
-  unreachable
-}
-
-; Function Attrs: cold nofree noreturn nounwind
-define private fastcc void @archx_type_fail() unnamed_addr #3 {
-entry:
-  %c = tail call i32 (ptr, ...) @printf(ptr nonnull dereferenceable(1) @.err.type, ptr nonnull @.any.unhash)
-  tail call void @exit(i32 101)
-  unreachable
-}
-
 ; Function Attrs: noinline nounwind
 define private fastcc void @archx_dict_grow(ptr captures(none) %hdr) unnamed_addr #2 {
 entry:
@@ -7984,6 +7968,22 @@ rehash_done:                                      ; preds = %archx_dict_set_ctrl
   store ptr %new_keys62, ptr %keys_p, align 8
   store ptr %new_vals64, ptr %vals_p, align 8
   ret void
+}
+
+; Function Attrs: cold nofree noreturn nounwind
+define private fastcc void @archx_key_fail() unnamed_addr #3 {
+entry:
+  %puts = tail call i32 @puts(ptr nonnull dereferenceable(1) @str.4)
+  tail call void @exit(i32 101)
+  unreachable
+}
+
+; Function Attrs: cold nofree noreturn nounwind
+define private fastcc void @archx_type_fail() unnamed_addr #3 {
+entry:
+  %c = tail call i32 (ptr, ...) @printf(ptr nonnull dereferenceable(1) @.err.type, ptr nonnull @.any.unhash)
+  tail call void @exit(i32 101)
+  unreachable
 }
 
 ; Function Attrs: mustprogress nocallback nofree nosync nounwind speculatable willreturn memory(none)
