@@ -24,7 +24,7 @@ cd "$ROOT" || exit 1
 
 ARCHX_NEW="${1:-./target/release/archx}"
 PREV_REV="${2:-HEAD~1}"
-PAIRS="${PERF_GATE_RUNS:-9}"
+PAIRS="${PERF_GATE_RUNS:-25}"
 THRESHOLD="${PERF_GATE_THRESHOLD_PCT:-1}"
 
 TMP="$(mktemp -d)"
@@ -119,8 +119,21 @@ measure_program() {
   delta=$(awk -v o="$old_us" -v n="$new_us" 'BEGIN { if (o <= 0) o = 1; printf "%.2f", (n - o) * 100.0 / o }')
   flag=""
   if [ "$gated" = "native" ] && awk -v d="$delta" -v t="$THRESHOLD" 'BEGIN { exit !(d > t) }'; then
-    flag="REGRESSION > ${THRESHOLD}%"
-    fail=1
+    # Confirm before failing: a real regression reproduces, a steal-time spike does not.
+    local co_us cn_us i2
+    co_us=999999999999; cn_us=999999999999
+    for ((i2 = 0; i2 < PAIRS; i2++)); do
+      start=$(date +%s%N); "$old_bin" >/dev/null 2>&1; end=$(date +%s%N); us=$(((end - start) / 1000)); ((us < co_us)) && co_us=$us
+      start=$(date +%s%N); "$new_bin" >/dev/null 2>&1; end=$(date +%s%N); us=$(((end - start) / 1000)); ((us < cn_us)) && cn_us=$us
+    done
+    local cdelta
+    cdelta=$(awk -v o="$co_us" -v n="$cn_us" 'BEGIN { if (o <= 0) o = 1; printf "%.2f", (n - o) * 100.0 / o }')
+    if awk -v d="$cdelta" -v t="$THRESHOLD" 'BEGIN { exit !(d > t) }'; then
+      flag="REGRESSION > ${THRESHOLD}% (confirmed ${cdelta}% on re-run)"
+      fail=1
+    else
+      flag="flake ${delta}% -> ${cdelta}% on confirmation re-run, within threshold"
+    fi
   fi
   report_rows+=("$(printf '%-24s %-7s %7sms %8sms %7s%%   %s' "$name" "$gated" "$old_ms" "$new_ms" "$delta" "$flag")")
 }
