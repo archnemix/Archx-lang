@@ -363,6 +363,7 @@ pub(super) fn expr_escapes_soa(
                     .any(|a| expr_escapes_soa(a, var, mutating_methods))
         }
         ExprKind::Int(_)
+        | ExprKind::BigInt(_)
         | ExprKind::Float(_)
         | ExprKind::Bool(_)
         | ExprKind::NoneLit
@@ -989,6 +990,7 @@ pub(super) fn walk_expr_mutations(
         }
         ExprKind::Lambda { body, .. } => walk_expr_mutations(body, set, mutating_methods),
         ExprKind::Int(_)
+        | ExprKind::BigInt(_)
         | ExprKind::Float(_)
         | ExprKind::Bool(_)
         | ExprKind::NoneLit
@@ -1740,6 +1742,7 @@ fn quick_infer(
 ) -> Option<Type> {
     match &expr.kind {
         ExprKind::Int(_) => Some(Type::Int),
+        ExprKind::BigInt(_) => Some(Type::BigInt),
         ExprKind::Float(_) => Some(Type::Float),
         ExprKind::Bool(_) => Some(Type::Bool),
         ExprKind::NoneLit => Some(Type::Any),

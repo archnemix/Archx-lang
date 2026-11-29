@@ -1,113 +1,126 @@
 {
-  "_comment": "Indexed external technical research, benchmarks, and compiler design references used in Archx.",
-  "entries": {
-    "german_umbra_strings": {
-      "summary": "16-byte string representation storing u32 length + 4-byte prefix in word 0 and either 8 inline bytes (<= 12 B total) or a pointer in word 1. Enables register-only short strings and O(1) prefix-rejected equality without pointer dereferences.",
-      "applied_in": [
-        "src/codegen/expr.rs",
-        "src/codegen/runtime.rs"
-      ],
-      "url": "https://cedardb.com/blog/german_strings/"
-    },
-    "arena_bump_allocators": {
-      "summary": "Bump-pointer arena allocation inside contiguous 64 KB slabs reduces temporary batch allocation to 2 pointer instructions and O(1) watermark reset, outperforming per-object malloc/free by 8-10x on allocation-heavy loops.",
-      "applied_in": [
-        "src/codegen/stmt.rs",
-        "src/codegen/runtime.rs"
-      ],
-      "url": "https://andreleite.com/posts/2025/nstl/virtual-memory-arena-allocator/"
-    },
-    "aos_vs_soa_vectorization": {
-      "summary": "Splitting Array-of-Structs (AoS) into Structure-of-Arrays (SoA) contiguous 16B-aligned planes avoids loading untouched fields into L1 cache lines and eliminates SIMD gather/shufflevector blend instructions in LLVM LoopVectorize.",
-      "applied_in": [
-        "src/codegen/stmt.rs",
-        "src/codegen/loops.rs",
-        "src/codegen/analysis.rs"
-      ],
-      "url": "https://llvm.org/docs/Vectorizers.html"
-    },
-    "llvm_o2_pipeline_and_overflow_intrinsics": {
-      "summary": "-O2 provides the release sweet spot (IPSCCP, Inliner, SROA, InstCombine, IndVarSimplify, LoopVectorize) without -O3 icache bloat; @llvm.sadd/ssub/smul.with.overflow.i64 provides deterministic overflow checking without signed-overflow UB.",
-      "applied_in": [
-        "src/codegen/expr.rs",
-        "src/codegen/memory.rs",
-        "src/main.rs"
-      ],
-      "url": "https://llvm.org/docs/LangRef.html#arithmetic-with-overflow-intrinsics"
-    },
-    "windows_msvc_ucrt_printf": {
-      "summary": "On x86_64-pc-windows-msvc, UCRT moves classic printf/sprintf wrappers into legacy_stdio_definitions.lib; linking raw LLVM IR calling @printf via clang on MSVC Windows requires -llegacy_stdio_definitions.",
-      "applied_in": [
-        "src/main.rs",
-        "docs/Workaround.md"
-      ],
-      "url": "https://learn.microsoft.com/en-us/cpp/porting/visual-cpp-change-history-2003-2015#stdio_and_conio"
-    },
-    "python_pep709_inlined_comprehensions_and_pep695_generics": {
-      "summary": "Python 3.12 PEP 709 inlines list/dict/set comprehensions into the enclosing frame while isolating loop variables; PEP 695 introduces `def fn[T](...)` and `class Box[T]:` scoped type parameter syntax. Archx compiles both ahead-of-time via single-allocation pre-sizing and full AST monomorphization.",
-      "applied_in": [
-        "src/parser.rs",
-        "src/codegen/comprehensions.rs",
-        "src/codegen/generics.rs"
-      ],
-      "url": "https://peps.python.org/pep-0695/"
-    },
-    "branchless_filter_compaction_vs_rust_filter_collect": {
-      "summary": "Rust's `std::iter::Filter` cannot implement `TrustedLen` and emits a conditional branch per item, incurring 15-20 cycle CPU branch-misprediction stalls (~3-4x slowdown on ~50%-selectivity shuffled data). Pre-allocating upper-bound N once and emitting unconditional `out[w] = val; w += zext i1 cond` eliminates reallocs, capacity checks, and mispredicted branches.",
-      "applied_in": [
-        "src/codegen/comprehensions.rs"
-      ],
-      "url": "https://lemire.me/blog/2019/10/15/mispredicted-branches-can-multiply-your-running-times/"
-    },
-    "llvm_loop_vectorize_metadata_and_noalias": {
-      "summary": "Attaching distinct `!llvm.loop` metadata (`llvm.loop.mustprogress` + `llvm.loop.vectorize.enable`) onto single-exit counted comprehension/reduction latches alongside `noalias align 16` output buffers enables LLVM LoopVectorize to emit wide SIMD vector loops.",
-      "applied_in": [
-        "src/codegen/comprehensions.rs",
-        "src/codegen/mod.rs"
-      ],
-      "url": "https://llvm.org/docs/LangRef.html#llvm-loop"
-    },
-    "inline_pdqsort_and_planar_schwartzian_key_sort_vs_qsort": {
-      "summary": "libc `qsort` performs O(N log N) indirect function-pointer calls that prevent inlining and register passing, Pythons `sorted` boxes a `key` tuple per element, and Rust `sort_unstable_by_key` recomputes key(x) O(N log N) times while swapping full-width structs. Archx instead emits an inline `fastcc` **stable bottom-up merge sort**: O(N log N) compares and moves with no quadratic worst case (so no heapsort fallback and no recursion depth guard, unlike PDQSort/introsort), runs of 16 insertion-sorted first, then log2(N) ping-pong merge passes; `key=...` uses a **Planar Schwartzian transform** that evaluates the inlined key exactly N times into `{ key, orig_idx }` records and applies the resulting permutation as a raw byte gather, so owned payloads are moved rather than cloned and stability holds even for `reverse=True`.",
-      "applied_in": [
-        "src/codegen/sort.rs"
-      ],
-      "url": "https://travisdowns.github.io/blog/2019/05/22/sorting.html"
-    },
-    "inbounds_getelementptr_poison_hoisting": {
-      "summary": "An `inbounds` getelementptr whose result lands outside the allocated object is immediate poison, even when the address is never loaded from. Computing base[j-1] before testing j > lo therefore lets LLVM fold the enclosing function into arbitrary behavior: at -O1/-O2 the stable insertion-sort pass collapsed into `free(): invalid pointer` plus corrupted output, at -O0 it happened to work. Fix is structural, not a hint - the sentinel/bounds test becomes its own basic block that branches around the address and load, so the gep is never speculative. Diagnosed by bisecting the emitted IR (`getelementptr inbounds` -> `getelementptr` made the same IR correct) and then re-hoisting the guard in src/codegen/sort.rs.",
-      "applied_in": [
-        "src/codegen/sort.rs",
-        "internals/skills/llvm_ir_optimization.md",
-        "tests/cli.rs"
-      ],
-      "url": "https://llvm.org/docs/LangRef.html#getelementptr-instruction"
-    },
-    "safety_opt_outs_ax022": {
-      "summary": "AX-022 comparative research for boundscheck/negative_index/overflow opt-outs. Cython: module directives `# cython: boundscheck=False, wraparound=False` and per-function decorators; disabling wraparound makes a[-1] read raw memory (top source of Cython memory bugs); nothing is recorded in the artifact. Rust: no per-function switch \u2014 per-expression unsafe `get_unchecked`/`get_unchecked_mut` inside `unsafe {}`; release integer overflow wraps by default (defined two's complement, `overflow-checks=off`), debug panics; a violated assumption is full UB and the artifact records nothing. C: no checks at all; checking is opt-IN via `-fsanitize=bounds,signed-integer-overflow`; signed overflow is UB and optimizers exploit it (loop deletion). LLVM (latest): the safe check pattern is `icmp` + conditional branch to a trap block (Archx's existing emission); LoopVectorize/IndVarSimplify eliminate provably redundant checks; `getelementptr inbounds` turns an out-of-bounds index into POISON which the optimizer may exploit to delete surrounding code; `add nsw` likewise yields poison on overflow. SAFEST DESIGN CHOSEN: opt-outs are per-function decorators requiring an explicit `@archx.unsafe(\"proof\")` marker (the proof obligation); the emitted IR omits the compare+branch but keeps PLAIN non-inbounds GEP so a violated assumption cannot be exploited as poison; `@archx.overflow(assume)` emits plain `add/sub/mul` WITHOUT `nsw` (defined two's-complement wrap, never poison/UB); compat dialect rejects all opt-outs with E0802 via the divergence matrix; every opt-out is recorded in an `<output>.opt-outs.json` manifest and in an `archx.safety_optouts` module flag so the trade is auditable from the artifact.",
-      "applied_in": [
-        "src/parser.rs",
-        "src/codegen/memory.rs",
-        "src/codegen/expr.rs",
-        "src/dialect_rules.rs"
-      ],
-      "url": "https://cython.readthedocs.io/en/latest/src/reference/compilation.html; https://doc.rust-lang.org/std/primitive.slice.html#method.get_unchecked; https://llvm.org/docs/LangRef.html#getelementptr-instruction"
-    },
-    "dialect_aware_formatting_ax024": {
-      "summary": "AX-024 comparative research for f-string/str()/print formatting. Python: str.format/f-strings call __format__ then __str__; containers repr their ELEMENTS (repr quotes strings, True/False words) \u2014 CPython has one formatting protocol with repr/str duality. Rust: Display vs Debug traits are the same duality ({}, {:?}); container Debug impls quote strings. C: no protocol \u2014 printf per type, quoting manual. LLVM latest: irrelevant to semantics, but the SSO-packed %ArchxStr constants (pack_sso_str_words) make literal punctuation free at runtime. CHOSEN DESIGN: keep one formatting entry point (emit_value_to_str) used by str(), f-strings, %-format and format spec padding, and give it the dialect rule set (BoolRepr row -> bool_words(), ContainerRepr row -> container_repr()): bool interpolations were hardcoded to the systems words (bug: f'{True}' printed 'true' in compat), and containers had no arm at all (E0402). New Array/Dict/Set arms build the repr string element-by-element at codegen time, reusing the print path's loop skeletons and quoting rule (strings single-quoted in containers in compat, raw in native) so print, str() and f-strings cannot disagree.",
-      "applied_in": [
-        "src/codegen/io.rs"
-      ],
-      "url": "https://docs.python.org/3/library/string.html#format-string-syntax; https://doc.rust-lang.org/std/fmt/"
-    },
-    "first_class_iterables_ax025": {
-      "summary": "AX-025 comparative research for range/enumerate/zip as first-class values. Python: range is a lazy immutable sequence (O(1) memory, supports len/index/contains); enumerate/zip are lazy iterators; list() materializes. Rust: 0..n is a lazy Range iterator, .enumerate()/.zip() are lazy adapters, .collect::<Vec<_>>() materializes \u2014 laziness with explicit materialization. C: no such thing; loops only. LLVM: nothing builtin. CHOSEN DESIGN: compat materializes eagerly to list[int] / list[(int, T)] at codegen time (simple, safe, memory-safe with the standard checked allocation; the lazy range object is a future optimization since CPython range's observable surface is mostly len/index, which a list satisfies). Native deliberately keeps fused loops only: `range(...)`/`enumerate(...)` in value position are rejected with a targeted diagnostic pointing at `0..n`/list comprehensions, pinned by a new enforced divergence-matrix row (FirstClassIterables). zip() already materialized in both dialects and stays as is. Trip count mirrors the for-loop lowering: full ceil-division formula for negative steps, cheap (b-a+s-1)/s for constant-positive steps, step==0 rejected statically or via archx_zero_step_fail.",
-      "applied_in": [
-        "src/codegen/calls.rs",
-        "src/codegen/zip_loops.rs",
-        "src/dialect_rules.rs"
-      ],
-      "url": "https://docs.python.org/3/library/stdtypes.html#range; https://doc.rust-lang.org/std/ops/struct.Range.html"
-    }
+ "_comment": "Indexed external technical research, benchmarks, and compiler design references used in Archx.",
+ "entries": {
+  "german_umbra_strings": {
+   "summary": "16-byte string representation storing u32 length + 4-byte prefix in word 0 and either 8 inline bytes (<= 12 B total) or a pointer in word 1. Enables register-only short strings and O(1) prefix-rejected equality without pointer dereferences.",
+   "applied_in": [
+    "src/codegen/expr.rs",
+    "src/codegen/runtime.rs"
+   ],
+   "url": "https://cedardb.com/blog/german_strings/"
+  },
+  "arena_bump_allocators": {
+   "summary": "Bump-pointer arena allocation inside contiguous 64 KB slabs reduces temporary batch allocation to 2 pointer instructions and O(1) watermark reset, outperforming per-object malloc/free by 8-10x on allocation-heavy loops.",
+   "applied_in": [
+    "src/codegen/stmt.rs",
+    "src/codegen/runtime.rs"
+   ],
+   "url": "https://andreleite.com/posts/2025/nstl/virtual-memory-arena-allocator/"
+  },
+  "aos_vs_soa_vectorization": {
+   "summary": "Splitting Array-of-Structs (AoS) into Structure-of-Arrays (SoA) contiguous 16B-aligned planes avoids loading untouched fields into L1 cache lines and eliminates SIMD gather/shufflevector blend instructions in LLVM LoopVectorize.",
+   "applied_in": [
+    "src/codegen/stmt.rs",
+    "src/codegen/loops.rs",
+    "src/codegen/analysis.rs"
+   ],
+   "url": "https://llvm.org/docs/Vectorizers.html"
+  },
+  "llvm_o2_pipeline_and_overflow_intrinsics": {
+   "summary": "-O2 provides the release sweet spot (IPSCCP, Inliner, SROA, InstCombine, IndVarSimplify, LoopVectorize) without -O3 icache bloat; @llvm.sadd/ssub/smul.with.overflow.i64 provides deterministic overflow checking without signed-overflow UB.",
+   "applied_in": [
+    "src/codegen/expr.rs",
+    "src/codegen/memory.rs",
+    "src/main.rs"
+   ],
+   "url": "https://llvm.org/docs/LangRef.html#arithmetic-with-overflow-intrinsics"
+  },
+  "windows_msvc_ucrt_printf": {
+   "summary": "On x86_64-pc-windows-msvc, UCRT moves classic printf/sprintf wrappers into legacy_stdio_definitions.lib; linking raw LLVM IR calling @printf via clang on MSVC Windows requires -llegacy_stdio_definitions.",
+   "applied_in": [
+    "src/main.rs",
+    "docs/Workaround.md"
+   ],
+   "url": "https://learn.microsoft.com/en-us/cpp/porting/visual-cpp-change-history-2003-2015#stdio_and_conio"
+  },
+  "python_pep709_inlined_comprehensions_and_pep695_generics": {
+   "summary": "Python 3.12 PEP 709 inlines list/dict/set comprehensions into the enclosing frame while isolating loop variables; PEP 695 introduces `def fn[T](...)` and `class Box[T]:` scoped type parameter syntax. Archx compiles both ahead-of-time via single-allocation pre-sizing and full AST monomorphization.",
+   "applied_in": [
+    "src/parser.rs",
+    "src/codegen/comprehensions.rs",
+    "src/codegen/generics.rs"
+   ],
+   "url": "https://peps.python.org/pep-0695/"
+  },
+  "branchless_filter_compaction_vs_rust_filter_collect": {
+   "summary": "Rust's `std::iter::Filter` cannot implement `TrustedLen` and emits a conditional branch per item, incurring 15-20 cycle CPU branch-misprediction stalls (~3-4x slowdown on ~50%-selectivity shuffled data). Pre-allocating upper-bound N once and emitting unconditional `out[w] = val; w += zext i1 cond` eliminates reallocs, capacity checks, and mispredicted branches.",
+   "applied_in": [
+    "src/codegen/comprehensions.rs"
+   ],
+   "url": "https://lemire.me/blog/2019/10/15/mispredicted-branches-can-multiply-your-running-times/"
+  },
+  "llvm_loop_vectorize_metadata_and_noalias": {
+   "summary": "Attaching distinct `!llvm.loop` metadata (`llvm.loop.mustprogress` + `llvm.loop.vectorize.enable`) onto single-exit counted comprehension/reduction latches alongside `noalias align 16` output buffers enables LLVM LoopVectorize to emit wide SIMD vector loops.",
+   "applied_in": [
+    "src/codegen/comprehensions.rs",
+    "src/codegen/mod.rs"
+   ],
+   "url": "https://llvm.org/docs/LangRef.html#llvm-loop"
+  },
+  "inline_pdqsort_and_planar_schwartzian_key_sort_vs_qsort": {
+   "summary": "libc `qsort` performs O(N log N) indirect function-pointer calls that prevent inlining and register passing, Pythons `sorted` boxes a `key` tuple per element, and Rust `sort_unstable_by_key` recomputes key(x) O(N log N) times while swapping full-width structs. Archx instead emits an inline `fastcc` **stable bottom-up merge sort**: O(N log N) compares and moves with no quadratic worst case (so no heapsort fallback and no recursion depth guard, unlike PDQSort/introsort), runs of 16 insertion-sorted first, then log2(N) ping-pong merge passes; `key=...` uses a **Planar Schwartzian transform** that evaluates the inlined key exactly N times into `{ key, orig_idx }` records and applies the resulting permutation as a raw byte gather, so owned payloads are moved rather than cloned and stability holds even for `reverse=True`.",
+   "applied_in": [
+    "src/codegen/sort.rs"
+   ],
+   "url": "https://travisdowns.github.io/blog/2019/05/22/sorting.html"
+  },
+  "inbounds_getelementptr_poison_hoisting": {
+   "summary": "An `inbounds` getelementptr whose result lands outside the allocated object is immediate poison, even when the address is never loaded from. Computing base[j-1] before testing j > lo therefore lets LLVM fold the enclosing function into arbitrary behavior: at -O1/-O2 the stable insertion-sort pass collapsed into `free(): invalid pointer` plus corrupted output, at -O0 it happened to work. Fix is structural, not a hint - the sentinel/bounds test becomes its own basic block that branches around the address and load, so the gep is never speculative. Diagnosed by bisecting the emitted IR (`getelementptr inbounds` -> `getelementptr` made the same IR correct) and then re-hoisting the guard in src/codegen/sort.rs.",
+   "applied_in": [
+    "src/codegen/sort.rs",
+    "internals/skills/llvm_ir_optimization.md",
+    "tests/cli.rs"
+   ],
+   "url": "https://llvm.org/docs/LangRef.html#getelementptr-instruction"
+  },
+  "safety_opt_outs_ax022": {
+   "summary": "AX-022 comparative research for boundscheck/negative_index/overflow opt-outs. Cython: module directives `# cython: boundscheck=False, wraparound=False` and per-function decorators; disabling wraparound makes a[-1] read raw memory (top source of Cython memory bugs); nothing is recorded in the artifact. Rust: no per-function switch \u2014 per-expression unsafe `get_unchecked`/`get_unchecked_mut` inside `unsafe {}`; release integer overflow wraps by default (defined two's complement, `overflow-checks=off`), debug panics; a violated assumption is full UB and the artifact records nothing. C: no checks at all; checking is opt-IN via `-fsanitize=bounds,signed-integer-overflow`; signed overflow is UB and optimizers exploit it (loop deletion). LLVM (latest): the safe check pattern is `icmp` + conditional branch to a trap block (Archx's existing emission); LoopVectorize/IndVarSimplify eliminate provably redundant checks; `getelementptr inbounds` turns an out-of-bounds index into POISON which the optimizer may exploit to delete surrounding code; `add nsw` likewise yields poison on overflow. SAFEST DESIGN CHOSEN: opt-outs are per-function decorators requiring an explicit `@archx.unsafe(\"proof\")` marker (the proof obligation); the emitted IR omits the compare+branch but keeps PLAIN non-inbounds GEP so a violated assumption cannot be exploited as poison; `@archx.overflow(assume)` emits plain `add/sub/mul` WITHOUT `nsw` (defined two's-complement wrap, never poison/UB); compat dialect rejects all opt-outs with E0802 via the divergence matrix; every opt-out is recorded in an `<output>.opt-outs.json` manifest and in an `archx.safety_optouts` module flag so the trade is auditable from the artifact.",
+   "applied_in": [
+    "src/parser.rs",
+    "src/codegen/memory.rs",
+    "src/codegen/expr.rs",
+    "src/dialect_rules.rs"
+   ],
+   "url": "https://cython.readthedocs.io/en/latest/src/reference/compilation.html; https://doc.rust-lang.org/std/primitive.slice.html#method.get_unchecked; https://llvm.org/docs/LangRef.html#getelementptr-instruction"
+  },
+  "dialect_aware_formatting_ax024": {
+   "summary": "AX-024 comparative research for f-string/str()/print formatting. Python: str.format/f-strings call __format__ then __str__; containers repr their ELEMENTS (repr quotes strings, True/False words) \u2014 CPython has one formatting protocol with repr/str duality. Rust: Display vs Debug traits are the same duality ({}, {:?}); container Debug impls quote strings. C: no protocol \u2014 printf per type, quoting manual. LLVM latest: irrelevant to semantics, but the SSO-packed %ArchxStr constants (pack_sso_str_words) make literal punctuation free at runtime. CHOSEN DESIGN: keep one formatting entry point (emit_value_to_str) used by str(), f-strings, %-format and format spec padding, and give it the dialect rule set (BoolRepr row -> bool_words(), ContainerRepr row -> container_repr()): bool interpolations were hardcoded to the systems words (bug: f'{True}' printed 'true' in compat), and containers had no arm at all (E0402). New Array/Dict/Set arms build the repr string element-by-element at codegen time, reusing the print path's loop skeletons and quoting rule (strings single-quoted in containers in compat, raw in native) so print, str() and f-strings cannot disagree.",
+   "applied_in": [
+    "src/codegen/io.rs"
+   ],
+   "url": "https://docs.python.org/3/library/string.html#format-string-syntax; https://doc.rust-lang.org/std/fmt/"
+  },
+  "first_class_iterables_ax025": {
+   "summary": "AX-025 comparative research for range/enumerate/zip as first-class values. Python: range is a lazy immutable sequence (O(1) memory, supports len/index/contains); enumerate/zip are lazy iterators; list() materializes. Rust: 0..n is a lazy Range iterator, .enumerate()/.zip() are lazy adapters, .collect::<Vec<_>>() materializes \u2014 laziness with explicit materialization. C: no such thing; loops only. LLVM: nothing builtin. CHOSEN DESIGN: compat materializes eagerly to list[int] / list[(int, T)] at codegen time (simple, safe, memory-safe with the standard checked allocation; the lazy range object is a future optimization since CPython range's observable surface is mostly len/index, which a list satisfies). Native deliberately keeps fused loops only: `range(...)`/`enumerate(...)` in value position are rejected with a targeted diagnostic pointing at `0..n`/list comprehensions, pinned by a new enforced divergence-matrix row (FirstClassIterables). zip() already materialized in both dialects and stays as is. Trip count mirrors the for-loop lowering: full ceil-division formula for negative steps, cheap (b-a+s-1)/s for constant-positive steps, step==0 rejected statically or via archx_zero_step_fail.",
+   "applied_in": [
+    "src/codegen/calls.rs",
+    "src/codegen/zip_loops.rs",
+    "src/dialect_rules.rs"
+   ],
+   "url": "https://docs.python.org/3/library/stdtypes.html#range; https://doc.rust-lang.org/std/ops/struct.Range.html"
+  },
+  "bigint_ax027": {
+   "summary": "AX-027 comparative research for compat arbitrary-precision int. Python: every int is a PyLongObject (sign + 30-bit limbs); small values are not a separate type, only cached singletons for -5..256; int->float conversion of a huge int raises OverflowError; // and % are floored. Rust: fixed-width i64 with checked_* overflow APIs; arbitrary precision lives in num-bigint (sign + Vec<u32> digits), i.e. bigint is a LIBRARY type, not the int representation. C: fixed-width with UB on signed overflow; bigint via GMP mpz_t (limb vector, sign-magnitude). Cython: Python ints convert to C types on demand and raise OverflowError when the value does not fit. LLVM: sadd/ssub/smul.with.overflow.i64 intrinsics give the checked small-int fast path; i128 makes 64-bit limb products and carry steps exact without inline asm. OPTIONS CONSIDERED: (a) make compat Type::Int itself a tagged small|heap value everywhere \u2014 full CPython parity but a rewrite of every i64 emission site in the compiler; (b) promote overflowing +,-,* to a heap value \u2014 same representation problem, since an int-typed slot cannot change shape; (c) CHOSEN: a distinct Type::BigInt (displayed as `int`) with representation %ArchxBig = {i64 small, ptr heap}: heap==null is the i64 fast path, otherwise sign-magnitude u64 limbs behind a header word. Compat gains bigint from the two places values can legitimately outgrow i64 \u2014 `int ** int` (non-negative exponent) and oversized int literals \u2014 plus every op that touches a bigint (mixed int operands promote, float operands convert with an OverflowError trap like CPython). Narrowing back to i64 happens at indexing/range/int-annotated coercion boundaries with a CPython-style OverflowError trap, exactly the Cython narrowing model. i64 `int` arithmetic keeps its existing trapping contract (matrix row IntOverflow unchanged); the dialect divergence is a new enforced matrix row BigIntGrowth (compat grows, native keeps trapping i64 pow and rejects oversized literals). Limbs are u64 little-endian with i128 intermediate arithmetic; division is floored (Python semantics) via sign-magnitude bitwise long division; decimal conversion chunks by 10^18. Constants that fit i64 stay small-form ({v, null}); oversized literals materialize at runtime from their decimal text, so drop() can always free.",
+   "applied_in": [
+    "src/codegen/runtime_bigint.rs",
+    "src/codegen/expr.rs",
+    "src/codegen/any.rs",
+    "src/codegen/collections.rs",
+    "src/lexer.rs",
+    "src/parser.rs",
+    "src/dialect_rules.rs"
+   ],
+   "url": "https://github.com/python/cpython/blob/main/Objects/longobject.c; https://doc.rust-lang.org/std/primitive.i64.html#method.checked_add; https://cython.readthedocs.io/en/latest/src/quickstart/cythonize.html; https://llvm.org/docs/LangRef.html#llvm-sadd-with-overflow"
   }
+ }
 }

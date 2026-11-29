@@ -13,6 +13,7 @@ impl Codegen {
     pub(super) fn type_needs_drop(&self, ty: &Type) -> bool {
         match ty {
             Type::Int | Type::Float | Type::Bool | Type::Void => false,
+            Type::BigInt => true,
             Type::Str | Type::Any | Type::Array(_) | Type::Dict(_, _) | Type::Set(_) => true,
             Type::Optional(inner) => self.type_needs_drop(inner),
             Type::Tuple(items) => items.iter().any(|t| self.type_needs_drop(t)),
@@ -74,6 +75,10 @@ impl Codegen {
                 self.mark_runtime_type(&Type::Any);
                 self.used_any_rt = true;
                 let _ = writeln!(out, "  call fastcc void @archx_any_drop(%ArchxAny {val})");
+            }
+            Type::BigInt => {
+                self.used_bigint = true;
+                let _ = writeln!(out, "  call fastcc void @archx_bigint_drop(%ArchxBig {val})");
             }
             Type::Dict(k, v) => {
                 let fn_sym = self.ensure_dict_drop_helper(k, Some(v));
@@ -179,6 +184,15 @@ impl Codegen {
                 let _ = writeln!(
                     out,
                     "  {res} = call fastcc %ArchxAny @archx_any_clone(%ArchxAny {val})"
+                );
+                res
+            }
+            Type::BigInt => {
+                self.used_bigint = true;
+                let res = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "  {res} = call fastcc %ArchxBig @archx_bigint_clone(%ArchxBig {val})"
                 );
                 res
             }

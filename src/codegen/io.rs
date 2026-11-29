@@ -42,6 +42,16 @@ impl Codegen {
                     );
                     return Ok((Type::Void, String::new()));
                 }
+                Type::BigInt => {
+                    self.used_bigint = true;
+                    let s = self.emit_value_to_str(&Type::BigInt, &val, args[0].span, out)?;
+                    self.used_str_print = true;
+                    let _ = writeln!(
+                        out,
+                        "  call fastcc void @archx_str_print(%ArchxStr {s}, i1 true)"
+                    );
+                    return Ok((Type::Void, String::new()));
+                }
                 Type::Int => {
                     let reg = self.next_tmp();
                     let _ = writeln!(
@@ -226,6 +236,25 @@ impl Codegen {
                     out,
                     "  {r} = call i32 (ptr, ...) @printf(ptr @.fmt.int.elem, i64 {val})"
                 );
+            }
+            Type::BigInt => {
+                // `repr(big) == str(big)` for integers, so containers print the decimal too.
+                // The temp string is dropped immediately: this arm runs inside the container
+                // print loop, where a statement-end temp drop would not be dominated.
+                self.used_bigint = true;
+                self.used_str_print = true;
+                self.used_str_drop = true;
+                let reg_arg = self.active_region_arg();
+                let s = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "  {s} = call fastcc %ArchxStr @archx_bigint_to_str(%ArchxBig {val}, ptr {reg_arg})"
+                );
+                let _ = writeln!(
+                    out,
+                    "  call fastcc void @archx_str_print(%ArchxStr {s}, i1 false)"
+                );
+                let _ = writeln!(out, "  call fastcc void @archx_str_drop(%ArchxStr {s})");
             }
             Type::Float => {
                 self.used_print_float = true;
@@ -731,6 +760,20 @@ impl Codegen {
                 let _ = writeln!(
                     out,
                     "  {r} = call fastcc %ArchxStr @archx_str_from_int(i64 {val}, ptr {reg_arg})"
+                );
+                self.stmt_temps.push(TempDrop {
+                    val: r.clone(),
+                    ty: Type::Str,
+                });
+                Ok(r)
+            }
+            Type::BigInt => {
+                self.used_bigint = true;
+                let reg_arg = self.active_region_arg();
+                let r = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "  {r} = call fastcc %ArchxStr @archx_bigint_to_str(%ArchxBig {val}, ptr {reg_arg})"
                 );
                 self.stmt_temps.push(TempDrop {
                     val: r.clone(),

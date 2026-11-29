@@ -49,6 +49,8 @@ pub enum Rule {
     RuntimeFailure,
     /// Whether `range(...)`/`enumerate(...)` may appear in value position (AX-025).
     FirstClassIterables,
+    /// Whether an `int` result that outgrows 64 bits widens to a big int (AX-027).
+    BigIntGrowth,
 }
 
 /// The value of a rule for a dialect.
@@ -90,6 +92,8 @@ pub enum RuleValue {
     Materialized,
     /// `range(...)`/`enumerate(...)` exist in loop position only; value use is rejected.
     FusedOnly,
+    /// The value widens to an arbitrary-precision big int.
+    Grows,
 }
 
 impl RuleValue {
@@ -112,6 +116,7 @@ impl RuleValue {
             RuleValue::TrapsProcess => "traps: panic message and exit 101",
             RuleValue::Materialized => "materialized eagerly to a list (`list(range(3))` == `[0, 1, 2]`)",
             RuleValue::FusedOnly => "loop-position only; value use rejected (`E0801`)",
+            RuleValue::Grows => "widens to a big int (`2**100` just works)",
         }
     }
 }
@@ -207,6 +212,12 @@ pub const ROWS: &[Row] = &[
         native: RuleValue::FusedOnly,
         enforced: true,
     },
+    Row {
+        rule: Rule::BigIntGrowth,
+        compat: RuleValue::Grows,
+        native: RuleValue::Traps,
+        enforced: true,
+    },
 ];
 
 /// Reads the value of `rule` for `dialect`.
@@ -257,6 +268,7 @@ impl Rule {
             Rule::MixedNumericArithmetic => "mixed numeric arithmetic",
             Rule::RuntimeFailure => "runtime failure",
             Rule::FirstClassIterables => "first-class iterables",
+            Rule::BigIntGrowth => "big int growth",
         }
     }
 
@@ -275,6 +287,7 @@ impl Rule {
             Rule::MixedNumericArithmetic => "an arithmetic operator with one `int` and one `float`",
             Rule::RuntimeFailure => "division by zero, an out-of-range index, or a missing dict key",
             Rule::FirstClassIterables => "`range(...)` or `enumerate(...)` in value position",
+            Rule::BigIntGrowth => "`int ** int` or a literal whose value outgrows 64 bits",
         }
     }
 }
@@ -352,7 +365,7 @@ mod tests {
 
     #[test]
     fn the_matrix_is_complete_and_enforcement_flags_are_honest() {
-        assert_eq!(all().len(), 12, "update the docs generator when this changes");
+        assert_eq!(all().len(), 13, "update the docs generator when this changes");
         assert!(
             !all_enforced(),
             "if every row is now enforced, update the wording in render_matrix and docs/DIALECTS.md"

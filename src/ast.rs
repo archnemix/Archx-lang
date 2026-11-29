@@ -5,6 +5,10 @@ use crate::diag::Span;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Type {
     Int,
+    /// Compat arbitrary-precision integer (AX-027): an `int` whose value can outgrow `i64`.
+    /// Produced by `int ** int` and oversized literals; narrows back to `int` (with an
+    /// OverflowError-style trap) at every boundary that needs a machine word.
+    BigInt,
     Float,
     Bool,
     Str,
@@ -26,7 +30,7 @@ pub enum Type {
 impl Type {
     pub fn name(&self) -> String {
         match self {
-            Type::Int => "int".to_string(),
+            Type::Int | Type::BigInt => "int".to_string(),
             Type::Float => "float".to_string(),
             Type::Bool => "bool".to_string(),
             Type::Str => "str".to_string(),
@@ -53,7 +57,7 @@ impl Type {
     }
 
     pub fn is_hashable_key(&self) -> bool {
-        matches!(self, Type::Int | Type::Bool | Type::Str | Type::Any)
+        matches!(self, Type::Int | Type::BigInt | Type::Bool | Type::Str | Type::Any)
     }
 }
 
@@ -432,6 +436,8 @@ pub struct CompClause {
 #[derive(Debug, Clone)]
 pub enum ExprKind {
     Int(i64),
+    /// Decimal text of a compat int literal that does not fit `i64` (AX-027).
+    BigInt(String),
     Float(f64),
     Bool(bool),
     NoneLit,

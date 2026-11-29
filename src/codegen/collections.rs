@@ -133,6 +133,10 @@ impl Codegen {
             val
         } else if actual_ty == Type::Any {
             self.emit_unbox_any(k_ty, &val, key_expr.span, out)?
+        } else if *k_ty == Type::Int && actual_ty == Type::BigInt {
+            // AX-027: dict keys narrow like indices (a key that outgrows i64 traps
+            // OverflowError-style; CPython would keep it big — documented gap).
+            self.emit_bigint_narrow(&val, out)
         } else {
             return Err(Diagnostic::new(
                 format!(
@@ -815,6 +819,14 @@ impl Codegen {
             val
         } else if ty == Type::Any {
             self.emit_unbox_any(expected, &val, expr.span, out)?
+        } else if *expected == Type::Int && ty == Type::BigInt {
+            // AX-027: an `int` annotation re-narrows a big int (OverflowError-style trap).
+            self.emit_bigint_narrow(&val, out)
+        } else if *expected == Type::BigInt && ty == Type::Int {
+            self.used_bigint = true;
+            self.emit_bigint_pack_i64(&val, out)
+        } else if *expected == Type::Float && ty == Type::BigInt {
+            self.emit_numeric_as_double(&ty, &val, expr.span, out)?
         } else {
             return Err(Diagnostic::new(
                 format!(

@@ -642,6 +642,8 @@ impl Codegen {
         match ty {
             Type::Int => Ok(raw),
             Type::Any => self.emit_unbox_any(&Type::Int, &raw, expr.span, out),
+            // AX-027 narrowing boundary.
+            Type::BigInt => Ok(self.emit_bigint_narrow(&raw, out)),
             _ => Err(Diagnostic::new(
                 format!("`range()` arguments must be `int`, found `{}`", ty.name()),
                 expr.span,

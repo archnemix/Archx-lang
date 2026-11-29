@@ -59,6 +59,11 @@ impl Codegen {
                         raw_v
                     } else if ty == Type::Any {
                         self.emit_unbox_any(&target_t, &raw_v, item.span, out)?
+                    } else if target_t == Type::BigInt && ty == Type::Int {
+                        self.used_bigint = true;
+                        self.emit_bigint_pack_i64(&raw_v, out)
+                    } else if target_t == Type::Int && ty == Type::BigInt {
+                        self.emit_bigint_narrow(&raw_v, out)
                     } else {
                         return Err(Diagnostic::new(
                             format!(
@@ -133,6 +138,29 @@ impl Codegen {
                 vals.push(owned);
             }
             return Ok(self.finish_array_lit_from_vals(elem_t, vals, out));
+        }
+
+        // AX-027: `[1, 2**100]` is a homogeneous `list` of big ints — CPython has one `int`
+        // type, so mixing machine and grown ints must not fall back to `list[any]`.
+        let mixed_int_bigint = !force_any
+            && raw_items.iter().any(|(t, _, _)| *t == Type::BigInt)
+            && raw_items
+                .iter()
+                .all(|(t, _, _)| matches!(t, Type::Int | Type::BigInt));
+        if mixed_int_bigint {
+            self.used_bigint = true;
+            let mut vals = Vec::with_capacity(raw_items.len());
+            for (t, v, _) in raw_items {
+                let owned = if t == Type::Int {
+                    self.emit_bigint_pack_i64(&v, out)
+                } else if self.claim_stmt_temp(&v) {
+                    v
+                } else {
+                    self.emit_clone_value(&Type::BigInt, &v, out)
+                };
+                vals.push(owned);
+            }
+            return Ok(self.finish_array_lit_from_vals(Type::BigInt, vals, out));
         }
 
         let _ = span;
@@ -236,6 +264,28 @@ impl Codegen {
     ) -> Result<(Type, String)> {
         match &expr.kind {
             ExprKind::Int(value) => Ok((Type::Int, value.to_string())),
+
+            ExprKind::BigInt(digits) => {
+                self.used_bigint = true;
+                if let Ok(v) = digits.parse::<i64>() {
+                    // Fits the machine word: the small form is just the tagged pair, no heap.
+                    let packed = self.emit_bigint_pack_i64(&v.to_string(), out);
+                    Ok((Type::BigInt, packed))
+                } else {
+                    let sym = self.strings.intern(digits);
+                    let r = self.next_tmp();
+                    let _ = writeln!(
+                        out,
+                        "  {r} = call fastcc %ArchxBig @archx_bigint_from_decimal(ptr {sym}, i64 {})",
+                        digits.len()
+                    );
+                    self.stmt_temps.push(TempDrop {
+                        val: r.clone(),
+                        ty: Type::BigInt,
+                    });
+                    Ok((Type::BigInt, r))
+                }
+            }
 
             ExprKind::Float(value) => Ok((Type::Float, format_llvm_double(*value))),
 
@@ -576,7 +626,15 @@ impl Codegen {
                             planes,
                         } = entry.storage
                         {
-                            let (idx_ty, idx_val) = self.eval_expr(index, out)?;
+                            let (idx_ty, raw_idx) = self.eval_expr(index, out)?;
+                            if idx_ty == Type::BigInt {
+                                let n = self.emit_bigint_narrow(&raw_idx, out);
+                                self.emit_raw_len_bounds_check(target, index, &len_val, &n, out)?;
+                                let sval =
+                                    self.load_soa_struct_at(&struct_name, &planes, &n, out);
+                                return Ok((Type::Struct(struct_name), sval));
+                            }
+                            let idx_val = raw_idx;
                             if idx_ty != Type::Int {
                                 return Err(Diagnostic::new(
                                     format!("array index must be `int`, found `{}`", idx_ty.name()),
@@ -617,6 +675,8 @@ impl Codegen {
                     let (idx_ty, idx_val) = self.eval_expr(index, out)?;
                     let idx_val = if idx_ty == Type::Any {
                         self.emit_unbox_any(&Type::Int, &idx_val, index.span, out)?
+                    } else if idx_ty == Type::BigInt {
+                        self.emit_bigint_narrow(&idx_val, out)
                     } else if idx_ty == Type::Int {
                         idx_val
                     } else {
@@ -663,6 +723,8 @@ impl Codegen {
                 let (idx_ty, raw_idx_val) = self.eval_expr(index, out)?;
                 let idx_val = if idx_ty == Type::Any {
                     self.emit_unbox_any(&Type::Int, &raw_idx_val, index.span, out)?
+                } else if idx_ty == Type::BigInt {
+                    self.emit_bigint_narrow(&raw_idx_val, out)
                 } else if idx_ty == Type::Int {
                     raw_idx_val
                 } else {
@@ -773,6 +835,19 @@ impl Codegen {
                             let reg = self.next_tmp();
                             let _ = writeln!(out, "  {reg} = fneg double {val}");
                             return Ok((Type::Float, reg));
+                        }
+                        if ty == Type::BigInt {
+                            self.used_bigint = true;
+                            let reg = self.next_tmp();
+                            let _ = writeln!(
+                                out,
+                                "  {reg} = call fastcc %ArchxBig @archx_bigint_neg(%ArchxBig {val})"
+                            );
+                            self.stmt_temps.push(TempDrop {
+                                val: reg.clone(),
+                                ty: Type::BigInt,
+                            });
+                            return Ok((Type::BigInt, reg));
                         }
                         if ty != Type::Int {
                             return Err(Diagnostic::new(
@@ -1533,6 +1608,18 @@ impl Codegen {
                     );
                     return Ok((Type::Float, r));
                 }
+                // Compat bigint growth (AX-027): a `big int` operand — or `int ** int` under the
+                // BigIntGrowth rule — evaluates in the arbitrary-precision domain. The negative
+                // literal exponent case above already selected the float path, matching CPython.
+                let bigint_pow_growth = op == BinOp::Pow
+                    && lhs_ty == Type::Int
+                    && rhs_ty == Type::Int
+                    && self.dialect.bigint_growth();
+                if lhs_ty == Type::BigInt || rhs_ty == Type::BigInt || bigint_pow_growth {
+                    return self.emit_bigint_arith(
+                        op, &lhs_ty, &lhs_val, &rhs_ty, &rhs_val, span, out,
+                    );
+                }
                 // Python's `/` is *true* division: `7 / 2` is `3.5`, never `3`. `//` is the
                 // truncating/flooring operator, so `int / int` widens to `float` here.
                 if op == BinOp::Div && lhs_ty == Type::Int && rhs_ty == Type::Int {
@@ -1600,6 +1687,17 @@ impl Codegen {
                     };
                     let ea = ea.clone();
                     return self.emit_set_algebra(&ea, &lhs_val, &rhs_val, method, out);
+                }
+                // Compat bigint shifts (AX-027): `1 << 64` is 2^64, not a wrapped i64 — the
+                // DIALECTS.md example. The count narrows like every machine-word boundary.
+                if matches!(op, BinOp::Shl | BinOp::Shr)
+                    && self.dialect.bigint_growth()
+                    && matches!(lhs_ty, Type::Int | Type::BigInt)
+                    && matches!(rhs_ty, Type::Int | Type::BigInt)
+                {
+                    return self.emit_bigint_shift(
+                        op, &lhs_ty, &lhs_val, &rhs_ty, &rhs_val, span, out,
+                    );
                 }
                 if lhs_ty != Type::Int || rhs_ty != Type::Int {
                     return Err(Diagnostic::new(
@@ -1690,6 +1788,9 @@ impl Codegen {
                     let reg = self.next_tmp();
                     let _ = writeln!(out, "  {reg} = fcmp {pred} double {l}, {r}");
                     return Ok((Type::Bool, reg));
+                }
+                if lhs_ty == Type::BigInt || rhs_ty == Type::BigInt {
+                    return self.emit_bigint_order(op, &lhs_ty, &lhs_val, &rhs_ty, &rhs_val, span, out);
                 }
                 if lhs_ty != Type::Int || rhs_ty != Type::Int {
                     return Err(Diagnostic::new(
@@ -1968,6 +2069,11 @@ impl Codegen {
             let _ = writeln!(out, "  {eq} = fcmp oeq double {pl}, {pr}");
             return Ok(eq);
         }
+        // Compat bigint equality (AX-027): compare in the bigint domain; a float side widens
+        // both operands to double like CPython's numeric tower.
+        if matches!(lhs_ty, Type::BigInt) || matches!(rhs_ty, Type::BigInt) {
+            return self.emit_bigint_eq(lhs_ty, lhs_val, rhs_ty, rhs_val, span, out);
+        }
         if lhs_ty != rhs_ty {
             return Err(Diagnostic::new(
                 format!("cannot compare `{}` and `{}`", lhs_ty.name(), rhs_ty.name()),
@@ -1978,6 +2084,8 @@ impl Codegen {
             Type::Tuple(_) | Type::Optional(_) | Type::Enum(_) => {
                 self.emit_structural_eq(lhs_ty, lhs_val, rhs_val, span, out)
             }
+            // Intercepted by the emit_bigint_eq hook above (either side big int).
+            Type::BigInt => unreachable!("bigint equality is handled before the same-type dispatch"),
             Type::Int => {
                 let reg = self.next_tmp();
                 let _ = writeln!(out, "  {reg} = icmp eq i64 {lhs_val}, {rhs_val}");
@@ -2215,6 +2323,327 @@ impl Codegen {
         let big = self.next_tmp();
         let _ = writeln!(out, "  {big} = or i1 {above}, {below}");
         big
+    }
+
+    // ---------------- Compat bigint helpers (AX-027) ----------------
+
+    /// Packs an i64 SSA value (or literal) into the tagged `%ArchxBig` small form: `{ v, null }`.
+    pub(super) fn emit_bigint_pack_i64(&mut self, v: &str, out: &mut String) -> String {
+        let s0 = self.next_tmp();
+        let _ = writeln!(out, "  {s0} = insertvalue %ArchxBig poison, i64 {v}, 0");
+        let s1 = self.next_tmp();
+        let _ = writeln!(out, "  {s1} = insertvalue %ArchxBig {s0}, ptr null, 1");
+        s1
+    }
+
+    /// Widens an `int`/`big int` operand to `%ArchxBig`; anything else is a type error.
+    pub(super) fn emit_bigint_operand(
+        &mut self,
+        ty: &Type,
+        val: &str,
+        span: Span,
+        out: &mut String,
+    ) -> Result<String> {
+        match ty {
+            Type::BigInt => Ok(val.to_string()),
+            Type::Int => Ok(self.emit_bigint_pack_i64(val, out)),
+            _ => Err(Diagnostic::new(
+                format!(
+                    "operator requires `int` operands, found `{}`",
+                    ty.name()
+                ),
+                span,
+            )),
+        }
+    }
+
+    /// Widens an `int`/`float`/`big int` operand to `double`. A big int that does not fit traps
+    /// OverflowError-style inside `@archx_bigint_to_f64`, matching CPython's `float(big)`.
+    pub(super) fn emit_numeric_as_double(
+        &mut self,
+        ty: &Type,
+        val: &str,
+        span: Span,
+        out: &mut String,
+    ) -> Result<String> {
+        match ty {
+            Type::Float => Ok(val.to_string()),
+            Type::Int => {
+                let t = self.next_tmp();
+                let _ = writeln!(out, "  {t} = sitofp i64 {val} to double");
+                Ok(t)
+            }
+            Type::BigInt => {
+                self.used_bigint = true;
+                let t = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "  {t} = call fastcc double @archx_bigint_to_f64(%ArchxBig {val})"
+                );
+                Ok(t)
+            }
+            _ => Err(Diagnostic::new(
+                format!(
+                    "operator requires `int` or `float` operands, found `{}`",
+                    ty.name()
+                ),
+                span,
+            )),
+        }
+    }
+
+    /// Zero-divisor guard for `int`/`big int` divisors (CPython raises ZeroDivisionError).
+    pub(super) fn emit_bigint_divzero_check(&mut self, ty: &Type, val: &str, out: &mut String) {
+        self.used_div_zero_fail = true;
+        let isz = self.next_tmp();
+        match ty {
+            Type::BigInt => {
+                let c = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "  {c} = call fastcc i64 @archx_bigint_cmp(%ArchxBig {val}, %ArchxBig {{ i64 0, ptr null }})"
+                );
+                let _ = writeln!(out, "  {isz} = icmp eq i64 {c}, 0");
+            }
+            _ => {
+                let _ = writeln!(out, "  {isz} = icmp eq i64 {val}, 0");
+            }
+        }
+        let dz_lbl = self.fresh_label("bigdiv.zero");
+        let ok_lbl = self.fresh_label("bigdiv.ok");
+        self.emit_cond_br(&isz, &dz_lbl, &ok_lbl, out);
+        self.start_block(&dz_lbl, out);
+        let _ = writeln!(out, "  call void @archx_div_zero_fail()");
+        let _ = writeln!(out, "  unreachable");
+        self.terminated = true;
+        self.start_block(&ok_lbl, out);
+    }
+
+    /// The AX-027 narrowing boundary: a big int that must become a machine word (index, range
+    /// bound, `int` coercion) traps OverflowError-style when it does not fit.
+    pub(super) fn emit_bigint_narrow(&mut self, val: &str, out: &mut String) -> String {
+        self.used_bigint = true;
+        self.used_bigint_narrow_fail = true;
+        let r = self.next_tmp();
+        let _ = writeln!(
+            out,
+            "  {r} = call fastcc i64 @archx_bigint_narrow(%ArchxBig {val})"
+        );
+        r
+    }
+
+    /// Compat `<<` / `>>`: the shift count narrows to i64 (negative counts trap like a negative
+    /// exponent), then the value is multiplied / floor-divided by 2^count.
+    pub(super) fn emit_bigint_shift(
+        &mut self,
+        op: BinOp,
+        lhs_ty: &Type,
+        lhs_val: &str,
+        rhs_ty: &Type,
+        rhs_val: &str,
+        span: Span,
+        out: &mut String,
+    ) -> Result<(Type, String)> {
+        self.used_bigint = true;
+        let exp = if *rhs_ty == Type::BigInt {
+            self.emit_bigint_narrow(rhs_val, out)
+        } else if *rhs_ty == Type::Int {
+            rhs_val.to_string()
+        } else {
+            return Err(Diagnostic::new(
+                format!(
+                    "operator `{}` requires `int` operands, found `{}` and `{}`",
+                    op.symbol(),
+                    lhs_ty.name(),
+                    rhs_ty.name()
+                ),
+                span,
+            ));
+        };
+        let two = self.emit_bigint_pack_i64("2", out);
+        let p = self.next_tmp();
+        let _ = writeln!(
+            out,
+            "  {p} = call fastcc %ArchxBig @archx_bigint_pow(%ArchxBig {two}, i64 {exp})"
+        );
+        self.stmt_temps.push(TempDrop {
+            val: p.clone(),
+            ty: Type::BigInt,
+        });
+        let lb = self.emit_bigint_operand(lhs_ty, lhs_val, span, out)?;
+        let fn_name = if op == BinOp::Shl {
+            "@archx_bigint_mul"
+        } else {
+            "@archx_bigint_floordiv"
+        };
+        let r = self.next_tmp();
+        let _ = writeln!(
+            out,
+            "  {r} = call fastcc %ArchxBig {fn_name}(%ArchxBig {lb}, %ArchxBig {p})"
+        );
+        self.stmt_temps.push(TempDrop {
+            val: r.clone(),
+            ty: Type::BigInt,
+        });
+        Ok((Type::BigInt, r))
+    }
+
+    /// Compat bigint arithmetic: at least one operand is a big int, or this is `int ** int`
+    /// under the BigIntGrowth rule. A float operand (or `/`) moves the pair into the double
+    /// domain like CPython's numeric tower; everything else stays arbitrary-precision.
+    pub(super) fn emit_bigint_arith(
+        &mut self,
+        op: BinOp,
+        lhs_ty: &Type,
+        lhs_val: &str,
+        rhs_ty: &Type,
+        rhs_val: &str,
+        span: Span,
+        out: &mut String,
+    ) -> Result<(Type, String)> {
+        self.used_bigint = true;
+        let l_float = *lhs_ty == Type::Float;
+        let r_float = *rhs_ty == Type::Float;
+        if l_float || r_float || op == BinOp::Div {
+            if op == BinOp::Div && !l_float && !r_float {
+                self.emit_bigint_divzero_check(rhs_ty, rhs_val, out);
+            }
+            let l = self.emit_numeric_as_double(lhs_ty, lhs_val, span, out)?;
+            let r = self.emit_numeric_as_double(rhs_ty, rhs_val, span, out)?;
+            let val = self.emit_float_arith(op, &l, &r, out);
+            return Ok((Type::Float, val));
+        }
+        let lb = self.emit_bigint_operand(lhs_ty, lhs_val, span, out)?;
+        let (fn_name, rhs_ir) = match op {
+            BinOp::Add => ("@archx_bigint_add", None),
+            BinOp::Sub => ("@archx_bigint_sub", None),
+            BinOp::Mul => ("@archx_bigint_mul", None),
+            BinOp::FloorDiv => ("@archx_bigint_floordiv", None),
+            BinOp::Mod => ("@archx_bigint_mod", None),
+            BinOp::Pow => {
+                // Both-literal `a ** b` that fits the i64 contract folds to the small form.
+                if let (Ok(a), Ok(b)) = (lhs_val.parse::<i64>(), rhs_val.parse::<i64>()) {
+                    if (0..=62).contains(&b) {
+                        if let Some(v) = ipow_checked(a, b as u64) {
+                            let c = self.emit_bigint_pack_i64(&v.to_string(), out);
+                            return Ok((Type::BigInt, c));
+                        }
+                    }
+                }
+                // A big-int exponent must fit a machine word to drive the squaring loop;
+                // anything larger traps OverflowError-style (the value would be astronomical).
+                let exp = if *rhs_ty == Type::BigInt {
+                    self.used_bigint_narrow_fail = true;
+                    let e = self.next_tmp();
+                    let _ = writeln!(
+                        out,
+                        "  {e} = call fastcc i64 @archx_bigint_narrow(%ArchxBig {rhs_val})"
+                    );
+                    e
+                } else {
+                    rhs_val.to_string()
+                };
+                ("@archx_bigint_pow", Some(exp))
+            }
+            _ => {
+                return Err(Diagnostic::new(
+                    format!("operator `{}` is not defined for big int operands", op.symbol()),
+                    span,
+                ))
+            }
+        };
+        let rhs_ir = match rhs_ir {
+            Some(e) => format!("i64 {e}"),
+            None => {
+                let rb = self.emit_bigint_operand(rhs_ty, rhs_val, span, out)?;
+                format!("%ArchxBig {rb}")
+            }
+        };
+        let r = self.next_tmp();
+        let _ = writeln!(
+            out,
+            "  {r} = call fastcc %ArchxBig {fn_name}(%ArchxBig {lb}, {rhs_ir})"
+        );
+        self.stmt_temps.push(TempDrop {
+            val: r.clone(),
+            ty: Type::BigInt,
+        });
+        Ok((Type::BigInt, r))
+    }
+
+    /// Big-int equality: value comparison via `@archx_bigint_cmp`; a float side widens to double.
+    pub(super) fn emit_bigint_eq(
+        &mut self,
+        lhs_ty: &Type,
+        lhs_val: &str,
+        rhs_ty: &Type,
+        rhs_val: &str,
+        span: Span,
+        out: &mut String,
+    ) -> Result<String> {
+        self.used_bigint = true;
+        if *lhs_ty == Type::Float || *rhs_ty == Type::Float {
+            let l = self.emit_numeric_as_double(lhs_ty, lhs_val, span, out)?;
+            let r = self.emit_numeric_as_double(rhs_ty, rhs_val, span, out)?;
+            let eq = self.next_tmp();
+            let _ = writeln!(out, "  {eq} = fcmp oeq double {l}, {r}");
+            return Ok(eq);
+        }
+        let lb = self.emit_bigint_operand(lhs_ty, lhs_val, span, out)?;
+        let rb = self.emit_bigint_operand(rhs_ty, rhs_val, span, out)?;
+        let c = self.next_tmp();
+        let _ = writeln!(
+            out,
+            "  {c} = call fastcc i64 @archx_bigint_cmp(%ArchxBig {lb}, %ArchxBig {rb})"
+        );
+        let eq = self.next_tmp();
+        let _ = writeln!(out, "  {eq} = icmp eq i64 {c}, 0");
+        Ok(eq)
+    }
+
+    /// Big-int ordering comparison, same promotion rules as equality.
+    pub(super) fn emit_bigint_order(
+        &mut self,
+        op: BinOp,
+        lhs_ty: &Type,
+        lhs_val: &str,
+        rhs_ty: &Type,
+        rhs_val: &str,
+        span: Span,
+        out: &mut String,
+    ) -> Result<(Type, String)> {
+        self.used_bigint = true;
+        if *lhs_ty == Type::Float || *rhs_ty == Type::Float {
+            let l = self.emit_numeric_as_double(lhs_ty, lhs_val, span, out)?;
+            let r = self.emit_numeric_as_double(rhs_ty, rhs_val, span, out)?;
+            let pred = match op {
+                BinOp::Lt => "olt",
+                BinOp::Gt => "ogt",
+                BinOp::Le => "ole",
+                BinOp::Ge => "oge",
+                _ => unreachable!(),
+            };
+            let reg = self.next_tmp();
+            let _ = writeln!(out, "  {reg} = fcmp {pred} double {l}, {r}");
+            return Ok((Type::Bool, reg));
+        }
+        let lb = self.emit_bigint_operand(lhs_ty, lhs_val, span, out)?;
+        let rb = self.emit_bigint_operand(rhs_ty, rhs_val, span, out)?;
+        let c = self.next_tmp();
+        let _ = writeln!(
+            out,
+            "  {c} = call fastcc i64 @archx_bigint_cmp(%ArchxBig {lb}, %ArchxBig {rb})"
+        );
+        let pred = match op {
+            BinOp::Lt => "slt",
+            BinOp::Gt => "sgt",
+            BinOp::Le => "sle",
+            BinOp::Ge => "sge",
+            _ => unreachable!(),
+        };
+        let reg = self.next_tmp();
+        let _ = writeln!(out, "  {reg} = icmp {pred} i64 {c}, 0");
+        Ok((Type::Bool, reg))
     }
 
     pub(super) fn emit_int_arith(&mut self, op: BinOp, lhs_val: &str, rhs_val: &str, out: &mut String) -> String {

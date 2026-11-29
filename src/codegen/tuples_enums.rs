@@ -270,6 +270,7 @@ pub(super) fn compute_enum_layouts(
             Type::Void => Ok(0),
             Type::Bool | Type::Int | Type::Float | Type::Dict(_, _) | Type::Set(_) => Ok(1),
             Type::Str => Ok(2),
+            Type::BigInt => Ok(2),
             Type::Array(_) | Type::Any => Ok(3),
             Type::Optional(inner) => {
                 Ok(1 + type_slots(inner, structs, enum_defs, state, layouts, span)?)

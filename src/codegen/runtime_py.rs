@@ -8,6 +8,7 @@ use super::*;
 impl Codegen {
     pub(super) fn needs_str_from_slice(&self) -> bool {
         self.used_str_from_slice
+            || self.used_bigint
             || self.used_str_from_int
             || self.used_str_from_float
             || self.used_input
@@ -25,6 +26,15 @@ impl Codegen {
     }
 
     pub(super) fn finalize_runtime_flags(&mut self) {
+        if self.used_bigint {
+            self.used_malloc = true;
+            self.used_free = true;
+            self.used_memcpy = true;
+            self.used_oom_fail = true;
+            self.used_div_zero_fail = true;
+            self.used_neg_exp_fail = true;
+            self.used_str_from_int = true;
+        }
         if self.used_assert_fail || self.used_input {
             self.used_str_print = true;
         }

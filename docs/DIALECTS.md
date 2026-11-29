@@ -16,7 +16,7 @@ never substitute for one that is missing.
 | | `dialect=compat` | `dialect=native` |
 |---|---|---|
 | Promise | byte-identical stdout to CPython 3.12+ | documented Archx semantics |
-| `int` | trapping `i64`, like native | trapping `i64` |
+| `int` | arbitrary precision — `int ** int` and large literals grow (narrowing to a machine word traps) | trapping `i64` |
 | Intended for | porting Python unchanged, verifying against CPython | new programs, systems work, performance |
 
 Both contracts are *safe* in the same sense: neither wraps silently, both bounds-check, both are
@@ -98,7 +98,12 @@ first-class iterables — `range(...)` or `enumerate(...)` in value position
   native: loop-position only; value use rejected (`E0801`)
   status: enforced
 
-10 of 12 rules differ between the contracts.
+big int growth — `int ** int` or a literal whose value outgrows 64 bits
+  compat: widens to a big int (`2**100` just works)
+  native: traps (`archx runtime panic: integer overflow`, exit 101)
+  status: enforced
+
+11 of 13 rules differ between the contracts.
 Some rules are documented but not enforced yet; they are marked `planned` above and listed in docs/LIMITATIONS.md.
 ```
 

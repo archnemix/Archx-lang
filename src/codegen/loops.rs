@@ -307,6 +307,8 @@ impl Codegen {
             raw_start
         } else if start_ty == Type::Any {
             self.emit_unbox_any(&Type::Int, &raw_start, start.span, out)?
+        } else if start_ty == Type::BigInt {
+            self.emit_bigint_narrow(&raw_start, out)
         } else {
             return Err(Diagnostic::new("`for` start must be an `int`", start.span));
         };
@@ -315,6 +317,8 @@ impl Codegen {
             raw_end
         } else if end_ty == Type::Any {
             self.emit_unbox_any(&Type::Int, &raw_end, end.span, out)?
+        } else if end_ty == Type::BigInt {
+            self.emit_bigint_narrow(&raw_end, out)
         } else {
             return Err(Diagnostic::new("`for` end must be an `int`", end.span));
         };
@@ -331,6 +335,8 @@ impl Codegen {
                 raw_step
             } else if sty == Type::Any {
                 self.emit_unbox_any(&Type::Int, &raw_step, se.span, out)?
+            } else if sty == Type::BigInt {
+                self.emit_bigint_narrow(&raw_step, out)
             } else {
                 return Err(Diagnostic::new("`for` step must be an `int`", se.span));
             };

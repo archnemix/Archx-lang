@@ -16,6 +16,7 @@ mod methods;
 mod ownership;
 mod pattern_match;
 mod runtime;
+mod runtime_bigint;
 mod runtime_hash_any;
 mod runtime_py;
 mod stmt;
@@ -613,6 +614,8 @@ fn lower_module(raw_program: &Program) -> Result<String> {
         used_int_to_base_str: false,
         used_assert_fail: false,
         used_oom_fail: false,
+        used_bigint: false,
+        used_bigint_narrow_fail: false,
     };
 
     let mut bodies = String::new();
@@ -709,6 +712,9 @@ fn lower_module(raw_program: &Program) -> Result<String> {
     if cg.used_str_type {
         out.push_str("%ArchxStr = type { i64, i64 }\n");
     }
+    if cg.used_bigint {
+        out.push_str("%ArchxBig = type { i64, ptr }\n");
+    }
     if cg.used_dict_type {
         out.push_str("%ArchxDictHdr = type { i64, i64, i64, ptr, ptr, ptr, ptr, i64 }\n");
     }
@@ -795,6 +801,7 @@ fn lower_module(raw_program: &Program) -> Result<String> {
     cg.emit_runtime_helpers(&mut out);
     cg.emit_pythonic_runtime_helpers(&mut out);
     cg.emit_hash_any_runtime_helpers(&mut out);
+    cg.emit_bigint_runtime(&mut out);
 
     out.push_str(&dialect_flag_defs(
         &program.dialect,
@@ -911,7 +918,7 @@ pub(super) fn validate_type<V>(
     span: Span,
 ) -> Result<()> {
     match ty {
-        Type::Int | Type::Float | Type::Bool | Type::Str | Type::Any | Type::Void => Ok(()),
+        Type::Int | Type::Float | Type::Bool | Type::Str | Type::Any | Type::Void | Type::BigInt => Ok(()),
         Type::Array(inner) | Type::Optional(inner) => validate_type(inner, structs, enums, span),
         Type::Tuple(items) => {
             for t in items {
@@ -1387,6 +1394,8 @@ pub(super) struct Codegen {
     pub(super) used_int_to_base_str: bool,
     pub(super) used_assert_fail: bool,
     pub(super) used_oom_fail: bool,
+    pub(super) used_bigint: bool,
+    pub(super) used_bigint_narrow_fail: bool,
 }
 
 impl Codegen {
@@ -1704,6 +1713,7 @@ pub(super) fn format_llvm_double(v: f64) -> String {
 pub(super) fn type_mangle_key(ty: &Type) -> String {
     match ty {
         Type::Int => "i".to_string(),
+        Type::BigInt => "g".to_string(),
         Type::Float => "f".to_string(),
         Type::Bool => "b".to_string(),
         Type::Str => "s".to_string(),
@@ -1733,6 +1743,7 @@ pub(super) fn type_mangle_key(ty: &Type) -> String {
 pub(super) fn ir_type(ty: &Type) -> String {
     match ty {
         Type::Int | Type::Dict(_, _) | Type::Set(_) => "i64".to_string(),
+        Type::BigInt => "%ArchxBig".to_string(),
         Type::Float => "double".to_string(),
         Type::Bool => "i1".to_string(),
         Type::Str => "%ArchxStr".to_string(),
@@ -1766,6 +1777,7 @@ pub(super) fn ir_align(ty: &Type) -> u32 {
         | Type::Float
         | Type::Str
         | Type::Any
+        | Type::BigInt
         | Type::Array(_)
         | Type::Dict(_, _)
         | Type::Set(_)

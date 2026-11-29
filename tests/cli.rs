@@ -2524,7 +2524,7 @@ fn dialect_matrix_is_the_table_the_compiler_obeys() {
     );
 
     // The summary count is derived from the rows, so it cannot go stale.
-    assert!(text.contains("of 12 rules differ between the contracts"), "{text}");
+    assert!(text.contains("of 13 rules differ between the contracts"), "{text}");
 
     // AX-025: `range`/`enumerate` as values — compat materializes, native keeps fused loops.
     let fci = text
@@ -2534,6 +2534,15 @@ fn dialect_matrix_is_the_table_the_compiler_obeys() {
     assert!(fci.contains("compat: materialized eagerly to a list"), "fci compat cell:\n{text}");
     assert!(fci.contains("native: loop-position only"), "fci native cell:\n{text}");
     assert!(fci.contains("status: enforced"), "fci must be enforced:\n{text}");
+
+    // AX-027: big int growth — compat widens past i64, native keeps the trapping contract.
+    let big = text
+        .split("big int growth")
+        .nth(1)
+        .unwrap_or_else(|| panic!("missing row big int growth:\n{text}"));
+    assert!(big.contains("compat: widens to a big int"), "big compat cell:\n{text}");
+    assert!(big.contains("native: traps"), "big native cell:\n{text}");
+    assert!(big.contains("status: enforced"), "big must be enforced:\n{text}");
 
     // AX-022: the three safety opt-outs are rows, and each is compat-rejected / native-allowed.
     for row in ["bounds-check opt-out", "negative-index opt-out", "overflow-assume opt-out"] {

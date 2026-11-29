@@ -532,13 +532,12 @@ impl<'a> Lexer<'a> {
             }
             Ok(TokenKind::Float(v))
         } else {
-            let v = clean.parse::<i64>().map_err(|_| {
-                Diagnostic::new(
-                    format!("integer literal `{clean}` is too large"),
-                    start_span,
-                )
-            })?;
-            Ok(TokenKind::Int(v))
+            // A decimal literal that does not fit `i64` is not a lexing error: compat modules grow
+            // it to a bigint and native modules reject it (AX-027). The parser owns that decision.
+            match clean.parse::<i64>() {
+                Ok(v) => Ok(TokenKind::Int(v)),
+                Err(_) => Ok(TokenKind::BigInt(clean)),
+            }
         }
     }
 

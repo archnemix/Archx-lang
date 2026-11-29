@@ -60,6 +60,9 @@ impl Codegen {
             self.used_print_inline = true; // @.fmt.str.elem, @.str.none
         }
         if has("archx_any_print") {
+            if self.used_bigint {
+                self.used_str_drop = true;
+            }
             self.used_print_float = true;
             self.used_str_print = true;
             self.used_print_inline = true; // @.fmt.lbrack / lbrace / colon / nl / str.elem, @.str.none
@@ -1292,10 +1295,21 @@ d_dict:
   ret void
 chk_set:
   %is_set = icmp eq i64 %tag, 7
-  br i1 %is_set, label %d_set, label %done
+  br i1 %is_set, label %d_set, label %chk_big
 d_set:
   call fastcc void {set_drop_a}(i64 %w1)
   br label %done
+chk_big:
+  ; AX-027: tag 8 boxes a big int as {{ small, heap }} — free the heap buffer if present.
+  %is_big = icmp eq i64 %tag, 8
+  br i1 %is_big, label %d_big, label %done
+d_big:
+  %bp = inttoptr i64 %w2 to ptr
+  %bz = icmp eq ptr %bp, null
+  br i1 %bz, label %done, label %d_big_do
+d_big_do:
+  call void @free(ptr %bp)
+  ret void
 done:
   ret void
 }}
@@ -1350,15 +1364,50 @@ c_list_ok:
   ret %ArchxAny %al0
 chk_dict:
   %is_dict = icmp eq i64 %tag, 6
-  br i1 %is_dict, label %c_dict, label %c_set
+  br i1 %is_dict, label %c_dict, label %chk_setb
 c_dict:
   %dc = call fastcc i64 {dict_clone_aa}(i64 %w1)
   %ad0 = insertvalue %ArchxAny {{ i64 6, i64 0, i64 0 }}, i64 %dc, 1
   ret %ArchxAny %ad0
+chk_setb:
+  %is_setb = icmp eq i64 %tag, 7
+  br i1 %is_setb, label %c_set, label %chk_big
 c_set:
   %ec = call fastcc i64 {set_clone_a}(i64 %w1)
   %ae0 = insertvalue %ArchxAny {{ i64 7, i64 0, i64 0 }}, i64 %ec, 1
   ret %ArchxAny %ae0
+chk_big:
+  ; AX-027: tag 8 (big int) — a small form (heap == null) clones as itself; otherwise copy limbs.
+  %is_big = icmp eq i64 %tag, 8
+  br i1 %is_big, label %c_big, label %c_self
+c_self:
+  ret %ArchxAny %v
+c_big:
+  %bp = inttoptr i64 %w2 to ptr
+  %bz = icmp eq ptr %bp, null
+  br i1 %bz, label %c_self, label %c_big_do
+c_big_do:
+  %bln = load i64, ptr %bp, align 8
+  %blneg = icmp slt i64 %bln, 0
+  %blabs0 = sub i64 0, %bln
+  %blabs = select i1 %blneg, i64 %blabs0, i64 %bln
+  %bbytes = mul i64 %blabs, 8
+  %bsz = add i64 %bbytes, 8
+  %nb = call noalias ptr @malloc(i64 %bsz)
+  %nbz = icmp eq ptr %nb, null
+  br i1 %nbz, label %boom, label %bcopy
+boom:
+  call void @archx_oom_fail()
+  unreachable
+bcopy:
+  %nbb = getelementptr i8, ptr %nb, i64 8
+  %pbb = getelementptr i8, ptr %bp, i64 8
+  call void @llvm.memcpy.p0.p0.i64(ptr %nbb, ptr %pbb, i64 %bbytes, i1 false)
+  store i64 %bln, ptr %nb, align 8
+  %nbi = ptrtoint ptr %nb to i64
+  %ab0 = insertvalue %ArchxAny {{ i64 8, i64 0, i64 0 }}, i64 %w1, 1
+  %ab1 = insertvalue %ArchxAny %ab0, i64 %nbi, 2
+  ret %ArchxAny %ab1
 }}
 "#
             );
@@ -1411,11 +1460,27 @@ t_flt:
   ret i1 %fnz
 chk_str:
   %is4 = icmp eq i64 %tag, 4
-  br i1 %is4, label %t_str, label %t_ptr
+  br i1 %is4, label %t_str, label %chk_big
 t_str:
   %slen = and i64 %w1, 4294967295
   %snz = icmp ne i64 %slen, 0
   ret i1 %snz
+chk_big:
+  ; AX-027: big int truthiness — zero is exactly "no limbs" (or a zero small word).
+  %is_big = icmp eq i64 %tag, 8
+  br i1 %is_big, label %t_big, label %t_ptr
+t_big:
+  %bw2 = extractvalue %ArchxAny %v, 2
+  %bhp = inttoptr i64 %bw2 to ptr
+  %bhz = icmp eq ptr %bhp, null
+  br i1 %bhz, label %t_big_small, label %t_big_heap
+t_big_small:
+  %bnz = icmp ne i64 %w1, 0
+  ret i1 %bnz
+t_big_heap:
+  %bl = load i64, ptr %bhp, align 8
+  %blnz = icmp ne i64 %bl, 0
+  ret i1 %blnz
 t_ptr:
   %raw = and i64 %w1, -4
   %pz = icmp eq i64 %raw, 0
@@ -1461,13 +1526,66 @@ h_flt:
   ret i64 %hf
 chk_str:
   %is4 = icmp eq i64 %tag, 4
-  br i1 %is4, label %h_str, label %unhash
+  br i1 %is4, label %h_str, label %chk_big
 h_str:
   %w2 = extractvalue %ArchxAny %v, 2
   %s0 = insertvalue %ArchxStr poison, i64 %w1, 0
   %s1 = insertvalue %ArchxStr %s0, i64 %w2, 1
   %hs = call fastcc i64 @archx_hash_str(%ArchxStr %s1)
   ret i64 %hs
+chk_big:
+  ; AX-027: a big int that fits one limb hashes exactly like the equal `int` (tag 2), so
+  ; `d[2**40]` and `d[1099511627776]` collide correctly; larger values fold limbs.
+  %is_big = icmp eq i64 %tag, 8
+  br i1 %is_big, label %h_big, label %unhash
+h_big:
+  %bw2 = extractvalue %ArchxAny %v, 2
+  %bhp = inttoptr i64 %bw2 to ptr
+  %bhz = icmp eq ptr %bhp, null
+  br i1 %bhz, label %h_big_small, label %h_big_heap
+h_big_small:
+  %hsm = call fastcc i64 @archx_hash_i64(i64 %w1)
+  ret i64 %hsm
+h_big_heap:
+  %bl = load i64, ptr %bhp, align 8
+  %blneg = icmp slt i64 %bl, 0
+  %bl0 = sub i64 0, %bl
+  %blen = select i1 %blneg, i64 %bl0, i64 %bl
+  %is1 = icmp eq i64 %blen, 1
+  br i1 %is1, label %h_big_one, label %h_big_many
+h_big_one:
+  %l1p = getelementptr i64, ptr %bhp, i64 1
+  %l1 = load i64, ptr %l1p, align 8
+  %l1n = sub i64 0, %l1
+  %l1s = select i1 %blneg, i64 %l1n, i64 %l1
+  %h1 = call fastcc i64 @archx_hash_i64(i64 %l1s)
+  ret i64 %h1
+h_big_many:
+  %hbi = alloca i64, align 8
+  %h = alloca i64, align 8
+  store i64 %blen, ptr %hbi, align 8
+  store i64 %blen, ptr %h, align 8
+  br label %h_big_loop
+h_big_loop:
+  %hbiv = load i64, ptr %hbi, align 8
+  %more = icmp sgt i64 %hbiv, 0
+  br i1 %more, label %h_big_body, label %h_big_fin
+h_big_body:
+  %lp = getelementptr i64, ptr %bhp, i64 %hbiv
+  %lv = load i64, ptr %lp, align 8
+  %hv = load i64, ptr %h, align 8
+  %hm = mul i64 %hv, 1000003
+  %hx = xor i64 %hm, %lv
+  store i64 %hx, ptr %h, align 8
+  %inext = sub i64 %hbiv, 1
+  store i64 %inext, ptr %hbi, align 8
+  br label %h_big_loop
+h_big_fin:
+  %hbf = load i64, ptr %h, align 8
+  %hbfn = sub i64 0, %hbf
+  %hbfs = select i1 %blneg, i64 %hbfn, i64 %hbf
+  %h2 = call fastcc i64 @archx_hash_i64(i64 %hbfs)
+  ret i64 %h2
 unhash:
   call void @archx_type_fail(ptr @.any.unhash)
   unreachable
@@ -1477,6 +1595,61 @@ unhash:
         }
 
         if self.referenced_helpers.contains("archx_any_eq") {
+            // AX-027: bigint arms are only referenced when the module uses big ints — the
+            // `%ArchxBig` type and `@archx_bigint_cmp` exist exactly in that case.
+            let (eq_mix_lbl, eq_mix_arm, eq_list_else, eq_big_arm) = if self.used_bigint {
+                (
+                    "chk_mix",
+                    r#"chk_mix:
+  ; one side tag 8, the other bool/int (tags 1..2) — compare in the bigint domain
+  %a8 = icmp eq i64 %ta, 8
+  %b8 = icmp eq i64 %tb, 8
+  %tb1 = icmp uge i64 %tb, 1
+  %tb2 = icmp ule i64 %tb, 2
+  %tbok = and i1 %tb1, %tb2
+  %ta1 = icmp uge i64 %ta, 1
+  %ta2 = icmp ule i64 %ta, 2
+  %taok = and i1 %ta1, %ta2
+  %amix = and i1 %a8, %tbok
+  %bmix = and i1 %b8, %taok
+  %mix = or i1 %amix, %bmix
+  br i1 %mix, label %big_xeq, label %ret_f
+big_xeq:
+  %wa2x = extractvalue %ArchxAny %a, 2
+  %wb2x = extractvalue %ArchxAny %b, 2
+  %pax = inttoptr i64 %wa2x to ptr
+  %pbx = inttoptr i64 %wb2x to ptr
+  %pa2 = select i1 %a8, ptr %pax, ptr null
+  %pb2 = select i1 %b8, ptr %pbx, ptr null
+  %bxa0 = insertvalue %ArchxBig poison, i64 %wa1, 0
+  %bxa1 = insertvalue %ArchxBig %bxa0, ptr %pa2, 1
+  %bxb0 = insertvalue %ArchxBig poison, i64 %wb1, 0
+  %bxb1 = insertvalue %ArchxBig %bxb0, ptr %pb2, 1
+  %bxc = call fastcc i64 @archx_bigint_cmp(%ArchxBig %bxa1, %ArchxBig %bxb1)
+  %bxf = icmp eq i64 %bxc, 0
+  ret i1 %bxf
+"#,
+                    "chk_big8",
+                    r#"chk_big8:
+  %is8 = icmp eq i64 %ta, 8
+  br i1 %is8, label %eq_big, label %chk_dict
+eq_big:
+  %ea2 = extractvalue %ArchxAny %a, 2
+  %eb2 = extractvalue %ArchxAny %b, 2
+  %epa = inttoptr i64 %ea2 to ptr
+  %epb = inttoptr i64 %eb2 to ptr
+  %ega0 = insertvalue %ArchxBig poison, i64 %wa1, 0
+  %ega1 = insertvalue %ArchxBig %ega0, ptr %epa, 1
+  %egb0 = insertvalue %ArchxBig poison, i64 %wb1, 0
+  %egb1 = insertvalue %ArchxBig %egb0, ptr %epb, 1
+  %egc = call fastcc i64 @archx_bigint_cmp(%ArchxBig %ega1, %ArchxBig %egb1)
+  %ege = icmp eq i64 %egc, 0
+  ret i1 %ege
+"#,
+                )
+            } else {
+                ("ret_f", "", "chk_dict", "")
+            };
             let _ = write!(
                 out,
                 r#"
@@ -1513,8 +1686,8 @@ flt_eq:
   ret i1 %feq
 same_tag_chk:
   %teq = icmp eq i64 %ta, %tb
-  br i1 %teq, label %by_tag, label %ret_f
-ret_f:
+  br i1 %teq, label %by_tag, label %{eq_mix_lbl}
+{eq_mix_arm}ret_f:
   ret i1 false
 by_tag:
   %is0 = icmp eq i64 %ta, 0
@@ -1535,8 +1708,8 @@ eq_str:
   ret i1 %seq
 chk_list:
   %is5 = icmp eq i64 %ta, 5
-  br i1 %is5, label %eq_list, label %chk_dict
-eq_list:
+  br i1 %is5, label %eq_list, label %{eq_list_else}
+{eq_big_arm}eq_list:
   %ra = and i64 %wa1, -4
   %rb = and i64 %wb1, -4
   %lpa = inttoptr i64 %ra to ptr
@@ -1654,7 +1827,11 @@ t5:
   ret %ArchxStr %s5
 c6:
   %is6 = icmp eq i64 %tag, 6
-  br i1 %is6, label %t6, label %t7
+  br i1 %is6, label %t6, label %c8
+c8:
+  ; AX-027: a boxed big int is still an `int`.
+  %is8 = icmp eq i64 %tag, 8
+  br i1 %is8, label %t2, label %t7
 t6:
   %s6 = call fastcc %ArchxStr @archx_str_from_slice(ptr @.tn.dict, i64 4, ptr null)
   ret %ArchxStr %s6
@@ -1667,6 +1844,24 @@ t7:
         }
 
         if self.referenced_helpers.contains("archx_any_to_str") {
+            // AX-027: the bigint arm needs the bigint runtime, present exactly when used_bigint.
+            let (to_str_else, big_str_arm) = if self.used_bigint {
+                (
+                    "c8",
+                    r#"c8:
+  %is8 = icmp eq i64 %tag, 8
+  br i1 %is8, label %s_big, label %s_other
+s_big:
+  %bp = inttoptr i64 %w2 to ptr
+  %bb0 = insertvalue %ArchxBig poison, i64 %w1, 0
+  %bb1 = insertvalue %ArchxBig %bb0, ptr %bp, 1
+  %bs = call fastcc %ArchxStr @archx_bigint_to_str(%ArchxBig %bb1, ptr %reg)
+  ret %ArchxStr %bs
+"#,
+                )
+            } else {
+                ("s_other", "")
+            };
             let _ = write!(
                 out,
                 r#"
@@ -1704,8 +1899,8 @@ s_flt:
   ret %ArchxStr %rf
 c4:
   %is4 = icmp eq i64 %tag, 4
-  br i1 %is4, label %s_str, label %s_other
-s_str:
+  br i1 %is4, label %s_str, label %{to_str_else}
+{big_str_arm}s_str:
   %ss0 = insertvalue %ArchxStr poison, i64 %w1, 0
   %ss1 = insertvalue %ArchxStr %ss0, i64 %w2, 1
   %rc = call fastcc %ArchxStr @archx_str_clone(%ArchxStr %ss1)
@@ -1719,6 +1914,26 @@ s_other:
         }
 
         if self.referenced_helpers.contains("archx_any_print") {
+            // AX-027: as for to_str — the bigint arm exists exactly when the runtime does.
+            let (print_else, big_print_arm) = if self.used_bigint {
+                (
+                    "c8",
+                    r#"c8:
+  %is8 = icmp eq i64 %tag, 8
+  br i1 %is8, label %p_big, label %p_dictset
+p_big:
+  %bp8 = inttoptr i64 %w2 to ptr
+  %pb0 = insertvalue %ArchxBig poison, i64 %w1, 0
+  %pb1 = insertvalue %ArchxBig %pb0, ptr %bp8, 1
+  %pbs = call fastcc %ArchxStr @archx_bigint_to_str(%ArchxBig %pb1, ptr null)
+  call fastcc void @archx_str_print(%ArchxStr %pbs, i1 false)
+  call fastcc void @archx_str_drop(%ArchxStr %pbs)
+  br label %finish_nl
+"#,
+                )
+            } else {
+                ("p_dictset", "")
+            };
             let _ = write!(
                 out,
                 r#"
@@ -1763,8 +1978,8 @@ p_str:
   br label %finish_nl
 c5:
   %is5 = icmp eq i64 %tag, 5
-  br i1 %is5, label %p_list, label %p_dictset
-p_list:
+  br i1 %is5, label %p_list, label %{print_else}
+{big_print_arm}p_list:
   %lo = call i32 (ptr, ...) @printf(ptr @.fmt.lbrack)
   %lraw = and i64 %w1, -4
   %lp = inttoptr i64 %lraw to ptr

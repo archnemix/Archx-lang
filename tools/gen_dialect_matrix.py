@@ -35,7 +35,7 @@ never substitute for one that is missing.
 | | `dialect=compat` | `dialect=native` |
 |---|---|---|
 | Promise | byte-identical stdout to CPython 3.12+ | documented Archx semantics |
-| `int` | trapping `i64`, like native | trapping `i64` |
+| `int` | arbitrary precision — `int ** int` and large literals grow (narrowing to a machine word traps) | trapping `i64` |
 | Intended for | porting Python unchanged, verifying against CPython | new programs, systems work, performance |
 
 Both contracts are *safe* in the same sense: neither wraps silently, both bounds-check, both are

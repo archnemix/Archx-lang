@@ -22,7 +22,8 @@ impl Codegen {
             || self.used_region
             || self.used_str_concat
             || self.used_str_promote
-            || self.used_str_clone;
+            || self.used_str_clone
+            || self.used_bigint_narrow_fail;
 
         if self.used_region {
             out.push_str(
@@ -728,7 +729,7 @@ entry:
         }
 
         out.push_str("declare i32 @printf(ptr nocapture readonly, ...)\n");
-        if self.used_malloc || self.used_region || self.used_str_clone || self.used_str_promote || self.used_str_concat {
+        if self.used_malloc || self.used_region || self.used_str_clone || self.used_str_promote || self.used_str_concat || self.used_bigint {
             out.push_str("declare noalias ptr @malloc(i64) nounwind allocsize(0)\n");
         }
         if self.used_calloc {
@@ -737,7 +738,7 @@ entry:
         if self.used_realloc {
             out.push_str("declare ptr @realloc(ptr, i64) nounwind allocsize(1)\n");
         }
-        if self.used_free || self.used_region || self.used_str_drop {
+        if self.used_free || self.used_region || self.used_str_drop || self.used_bigint {
             out.push_str("declare void @free(ptr) nounwind\n");
         }
         if self.used_memset {
@@ -745,7 +746,7 @@ entry:
                 "declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg)\n",
             );
         }
-        if self.used_memcpy || self.used_str_clone || self.used_str_promote || self.used_str_concat {
+        if self.used_memcpy || self.used_str_clone || self.used_str_promote || self.used_str_concat || self.used_bigint {
             out.push_str(
                 "declare void @llvm.memcpy.p0.p0.i64(ptr noalias nocapture writeonly, ptr noalias nocapture readonly, i64, i1 immarg)\n",
             );
@@ -760,7 +761,7 @@ entry:
         if self.used_smul_ovf {
             out.push_str("declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64) nounwind readnone speculatable\n");
         }
-        if self.used_int_overflow_fail {
+        if self.used_int_overflow_fail || self.used_bigint {
             for intr in ["sadd", "ssub"] {
                 let _ = writeln!(
                     out,

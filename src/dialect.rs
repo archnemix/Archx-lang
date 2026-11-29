@@ -55,6 +55,15 @@ impl Dialect {
         )
     }
 
+    /// Whether an `int` result that outgrows 64 bits widens to an arbitrary-precision big int
+    /// (compat) or traps (native) — the AX-027 BigIntGrowth row.
+    pub fn bigint_growth(self) -> bool {
+        matches!(
+            self.rule(crate::dialect_rules::Rule::BigIntGrowth),
+            crate::dialect_rules::RuleValue::Grows
+        )
+    }
+
     /// Whether a container's elements are printed with `repr()` (quoting strings) or as raw values.
     pub fn container_repr(self) -> bool {
         matches!(

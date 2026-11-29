@@ -132,6 +132,46 @@ impl Codegen {
                 );
                 Ok(r)
             }
+            Type::BigInt => {
+                // AX-027: the small form boxes exactly like `int` (tag 2) so `d[2**3]` finds
+                // `d[8]` and cross-numeric equality holds; only heap values take tag 8.
+                self.used_bigint = true;
+                let bw0 = self.next_tmp();
+                let _ = writeln!(out, "  {bw0} = extractvalue %ArchxBig {owned_val}, 0");
+                let bh = self.next_tmp();
+                let _ = writeln!(out, "  {bh} = extractvalue %ArchxBig {owned_val}, 1");
+                let bhn = self.next_tmp();
+                let _ = writeln!(out, "  {bhn} = icmp eq ptr {bh}, null");
+                let small_lbl = self.fresh_label("boxbig.small");
+                let heap_lbl = self.fresh_label("boxbig.heap");
+                let done_lbl = self.fresh_label("boxbig.done");
+                self.emit_cond_br(&bhn, &small_lbl, &heap_lbl, out);
+                self.start_block(&small_lbl, out);
+                let rs = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "  {rs} = insertvalue %ArchxAny {{ i64 2, i64 0, i64 0 }}, i64 {bw0}, 1"
+                );
+                self.emit_br(&done_lbl, out);
+                self.start_block(&heap_lbl, out);
+                let bhi = self.next_tmp();
+                let _ = writeln!(out, "  {bhi} = ptrtoint ptr {bh} to i64");
+                let rh0 = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "  {rh0} = insertvalue %ArchxAny {{ i64 8, i64 0, i64 0 }}, i64 {bw0}, 1"
+                );
+                let rh1 = self.next_tmp();
+                let _ = writeln!(out, "  {rh1} = insertvalue %ArchxAny {rh0}, i64 {bhi}, 2");
+                self.emit_br(&done_lbl, out);
+                self.start_block(&done_lbl, out);
+                let r = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "  {r} = phi %ArchxAny [ {rs}, %{small_lbl} ], [ {rh1}, %{heap_lbl} ]"
+                );
+                Ok(r)
+            }
             Type::Optional(inner) => {
                 let opt_ir = ir_type(ty);
                 let has = self.next_tmp();
@@ -542,6 +582,34 @@ impl Codegen {
                 });
                 Ok(cloned)
             }
+            Type::BigInt => {
+                // Accept a boxed big int (tag 8) or a plain boxed `int` (tag 2): both are `int`.
+                self.used_bigint = true;
+                let is_b = self.next_tmp();
+                let _ = writeln!(out, "  {is_b} = icmp eq i64 {tag}, 8");
+                let is_i = self.next_tmp();
+                let _ = writeln!(out, "  {is_i} = icmp eq i64 {tag}, 2");
+                let ok = self.next_tmp();
+                let _ = writeln!(out, "  {ok} = or i1 {is_b}, {is_i}");
+                self.emit_type_guard(&ok, "expected `int` from dynamic `any` value", out);
+                let w2 = self.next_tmp();
+                let _ = writeln!(out, "  {w2} = extractvalue %ArchxAny {any_val}, 2");
+                let hp = self.next_tmp();
+                let _ = writeln!(out, "  {hp} = inttoptr i64 {w2} to ptr");
+                let hp2 = self.next_tmp();
+                let _ = writeln!(out, "  {hp2} = select i1 {is_b}, ptr {hp}, ptr null");
+                let b0 = self.next_tmp();
+                let _ = writeln!(out, "  {b0} = insertvalue %ArchxBig poison, i64 {w1}, 0");
+                let b1 = self.next_tmp();
+                let _ = writeln!(out, "  {b1} = insertvalue %ArchxBig {b0}, ptr {hp2}, 1");
+                // The `any` keeps its own heap copy; hand out a clone so drops stay paired.
+                let c = self.emit_clone_value(&Type::BigInt, &b1, out);
+                self.stmt_temps.push(TempDrop {
+                    val: c.clone(),
+                    ty: Type::BigInt,
+                });
+                Ok(c)
+            }
             Type::Optional(inner) => {
                 let opt_ir = ir_type(expected);
                 let align = ir_align(expected);
@@ -791,6 +859,7 @@ impl Codegen {
             let _ = writeln!(out, "  {has} = extractvalue {opt_ir} {val}, 0");
             let inner_tname = match inner.as_ref() {
                 Type::Int => "int",
+                Type::BigInt => "int",
                 Type::Float => "float",
                 Type::Bool => "bool",
                 Type::Str => "str",
@@ -814,6 +883,7 @@ impl Codegen {
         }
         let tname = match &ty {
             Type::Int => "int",
+            Type::BigInt => "int",
             Type::Float => "float",
             Type::Bool => "bool",
             Type::Str => "str",
@@ -879,6 +949,14 @@ impl Codegen {
             let _ = writeln!(out, "  {tag} = extractvalue %ArchxAny {val}, 0");
             let m = self.next_tmp();
             let _ = writeln!(out, "  {m} = icmp eq i64 {tag}, {tag_id}");
+            if tag_id == 2 {
+                // AX-027: a boxed big int is still an `int`.
+                let m8 = self.next_tmp();
+                let _ = writeln!(out, "  {m8} = icmp eq i64 {tag}, 8");
+                let both = self.next_tmp();
+                let _ = writeln!(out, "  {both} = or i1 {m}, {m8}");
+                return Ok((Type::Bool, both));
+            }
             return Ok((Type::Bool, m));
         }
 
@@ -918,6 +996,7 @@ impl Codegen {
             (Type::Void, "NoneType") => true,
             (Type::Bool, "bool") => true,
             (Type::Int, "int") => true,
+            (Type::BigInt, "int") => true,
             (Type::Float, "float") => true,
             (Type::Str, "str" | "string") => true,
             (Type::Array(_), "list") => true,

@@ -473,6 +473,12 @@ impl Codegen {
                 val
             } else if ty == Type::Any {
                 self.emit_unbox_any(&sig.params[i], &val, arg.span, out)?
+            } else if sig.params[i] == Type::Int && ty == Type::BigInt {
+                // AX-027 narrowing boundary at the call edge.
+                self.emit_bigint_narrow(&val, out)
+            } else if sig.params[i] == Type::BigInt && ty == Type::Int {
+                self.used_bigint = true;
+                self.emit_bigint_pack_i64(&val, out)
             } else {
                 return Err(Diagnostic::new(
                     format!(
@@ -555,6 +561,12 @@ impl Codegen {
                 let _ = writeln!(out, "  {r} = call fastcc i64 @archx_int_from_str(%ArchxStr {val})");
                 Ok((Type::Int, r))
             }
+            Type::BigInt => {
+                // CPython `int(big)` is the identity; Archx `int` is a machine word, so this is
+                // the AX-027 narrowing boundary (OverflowError-style trap when it does not fit).
+                let r = self.emit_bigint_narrow(&val, out);
+                Ok((Type::Int, r))
+            }
             Type::Any => {
                 let u = self.emit_unbox_any(&Type::Int, &val, args[0].span, out)?;
                 Ok((Type::Int, u))
@@ -589,6 +601,16 @@ impl Codegen {
             Type::Bool => {
                 let r = self.next_tmp();
                 let _ = writeln!(out, "  {r} = uitofp i1 {val} to double");
+                Ok((Type::Float, r))
+            }
+            Type::BigInt => {
+                // CPython `float(big)`: OverflowError when the magnitude does not fit a double.
+                self.used_bigint = true;
+                let r = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "  {r} = call fastcc double @archx_bigint_to_f64(%ArchxBig {val})"
+                );
                 Ok((Type::Float, r))
             }
             Type::Str => {
@@ -872,6 +894,19 @@ impl Codegen {
                 self.terminated = true;
                 self.start_block(&ok_lbl, out);
                 Ok((Type::Int, r))
+            }
+            Type::BigInt => {
+                self.used_bigint = true;
+                let r = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "  {r} = call fastcc %ArchxBig @archx_bigint_abs(%ArchxBig {val})"
+                );
+                self.stmt_temps.push(TempDrop {
+                    val: r.clone(),
+                    ty: Type::BigInt,
+                });
+                Ok((Type::BigInt, r))
             }
             Type::Float => {
                 self.used_fabs_f64 = true;

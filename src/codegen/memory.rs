@@ -26,6 +26,7 @@ impl Codegen {
         match elem_ty {
             Type::Bool => "1".to_string(),
             Type::Int | Type::Float | Type::Dict(_, _) | Type::Set(_) => "8".to_string(),
+            Type::BigInt => "16".to_string(),
             Type::Str => "16".to_string(),
             Type::Array(_) | Type::Any => "24".to_string(),
             Type::Struct(_)
@@ -846,6 +847,7 @@ impl Codegen {
                 self.scan_expr_for_iv_arrays(iv, loop_body, body, out);
             }
             ExprKind::Int(_)
+            | ExprKind::BigInt(_)
             | ExprKind::Float(_)
             | ExprKind::Bool(_)
             | ExprKind::NoneLit

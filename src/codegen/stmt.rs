@@ -264,6 +264,22 @@ impl Codegen {
                             self.emit_func_exit_cleanup(None, out);
                             let _ = writeln!(out, "  ret {} {}", ir_type(&expected), owned_val);
                         }
+                        Some(Type::Int) if ty == Type::BigInt => {
+                            // AX-027 narrowing boundary: returning a big int from an `int`
+                            // function traps OverflowError-style when it does not fit.
+                            let narrowed = self.emit_bigint_narrow(&raw_val, out);
+                            self.flush_stmt_temps(out);
+                            self.emit_func_exit_cleanup(None, out);
+                            let _ = writeln!(out, "  ret i64 {narrowed}");
+                        }
+                        Some(Type::Float) if ty == Type::BigInt => {
+                            let d = self
+                                .emit_numeric_as_double(&ty, &raw_val, expr.span, out)
+                                .expect("bigint to double");
+                            self.flush_stmt_temps(out);
+                            self.emit_func_exit_cleanup(None, out);
+                            let _ = writeln!(out, "  ret double {d}");
+                        }
                         Some(expected) => {
                             return Err(Diagnostic::new(
                                 format!(

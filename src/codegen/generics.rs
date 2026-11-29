@@ -40,6 +40,7 @@ pub(super) fn expand_generics_and_lambdas(program: &Program) -> Result<Program> 
         let ty = match (&c.ty, &c.value.kind) {
             (Some(t), _) => t.clone(),
             (None, ExprKind::Int(_)) => Type::Int,
+            (None, ExprKind::BigInt(_)) => Type::BigInt,
             (None, ExprKind::Float(_)) => Type::Float,
             (None, ExprKind::Bool(_)) => Type::Bool,
             (None, ExprKind::Str(_)) => Type::Str,
@@ -1012,6 +1013,7 @@ impl<'a> Monomorphizer<'a> {
                 ExprKind::CompareChain(rebuilt)
             }
             ExprKind::Int(v) => ExprKind::Int(*v),
+            ExprKind::BigInt(v) => ExprKind::BigInt(v.clone()),
             ExprKind::Float(v) => ExprKind::Float(*v),
             ExprKind::Bool(v) => ExprKind::Bool(*v),
             ExprKind::NoneLit => ExprKind::NoneLit,
@@ -1547,6 +1549,7 @@ fn collect_free(expr: &Expr, out: &mut Vec<String>) {
         }
         ExprKind::Unary { expr, .. } => collect_free(expr, out),
         ExprKind::Int(_)
+        | ExprKind::BigInt(_)
         | ExprKind::Float(_)
         | ExprKind::Bool(_)
         | ExprKind::NoneLit
@@ -1612,6 +1615,7 @@ fn infer_param_ty(name: &str, body: &Expr, env: &HashMap<String, Type>) -> Optio
 fn infer_expr_ty(expr: &Expr, env: &HashMap<String, Type>) -> Option<Type> {
     match &expr.kind {
         ExprKind::Int(_) => Some(Type::Int),
+        ExprKind::BigInt(_) => Some(Type::BigInt),
         ExprKind::Float(_) => Some(Type::Float),
         ExprKind::Bool(_) => Some(Type::Bool),
         ExprKind::Str(_) | ExprKind::FString(_) => Some(Type::Str),

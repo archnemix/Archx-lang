@@ -36,6 +36,9 @@ pub enum TokenKind {
     // Literals
     Ident(String),
     Int(i64),
+    /// Decimal text of an integer literal that does not fit `i64` (AX-027). The dialect split is
+    /// decided by the parser: compat grows it to a bigint, native rejects it as too large.
+    BigInt(String),
     Float(f64),
     Str(String),
     FStr(Vec<(bool, String)>),
@@ -120,6 +123,7 @@ impl TokenKind {
             TokenKind::NoneLit => "`None`".to_string(),
             TokenKind::Ident(name) => format!("identifier `{name}`"),
             TokenKind::Int(n) => format!("integer `{n}`"),
+            TokenKind::BigInt(n) => format!("big integer literal `{n}`"),
             TokenKind::Float(x) => format!("float `{x}`"),
             TokenKind::Str(_) => "string literal".to_string(),
             TokenKind::FStr(_) => "f-string literal".to_string(),

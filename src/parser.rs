@@ -2698,6 +2698,22 @@ impl Parser {
                     origin: self.tag(span),
                 })
             }
+            TokenKind::BigInt(digits) => {
+                self.bump();
+                if self.dialect == crate::dialect::Dialect::Native {
+                    return Err(Diagnostic::new(
+                        format!(
+                            "integer literal `{digits}` is too large for native `int` (i64); \
+                             `# archx: dialect=compat` grows it to arbitrary precision"
+                        ),
+                        span,
+                    ));
+                }
+                Ok(Expr {
+                    kind: ExprKind::BigInt(digits),
+                    origin: self.tag(span),
+                })
+            }
             TokenKind::Float(x) => {
                 self.bump();
                 Ok(Expr {
@@ -3450,6 +3466,7 @@ fn rewrite_main_calls_in_expr(expr: &mut Expr) {
             rewrite_main_calls_in_expr(rhs);
         }
         ExprKind::Int(_)
+        | ExprKind::BigInt(_)
         | ExprKind::Float(_)
         | ExprKind::Bool(_)
         | ExprKind::NoneLit
