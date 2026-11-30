@@ -2837,3 +2837,110 @@ fn main() -> int:
         assert!(stderr.contains("compat-dialect feature"), "{name} message:\n{stderr}");
     }
 }
+
+/// AX-019 acceptance: the migrated `full_tour.py` compiles and matches the hand-written speed
+/// edition's output exactly.
+#[test]
+fn migrate_full_tour_matches_speed_edition() {
+    if !has_clang() {
+        eprintln!("skipping: clang not found");
+        return;
+    }
+
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let py = root.join("examples/comparison/full_tour.py");
+    let dir = std::env::temp_dir().join(format!("archx-migrate-tour-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let migrated = dir.join("full_tour_migrated.archx.lang");
+
+    let out = Command::new(archx())
+        .arg("migrate")
+        .arg("--to=native")
+        .arg(&py)
+        .arg("--output")
+        .arg(&migrated)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "migrate failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let migrated_src = fs::read_to_string(&migrated).unwrap();
+    assert!(
+        migrated_src.starts_with("# archx: dialect=native, version=1\n"),
+        "migrated source must carry the native directive:\n{migrated_src}"
+    );
+
+    let out_mig = build_and_run("full_tour_mig", &migrated_src);
+    let ax_spd_src =
+        fs::read_to_string(root.join("examples/comparison/full_tour_speed.archx.lang")).unwrap();
+    let out_spd = build_and_run("full_tour_spd_mig", &ax_spd_src);
+    assert_eq!(out_mig, out_spd, "migrated output must match the speed edition");
+}
+
+/// AX-019: the rewriter canonicalizes syntax (`def`->`func`, implicit binding->`let`,
+/// `range` loops->`a..b`, value `range`->comprehension) and reports the semantics that change.
+#[test]
+fn migrate_rewrites_syntax_and_reports_semantic_deltas() {
+    let source = r#"
+def flags(n: int) -> int:
+    total = 0
+    for i in range(n):
+        total += i
+    xs = list(range(n))
+    mode = "lo"
+    mode = 8
+    return total + len(xs) + mode
+
+if __name__ == "__main__":
+    print(flags(4))
+"#;
+    let dir = temp_src("ax019-report", "m.py", source);
+    let out = Command::new(archx())
+        .arg("migrate")
+        .arg("--to=native")
+        .arg(dir.join("m.py"))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "migrate failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.starts_with("# archx: dialect=native, version=1\n"), "{text}");
+    assert!(text.contains("func flags(n: int) -> int:"), "{text}");
+    assert!(text.contains("let total = 0"), "{text}");
+    assert!(text.contains("for i in 0..n:"), "{text}");
+    assert!(text.contains("let xs = [i for i in range(n)]"), "{text}");
+    assert!(text.contains("mode = 8"), "the rebind must not gain a second `let`:\n{text}");
+    assert!(text.contains("if __name__ == \"__main__\":"), "{text}");
+
+    let report = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        report.contains("`list(range(...))` is compat-only"),
+        "the report must flag value-position range:\n{report}"
+    );
+    assert!(
+        report.contains("`mode` is rebound"),
+        "the report must flag the type-changing rebind:\n{report}"
+    );
+}
+
+/// AX-019: `--to` is required and `native` is the only target.
+#[test]
+fn migrate_requires_a_known_target() {
+    let dir = temp_src("ax019-args", "m.py", "print(1)\n");
+    let out = Command::new(archx()).arg("migrate").arg(dir.join("m.py")).output().unwrap();
+    assert!(!out.status.success(), "migrate without --to must fail");
+    let out = Command::new(archx())
+        .arg("migrate")
+        .arg("--to=cobol")
+        .arg(dir.join("m.py"))
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "an unknown migration target must fail");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--to=native"));
+}

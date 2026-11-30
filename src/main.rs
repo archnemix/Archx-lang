@@ -11,6 +11,7 @@ mod dialect_rules;
 mod explain_perf;
 mod error_codes;
 mod lexer;
+mod migrate;
 mod parser;
 mod token;
 
@@ -249,6 +250,9 @@ fn run(args: &[String], json: bool) -> DriverResult<i32> {
             }
             "check" => {
                 return check_command(&args[i + 1..]);
+            }
+            "migrate" => {
+                return migrate_command(&args[i + 1..], json);
             }
             "--dialect-matrix" => {
                 // The matrix the compiler actually obeys, for both humans and the docs generator.
@@ -762,11 +766,128 @@ fn print_help() {
     println!("                          show what each expression costs and how to make it cheaper");
     println!("    check --against-python [--format=junit] [--output=FILE] <path>...");
     println!("                          run CPython on the same file and compare stdout (see docs/USAGE.md)");
+    println!("    migrate --to=native [--output=FILE] <file>");
+    println!("                          rewrite a compat module as native-dialect source (see docs/USAGE.md)");
     println!("    --emit-ir             print the generated LLVM IR and exit");
     println!("    --run                 compile, then run the resulting program");
     println!("    --dialect <name>      override the module's `# archx: dialect=…` (compat|native)");
     println!("    -h, --help            show this help");
     println!("    -V, --version         show the version");
+}
+
+/// `archx migrate --to=native <file>`: the AX-019 source rewriter.
+///
+/// Parses a compat-dialect (or plain-Python) module and re-emits it as canonical native-dialect
+/// source on stdout (or `--output`). A migration report on stderr lists the constructs whose
+/// *semantics* change under the native contract. The input need not carry an archx directive and
+/// may use any extension — `.py` files are the expected case.
+fn migrate_command(args: &[String], json: bool) -> Result<i32, DriverError> {
+    let mut to: Option<String> = None;
+    let mut output: Option<PathBuf> = None;
+    let mut input: Option<PathBuf> = None;
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        match arg {
+            "--to" => {
+                i += 1;
+                to = Some(
+                    args.get(i)
+                        .ok_or_else(|| {
+                            DriverError::new(
+                                error_codes::Code::MissingOptionValue,
+                                "missing value after `--to`",
+                            )
+                        })?
+                        .clone(),
+                );
+            }
+            "-o" | "--output" => {
+                i += 1;
+                output = Some(PathBuf::from(args.get(i).ok_or_else(|| {
+                    DriverError::new(
+                        error_codes::Code::MissingOptionValue,
+                        "missing value after `--output`",
+                    )
+                })?));
+            }
+            other if other.starts_with("--to=") => {
+                to = Some(other["--to=".len()..].to_string());
+            }
+            other if other.starts_with("--output=") => {
+                output = Some(PathBuf::from(&other["--output=".len()..]));
+            }
+            other if other.starts_with('-') => {
+                return Err(DriverError::new(
+                    error_codes::Code::UnknownOption,
+                    format!("unknown option `{other}` for `migrate`"),
+                ));
+            }
+            other => {
+                if input.is_some() {
+                    return Err(DriverError::new(
+                        error_codes::Code::MultipleInputs,
+                        "`archx migrate` takes one input file",
+                    ));
+                }
+                input = Some(PathBuf::from(other));
+            }
+        }
+        i += 1;
+    }
+
+    match to.as_deref() {
+        Some("native") => {}
+        Some(other) => {
+            return Err(DriverError::new(
+                error_codes::Code::UnknownOption,
+                format!("unknown migration target `{other}` (the only target today is `--to=native`)"),
+            ))
+        }
+        None => {
+            return Err(DriverError::new(
+                error_codes::Code::MissingOptionValue,
+                "`archx migrate` needs a target: `--to=native`",
+            ))
+        }
+    }
+    let input = input.ok_or_else(|| {
+        DriverError::new(
+            error_codes::Code::MissingOptionValue,
+            "`archx migrate` needs an input file",
+        )
+    })?;
+    let source = fs::read_to_string(&input).map_err(|error| {
+        DriverError::new(
+            error_codes::Code::UnreadableInput,
+            format!("cannot read `{}`: {error}", input.display()),
+        )
+    })?;
+
+    let migration = match migrate::migrate_to_native(&source) {
+        Ok(migration) => migration,
+        Err(diagnostic) => return Err(source_failure(&source, &input, &diagnostic, json)),
+    };
+
+    if !migration.notes.is_empty() {
+        eprintln!("migration notes for `{}`:", input.display());
+        for note in &migration.notes {
+            eprintln!("  {}:{}: {}", note.line, note.col, note.message);
+        }
+    }
+    match output {
+        Some(path) => {
+            fs::write(&path, &migration.source).map_err(|error| {
+                DriverError::new(
+                    error_codes::Code::UnreadableInput,
+                    format!("cannot write `{}`: {error}", path.display()),
+                )
+            })?;
+            eprintln!("wrote `{}`", path.display());
+        }
+        None => print!("{}", migration.source),
+    }
+    Ok(0)
 }
 
 /// `archx check --against-python <path>...`: the compat gate (AX-017).

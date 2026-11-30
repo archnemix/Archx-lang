@@ -132,7 +132,26 @@ archx examples/pythonic.archx.lang --message-format=json
 # 7. Explain an error code, or list every code:
 archx explain E0402
 archx explain
+
+# 8. Rewrite a compat (or plain-Python) module as native-dialect source:
+archx migrate --to=native examples/comparison/full_tour.py --output full_tour_native.archx.lang
+archx migrate --to=native my_script.py            # prints to stdout
 ```
+
+### `archx migrate --to=native` (AX-019)
+
+The migrator parses a compat-dialect module (a plain `.py` file works — no directive needed) and
+re-emits it as canonical native source: `def` → `func`, `class` → `struct` (pure `self.x = x`
+`__init__` boilerplate folds into the field list), first bindings gain `let`, `for i in range(n)`
+becomes `for i in 0..n`, annotations respell (`list[int]` → `[int]`, `tuple[a, b]` → `(a, b)`),
+and value-position `range`/`enumerate`/`zip` materialize as comprehensions. The migrated
+`examples/comparison/full_tour.py` compiles and runs byte-identical to the hand-written speed
+edition.
+
+The rewrite is syntax; the **report on stderr** is the semantics. Each note points at a source
+location whose meaning changes under the native contract — `True` prints as `true`, string
+indexing counts bytes not code points, big ints trap instead of widening, a type-changing rebind
+is boxed as `any` — so the reader reviews deltas instead of discovering them in production.
 
 ### Modular arithmetic: `wrapping_add`, `wrapping_sub`, `wrapping_mul`
 
