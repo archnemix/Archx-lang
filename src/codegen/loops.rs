@@ -1594,11 +1594,46 @@ impl Codegen {
         let _ = writeln!(out, "  {tag} = extractvalue %ArchxAny {any_val}, 0");
         let w1 = self.next_tmp();
         let _ = writeln!(out, "  {w1} = extractvalue %ArchxAny {any_val}, 1");
-        let is_ds = self.next_tmp();
-        let _ = writeln!(out, "  {is_ds} = icmp uge i64 {tag}, 6");
+        // AX-023: a boxed list (tag 5) is a tagged pointer to a 24-byte cell holding the
+        // `%ArchxVec` inline — load the element directly instead of calling @archx_any_get_idx
+        // per iteration. Dicts/sets (tag >= 6) keep their direct key-array path; strings and
+        // anything else keep the generic call.
+        let is_list = self.next_tmp();
+        let _ = writeln!(out, "  {is_list} = icmp eq i64 {tag}, 5");
+        let list_lbl = self.fresh_label("foreach.any.list");
+        let nl_lbl = self.fresh_label("foreach.any.nl");
         let ds_lbl = self.fresh_label("foreach.any.ds");
         let ls_lbl = self.fresh_label("foreach.any.ls");
         let got_lbl = self.fresh_label("foreach.any.got");
+        self.emit_cond_br(&is_list, &list_lbl, &nl_lbl, out);
+
+        self.start_block(&list_lbl, out);
+        let cell_raw = self.next_tmp();
+        let _ = writeln!(out, "  {cell_raw} = and i64 {w1}, -4");
+        let cell = self.next_tmp();
+        let _ = writeln!(out, "  {cell} = inttoptr i64 {cell_raw} to ptr");
+        let vec = self.next_tmp();
+        let _ = writeln!(out, "  {vec} = load %ArchxVec, ptr {cell}, align 8");
+        let vdp = self.next_tmp();
+        let _ = writeln!(out, "  {vdp} = extractvalue %ArchxVec {vec}, 2");
+        let vep = self.next_tmp();
+        let _ = writeln!(
+            out,
+            "  {vep} = getelementptr inbounds %ArchxAny, ptr {vdp}, i64 {cur}"
+        );
+        let ev = self.next_tmp();
+        let _ = writeln!(out, "  {ev} = load %ArchxAny, ptr {vep}, align 8");
+        let evc = self.emit_clone_value(&Type::Any, &ev, out);
+        // The clone's inline guard ends in its own merge block, so the `got` phi cannot name
+        // this arm's label as predecessor — funnel through a trampoline whose label is stable.
+        let list_done_lbl = self.fresh_label("foreach.any.list.done");
+        self.emit_br(&list_done_lbl, out);
+        self.start_block(&list_done_lbl, out);
+        self.emit_br(&got_lbl, out);
+
+        self.start_block(&nl_lbl, out);
+        let is_ds = self.next_tmp();
+        let _ = writeln!(out, "  {is_ds} = icmp uge i64 {tag}, 6");
         self.emit_cond_br(&is_ds, &ds_lbl, &ls_lbl, out);
 
         self.start_block(&ds_lbl, out);
@@ -1620,11 +1655,10 @@ impl Codegen {
         );
         let kv = self.next_tmp();
         let _ = writeln!(out, "  {kv} = load %ArchxAny, ptr {kep}, align 8");
-        let kc = self.next_tmp();
-        let _ = writeln!(
-            out,
-            "  {kc} = call fastcc %ArchxAny @archx_any_clone(%ArchxAny {kv})"
-        );
+        let kc = self.emit_clone_value(&Type::Any, &kv, out);
+        let ds_done_lbl = self.fresh_label("foreach.any.ds.done");
+        self.emit_br(&ds_done_lbl, out);
+        self.start_block(&ds_done_lbl, out);
         self.emit_br(&got_lbl, out);
 
         self.start_block(&ls_lbl, out);
@@ -1644,7 +1678,7 @@ impl Codegen {
         let elem_any = self.next_tmp();
         let _ = writeln!(
             out,
-            "  {elem_any} = phi %ArchxAny [ {kc}, %{ds_lbl} ], [ {lv}, %{ls_lbl} ]"
+            "  {elem_any} = phi %ArchxAny [ {evc}, %{list_done_lbl} ], [ {kc}, %{ds_done_lbl} ], [ {lv}, %{ls_lbl} ]"
         );
 
         let outer_depth = self.scopes.len();

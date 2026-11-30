@@ -697,6 +697,298 @@ impl Codegen {
         }
     }
 
+    /// AX-023: guarded specialization for `any` arithmetic (PEP 659 / Cinder model).
+    ///
+    /// Emits a monomorphic fast path guarded by the runtime tags: when both operands carry the
+    /// specialized tag (int = 2, float = 3), the op is a single register instruction whose result
+    /// is boxed inline — no runtime call, no allocation. A tag miss branches to the generic
+    /// helper, which remains the semantics definition: the fast path is only emitted for ops
+    /// where it computes the *identical* result (wrapping `add/sub/mul i64` and the masked
+    /// shifts mirror `@archx_any_binop`'s `int_op` block instruction-for-instruction; the float
+    /// path mirrors `flt_op`). `Div`/`FloorDiv`/`Mod`/`Pow` have trapping or looping semantics
+    /// that are cheaper to keep in the runtime, so they return `None` and the caller emits the
+    /// generic call. Homogeneous `any` loops (the common compat shape) therefore run at static
+    /// speed, and heterogeneous input deopts to the generic path instead of miscompiling.
+    pub(super) fn gen_any_arith_guarded(
+        &mut self,
+        op: BinOp,
+        la: &str,
+        ra: &str,
+        out: &mut String,
+    ) -> Option<(Type, String)> {
+        // Shift counts are masked (`& 63`) exactly like the generic path; everything else is the
+        // plain wrapping instruction the generic `int_op` block uses.
+        let (int_instr, is_shift) = match op {
+            BinOp::Add => ("add", false),
+            BinOp::Sub => ("sub", false),
+            BinOp::Mul => ("mul", false),
+            BinOp::BitAnd => ("and", false),
+            BinOp::BitOr => ("or", false),
+            BinOp::BitXor => ("xor", false),
+            BinOp::Shl => ("shl", true),
+            BinOp::Shr => ("ashr", true),
+            _ => return None,
+        };
+        let float_instr = match op {
+            BinOp::Add => Some("fadd"),
+            BinOp::Sub => Some("fsub"),
+            BinOp::Mul => Some("fmul"),
+            _ => None,
+        };
+        let code = match op {
+            BinOp::Add => 0,
+            BinOp::Sub => 1,
+            BinOp::Mul => 2,
+            BinOp::BitAnd => 7,
+            BinOp::BitOr => 8,
+            BinOp::BitXor => 9,
+            BinOp::Shl => 10,
+            BinOp::Shr => 11,
+            _ => unreachable!(),
+        };
+        self.used_any_rt = true;
+
+        let slot = self.next_slot("any.spec");
+        let _ = writeln!(self.allocas, "  {slot} = alloca %ArchxAny, align 8");
+
+        let tl = self.next_tmp();
+        let _ = writeln!(out, "  {tl} = extractvalue %ArchxAny {la}, 0");
+        let tr = self.next_tmp();
+        let _ = writeln!(out, "  {tr} = extractvalue %ArchxAny {ra}, 0");
+        let li = self.next_tmp();
+        let _ = writeln!(out, "  {li} = icmp eq i64 {tl}, 2");
+        let ri = self.next_tmp();
+        let _ = writeln!(out, "  {ri} = icmp eq i64 {tr}, 2");
+        let both_i = self.next_tmp();
+        let _ = writeln!(out, "  {both_i} = and i1 {li}, {ri}");
+
+        let int_lbl = self.fresh_label("any.spec.int");
+        let flt_chk_lbl = self.fresh_label("any.spec.fltchk");
+        let flt_lbl = self.fresh_label("any.spec.flt");
+        let slow_lbl = self.fresh_label("any.spec.slow");
+        let merge_lbl = self.fresh_label("any.spec.merge");
+
+        self.emit_cond_br(
+            &both_i,
+            &int_lbl,
+            if float_instr.is_some() { &flt_chk_lbl } else { &slow_lbl },
+            out,
+        );
+
+        if float_instr.is_some() {
+            self.start_block(&flt_chk_lbl, out);
+            let lf = self.next_tmp();
+            let _ = writeln!(out, "  {lf} = icmp eq i64 {tl}, 3");
+            let rf = self.next_tmp();
+            let _ = writeln!(out, "  {rf} = icmp eq i64 {tr}, 3");
+            let both_f = self.next_tmp();
+            let _ = writeln!(out, "  {both_f} = and i1 {lf}, {rf}");
+            self.emit_cond_br(&both_f, &flt_lbl, &slow_lbl, out);
+        }
+
+        self.start_block(&int_lbl, out);
+        let il = self.next_tmp();
+        let _ = writeln!(out, "  {il} = extractvalue %ArchxAny {la}, 1");
+        let ir = self.next_tmp();
+        let _ = writeln!(out, "  {ir} = extractvalue %ArchxAny {ra}, 1");
+        let ir_masked = if is_shift {
+            let m = self.next_tmp();
+            let _ = writeln!(out, "  {m} = and i64 {ir}, 63");
+            m
+        } else {
+            ir
+        };
+        let rv = self.next_tmp();
+        let _ = writeln!(out, "  {rv} = {int_instr} i64 {il}, {ir_masked}");
+        let boxed = self.next_tmp();
+        let _ = writeln!(
+            out,
+            "  {boxed} = insertvalue %ArchxAny {{ i64 2, i64 0, i64 0 }}, i64 {rv}, 1"
+        );
+        let _ = writeln!(out, "  store %ArchxAny {boxed}, ptr {slot}, align 8");
+        self.emit_br(&merge_lbl, out);
+
+        if let Some(finstr) = float_instr {
+            self.start_block(&flt_lbl, out);
+            let dl0 = self.next_tmp();
+            let _ = writeln!(out, "  {dl0} = extractvalue %ArchxAny {la}, 1");
+            let dl = self.next_tmp();
+            let _ = writeln!(out, "  {dl} = bitcast i64 {dl0} to double");
+            let dr0 = self.next_tmp();
+            let _ = writeln!(out, "  {dr0} = extractvalue %ArchxAny {ra}, 1");
+            let dr = self.next_tmp();
+            let _ = writeln!(out, "  {dr} = bitcast i64 {dr0} to double");
+            let fr = self.next_tmp();
+            let _ = writeln!(out, "  {fr} = {finstr} double {dl}, {dr}");
+            let fb = self.next_tmp();
+            let _ = writeln!(out, "  {fb} = bitcast double {fr} to i64");
+            let fboxed = self.next_tmp();
+            let _ = writeln!(
+                out,
+                "  {fboxed} = insertvalue %ArchxAny {{ i64 3, i64 0, i64 0 }}, i64 {fb}, 1"
+            );
+            let _ = writeln!(out, "  store %ArchxAny {fboxed}, ptr {slot}, align 8");
+            self.emit_br(&merge_lbl, out);
+        }
+
+        self.start_block(&slow_lbl, out);
+        let rarg = self.active_region_arg();
+        let gs = self.next_tmp();
+        let _ = writeln!(
+            out,
+            "  {gs} = call fastcc %ArchxAny @archx_any_binop(%ArchxAny {la}, %ArchxAny {ra}, i64 {code}, ptr {rarg})"
+        );
+        let _ = writeln!(out, "  store %ArchxAny {gs}, ptr {slot}, align 8");
+        self.emit_br(&merge_lbl, out);
+
+        self.start_block(&merge_lbl, out);
+        let res = self.next_tmp();
+        let _ = writeln!(out, "  {res} = load %ArchxAny, ptr {slot}, align 8");
+        Some((Type::Any, res))
+    }
+
+    /// AX-023: guarded specialization for `any` comparisons. Same guard shape as
+    /// [`Self::gen_any_arith_guarded`]: tag 2/2 is a single `icmp`, tag 3/3 a single `fcmp`
+    /// (ordered predicates match the generic helper, including NaN); anything else deopts to
+    /// `@archx_any_eq` / `@archx_any_cmp`, which also own cross-numeric and container semantics.
+    pub(super) fn gen_any_cmp_guarded(
+        &mut self,
+        op: BinOp,
+        la: &str,
+        ra: &str,
+        out: &mut String,
+    ) -> Option<(Type, String)> {
+        let (int_pred, flt_pred) = match op {
+            BinOp::Eq => ("eq", "oeq"),
+            BinOp::Ne => ("ne", "one"),
+            BinOp::Lt => ("slt", "olt"),
+            BinOp::Gt => ("sgt", "ogt"),
+            BinOp::Le => ("sle", "ole"),
+            BinOp::Ge => ("sge", "oge"),
+            _ => return None,
+        };
+        self.used_any_rt = true;
+
+        let slot = self.next_slot("any.cmp");
+        let _ = writeln!(self.allocas, "  {slot} = alloca i1, align 1");
+
+        let tl = self.next_tmp();
+        let _ = writeln!(out, "  {tl} = extractvalue %ArchxAny {la}, 0");
+        let tr = self.next_tmp();
+        let _ = writeln!(out, "  {tr} = extractvalue %ArchxAny {ra}, 0");
+        let li = self.next_tmp();
+        let _ = writeln!(out, "  {li} = icmp eq i64 {tl}, 2");
+        let ri = self.next_tmp();
+        let _ = writeln!(out, "  {ri} = icmp eq i64 {tr}, 2");
+        let both_i = self.next_tmp();
+        let _ = writeln!(out, "  {both_i} = and i1 {li}, {ri}");
+
+        let int_lbl = self.fresh_label("any.cmp.int");
+        let flt_chk_lbl = self.fresh_label("any.cmp.fltchk");
+        let flt_lbl = self.fresh_label("any.cmp.flt");
+        let slow_lbl = self.fresh_label("any.cmp.slow");
+        let merge_lbl = self.fresh_label("any.cmp.merge");
+
+        self.emit_cond_br(&both_i, &int_lbl, &flt_chk_lbl, out);
+
+        self.start_block(&flt_chk_lbl, out);
+        let lf = self.next_tmp();
+        let _ = writeln!(out, "  {lf} = icmp eq i64 {tl}, 3");
+        let rf = self.next_tmp();
+        let _ = writeln!(out, "  {rf} = icmp eq i64 {tr}, 3");
+        let both_f = self.next_tmp();
+        let _ = writeln!(out, "  {both_f} = and i1 {lf}, {rf}");
+        self.emit_cond_br(&both_f, &flt_lbl, &slow_lbl, out);
+
+        self.start_block(&int_lbl, out);
+        let il = self.next_tmp();
+        let _ = writeln!(out, "  {il} = extractvalue %ArchxAny {la}, 1");
+        let ir = self.next_tmp();
+        let _ = writeln!(out, "  {ir} = extractvalue %ArchxAny {ra}, 1");
+        let iv = self.next_tmp();
+        let _ = writeln!(out, "  {iv} = icmp {int_pred} i64 {il}, {ir}");
+        let _ = writeln!(out, "  store i1 {iv}, ptr {slot}, align 1");
+        self.emit_br(&merge_lbl, out);
+
+        self.start_block(&flt_lbl, out);
+        let dl0 = self.next_tmp();
+        let _ = writeln!(out, "  {dl0} = extractvalue %ArchxAny {la}, 1");
+        let dl = self.next_tmp();
+        let _ = writeln!(out, "  {dl} = bitcast i64 {dl0} to double");
+        let dr0 = self.next_tmp();
+        let _ = writeln!(out, "  {dr0} = extractvalue %ArchxAny {ra}, 1");
+        let dr = self.next_tmp();
+        let _ = writeln!(out, "  {dr} = bitcast i64 {dr0} to double");
+        let fv = self.next_tmp();
+        let _ = writeln!(out, "  {fv} = fcmp {flt_pred} double {dl}, {dr}");
+        let _ = writeln!(out, "  store i1 {fv}, ptr {slot}, align 1");
+        self.emit_br(&merge_lbl, out);
+
+        self.start_block(&slow_lbl, out);
+        let sv = match op {
+            BinOp::Eq | BinOp::Ne => {
+                let eq = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "  {eq} = call fastcc i1 @archx_any_eq(%ArchxAny {la}, %ArchxAny {ra})"
+                );
+                if op == BinOp::Eq {
+                    eq
+                } else {
+                    let ne = self.next_tmp();
+                    let _ = writeln!(out, "  {ne} = xor i1 {eq}, true");
+                    ne
+                }
+            }
+            _ => {
+                let code = match op {
+                    BinOp::Lt => 0,
+                    BinOp::Gt => 1,
+                    BinOp::Le => 2,
+                    BinOp::Ge => 3,
+                    _ => unreachable!(),
+                };
+                let r = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "  {r} = call fastcc i1 @archx_any_cmp(%ArchxAny {la}, %ArchxAny {ra}, i64 {code})"
+                );
+                r
+            }
+        };
+        let _ = writeln!(out, "  store i1 {sv}, ptr {slot}, align 1");
+        self.emit_br(&merge_lbl, out);
+
+        self.start_block(&merge_lbl, out);
+        let res = self.next_tmp();
+        let _ = writeln!(out, "  {res} = load i1, ptr {slot}, align 1");
+        Some((Type::Bool, res))
+    }
+
+    /// AX-023: compound assignment on an `any` slot — guarded fast path when the op has one
+    /// (`+=`/`-=`/`*=`), otherwise the generic `@archx_any_binop` call. `code` is the runtime
+    /// opcode the caller already validated; the result's ownership is the caller's, exactly as
+    /// with the plain generic call.
+    pub(super) fn gen_any_aug_binop(
+        &mut self,
+        bin_op: BinOp,
+        code: i64,
+        old_val: &str,
+        ra: &str,
+        out: &mut String,
+    ) -> String {
+        if let Some((_, fast)) = self.gen_any_arith_guarded(bin_op, old_val, ra, out) {
+            return fast;
+        }
+        let rarg = self.active_region_arg();
+        let nv = self.next_tmp();
+        let _ = writeln!(
+            out,
+            "  {nv} = call fastcc %ArchxAny @archx_any_binop(%ArchxAny {old_val}, %ArchxAny {ra}, i64 {code}, ptr {rarg})"
+        );
+        nv
+    }
+
     pub(super) fn eval_any_binary(
         &mut self,
         op: BinOp,
@@ -740,35 +1032,16 @@ impl Codegen {
             BinOp::Eq | BinOp::Ne => {
                 let la = self.eval_expr_as_any(lhs, out)?;
                 let ra = self.eval_expr_as_any(rhs, out)?;
-                let eq = self.next_tmp();
-                let _ = writeln!(
-                    out,
-                    "  {eq} = call fastcc i1 @archx_any_eq(%ArchxAny {la}, %ArchxAny {ra})"
-                );
-                if op == BinOp::Eq {
-                    Ok((Type::Bool, eq))
-                } else {
-                    let ne = self.next_tmp();
-                    let _ = writeln!(out, "  {ne} = xor i1 {eq}, true");
-                    Ok((Type::Bool, ne))
-                }
+                Ok(self
+                    .gen_any_cmp_guarded(op, &la, &ra, out)
+                    .expect("comparison ops always have a guarded form"))
             }
             BinOp::Lt | BinOp::Gt | BinOp::Le | BinOp::Ge => {
                 let la = self.eval_expr_as_any(lhs, out)?;
                 let ra = self.eval_expr_as_any(rhs, out)?;
-                let code = match op {
-                    BinOp::Lt => 0,
-                    BinOp::Gt => 1,
-                    BinOp::Le => 2,
-                    BinOp::Ge => 3,
-                    _ => unreachable!(),
-                };
-                let res = self.next_tmp();
-                let _ = writeln!(
-                    out,
-                    "  {res} = call fastcc i1 @archx_any_cmp(%ArchxAny {la}, %ArchxAny {ra}, i64 {code})"
-                );
-                Ok((Type::Bool, res))
+                Ok(self
+                    .gen_any_cmp_guarded(op, &la, &ra, out)
+                    .expect("comparison ops always have a guarded form"))
             }
             BinOp::In | BinOp::NotIn => {
                 let la = self.eval_expr_as_any(lhs, out)?;
@@ -800,6 +1073,15 @@ impl Codegen {
             | BinOp::Shr => {
                 let la = self.eval_expr_as_any(lhs, out)?;
                 let ra = self.eval_expr_as_any(rhs, out)?;
+                // AX-023: guarded fast path first; Div/FloorDiv/Mod/Pow fall through to the
+                // generic runtime call below (their trapping/looping semantics stay there).
+                if let Some((ty, fast)) = self.gen_any_arith_guarded(op, &la, &ra, out) {
+                    self.stmt_temps.push(TempDrop {
+                        val: fast.clone(),
+                        ty: Type::Any,
+                    });
+                    return Ok((ty, fast));
+                }
                 let code = match op {
                     BinOp::Add => 0,
                     BinOp::Sub => 1,

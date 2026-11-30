@@ -1033,12 +1033,7 @@ impl Codegen {
                         }
                     };
                     let ra = self.eval_expr_as_any(value, out)?;
-                    let rarg = self.active_region_arg();
-                    let nv = self.next_tmp();
-                    let _ = writeln!(
-                        out,
-                        "  {nv} = call fastcc %ArchxAny @archx_any_binop(%ArchxAny {old_val}, %ArchxAny {ra}, i64 {code}, ptr {rarg})"
-                    );
+                    let nv = self.gen_any_aug_binop(bin_op, code, &old_val, &ra, out);
                     self.emit_drop_value(&Type::Any, &old_val, out);
                     let _ = writeln!(out, "  store %ArchxAny {nv}, ptr {vep}, align 8");
                 }

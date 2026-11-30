@@ -111,6 +111,17 @@ Across **Suites 3, 4, and 5**, **Archx beats Python 3 by `6.0×`–`69.8×` AND 
 7. **Scoped `region:` 64 KB bump arenas + root-slab fast cursor rewind + escape analysis + `return` heap promotion** — done.
 8. **16-byte German/Umbra prefix-SSO `str` (`+`, `==`, `!=`, `len`, embedded-NUL safe)** — done.
 9. **Recursive deterministic RAII ownership across nested `[T]`, `struct`, and `str` (verified by ASan + LSan in CI)** — done.
+10. **Guarded specialization with deopt for `any` (AX-023)** — done. Every `any`-typed `+`, `-`, `*`,
+    `&`, `|`, `^`, `<<`, `>>` and comparison emits a monomorphic fast path guarded by the runtime
+    tag (int × int is a bare `add`/`icmp`; float × float a bare `fadd`/`fcmp`), with a branch to the
+    generic `@archx_any_*` helper on a tag miss — the helper stays the semantics definition, so a
+    guard failure *deopts* instead of miscompiling. The same guard shape inlines the scalar
+    no-op case of `any_clone`/`any_drop` (tags 0–3), and `for x in xs` over a boxed list reads the
+    element array directly instead of a per-element `get_idx` call. Measured on a homogeneous
+    `any` accumulation loop (20M iterations): **118–135 ms → 24–33 ms (~4.5×)**, against 7 ms for
+    the statically-typed native edition — the residual is the loop-carried tag checks, which is
+    the price of keeping values dynamically typed. A seeded differential fuzz against CPython
+    (~2,500 pairs across every specialized op, homogeneous and deopt mixes) finds no mismatch.
 
 ## Pricing an expression: `archx explain-perf` (AX-018)
 

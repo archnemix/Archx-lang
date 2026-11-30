@@ -992,12 +992,7 @@ impl Codegen {
                 let old_val = self.next_tmp();
                 let _ = writeln!(out, "  {old_val} = load %ArchxAny, ptr {sym}, align 8");
                 let ra = self.eval_expr_as_any(value, out)?;
-                let rarg = self.active_region_arg();
-                let nv = self.next_tmp();
-                let _ = writeln!(
-                    out,
-                    "  {nv} = call fastcc %ArchxAny @archx_any_binop(%ArchxAny {old_val}, %ArchxAny {ra}, i64 {code}, ptr {rarg})"
-                );
+                let nv = self.gen_any_aug_binop(bin_op, code, &old_val, &ra, out);
                 self.emit_drop_value(&Type::Any, &old_val, out);
                 let _ = writeln!(out, "  store %ArchxAny {nv}, ptr {sym}, align 8");
                 self.flush_stmt_temps(out);
@@ -1168,12 +1163,7 @@ impl Codegen {
                         let old_val = self.next_tmp();
                         let _ = writeln!(out, "  {old_val} = load %ArchxAny, ptr {ptr}, align 8");
                         let ra = self.eval_expr_as_any(value, out)?;
-                        let rarg = self.active_region_arg();
-                        let nv = self.next_tmp();
-                        let _ = writeln!(
-                            out,
-                            "  {nv} = call fastcc %ArchxAny @archx_any_binop(%ArchxAny {old_val}, %ArchxAny {ra}, i64 {code}, ptr {rarg})"
-                        );
+                        let nv = self.gen_any_aug_binop(bin_op, code, &old_val, &ra, out);
                         self.emit_drop_value(&Type::Any, &old_val, out);
                         let _ = writeln!(out, "  store %ArchxAny {nv}, ptr {ptr}, align 8");
                         return Ok(());
@@ -1411,12 +1401,7 @@ impl Codegen {
                             ty: Type::Any,
                         });
                         let ra = self.eval_expr_as_any(value, out)?;
-                        let rarg = self.active_region_arg();
-                        let nv = self.next_tmp();
-                        let _ = writeln!(
-                            out,
-                            "  {nv} = call fastcc %ArchxAny @archx_any_binop(%ArchxAny {cur}, %ArchxAny {ra}, i64 {code}, ptr {rarg})"
-                        );
+                        let nv = self.gen_any_aug_binop(bin_op, code, &cur, &ra, out);
                         self.stmt_temps.push(TempDrop {
                             val: nv.clone(),
                             ty: Type::Any,
@@ -1533,12 +1518,7 @@ impl Codegen {
                         let old_val = self.next_tmp();
                         let _ = writeln!(out, "  {old_val} = load %ArchxAny, ptr {elem_ptr}, align 8");
                         let ra = self.eval_expr_as_any(value, out)?;
-                        let rarg = self.active_region_arg();
-                        let nv = self.next_tmp();
-                        let _ = writeln!(
-                            out,
-                            "  {nv} = call fastcc %ArchxAny @archx_any_binop(%ArchxAny {old_val}, %ArchxAny {ra}, i64 {code}, ptr {rarg})"
-                        );
+                        let nv = self.gen_any_aug_binop(bin_op, code, &old_val, &ra, out);
                         self.emit_drop_value(&Type::Any, &old_val, out);
                         let _ = writeln!(out, "  store %ArchxAny {nv}, ptr {elem_ptr}, align 8");
                         return Ok(());

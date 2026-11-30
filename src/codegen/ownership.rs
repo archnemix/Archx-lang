@@ -74,7 +74,21 @@ impl Codegen {
                 }
                 self.mark_runtime_type(&Type::Any);
                 self.used_any_rt = true;
+                // AX-023: scalar tags (None/bool/int/float = 0..3) are drop no-ops — guard
+                // inline and only call the runtime for heap tags, mirroring @archx_any_drop's
+                // own `icmp ult tag, 4` gate. In a homogeneous scalar loop this removes the
+                // per-element call entirely (LLVM folds the guard when the tag is static).
+                let tag = self.next_tmp();
+                let _ = writeln!(out, "  {tag} = extractvalue %ArchxAny {val}, 0");
+                let heap = self.next_tmp();
+                let _ = writeln!(out, "  {heap} = icmp ugt i64 {tag}, 3");
+                let do_lbl = self.fresh_label("any.drop.heap");
+                let done_lbl = self.fresh_label("any.drop.done");
+                self.emit_cond_br(&heap, &do_lbl, &done_lbl, out);
+                self.start_block(&do_lbl, out);
                 let _ = writeln!(out, "  call fastcc void @archx_any_drop(%ArchxAny {val})");
+                self.emit_br(&done_lbl, out);
+                self.start_block(&done_lbl, out);
             }
             Type::BigInt => {
                 self.used_bigint = true;
@@ -180,10 +194,33 @@ impl Codegen {
                 }
                 self.mark_runtime_type(&Type::Any);
                 self.used_any_rt = true;
+                // AX-023: scalar tags clone to themselves — guard inline, call the runtime only
+                // for heap tags (mirrors @archx_any_clone's own tag gate). The merge is a phi,
+                // not an alloca: emit_clone_value is also called while emitting *runtime helper*
+                // functions, where `self.allocas` does not belong to the function under
+                // construction.
+                let guard_lbl = self.fresh_label("any.clone.guard");
+                let call_lbl = self.fresh_label("any.clone.heap");
+                let done_lbl = self.fresh_label("any.clone.done");
+                self.emit_br(&guard_lbl, out);
+                self.start_block(&guard_lbl, out);
+                let tag = self.next_tmp();
+                let _ = writeln!(out, "  {tag} = extractvalue %ArchxAny {val}, 0");
+                let heap = self.next_tmp();
+                let _ = writeln!(out, "  {heap} = icmp ugt i64 {tag}, 3");
+                self.emit_cond_br(&heap, &call_lbl, &done_lbl, out);
+                self.start_block(&call_lbl, out);
+                let cloned = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "  {cloned} = call fastcc %ArchxAny @archx_any_clone(%ArchxAny {val})"
+                );
+                self.emit_br(&done_lbl, out);
+                self.start_block(&done_lbl, out);
                 let res = self.next_tmp();
                 let _ = writeln!(
                     out,
-                    "  {res} = call fastcc %ArchxAny @archx_any_clone(%ArchxAny {val})"
+                    "  {res} = phi %ArchxAny [ {val}, %{guard_lbl} ], [ {cloned}, %{call_lbl} ]"
                 );
                 res
             }

@@ -1441,36 +1441,19 @@ impl Codegen {
             self.mark_runtime_type(&Type::Any);
             self.used_any_rt = true;
             return match op {
-                BinOp::Eq | BinOp::Ne => {
-                    let eq = self.next_tmp();
-                    let _ = writeln!(
-                        out,
-                        "  {eq} = call fastcc i1 @archx_any_eq(%ArchxAny {la}, %ArchxAny {ra})"
-                    );
-                    if op == BinOp::Eq {
-                        Ok((Type::Bool, eq))
-                    } else {
-                        let inv = self.next_tmp();
-                        let _ = writeln!(out, "  {inv} = xor i1 {eq}, true");
-                        Ok((Type::Bool, inv))
-                    }
-                }
-                BinOp::Lt | BinOp::Gt | BinOp::Le | BinOp::Ge => {
-                    let code = match op {
-                        BinOp::Lt => 0,
-                        BinOp::Gt => 1,
-                        BinOp::Le => 2,
-                        BinOp::Ge => 3,
-                        _ => unreachable!(),
-                    };
-                    let res = self.next_tmp();
-                    let _ = writeln!(
-                        out,
-                        "  {res} = call fastcc i1 @archx_any_cmp(%ArchxAny {la}, %ArchxAny {ra}, i64 {code})"
-                    );
-                    Ok((Type::Bool, res))
-                }
+                // AX-023: comparisons and plain arithmetic get a guarded monomorphic fast path;
+                // a tag miss deopts to the generic runtime helper, which defines the semantics.
+                BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Gt | BinOp::Le | BinOp::Ge => Ok(self
+                    .gen_any_cmp_guarded(op, &la, &ra, out)
+                    .expect("comparison ops always have a guarded form")),
                 _ => {
+                    if let Some((ty, fast)) = self.gen_any_arith_guarded(op, &la, &ra, out) {
+                        self.stmt_temps.push(TempDrop {
+                            val: fast.clone(),
+                            ty: Type::Any,
+                        });
+                        return Ok((ty, fast));
+                    }
                     let code = match op {
                         BinOp::Add => 0,
                         BinOp::Sub => 1,

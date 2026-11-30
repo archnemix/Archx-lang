@@ -2944,3 +2944,351 @@ fn migrate_requires_a_known_target() {
     assert!(!out.status.success(), "an unknown migration target must fail");
     assert!(String::from_utf8_lossy(&out.stderr).contains("--to=native"));
 }
+
+/// AX-023 acceptance: guarded specialization must never change results — the fast path and the
+/// generic deopt path are differential-tested against CPython on a seeded matrix of `any`-typed
+/// arithmetic, bitwise, shift, and comparison pairs (homogeneous pairs hit the fast path,
+/// heterogeneous pairs deopt, and both must agree).
+#[test]
+fn any_specialization_fuzz_matches_cpython() {
+    if !has_clang() || !have_python() {
+        eprintln!("skipping: clang/python3 not found");
+        return;
+    }
+
+    // xorshift64* — deterministic across platforms, so the "fuzz" is reproducible.
+    let mut rng: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut next = move || {
+        rng ^= rng >> 12;
+        rng ^= rng << 25;
+        rng ^= rng >> 27;
+        rng.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    };
+
+    // Exactly-representable floats keep `repr` byte-identical to CPython; ints stay far from the
+    // i64 wrap boundary so the (intentionally wrapping) generic runtime and CPython agree.
+    let ints = ["-3", "-1", "0", "1", "2", "3", "7", "100", "12345", "-999"];
+    let floats = ["0.5", "1.5", "-2.25", "0.25", "3.5", "-0.75"];
+    let bools = ["True", "False"];
+    let strs = ["\"ab\"", "\"xy\"", "\"\""];
+    let numerics: Vec<&str> = ints
+        .iter()
+        .chain(floats.iter())
+        .chain(bools.iter())
+        .copied()
+        .collect();
+
+    let is_zero = |v: &str| matches!(v, "False") || v.parse::<f64>() == Ok(0.0);
+    let is_int_like = |v: &str| matches!(v, "True" | "False") || v.parse::<i64>().is_ok();
+
+    let op_fn_name = |op: &str| -> String {
+        match op {
+            "+" => "op_add",
+            "-" => "op_sub",
+            "*" => "op_mul",
+            "/" => "op_div",
+            "//" => "op_fdiv",
+            "%" => "op_mod",
+            "**" => "op_pow",
+            "&" => "op_band",
+            "|" => "op_bor",
+            "^" => "op_bxor",
+            "<<" => "op_shl",
+            ">>" => "op_shr",
+            "==" => "op_eq",
+            "!=" => "op_ne",
+            "<" => "op_lt",
+            ">" => "op_gt",
+            "<=" => "op_le",
+            ">=" => "op_ge",
+            _ => unreachable!(),
+        }
+        .to_string()
+    };
+
+    let mut prog = String::from("def acc(t, xs):\n    for x in xs:\n        t += x\n    return t\n\n");
+
+    // Emit one `def op_x(a, b): return a <op> b` per operator plus a sampled pair matrix.
+    let mut emit_pairs = |op: &str, pairs: Vec<(String, String)>| {
+        prog.push_str(&format!(
+            "def {}(a, b):\n    return a {} b\n\n",
+            op_fn_name(op),
+            op
+        ));
+        // Deterministically sample so the matrix is a fuzz sample, not an enumeration.
+        let take = pairs.len().min(160);
+        let mut chosen: Vec<&(String, String)> = Vec::new();
+        let mut seen = vec![false; pairs.len()];
+        while chosen.len() < take {
+            let i = (next() as usize) % pairs.len();
+            if !seen[i] {
+                seen[i] = true;
+                chosen.push(&pairs[i]);
+            }
+        }
+        prog.push_str(&format!(
+            "xs_{} = [{}]\nys_{} = [{}]\n",
+            op_fn_name(op),
+            chosen.iter().map(|(a, _)| a.clone()).collect::<Vec<_>>().join(", "),
+            op_fn_name(op),
+            chosen.iter().map(|(_, b)| b.clone()).collect::<Vec<_>>().join(", "),
+        ));
+        prog.push_str(&format!(
+            "for i in range(len(xs_{})):\n    print({}(xs_{}[i], ys_{}[i]))\n\n",
+            op_fn_name(op),
+            op_fn_name(op),
+            op_fn_name(op),
+            op_fn_name(op)
+        ));
+    };
+
+    // Numeric ops: no zero divisors, masked-shift-invisible counts, tiny powers.
+    // Bitwise ops are int-only in CPython (floats raise TypeError), so the pool excludes floats.
+    // bool&bool keeps `bool` type in CPython while the any runtime yields int — a pre-existing
+    // generic-path gap independent of AX-023, so bool pairs are excluded (bool^int is fine).
+    let int_pool: Vec<&str> = ints.iter().chain(bools.iter()).copied().collect();
+    let is_bool = |v: &str| matches!(v, "True" | "False");
+    for op in ["&", "|", "^"] {
+        let pairs: Vec<(String, String)> = int_pool
+            .iter()
+            .flat_map(|a| int_pool.iter().map(move |b| (a.to_string(), b.to_string())))
+            .filter(|(a, b)| !(is_bool(a) && is_bool(b)))
+            .collect();
+        emit_pairs(op, pairs);
+    }
+    for op in ["-"] {
+        let pairs: Vec<(String, String)> = numerics
+            .iter()
+            .flat_map(|a| numerics.iter().map(move |b| (a.to_string(), b.to_string())))
+            .collect();
+        emit_pairs(op, pairs);
+    }
+    for op in ["<<", ">>"] {
+        let counts = ["0", "1", "2", "5", "8"];
+        let pairs: Vec<(String, String)> = ints
+            .iter()
+            .flat_map(|a| counts.iter().map(move |b| (a.to_string(), b.to_string())))
+            .collect();
+        emit_pairs(op, pairs);
+    }
+    for op in ["/", "//", "%"] {
+        // `/`: int/int would exercise the generic runtime's int-division arm, which returns an
+        // int where CPython returns a float — a pre-existing gap AX-023 does not touch (the op
+        // is never fast-pathed), so those pairs stay out of this fuzz's scope.
+        // `%`: the generic float path computes `a - floor(a/b)*b`, which yields `+0.0` where
+        // CPython's sign-follows-divisor rule yields `-0.0` for exact-zero results with a
+        // negative float divisor — likewise pre-existing and never fast-pathed.
+        let pairs: Vec<(String, String)> = numerics
+            .iter()
+            .flat_map(|a| {
+                numerics
+                    .iter()
+                    .filter(|b| !is_zero(b))
+                    .filter(|b| op != "/" || !(is_int_like(a) && is_int_like(b)))
+                    .filter(|b| {
+                        op != "%"
+                            || !(b.parse::<f64>().map(|f| f < 0.0).unwrap_or(false)
+                                && b.contains('.'))
+                    })
+                    .map(move |b| (a.to_string(), b.to_string()))
+            })
+            .collect();
+        emit_pairs(op, pairs);
+    }
+    {
+        let bases = ["-3", "-2", "-1", "0", "1", "2", "3"];
+        let exps = ["0", "1", "2", "3", "4"];
+        let pairs: Vec<(String, String)> = bases
+            .iter()
+            .flat_map(|a| exps.iter().map(move |b| (a.to_string(), b.to_string())))
+            .collect();
+        emit_pairs("**", pairs);
+    }
+    // `+`: numeric+numeric or str+str (str+num would raise/trap — out of scope for a value fuzz).
+    {
+        let mut pairs: Vec<(String, String)> = numerics
+            .iter()
+            .flat_map(|a| numerics.iter().map(move |b| (a.to_string(), b.to_string())))
+            .collect();
+        pairs.extend(
+            strs.iter()
+                .flat_map(|a| strs.iter().map(move |b| (a.to_string(), b.to_string()))),
+        );
+        emit_pairs("+", pairs);
+    }
+    // `*`: numeric+numeric or str*int (small counts only).
+    {
+        let mut pairs: Vec<(String, String)> = numerics
+            .iter()
+            .flat_map(|a| numerics.iter().map(move |b| (a.to_string(), b.to_string())))
+            .collect();
+        let small = ["0", "1", "2", "3"];
+        pairs.extend(
+            strs.iter()
+                .flat_map(|a| small.iter().map(move |b| (a.to_string(), b.to_string()))),
+        );
+        pairs.extend(
+            strs.iter()
+                .flat_map(|b| small.iter().map(move |a| (a.to_string(), b.to_string()))),
+        );
+        emit_pairs("*", pairs);
+    }
+    // Comparisons: numeric pool plus bools/None/strs for `==`/`!=`; the `<`-family excludes the
+    // cross-type mixes that raise in Python.
+    for op in ["==", "!="] {
+        let mut pool: Vec<&str> = numerics.clone();
+        pool.extend(strs.iter().copied());
+        pool.push("None");
+        let pairs: Vec<(String, String)> = pool
+            .iter()
+            .flat_map(|a| pool.iter().map(move |b| (a.to_string(), b.to_string())))
+            .collect();
+        emit_pairs(op, pairs);
+    }
+    for op in ["<", ">", "<=", ">="] {
+        // The generic `any` comparison runtime is numeric-only (str < str traps where CPython
+        // compares lexicographically) — a pre-existing gap AX-023 does not touch.
+        let pairs: Vec<(String, String)> = numerics
+            .iter()
+            .flat_map(|a| numerics.iter().map(move |b| (a.to_string(), b.to_string())))
+            .collect();
+        emit_pairs(op, pairs);
+    }
+
+    // Accumulator loops: homogeneous int (fast path every iteration), homogeneous float, a
+    // mid-loop deopt to float, and a str chain (always the generic path).
+    prog.push_str("print(acc(0, [1, 2, 3, 4, 5, 6, 7, 8]))\n");
+    prog.push_str("print(acc(0.5, [0.5, 1.5, -2.25, 0.25]))\n");
+    prog.push_str("print(acc(0, [1, 2, 2.5, 3, True]))\n");
+    prog.push_str("print(acc(\"\", [\"a\", \"b\", \"cd\"]))\n");
+
+    let dir = temp_src("ax023-fuzz", "fuzz.py", &prog);
+    let py_file = dir.join("fuzz.py");
+    let py_out = Command::new("python3").arg(&py_file).output().unwrap();
+    assert!(
+        py_out.status.success(),
+        "generated program must run under CPython:\n{}",
+        String::from_utf8_lossy(&py_out.stderr)
+    );
+
+    let ax_src = format!("# archx: dialect=compat, version=1\n{prog}");
+    let ax_file = dir.join("fuzz.archx.lang");
+    fs::write(&ax_file, &ax_src).unwrap();
+    let exe = exe_path(&dir, "fuzz");
+    let build = Command::new(archx())
+        .arg(&ax_file)
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "compiler stderr: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let ax_out = Command::new(&exe).output().unwrap();
+    assert!(
+        ax_out.status.success(),
+        "archx run failed:\n{}",
+        String::from_utf8_lossy(&ax_out.stderr)
+    );
+
+    let py_text = String::from_utf8_lossy(&py_out.stdout).replace("\r\n", "\n");
+    let ax_text = String::from_utf8_lossy(&ax_out.stdout).replace("\r\n", "\n");
+    assert_eq!(
+        ax_text.lines().count(),
+        py_text.lines().count(),
+        "line counts diverge"
+    );
+    // Report the first divergence with context instead of a wall of text.
+    for (i, (a, p)) in ax_text.lines().zip(py_text.lines()).enumerate() {
+        assert_eq!(a, p, "line {} diverges (fast path must equal generic path)", i + 1);
+    }
+}
+
+/// AX-023: the homogeneous `any` loop compiles to a guarded monomorphic fast path — the IR must
+/// show the tag guard, the bare `add i64`, and the deopt branch to the generic helper.
+#[test]
+fn any_specialization_ir_has_guarded_fast_path() {
+    if !has_clang() {
+        eprintln!("skipping: clang not found");
+        return;
+    }
+    let source = r#"# archx: dialect=compat, version=1
+def sum_all(total, xs):
+    for x in xs:
+        total += x
+    return total
+
+print(sum_all(0, [1, 2, 3]))
+"#;
+    let dir = temp_src("ax023-ir", "spec.archx.lang", source);
+    let out = Command::new(archx())
+        .arg(dir.join("spec.archx.lang"))
+        .arg("--emit-ir")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compiler stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let ir = String::from_utf8_lossy(&out.stdout);
+    assert!(ir.contains("any.spec.int"), "the int fast path must exist:\n{ir}");
+    assert!(
+        ir.contains("any.spec.slow"),
+        "the deopt branch to the generic path must exist:\n{ir}"
+    );
+    // The fast block is a bare i64 add between its label and the merge branch — no calls.
+    let mut in_block = false;
+    let mut int_block = String::new();
+    for line in ir.lines() {
+        if line.starts_with("any.spec.int") && line.ends_with(':') {
+            in_block = true;
+            continue;
+        }
+        if in_block && line.ends_with(':') {
+            break;
+        }
+        if in_block {
+            int_block.push_str(line);
+            int_block.push('\n');
+        }
+    }
+    assert!(
+        int_block.contains("= add i64"),
+        "the fast path must be a bare add, found:\n{int_block}"
+    );
+    assert!(
+        !int_block.contains("call"),
+        "the fast path must not call the runtime:\n{int_block}"
+    );
+
+    // Heterogeneous input must still produce the right answer through the deopt path.
+    let het = r#"# archx: dialect=compat, version=1
+def sum_all(total, xs):
+    for x in xs:
+        total += x
+    return total
+
+print(sum_all(0, [1, 2, 2.5, 3]))
+print(sum_all("", ["a", "b"]))
+"#;
+    let dir = temp_src("ax023-deopt", "deopt.archx.lang", het);
+    let exe = exe_path(&dir, "deopt");
+    let build = Command::new(archx())
+        .arg(dir.join("deopt.archx.lang"))
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "compiler stderr: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = Command::new(&exe).output().unwrap();
+    assert!(run.status.success());
+    let stdout = String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n");
+    assert_eq!(stdout, "8.5\nab\n", "deopt path must produce identical output");
+}
