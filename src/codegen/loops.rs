@@ -940,10 +940,23 @@ impl Codegen {
                 });
         }
 
-        let w0 = self.next_tmp();
-        let _ = writeln!(out, "  {w0} = extractvalue %ArchxStr {iter_val}, 0");
-        let len_val = self.next_tmp();
-        let _ = writeln!(out, "  {len_val} = and i64 {w0}, 4294967295");
+        // AX-028: compat iterates code points; native iterates bytes.
+        let cp_units = self.dialect.str_code_points();
+        let len_val = if cp_units {
+            self.used_str_cp = true;
+            let lv = self.next_tmp();
+            let _ = writeln!(
+                out,
+                "  {lv} = call fastcc i64 @archx_str_cp_len(%ArchxStr {iter_val})"
+            );
+            lv
+        } else {
+            let w0 = self.next_tmp();
+            let _ = writeln!(out, "  {w0} = extractvalue %ArchxStr {iter_val}, 0");
+            let len_val = self.next_tmp();
+            let _ = writeln!(out, "  {len_val} = and i64 {w0}, 4294967295");
+            len_val
+        };
 
         let idx_slot = self.next_slot("foreach.sidx");
         let _ = writeln!(self.allocas, "  {idx_slot} = alloca i64, align 8");
@@ -963,12 +976,19 @@ impl Codegen {
         self.emit_cond_br(&cmp, &body_lbl, &end_lbl, out);
 
         self.start_block(&body_lbl, out);
-        self.used_str_byte_at = true;
         let ch_val = self.next_tmp();
-        let _ = writeln!(
-            out,
-            "  {ch_val} = call fastcc %ArchxStr @archx_str_byte_at(%ArchxStr {iter_val}, i64 {cur})"
-        );
+        if cp_units {
+            let _ = writeln!(
+                out,
+                "  {ch_val} = call fastcc %ArchxStr @archx_str_cp_at(%ArchxStr {iter_val}, i64 {cur})"
+            );
+        } else {
+            self.used_str_byte_at = true;
+            let _ = writeln!(
+                out,
+                "  {ch_val} = call fastcc %ArchxStr @archx_str_byte_at(%ArchxStr {iter_val}, i64 {cur})"
+            );
+        }
 
         let outer_depth = self.scopes.len();
         let outer_rdepth = self.region_stack.len();
@@ -1227,7 +1247,17 @@ impl Codegen {
             ));
         }
 
-        let (len_val, data_ptr) = if is_str {
+        // AX-028: compat enumerates a string's code points, native its bytes.
+        let cp_units = is_str && self.dialect.str_code_points();
+        let (len_val, data_ptr) = if is_str && cp_units {
+            self.used_str_cp = true;
+            let l64 = self.next_tmp();
+            let _ = writeln!(
+                out,
+                "  {l64} = call fastcc i64 @archx_str_cp_len(%ArchxStr {iter_val})"
+            );
+            (l64, String::new())
+        } else if is_str {
             let w0 = self.next_tmp();
             let _ = writeln!(out, "  {w0} = extractvalue %ArchxStr {iter_val}, 0");
             let l64 = self.next_tmp();
@@ -1267,7 +1297,14 @@ impl Codegen {
             sum
         };
 
-        let raw_elem = if is_str {
+        let raw_elem = if is_str && cp_units {
+            let ch = self.next_tmp();
+            let _ = writeln!(
+                out,
+                "  {ch} = call fastcc %ArchxStr @archx_str_cp_at(%ArchxStr {iter_val}, i64 {cur})"
+            );
+            ch
+        } else if is_str {
             self.used_str_byte_at = true;
             let ch = self.next_tmp();
             let _ = writeln!(

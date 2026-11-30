@@ -2060,6 +2060,19 @@ ret_done:
         }
 
         if self.referenced_helpers.contains("archx_any_len") {
+            // AX-028: a boxed str measures code points in compat, bytes in native.
+            let str_arm = if self.dialect.str_code_points() {
+                r#"l_str:
+  %w2 = extractvalue %ArchxAny %v, 2
+  %ss0 = insertvalue %ArchxStr poison, i64 %w1, 0
+  %ss1 = insertvalue %ArchxStr %ss0, i64 %w2, 1
+  %slen = call fastcc i64 @archx_str_cp_len(%ArchxStr %ss1)
+  ret i64 %slen"#
+            } else {
+                r#"l_str:
+  %slen = and i64 %w1, 4294967295
+  ret i64 %slen"#
+            };
             let _ = write!(
                 out,
                 r#"
@@ -2069,9 +2082,7 @@ entry:
   %w1 = extractvalue %ArchxAny %v, 1
   %is4 = icmp eq i64 %tag, 4
   br i1 %is4, label %l_str, label %chk_cont
-l_str:
-  %slen = and i64 %w1, 4294967295
-  ret i64 %slen
+{str_arm}
 chk_cont:
   %ge5 = icmp uge i64 %tag, 5
   %le7 = icmp ule i64 %tag, 7
@@ -2096,6 +2107,38 @@ bad:
         }
 
         if self.referenced_helpers.contains("archx_any_get_idx") {
+            // AX-028: indexing a boxed str counts code points in compat.
+            let str_idx_arm = if self.dialect.str_code_points() {
+                r#"g_str:
+  %ss0 = insertvalue %ArchxStr poison, i64 %tw1, 0
+  %ss1 = insertvalue %ArchxStr %ss0, i64 %tw2, 1
+  %ch = call fastcc %ArchxStr @archx_str_cp_at(%ArchxStr %ss1, i64 %iw1)
+  %cw0 = extractvalue %ArchxStr %ch, 0
+  %cw1 = extractvalue %ArchxStr %ch, 1
+  %ar0 = insertvalue %ArchxAny { i64 4, i64 0, i64 0 }, i64 %cw0, 1
+  %ar1 = insertvalue %ArchxAny %ar0, i64 %cw1, 2
+  ret %ArchxAny %ar1"#
+            } else {
+                r#"g_str:
+  %slen = and i64 %tw1, 4294967295
+  %sneg = icmp slt i64 %iw1, 0
+  %sadj = add i64 %iw1, %slen
+  %seff = select i1 %sneg, i64 %sadj, i64 %iw1
+  %soob = icmp uge i64 %seff, %slen
+  br i1 %soob, label %gs_oob, label %gs_ok
+gs_oob:
+  call void @archx_bounds_fail(i64 %iw1, i64 %slen)
+  unreachable
+gs_ok:
+  %ss0 = insertvalue %ArchxStr poison, i64 %tw1, 0
+  %ss1 = insertvalue %ArchxStr %ss0, i64 %tw2, 1
+  %ch = call fastcc %ArchxStr @archx_str_byte_at(%ArchxStr %ss1, i64 %seff)
+  %cw0 = extractvalue %ArchxStr %ch, 0
+  %cw1 = extractvalue %ArchxStr %ch, 1
+  %ar0 = insertvalue %ArchxAny { i64 4, i64 0, i64 0 }, i64 %cw0, 1
+  %ar1 = insertvalue %ArchxAny %ar0, i64 %cw1, 2
+  ret %ArchxAny %ar1"#
+            };
             let _ = write!(
                 out,
                 r#"
@@ -2154,25 +2197,7 @@ chk_str:
   %si_ok = icmp eq i64 %itag, 2
   %sok = and i1 %is_str, %si_ok
   br i1 %sok, label %g_str, label %bad_idx
-g_str:
-  %slen = and i64 %tw1, 4294967295
-  %sneg = icmp slt i64 %iw1, 0
-  %sadj = add i64 %iw1, %slen
-  %seff = select i1 %sneg, i64 %sadj, i64 %iw1
-  %soob = icmp uge i64 %seff, %slen
-  br i1 %soob, label %gs_oob, label %gs_ok
-gs_oob:
-  call void @archx_bounds_fail(i64 %iw1, i64 %slen)
-  unreachable
-gs_ok:
-  %ss0 = insertvalue %ArchxStr poison, i64 %tw1, 0
-  %ss1 = insertvalue %ArchxStr %ss0, i64 %tw2, 1
-  %ch = call fastcc %ArchxStr @archx_str_byte_at(%ArchxStr %ss1, i64 %seff)
-  %cw0 = extractvalue %ArchxStr %ch, 0
-  %cw1 = extractvalue %ArchxStr %ch, 1
-  %ar0 = insertvalue %ArchxAny {{ i64 4, i64 0, i64 0 }}, i64 %cw0, 1
-  %ar1 = insertvalue %ArchxAny %ar0, i64 %cw1, 2
-  ret %ArchxAny %ar1
+{str_idx_arm}
 bad_idx:
   call void @archx_type_fail(ptr @.any.badidx)
   unreachable

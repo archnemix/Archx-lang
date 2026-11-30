@@ -64,6 +64,14 @@ impl Dialect {
         )
     }
 
+    /// Whether `str` `len`/indexing/slicing count Unicode code points (compat) or bytes (native).
+    pub fn str_code_points(self) -> bool {
+        matches!(
+            self.rule(crate::dialect_rules::Rule::StrIndexUnit),
+            crate::dialect_rules::RuleValue::CodePoints
+        )
+    }
+
     /// Whether a container's elements are printed with `repr()` (quoting strings) or as raw values.
     pub fn container_repr(self) -> bool {
         matches!(

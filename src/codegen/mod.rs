@@ -18,6 +18,8 @@ mod pattern_match;
 mod runtime;
 mod runtime_bigint;
 mod runtime_hash_any;
+mod runtime_unicode;
+mod unicode_case;
 mod runtime_py;
 mod stmt;
 mod tuples_enums;
@@ -616,6 +618,9 @@ fn lower_module(raw_program: &Program) -> Result<String> {
         used_oom_fail: false,
         used_bigint: false,
         used_bigint_narrow_fail: false,
+        used_str_cp: false,
+        used_str_ucase: false,
+        used_str_pad_cp: false,
     };
 
     let mut bodies = String::new();
@@ -802,6 +807,7 @@ fn lower_module(raw_program: &Program) -> Result<String> {
     cg.emit_pythonic_runtime_helpers(&mut out);
     cg.emit_hash_any_runtime_helpers(&mut out);
     cg.emit_bigint_runtime(&mut out);
+    cg.emit_unicode_runtime(&mut out);
 
     out.push_str(&dialect_flag_defs(
         &program.dialect,
@@ -1396,6 +1402,12 @@ pub(super) struct Codegen {
     pub(super) used_oom_fail: bool,
     pub(super) used_bigint: bool,
     pub(super) used_bigint_narrow_fail: bool,
+    /// AX-028: compat code-point string helpers (cp len/index/slice, ord/chr, find fixup).
+    pub(super) used_str_cp: bool,
+    /// AX-028: full Unicode `str.upper`/`str.lower` (tables + runtime).
+    pub(super) used_str_ucase: bool,
+    /// AX-028: compat format-width padding measures code points, not bytes.
+    pub(super) used_str_pad_cp: bool,
 }
 
 impl Codegen {

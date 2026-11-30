@@ -5,13 +5,13 @@ is one file that is legal Python and legal Archx; the same bytes are run by `pyt
 compiled by `archx`, and stdout is compared byte-for-byte. Do not edit by hand. -->
 
 * probes: 115
-* match CPython: 77
+* match CPython: 78
 * diverged: 0
-* documented gaps (xfail): 38
+* documented gaps (xfail): 37
 * unexpected passes (xpass): 0
 * skipped: 0
 
-Reproducible probes matching CPython: **100.0%** (77 of 77).
+Reproducible probes matching CPython: **100.0%** (78 of 78).
 
 ## Documented gaps
 
@@ -26,7 +26,6 @@ Reproducible probes matching CPython: **100.0%** (77 of 77).
 * `046-str_replace_find` — `str.count` is not implemented (archx rejected the program: error[E0504]: `str` has no method `count`   --> 4:43    |   4 | print(s.replace('a', 'o'), s.find('na'), s.count('a'))    |                                           ^)
 * `055-str_strip_chars` — `str.strip(chars)` with an argument is not implemented (archx rejected the program: error[E0403]: `str.strip()` takes 0 arguments   --> 3:15    |   3 | print('xxhixx'.strip('x'), ' hi '.lstrip(), ' hi '.rstrip())    |               ^)
 * `056-str_zfill_rjust` — `str.zfill`/`ljust`/`rjust` are not implemented (archx rejected the program: error[E0504]: `str` has no method `zfill`   --> 3:10    |   3 | print('7'.zfill(3), 'ab'.rjust(5, '.'), 'ab'.ljust(4, '-'))    |          ^)
-* `057-str_unicode_len` — compat strings are byte-indexed, not code-point (stdout differs --- python3 --- 5 é HÉLLO --- archx --- 6 � HéLLO )
 * `058-str_isalpha` — `str.isalpha`/`isdigit` are not implemented (archx rejected the program: error[E0504]: `str` has no method `isalpha`   --> 3:12    |   3 | print('abc'.isalpha(), '123'.isdigit(), 'a1'.isalpha(), ''.isdigit())    |            ^)
 * `060-list_append_pop` — arguments to one call are formatted before later ones run, so `print(xs, xs.pop())` shows the post-pop list (stdout differs --- python3 --- [1, 2, 3] 4 [1, 2, 3] --- archx --- [1, 2, 3, 4] 4 [1, 2, 3] )
 * `061-list_insert_remove` — internal error: `list.insert` rejects a list that has no storage slot (a `list()` call result) (archx rejected the program: error[E0901]: internal error: inserted-into list `xs` lacked a slot   --> 4:3    |   4 | xs.insert(1, 9)    |   ^)

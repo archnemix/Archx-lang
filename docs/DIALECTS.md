@@ -81,7 +81,7 @@ int division — `int / int`
 str index unit — indexing or slicing a `str`
   compat: Unicode code points
   native: UTF-8 bytes
-  status: planned
+  status: enforced
 
 mixed numeric arithmetic — an arithmetic operator with one `int` and one `float`
   compat: widens to `float`

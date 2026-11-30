@@ -52,9 +52,21 @@ impl Codegen {
             }
             Type::Str => {
                 let w0 = self.next_tmp();
-                let _ = writeln!(out, "  {w0} = extractvalue %ArchxStr {value}, 0");
-                let len = self.next_tmp();
-                let _ = writeln!(out, "  {len} = and i64 {w0}, 4294967295");
+                // AX-028: compat zips over code points, native over bytes.
+                let len = if self.dialect.str_code_points() {
+                    self.used_str_cp = true;
+                    let len = self.next_tmp();
+                    let _ = writeln!(
+                        out,
+                        "  {len} = call fastcc i64 @archx_str_cp_len(%ArchxStr {value})"
+                    );
+                    len
+                } else {
+                    let _ = writeln!(out, "  {w0} = extractvalue %ArchxStr {value}, 0");
+                    let len = self.next_tmp();
+                    let _ = writeln!(out, "  {len} = and i64 {w0}, 4294967295");
+                    len
+                };
                 let data = self.next_tmp();
                 let _ = writeln!(out, "  {data} = extractvalue %ArchxStr {value}, 1");
                 Ok(ZipSrc {
@@ -75,13 +87,22 @@ impl Codegen {
     /// Reads element `idx` of a zip source, yielding the unboxed value.
     fn load_zip_element(&mut self, src: &ZipSrc, idx: &str, out: &mut String) -> String {
         if src.str_src {
-            self.used_str_byte_at = true;
             let ch = self.next_tmp();
-            let _ = writeln!(
-                out,
-                "  {ch} = call fastcc %ArchxStr @archx_str_byte_at(%ArchxStr {}, i64 {idx})",
-                src.value
-            );
+            if self.dialect.str_code_points() {
+                self.used_str_cp = true;
+                let _ = writeln!(
+                    out,
+                    "  {ch} = call fastcc %ArchxStr @archx_str_cp_at(%ArchxStr {}, i64 {idx})",
+                    src.value
+                );
+            } else {
+                self.used_str_byte_at = true;
+                let _ = writeln!(
+                    out,
+                    "  {ch} = call fastcc %ArchxStr @archx_str_byte_at(%ArchxStr {}, i64 {idx})",
+                    src.value
+                );
+            }
             ch
         } else {
             let mem = elem_mem_ir_type(&src.elem_ty);

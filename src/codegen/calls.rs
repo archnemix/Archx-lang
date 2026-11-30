@@ -1301,6 +1301,13 @@ impl Codegen {
                 args[0].span,
             ));
         }
+        // AX-028: compat `ord` returns the code point (a 1-code-point string may be 1-4 bytes).
+        if self.dialect.str_code_points() {
+            self.used_str_cp = true;
+            let r = self.next_tmp();
+            let _ = writeln!(out, "  {r} = call fastcc i64 @archx_str_ord(%ArchxStr {val})");
+            return Ok((Type::Int, r));
+        }
         self.used_parse_fail = true;
         let w0 = self.next_tmp();
         let _ = writeln!(out, "  {w0} = extractvalue %ArchxStr {val}, 0");
@@ -1333,11 +1340,24 @@ impl Codegen {
             return Err(Diagnostic::new("`chr()` takes exactly 1 argument", span));
         }
         let (ty, val) = self.eval_expr(&args[0], out)?;
-        if ty != Type::Int {
+        let val = if ty == Type::BigInt {
+            self.emit_bigint_narrow(&val, out)
+        } else {
+            val
+        };
+        if ty != Type::Int && ty != Type::BigInt {
             return Err(Diagnostic::new(
                 format!("`chr()` expects `int`, found `{}`", ty.name()),
                 args[0].span,
             ));
+        }
+        // AX-028: compat `chr` encodes a Unicode scalar value as UTF-8 (native keeps bytes).
+        if self.dialect.str_code_points() {
+            self.used_str_cp = true;
+            self.used_str_type = true;
+            let r = self.next_tmp();
+            let _ = writeln!(out, "  {r} = call fastcc %ArchxStr @archx_str_chr(i64 {val})");
+            return Ok((Type::Str, r));
         }
         self.used_str_type = true;
         self.used_parse_fail = true;
@@ -1375,7 +1395,13 @@ impl Codegen {
         }
 
         if let ExprKind::Str(lit) = &args[0].kind {
-            return Ok((Type::Int, (lit.len() as i64).to_string()));
+            // AX-028: compat `len` counts code points (UTF-8 bytes stay the storage).
+            let n = if self.dialect.str_code_points() {
+                lit.chars().count()
+            } else {
+                lit.len()
+            };
+            return Ok((Type::Int, (n as i64).to_string()));
         }
 
         if let ExprKind::Var(name) = &args[0].kind {
@@ -1401,6 +1427,15 @@ impl Codegen {
                 Ok((Type::Int, reg))
             }
             Type::Str => {
+                if self.dialect.str_code_points() {
+                    self.used_str_cp = true;
+                    let reg = self.next_tmp();
+                    let _ = writeln!(
+                        out,
+                        "  {reg} = call fastcc i64 @archx_str_cp_len(%ArchxStr {val})"
+                    );
+                    return Ok((Type::Int, reg));
+                }
                 let w0 = self.next_tmp();
                 let _ = writeln!(out, "  {w0} = extractvalue %ArchxStr {val}, 0");
                 let reg = self.next_tmp();

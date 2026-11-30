@@ -192,7 +192,7 @@ pub const ROWS: &[Row] = &[
         rule: Rule::StrIndexUnit,
         compat: RuleValue::CodePoints,
         native: RuleValue::Bytes,
-        enforced: false,
+        enforced: true,
     },
     Row {
         rule: Rule::MixedNumericArithmetic,
@@ -374,7 +374,7 @@ mod tests {
         // claimed as planned must not be silently enforced somewhere else.
         assert!(is_enforced(Rule::BoolRepr));
         assert!(is_enforced(Rule::WrappingOptOut));
-        assert!(!is_enforced(Rule::StrIndexUnit));
+        assert!(is_enforced(Rule::StrIndexUnit));
     }
 
     #[test]

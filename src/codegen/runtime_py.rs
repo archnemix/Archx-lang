@@ -35,6 +35,28 @@ impl Codegen {
             self.used_neg_exp_fail = true;
             self.used_str_from_int = true;
         }
+        // AX-028: the compat Unicode helpers share the byte/fail infrastructure and build
+        // results through @archx_str_from_slice. In compat, `any_len`/`any_get_idx` route
+        // boxed strings through the code-point helpers (archx_slice_bounds is registered
+        // through `referenced_helpers`, which is finalized before this runs).
+        if self.dialect.str_code_points()
+            && (self.referenced_helpers.contains("archx_any_len")
+                || self.referenced_helpers.contains("archx_any_get_idx"))
+        {
+            self.used_str_cp = true;
+        }
+        if self.used_str_ucase || self.used_str_pad_cp {
+            self.used_str_cp = true;
+        }
+        if self.used_str_cp {
+            self.used_malloc = true;
+            self.used_free = true;
+            self.used_memcpy = true;
+            self.used_oom_fail = true;
+            self.used_bounds_fail = true;
+            self.used_parse_fail = true;
+            self.used_str_from_slice = true;
+        }
         if self.used_assert_fail || self.used_input {
             self.used_str_print = true;
         }
@@ -406,6 +428,7 @@ pad_left:
   br label %done
 done:
   %res = call fastcc %ArchxStr @archx_str_from_slice(ptr nonnull %buf, i64 %width, ptr %reg)
+  call void @free(ptr %buf)
   ret %ArchxStr %res
 }
 
@@ -451,7 +474,12 @@ entry:
   %tmp = alloca [12 x i8], align 4
   %w0 = extractvalue %ArchxStr %s, 0
   %len = and i64 %w0, 4294967295
-  %oob = icmp uge i64 %idx, %len
+  ; AX-028: a runtime-computed negative index wraps like a constant one (CPython parity);
+  ; the compat code-point unit lives in @archx_str_cp_at, this helper stays byte-unit.
+  %neg = icmp slt i64 %idx, 0
+  %adj = add i64 %idx, %len
+  %ei = select i1 %neg, i64 %adj, i64 %idx
+  %oob = icmp uge i64 %ei, %len
   br i1 %oob, label %fail, label %ok
 fail:
   call void @archx_bounds_fail(i64 %idx, i64 %len)
@@ -473,7 +501,7 @@ mat_long:
   br label %load_b
 load_b:
   %base = phi ptr [ %tmp, %mat_short ], [ %lptr, %mat_long ]
-  %bp = getelementptr inbounds i8, ptr %base, i64 %idx
+  %bp = getelementptr inbounds i8, ptr %base, i64 %ei
   %b8 = load i8, ptr %bp, align 1
   %b64 = zext i8 %b8 to i64
   %sh = shl nuw i64 %b64, 32

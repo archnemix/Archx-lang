@@ -4,7 +4,7 @@
 
 Every claim here is measured, not remembered. `tests/conformance/` holds 115 programs that are simultaneously legal Python and legal Archx; each is executed by `python3` and compiled by `archx`, and stdout is compared byte for byte (`cargo test --test conformance`).
 
-38 of those 115 programs are known **not** to reproduce CPython yet. Each one is marked `# conformance: xfail <reason>` in its own source file, and this document is generated from those markers.
+37 of those 115 programs are known **not** to reproduce CPython yet. Each one is marked `# conformance: xfail <reason>` in its own source file, and this document is generated from those markers.
 
 A gap is removed from this list only by making the probe pass, which turns it into an *unexpected pass* and fails CI until the marker is deleted. A new gap cannot be added by editing this file: it needs a probe and a reason.
 
@@ -48,7 +48,6 @@ These constructs are rejected at compile time. Rejection is a documented limitat
 | `str` | `046-str_replace_find` | `str.count` is not implemented |
 | `str` | `055-str_strip_chars` | `str.strip(chars)` with an argument is not implemented |
 | `str` | `056-str_zfill_rjust` | `str.zfill`/`ljust`/`rjust` are not implemented |
-| `str` | `057-str_unicode_len` | compat strings are byte-indexed, not code-point |
 | `str` | `058-str_isalpha` | `str.isalpha`/`isdigit` are not implemented |
 | `sum` | `080-sum_any_all` | `any`/`all` are not implemented |
 | `tuple` | `077-tuple_basic` | tuple slicing is not implemented |

@@ -2462,11 +2462,20 @@ impl Codegen {
                 self.used_str_type = true;
                 let rarg = self.active_region_arg();
                 let res = self.next_tmp();
-                self.used_str_slice = true;
-                let _ = writeln!(
-                    out,
-                    "  {res} = call fastcc %ArchxStr @archx_str_slice(%ArchxStr {tval}, i64 {start_val}, i1 {has_start}, i64 {stop_val}, i1 {has_stop}, i64 {step_val}, ptr {rarg})"
-                );
+                // AX-028: compat slices count code points; the helper maps them back to bytes.
+                if self.dialect.str_code_points() {
+                    self.used_str_cp = true;
+                    let _ = writeln!(
+                        out,
+                        "  {res} = call fastcc %ArchxStr @archx_str_cp_slice(%ArchxStr {tval}, i64 {start_val}, i1 {has_start}, i64 {stop_val}, i1 {has_stop}, i64 {step_val}, ptr {rarg})"
+                    );
+                } else {
+                    self.used_str_slice = true;
+                    let _ = writeln!(
+                        out,
+                        "  {res} = call fastcc %ArchxStr @archx_str_slice(%ArchxStr {tval}, i64 {start_val}, i1 {has_start}, i64 {stop_val}, i1 {has_stop}, i64 {step_val}, ptr {rarg})"
+                    );
+                }
                 self.stmt_temps.push(TempDrop {
                     val: res.clone(),
                     ty: Type::Str,
@@ -2520,11 +2529,20 @@ impl Codegen {
                 let _ = writeln!(out, "  {ss1} = insertvalue %ArchxStr {ss0}, i64 {w2}, 1");
                 let rarg = self.active_region_arg();
                 let sr = self.next_tmp();
-                self.used_str_slice = true;
-                let _ = writeln!(
-                    out,
-                    "  {sr} = call fastcc %ArchxStr @archx_str_slice(%ArchxStr {ss1}, i64 {start_val}, i1 {has_start}, i64 {stop_val}, i1 {has_stop}, i64 {step_val}, ptr {rarg})"
-                );
+                // AX-028: compat slices a boxed str by code points too.
+                if self.dialect.str_code_points() {
+                    self.used_str_cp = true;
+                    let _ = writeln!(
+                        out,
+                        "  {sr} = call fastcc %ArchxStr @archx_str_cp_slice(%ArchxStr {ss1}, i64 {start_val}, i1 {has_start}, i64 {stop_val}, i1 {has_stop}, i64 {step_val}, ptr {rarg})"
+                    );
+                } else {
+                    self.used_str_slice = true;
+                    let _ = writeln!(
+                        out,
+                        "  {sr} = call fastcc %ArchxStr @archx_str_slice(%ArchxStr {ss1}, i64 {start_val}, i1 {has_start}, i64 {stop_val}, i1 {has_stop}, i64 {step_val}, ptr {rarg})"
+                    );
+                }
                 let sr0 = self.next_tmp();
                 let _ = writeln!(out, "  {sr0} = extractvalue %ArchxStr {sr}, 0");
                 let sr1 = self.next_tmp();

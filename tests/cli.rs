@@ -2511,7 +2511,7 @@ fn dialect_matrix_is_the_table_the_compiler_obeys() {
         .unwrap_or("");
     assert_eq!(wrapping, "enforced", "{text}");
 
-    // And a row that is *not* implemented must say so rather than claim completion.
+    // AX-028: `str` indexing by code point is implemented (enforced) in compat.
     let index_unit = text
         .split("str index unit")
         .nth(1)
@@ -2519,8 +2519,8 @@ fn dialect_matrix_is_the_table_the_compiler_obeys() {
         .map(|s| s.lines().next().unwrap_or("").trim())
         .unwrap_or("");
     assert_eq!(
-        index_unit, "planned",
-        "`str` indexing by code point is not implemented, so it must not claim to be:\n{text}"
+        index_unit, "enforced",
+        "`str` indexing by code point is implemented (AX-028), so the matrix must say so:\n{text}"
     );
 
     // The summary count is derived from the rows, so it cannot go stale.

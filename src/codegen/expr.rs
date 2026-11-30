@@ -685,6 +685,17 @@ impl Codegen {
                             index.span,
                         ));
                     };
+                    // AX-028: compat indexes by code point (negative handling and the bounds
+                    // trap, in cp units, live inside @archx_str_cp_at).
+                    if self.dialect.str_code_points() {
+                        self.used_str_cp = true;
+                        let ch = self.next_tmp();
+                        let _ = writeln!(
+                            out,
+                            "  {ch} = call fastcc %ArchxStr @archx_str_cp_at(%ArchxStr {vec_val}, i64 {idx_val})"
+                        );
+                        return Ok((Type::Str, ch));
+                    }
                     self.used_str_byte_at = true;
                     let eff_idx = if analysis::eval_const_int(index).map_or(false, |c| c < 0) {
                         self.used_bounds_fail = true;

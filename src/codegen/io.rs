@@ -706,11 +706,20 @@ impl Codegen {
                 self.used_slice_rt = true;
                 let reg = self.active_region_arg();
                 let r = self.next_tmp();
-                self.used_str_slice = true;
-                let _ = writeln!(
-                    out,
-                    "  {r} = call fastcc %ArchxStr @archx_str_slice(%ArchxStr {body}, i64 0, i1 true, i64 {p}, i1 true, i64 1, ptr {reg})"
-                );
+                // AX-028: compat precision counts code points.
+                if self.dialect.str_code_points() {
+                    self.used_str_cp = true;
+                    let _ = writeln!(
+                        out,
+                        "  {r} = call fastcc %ArchxStr @archx_str_cp_slice(%ArchxStr {body}, i64 0, i1 true, i64 {p}, i1 true, i64 1, ptr {reg})"
+                    );
+                } else {
+                    self.used_str_slice = true;
+                    let _ = writeln!(
+                        out,
+                        "  {r} = call fastcc %ArchxStr @archx_str_slice(%ArchxStr {body}, i64 0, i1 true, i64 {p}, i1 true, i64 1, ptr {reg})"
+                    );
+                }
                 body = r;
             }
         }
@@ -723,7 +732,13 @@ impl Codegen {
         if width == 0 {
             return Ok(body);
         }
-        self.used_str_pad = true;
+        // AX-028: compat measures the pad width in code points (CPython), native in bytes.
+        let cp_pad = self.dialect.str_code_points();
+        if cp_pad {
+            self.used_str_pad_cp = true;
+        } else {
+            self.used_str_pad = true;
+        }
         let (fillb, left_align) = match align {
             Some('<') => (fill, true),
             Some('>') => (fill, false),
@@ -736,9 +751,14 @@ impl Codegen {
         let align_code = if left_align { 0 } else { 1 };
         let reg = self.active_region_arg();
         let r = self.next_tmp();
+        let helper = if cp_pad {
+            "@archx_str_pad_cp"
+        } else {
+            "@archx_str_pad"
+        };
         let _ = writeln!(
             out,
-            "  {r} = call fastcc %ArchxStr @archx_str_pad(%ArchxStr {body}, i64 {width}, i8 {fillb}, i64 {align_code}, ptr {reg})"
+            "  {r} = call fastcc %ArchxStr {helper}(%ArchxStr {body}, i64 {width}, i8 {fillb}, i64 {align_code}, ptr {reg})"
         );
         Ok(r)
     }

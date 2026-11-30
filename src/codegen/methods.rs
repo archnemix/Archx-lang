@@ -1253,14 +1253,23 @@ impl Codegen {
                         span,
                     ));
                 }
-                self.used_str_case = true;
                 let reg_arg = self.active_region_arg();
                 let up = if method == "upper" { "true" } else { "false" };
                 let res = self.next_tmp();
-                let _ = writeln!(
-                    out,
-                    "  {res} = call fastcc %ArchxStr @archx_str_case(%ArchxStr {s_val}, i1 {up}, ptr {reg_arg})"
-                );
+                // AX-028: compat applies full Unicode case mapping; native stays ASCII-fast.
+                if self.dialect.str_code_points() {
+                    self.used_str_ucase = true;
+                    let _ = writeln!(
+                        out,
+                        "  {res} = call fastcc %ArchxStr @archx_str_ucase(%ArchxStr {s_val}, i1 {up}, ptr {reg_arg})"
+                    );
+                } else {
+                    self.used_str_case = true;
+                    let _ = writeln!(
+                        out,
+                        "  {res} = call fastcc %ArchxStr @archx_str_case(%ArchxStr {s_val}, i1 {up}, ptr {reg_arg})"
+                    );
+                }
                 self.stmt_temps.push(TempDrop {
                     val: res.clone(),
                     ty: Type::Str,
@@ -1314,6 +1323,21 @@ impl Codegen {
                     out,
                     "  {res} = call fastcc i64 @archx_str_find(%ArchxStr {s_val}, %ArchxStr {aval})"
                 );
+                // AX-028: compat reports the hit in code points (the byte search itself is
+                // cp-safe for valid UTF-8 — a needle's lead byte only matches at boundaries).
+                if self.dialect.str_code_points() {
+                    self.used_str_cp = true;
+                    let hit = self.next_tmp();
+                    let _ = writeln!(out, "  {hit} = icmp sge i64 {res}, 0");
+                    let conv = self.next_tmp();
+                    let _ = writeln!(
+                        out,
+                        "  {conv} = call fastcc i64 @archx_str_cp_of_byte(%ArchxStr {s_val}, i64 {res})"
+                    );
+                    let sel = self.next_tmp();
+                    let _ = writeln!(out, "  {sel} = select i1 {hit}, i64 {conv}, i64 {res}");
+                    return Ok((Type::Int, sel));
+                }
                 Ok((Type::Int, res))
             }
             "replace" => {
