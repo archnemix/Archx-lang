@@ -344,13 +344,10 @@ fn parse_basic_string(text: &str, line: usize, col: usize) -> Result<(Value, usi
                     }
                 }
             }
+            // Any other byte is ordinary string content.
+            other => out.push(other),
         }
     }
-    Err(malformed(
-        line,
-        col,
-        "unsupported value (did you mean `true` or `false`?)",
-    ))
 }
 
 /// A `'…'` literal string: no escapes, so the value is exactly the bytes between the quotes.
@@ -429,7 +426,7 @@ fn parse_bool(text: &str, line: usize, col: usize) -> Result<(Value, usize), Dia
             let boundary = rest
                 .chars()
                 .next()
-                .is_none_or(|c| !c.is_ascii_alphanumeric() && c != '_' && c != '-');
+                .map_or(true, |c| !c.is_ascii_alphanumeric() && c != '_' && c != '-');
             if boundary {
                 return Ok((Value::Bool(value), word.len()));
             }
