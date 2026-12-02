@@ -341,7 +341,8 @@ fn parse_basic_string(text: &str, line: usize, col: usize) -> Result<(Value, usi
                             col,
                             format!("unsupported escape `\\{other}` (supported escapes: \\n, \\t, \\r, \\0, \\\\, \\\", \\uXXXX)"),
                         ))
-                    };
+                    }
+                }
             }
         }
     }
