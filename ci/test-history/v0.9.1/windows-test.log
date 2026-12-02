@@ -24,3 +24,4 @@ InstalledDir: C:\Program Files\LLVM\bin
 
 [1m[91merror[0m: could not compile `archx` (bin "archx" test) due to 1 previous error
 [1m[93mwarning[0m: build failed, waiting for other jobs to finish...
+[1m[91merror[0m: could not compile `archx` (bin "archx") due to 1 previous error
