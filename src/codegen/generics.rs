@@ -64,6 +64,7 @@ pub(super) fn expand_generics_and_lambdas(program: &Program) -> Result<Program> 
     Ok(Program {
         // Rewriting preserves the module's declared contract.
         dialect: rewritten.dialect,
+        imports: rewritten.imports,
         structs,
         enums: rewritten.enums,
         funcs,

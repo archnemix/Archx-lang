@@ -3602,3 +3602,232 @@ fn build_rejects_an_unknown_profile() {
     assert!(stderr.contains("E0001"), "{stderr}");
     assert!(stderr.contains("bogus"), "{stderr}");
 }
+
+// ---------------------------------------------------------------------------
+// AX-030: the module graph and import resolver.
+//
+// Resolution itself is proven by reaching E0509 (the staged linking error): a compile that
+// reports E0509 has already found every module, verified the topological order, and checked
+// every binding. The failure codes (E0507/E0508/E0505/E0504) fire *before* E0509.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn imports_resolve_then_report_the_staged_linker_error() {
+    let dir = temp_project(
+        "ax030-two",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nimport util\nprint(util.answer())\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\ndef answer():\n    return 42\n",
+            ),
+        ],
+    );
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0509"), "{stderr}");
+    assert!(stderr.contains("2 modules"), "{stderr}");
+    assert!(stderr.contains("util"), "{stderr}");
+}
+
+#[test]
+fn import_of_missing_module_is_e0507() {
+    let dir = temp_project(
+        "ax030-missing",
+        &[(
+            "main.ax.lang",
+            "# archx: dialect=compat, version=1\nimport absent\nprint(1)\n",
+        )],
+    );
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0507"), "{stderr}");
+    assert!(stderr.contains("absent"), "{stderr}");
+
+    // The same diagnostic exists in the machine-readable shape (AX-011).
+    let out = Command::new(archx())
+        .arg("--message-format=json")
+        .arg(dir.join("main.ax.lang"))
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("\"code\":\"E0507\""), "{stderr}");
+}
+
+#[test]
+fn import_cycle_is_e0508_with_the_full_chain() {
+    let dir = temp_project(
+        "ax030-cycle",
+        &[
+            (
+                "a.ax.lang",
+                "# archx: dialect=compat, version=1\nimport b\nprint('a')\n",
+            ),
+            (
+                "b.ax.lang",
+                "# archx: dialect=compat, version=1\nimport a\nprint('b')\n",
+            ),
+        ],
+    );
+    let out = Command::new(archx()).arg(dir.join("a.ax.lang")).output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0508"), "{stderr}");
+    assert!(stderr.contains("import cycle"), "{stderr}");
+    assert!(stderr.contains("`a`") && stderr.contains("`b`"), "{stderr}");
+}
+
+#[test]
+fn duplicate_import_binding_is_e0505_cli() {
+    let dir = temp_project(
+        "ax030-dup",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nimport one\nimport two\nfrom two import one\nprint(0)\n",
+            ),
+            ("one.ax.lang", "# archx: dialect=compat, version=1\nprint(1)\n"),
+            ("two.ax.lang", "# archx: dialect=compat, version=1\none: int = 1\n"),
+        ],
+    );
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0505"), "{stderr}");
+    assert!(stderr.contains("bound twice"), "{stderr}");
+}
+
+#[test]
+fn from_import_of_unknown_member_is_e0504_cli() {
+    let dir = temp_project(
+        "ax030-unknown",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nfrom util import missing\nprint(0)\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\ndef present():\n    return 1\n",
+            ),
+        ],
+    );
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0504"), "{stderr}");
+    assert!(stderr.contains("missing"), "{stderr}");
+}
+
+#[test]
+fn import_inside_a_function_is_a_clear_error() {
+    let dir = temp_project(
+        "ax030-local",
+        &[(
+            "main.ax.lang",
+            "# archx: dialect=compat, version=1\ndef f():\n    import util\n    print(1)\n",
+        )],
+    );
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0304"), "{stderr}");
+    assert!(stderr.contains("top level"), "{stderr}");
+}
+
+#[test]
+fn star_import_is_rejected_with_a_fix_hint() {
+    let dir = temp_project(
+        "ax030-star",
+        &[(
+            "main.ax.lang",
+            "# archx: dialect=compat, version=1\nfrom util import *\nprint(0)\n",
+        )],
+    );
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("import *"), "{stderr}");
+    assert!(stderr.contains("explicitly"), "{stderr}");
+}
+
+#[test]
+fn import_and_from_still_work_as_variable_names() {
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax030-ident",
+        &[(
+            "main.ax.lang",
+            "# archx: dialect=compat, version=1\nimport = 40\nfrom = 2\nprint(import + from)\n",
+        )],
+    );
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "42\n"
+    );
+}
+
+#[test]
+fn a_thirty_module_project_resolves() {
+    // The AX-030 acceptance case: a 30-module graph resolves (reaching E0509 proves it —
+    // a missing module, cycle, or bad binding would fail earlier with its own code).
+    let mut files: Vec<(String, String)> = Vec::new();
+    let mut main = String::from("# archx: dialect=compat, version=1\n");
+    for i in 0..30 {
+        main.push_str(&format!("import m{i:02}\n"));
+        files.push((
+            format!("m{i:02}.ax.lang"),
+            format!("# archx: dialect=compat, version=1\nvalue_{i:02}: int = {i}\n"),
+        ));
+    }
+    main.push_str("print(0)\n");
+    files.push(("main.ax.lang".to_string(), main));
+    let owned: Vec<(&str, &str)> = files.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    let dir = temp_project("ax030-thirty", &owned);
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0509"), "{stderr}");
+    assert!(stderr.contains("31 modules"), "{stderr}");
+}

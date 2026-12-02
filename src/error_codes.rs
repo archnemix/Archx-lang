@@ -16,7 +16,7 @@
 //! | `E02xx` | lexing; the project manifest (E0205+) | `src/lexer.rs`, `src/manifest.rs` |
 //! | `E03xx` | parsing / syntax | `src/parser.rs` |
 //! | `E04xx` | types & calls | the type checker and call lowering |
-//! | `E05xx` | names / modules | resolution of variables, functions, types |
+//! | `E05xx` | names / modules | resolution of variables, functions, types, imports |
 //! | `E06xx` | collections | list/dict/set/tuple operations |
 //! | `E07xx` | control flow | loops, `break`/`continue` placement, `match` |
 //! | `E08xx` | dialect semantics | a construct exists in the other contract only |
@@ -115,6 +115,12 @@ pub enum Code {
     DuplicateDefinition,
     /// `E0506`: a builtin or type name is being shadowed.
     ReservedName,
+    /// `E0507`: an `import` names a module that cannot be found.
+    UnresolvedModule,
+    /// `E0508`: a cycle in the import graph (`a` imports `b` imports `a`).
+    ImportCycle,
+    /// `E0509`: the import graph resolved, but linking modules into one binary is not yet implemented.
+    UnlinkedImports,
 
     // ---- E06xx: collections -----------------------------------------------------------------
     /// `E0601`: an index or length is out of the range the operation allows.
@@ -186,6 +192,9 @@ impl Code {
             Code::UnknownMember => "E0504",
             Code::DuplicateDefinition => "E0505",
             Code::ReservedName => "E0506",
+            Code::UnresolvedModule => "E0507",
+            Code::ImportCycle => "E0508",
+            Code::UnlinkedImports => "E0509",
             Code::IndexOutOfRange => "E0601",
             Code::UnsupportedCollectionOp => "E0602",
             Code::HeterogeneousLiteral => "E0603",
@@ -238,6 +247,9 @@ impl Code {
             Code::UnknownMember => "unknown member",
             Code::DuplicateDefinition => "duplicate definition",
             Code::ReservedName => "reserved name",
+            Code::UnresolvedModule => "module not found",
+            Code::ImportCycle => "import cycle",
+            Code::UnlinkedImports => "imports are not linked yet",
             Code::IndexOutOfRange => "index out of range",
             Code::UnsupportedCollectionOp => "unsupported collection operation",
             Code::HeterogeneousLiteral => "mixed element types in a literal",
@@ -420,6 +432,24 @@ impl Code {
                 "A builtin function or builtin type name is being redefined. Builtins are resolved \
                  before user definitions, so redefining one would be invisible."
             }
+            Code::UnresolvedModule => {
+                "The import names a module no search directory contains. The resolver looks next to \
+                 the importing file first, then in the project root, for `<module>.archx.lang` (or \
+                 the other source extensions) and for a package directory with an `__init__` module. \
+                 Check the spelling and the project layout."
+            }
+            Code::ImportCycle => {
+                "Module imports must form a directed acyclic graph: a module that (transitively) \
+                 imports itself has no valid initialization order. The diagnostic lists the full \
+                 cycle with the location of each hop; break it by moving the shared definitions \
+                 into a third module both sides can import."
+            }
+            Code::UnlinkedImports => {
+                "The module graph resolved cleanly — every import was found, in a deterministic \
+                 topological order, with no cycles — but lowering a multi-module graph into one \
+                 binary is a later work order (symbol mangling and visibility, AX-031; separate \
+                 compilation, AX-033). For now, compile modules as separate targets."
+            }
             Code::IndexOutOfRange => {
                 "An index or length is outside what the operation allows. A negative index is checked \
                  at run time and traps rather than reading out of bounds; a literal index that is \
@@ -525,6 +555,9 @@ impl Code {
             Code::UnknownMember,
             Code::DuplicateDefinition,
             Code::ReservedName,
+            Code::UnresolvedModule,
+            Code::ImportCycle,
+            Code::UnlinkedImports,
             Code::IndexOutOfRange,
             Code::UnsupportedCollectionOp,
             Code::HeterogeneousLiteral,

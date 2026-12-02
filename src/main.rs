@@ -14,6 +14,7 @@ mod lexer;
 mod manifest;
 mod migrate;
 mod parser;
+mod resolve;
 mod token;
 
 use std::env;
@@ -24,7 +25,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const VALID_EXTENSIONS: [&str; 4] = [".archx.lang", ".archx.lg", ".ax.lang", ".ax.lg"];
+pub(crate) const VALID_EXTENSIONS: [&str; 4] = [".archx.lang", ".archx.lg", ".ax.lang", ".ax.lg"];
 
 /// The optimisation level `archx` compiles with unless `-O` says otherwise.
 ///
@@ -53,7 +54,7 @@ struct Options {
 /// be able to tell "you passed a bad flag" (`E0001`) from "your program does not typecheck" (`E0402`)
 /// without reading English.
 #[derive(Debug)]
-struct DriverError {
+pub(crate) struct DriverError {
     code: error_codes::Code,
     message: String,
     /// Whether `message` is already the complete report (a rendered source snippet with its code and
@@ -62,7 +63,7 @@ struct DriverError {
 }
 
 impl DriverError {
-    fn new(code: error_codes::Code, message: impl Into<String>) -> Self {
+    pub(crate) fn new(code: error_codes::Code, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),
@@ -71,7 +72,7 @@ impl DriverError {
     }
 
     /// A failure whose message is already the finished text (see `rendered`).
-    fn rendered(code: error_codes::Code, message: impl Into<String>) -> Self {
+    pub(crate) fn rendered(code: error_codes::Code, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),
@@ -399,73 +400,60 @@ struct CompileOptions {
 /// Compiles one module — frontend, LLVM IR, clang — exactly as the single-file form always has;
 /// `archx build` is this same pipeline applied per target.
 fn compile_module(input: &Path, options: &CompileOptions, json: bool) -> DriverResult<i32> {
-    if !has_valid_archx_extension(input) {
-        return Err(DriverError::new(
-            error_codes::Code::UnknownOption,
-            format!(
-                "invalid source file extension for `{}` (expected `.archx.lang`, `.archx.lg`, `.ax.lang`, or `.ax.lg`)",
-                input.display()
+    let parsed = resolve::parse_module_file(
+        input,
+        options.dialect,
+        options.require_dialect.as_ref(),
+        json,
+    )?;
+
+    // AX-030: imports turn one file into a module graph. Resolve it fully here — a missing
+    // module (E0507), an import cycle (E0508), a duplicate or unknown binding (E0505/E0504) is
+    // a diagnostic against the module that caused it. Lowering the graph into one binary is
+    // symbol mangling (AX-031) and separate compilation (AX-033); until then a resolved graph
+    // stops with E0509 rather than silently compiling only the root module.
+    if !parsed.program.imports.is_empty() {
+        let first_import_span = parsed.program.imports[0].span;
+        let resolution = resolve::resolve(
+            input,
+            parsed,
+            options.dialect,
+            options.require_dialect.as_ref(),
+            json,
+        )?;
+        let count = resolution.order.len();
+        let Some(root) = resolution.order.last() else {
+            return Err(DriverError::new(
+                error_codes::Code::InternalInvariant,
+                "internal error: empty module graph after a successful resolution",
+            ));
+        };
+        let names: Vec<&str> = resolution
+            .order
+            .iter()
+            .take(4)
+            .map(|m| m.dotted.as_str())
+            .collect();
+        return Err(source_failure(
+            &root.source,
+            input,
+            &diag::Diagnostic::new(
+                format!(
+                    "E0509: the import graph resolved cleanly ({count} modules: {}), but linking imports into one binary is not implemented yet — that lands with symbol mangling (AX-031) and separate compilation (AX-033); today each module compiles as its own target",
+                    if count <= 4 {
+                        names.join(", ")
+                    } else {
+                        format!("{}, and {} more", names.join(", "), count - 4)
+                    }
+                ),
+                first_import_span,
             ),
+            json,
         ));
     }
 
-    let source = fs::read_to_string(input).map_err(|error| {
-        DriverError::new(
-            error_codes::Code::UnreadableInput,
-            format!("cannot read `{}`: {error}", input.display()),
-        )
-    })?;
-
-    // The dialect is a checked, per-module decision: a module without a directive is an error, and
-    // `--dialect` can only override a directive that is present.
-    let declared = match dialect::parse_directive(&source) {
-        Ok(Some(spec)) => spec,
-        Ok(None) => {
-            return Err(source_failure(
-                &source,
-                input,
-                &dialect::missing_directive_for(&source),
-                json,
-            ))
-        }
-        Err(diagnostic) => return Err(source_failure(&source, input, &diagnostic, json)),
-    };
-    let spec = match options.dialect {
-        Some(over) if over != declared.dialect => dialect::DialectSpec {
-            dialect: over,
-            version: declared.version,
-            source: dialect::DialectSource::Cli,
-        },
-        _ => declared,
-    };
-
-    // AX-029: under `archx build` the manifest pins one dialect for the whole project; a module
-    // declaring another is rejected here — naming the manifest — rather than built against a
-    // contract its project did not choose.
-    if let Some((required, manifest_path)) = &options.require_dialect {
-        if spec.dialect != *required {
-            let diagnostic = diag::Diagnostic::new(
-                format!(
-                    "E0102: module declares `dialect={}` but the project manifest `{}` pins `dialect = \"{}\"` — a project builds against one contract",
-                    spec.dialect.name(),
-                    manifest_path.display(),
-                    required.name()
-                ),
-                diag::Span::new(1, 1),
-            );
-            return Err(source_failure(&source, input, &diagnostic, json));
-        }
-    }
-
-    let tokens = lexer::Lexer::new(&source)
-        .tokenize()
-        .map_err(|diagnostic| source_failure(&source, input, &diagnostic, json))?;
-
-    let mut parser = parser::Parser::new(tokens, spec.dialect);
-    let mut program = parser
-        .parse_program()
-        .map_err(|diagnostic| source_failure(&source, input, &diagnostic, json))?;
-    program.dialect = spec;
+    let source = parsed.source;
+    let program = parsed.program;
 
     let ir = codegen::lower_with_source(&program, Some(&source_name_for_debug(input)))
         .map_err(|diagnostic| source_failure(&source, input, &diagnostic, json))?;
@@ -952,7 +940,7 @@ fn clang_uses_msvc_target(clang: &Path) -> bool {
 /// In human format the rendered snippet is the message, so the text a user sees is unchanged. In JSON
 /// format a single object carries the code, span and file instead, because a multi-line snippet is
 /// useless to a tool.
-fn source_failure(
+pub(crate) fn source_failure(
     source: &str,
     input: &Path,
     diagnostic: &diag::Diagnostic,

@@ -35,6 +35,7 @@ impl Parser {
         let mut top_stmts = Vec::new();
         let mut consts: Vec<GlobalConst> = Vec::new();
         let mut module_entries: Vec<ModuleEntry> = Vec::new();
+        let mut imports: Vec<crate::ast::ImportDecl> = Vec::new();
         self.skip_newlines();
 
         while !self.check(&TokenKind::Eof) {
@@ -45,6 +46,8 @@ impl Parser {
                 && self.peek_at(2).kind == TokenKind::Colon
             {
                 enums.push(self.parse_enum()?);
+            } else if self.is_import_decl() {
+                imports.push(self.parse_import()?);
             } else if self.is_pub_fn()
                 || self.check(&TokenKind::Func)
                 || self.check(&TokenKind::NativeFn)
@@ -174,11 +177,118 @@ impl Parser {
                 version: crate::dialect::DIRECTIVE_VERSION,
                 source: crate::dialect::DialectSource::Directive,
             },
+            imports,
             structs,
             enums,
             funcs,
             consts,
         })
+    }
+
+    /// `import a.b` / `from a.b import ...` at the top level? Both keywords are ordinary
+    /// identifiers in the lexer (so `import = 3` stays a legal assignment), which is why the
+    /// second token must be an identifier or `*` before this commits to an import declaration.
+    fn is_import_decl(&self) -> bool {
+        match &self.peek().kind {
+            TokenKind::Ident(k) if k == "import" || k == "from" => matches!(
+                &self.peek_at(1).kind,
+                TokenKind::Ident(_) | TokenKind::Star
+            ),
+            _ => false,
+        }
+    }
+
+    /// Parses one top-level import declaration (AX-030): `import a.b`, `import a.b as x`,
+    /// `from a.b import f`, `from a.b import f as g, h`. Star imports are rejected: every binding
+    /// a module introduces must be nameable in the source, so `from m import *` is never allowed.
+    fn parse_import(&mut self) -> Result<crate::ast::ImportDecl> {
+        let span = self.peek().span;
+        let is_from = matches!(&self.peek().kind, TokenKind::Ident(k) if k == "from");
+        self.bump(); // `import` or `from`
+        let path = self.parse_dotted_path()?;
+        if !is_from {
+            let alias = if matches!(&self.peek().kind, TokenKind::Ident(k) if k == "as") {
+                self.bump();
+                Some(self.parse_import_ident("a name after `as`")?)
+            } else {
+                None
+            };
+            self.expect(TokenKind::Newline, "a newline after the import")?;
+            return Ok(crate::ast::ImportDecl {
+                path,
+                alias,
+                names: None,
+                span,
+            });
+        }
+        // `from a.b import ...`
+        match &self.peek().kind {
+            TokenKind::Ident(k) if k == "import" => self.bump(),
+            _ => {
+                return Err(self.error(
+                    "E0301: expected `import` after the `from` module path",
+                ))
+            }
+        }
+        let mut names = Vec::new();
+        loop {
+            if self.check(&TokenKind::Star) {
+                return Err(self.error(
+                    "E0301: `from m import *` is not supported — name each import explicitly so every binding is visible in the source",
+                ));
+            }
+            let name_span = self.peek().span;
+            let name = self.parse_import_ident("a name in the import list")?;
+            let alias = if matches!(&self.peek().kind, TokenKind::Ident(k) if k == "as") {
+                self.bump();
+                Some(self.parse_import_ident("a name after `as`")?)
+            } else {
+                None
+            };
+            names.push(crate::ast::ImportName {
+                name,
+                alias,
+                span: name_span,
+            });
+            if self.check(&TokenKind::Comma) {
+                self.bump();
+                continue;
+            }
+            break;
+        }
+        self.expect(TokenKind::Newline, "a newline after the import list")?;
+        Ok(crate::ast::ImportDecl {
+            path,
+            alias: None,
+            names: Some(names),
+            span,
+        })
+    }
+
+    /// `a` or `a.b.c` — one or more identifiers joined by dots.
+    fn parse_dotted_path(&mut self) -> Result<Vec<String>> {
+        let mut path = vec![self.parse_import_ident("a module name")?];
+        while self.check(&TokenKind::Dot) {
+            self.bump();
+            path.push(self.parse_import_ident("a module name after `.`")?);
+        }
+        Ok(path)
+    }
+
+    /// An identifier inside an import declaration, with an E0301 that says what was expected
+    /// (the shared `expect_ident` message shape has no classify rule, which would render E0901).
+    fn parse_import_ident(&mut self, what: &str) -> Result<String> {
+        let token = self.peek().clone();
+        match token.kind {
+            TokenKind::Ident(name) => {
+                self.bump();
+                Ok(name)
+            }
+            _ => Err(self.error(format!(
+                "E0301: expected {what}, found {}",
+                token.kind.describe()
+            ))),
+        }
     }
 
     fn parse_enum(&mut self) -> Result<EnumDef> {
@@ -988,6 +1098,19 @@ impl Parser {
 
     fn parse_stmt(&mut self) -> Result<Stmt> {
         let span = self.peek().span;
+
+        // Imports are declarations, not statements: they bind module names at the top level and
+        // are resolved before codegen (AX-030). Inside a function body they are rejected with a
+        // pointer to the top level rather than misparsed as a name expression. (`import`/`from`
+        // are ordinary identifiers in the lexer, so this only triggers on the unambiguous shape
+        // `import <name>…` / `from <name>…`.)
+        if matches!(&self.peek().kind, TokenKind::Ident(k) if k == "import" || k == "from")
+            && matches!(&self.peek_at(1).kind, TokenKind::Ident(_) | TokenKind::Star)
+        {
+            return Err(self.error(
+                "E0304: `import` is only allowed at the top level of a module (move it above the function definition)",
+            ));
+        }
 
         // A bare string expression is a Python docstring / no-op statement: parse it, then drop
         // it. (`"..."` on its own line has no runtime effect in Python.)

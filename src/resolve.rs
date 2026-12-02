@@ -1,0 +1,655 @@
+//! AX-030: the module graph and import resolver.
+//!
+//! A module names another module with a top-level `import a.b` / `from a.b import f` declaration
+//! (the AST is `crate::ast::ImportDecl`). This module turns those declarations into a *graph*:
+//! it finds each imported file on disk, parses it (with its own dialect directive — a compat
+//! module may import a native one), checks the bindings every import introduces, and produces a
+//! deterministic topological order of the whole graph.
+//!
+//! Resolution rules (deliberately small and deterministic, AX-012):
+//!
+//! - `a.b` resolves relative to the **importing file's directory first**, then the **root
+//!   module's directory**, trying `<base>/a/b.<ext>` for each source extension and then
+//!   `<base>/a/b/__init__.<ext>` (a package). First existing candidate wins.
+//! - The graph must be acyclic: a module that transitively imports itself is `E0508` with the
+//!   full cycle and the location of every hop.
+//! - An import that no candidate satisfies is `E0507`.
+//! - Every name an import binds (`import a.b` binds `a`, `import a.b as x` binds `x`,
+//!   `from m import f` binds `f`) must not collide with another binding in the same module —
+//!   a collision is `E0505` — and `from m import f` requires `m` to actually define `f` at the
+//!   top level, else `E0504`.
+//!
+//! What this module does NOT do yet: lower the graph into one binary. That is symbol mangling
+//! and visibility (AX-031) and separate compilation (AX-033); a resolved graph is reported with
+//! `E0509` at the compile driver until then, so no program can silently run with half its
+//! modules missing.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::ast::{ImportDecl, Program};
+use crate::diag::{Diagnostic, Span};
+use crate::dialect::Dialect;
+use crate::{dialect, lexer, parser, source_failure, DriverError, VALID_EXTENSIONS};
+
+/// A source file read and parsed, with its dialect contract applied.
+#[derive(Debug)]
+pub(crate) struct ParsedModule {
+    pub source: String,
+    pub program: Program,
+}
+
+/// Reads, directive-checks, lexes and parses one module — the shared front half of compilation,
+/// used by the driver for the root module and by the resolver for every module it discovers.
+/// `require_dialect` is the AX-029 project pin (the dialect and the manifest that pinned it);
+/// every module of a project must declare the same contract.
+pub(crate) fn parse_module_file(
+    path: &Path,
+    dialect_override: Option<Dialect>,
+    require_dialect: Option<&(Dialect, PathBuf)>,
+    json: bool,
+) -> Result<ParsedModule, DriverError> {
+    if !crate::has_valid_archx_extension(path) {
+        return Err(DriverError::new(
+            crate::error_codes::Code::UnknownOption,
+            format!(
+                "invalid source file extension for `{}` (expected `.archx.lang`, `.archx.lg`, `.ax.lang`, or `.ax.lg`)",
+                path.display()
+            ),
+        ));
+    }
+
+    let source = fs::read_to_string(path).map_err(|error| {
+        DriverError::new(
+            crate::error_codes::Code::UnreadableInput,
+            format!("cannot read `{}`: {error}", path.display()),
+        )
+    })?;
+
+    // The dialect is a checked, per-module decision: a module without a directive is an error, and
+    // `--dialect` can only override a directive that is present.
+    let declared = match dialect::parse_directive(&source) {
+        Ok(Some(spec)) => spec,
+        Ok(None) => {
+            return Err(source_failure(
+                &source,
+                path,
+                &dialect::missing_directive_for(&source),
+                json,
+            ))
+        }
+        Err(diagnostic) => return Err(source_failure(&source, path, &diagnostic, json)),
+    };
+    let spec = match dialect_override {
+        Some(over) if over != declared.dialect => dialect::DialectSpec {
+            dialect: over,
+            version: declared.version,
+            source: dialect::DialectSource::Cli,
+        },
+        _ => declared,
+    };
+
+    // AX-029: under `archx build` the manifest pins one dialect for the whole project; a module
+    // declaring another is rejected here — naming the manifest — rather than built against a
+    // contract its project did not choose.
+    if let Some((required, manifest_path)) = require_dialect {
+        if spec.dialect != *required {
+            let diagnostic = Diagnostic::new(
+                format!(
+                    "E0102: module declares `dialect={}` but the project manifest `{}` pins `dialect = \"{}\"` — a project builds against one contract",
+                    spec.dialect.name(),
+                    manifest_path.display(),
+                    required.name()
+                ),
+                Span::new(1, 1),
+            );
+            return Err(source_failure(&source, path, &diagnostic, json));
+        }
+    }
+
+    let tokens = lexer::Lexer::new(&source)
+        .tokenize()
+        .map_err(|diagnostic| source_failure(&source, path, &diagnostic, json))?;
+
+    let mut module_parser = parser::Parser::new(tokens, spec.dialect);
+    let mut program = module_parser
+        .parse_program()
+        .map_err(|diagnostic| source_failure(&source, path, &diagnostic, json))?;
+    program.dialect = spec;
+
+    Ok(ParsedModule { source, program })
+}
+
+/// One module in the resolved graph.
+#[derive(Debug)]
+pub(crate) struct ResolvedModule {
+    /// The dotted path as first written (`a.b`); used in diagnostics and deterministic ordering.
+    pub dotted: String,
+    /// The file the module was loaded from.
+    pub path: PathBuf,
+    pub source: String,
+    pub program: Program,
+}
+
+/// A fully resolved import graph.
+#[derive(Debug)]
+pub(crate) struct Resolution {
+    /// Every module in the graph, dependencies before importers, root module last.
+    /// Deterministic: children are visited in dotted-name order (AX-012).
+    pub order: Vec<ResolvedModule>,
+}
+
+/// Resolves the import graph of the already-parsed root module (`root_path`, `root`).
+///
+/// `dialect_override` (`--dialect`) and `require_dialect` (the manifest pin) apply to every
+/// module the graph pulls in, exactly as they apply to the root.
+pub(crate) fn resolve(
+    root_path: &Path,
+    root: ParsedModule,
+    dialect_override: Option<Dialect>,
+    require_dialect: Option<&(Dialect, PathBuf)>,
+    json: bool,
+) -> Result<Resolution, DriverError> {
+    let mut graph = Graph {
+        root_dir: root_path
+            .parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| PathBuf::from(".")),
+        dialect_override,
+        require_dialect,
+        json,
+        by_file: BTreeMap::new(),
+        nodes: Vec::new(),
+        state: Vec::new(),
+    };
+    graph.push_node(root_path.to_path_buf(), dotted_of(root_path), root);
+
+    // Depth-first load: each visit discovers and parses the module's imports. The stack carries
+    // `(node, span of the import in the parent that led to it)` so a cycle prints its full chain.
+    let mut stack: Vec<(usize, Span)> = vec![(0, Span::new(1, 1))];
+    graph.visit(0, &mut stack)?;
+
+    // The graph is acyclic here (a cycle is an error at discovery time), so a post-order walk
+    // from the root is the topological order: dependencies before the modules that import them.
+    let order_idx = graph.topological_order();
+    // Take nodes out in topo order without cloning whole programs.
+    let mut nodes: Vec<Option<ResolvedModule>> = graph.nodes.into_iter().map(Some).collect();
+    let mut order = Vec::with_capacity(order_idx.len());
+    for idx in order_idx {
+        let Some(node) = nodes[idx].take() else {
+            continue; // unreachable in an acyclic post-order, but never panic on a driver path
+        };
+        order.push(node);
+    }
+    Ok(Resolution { order })
+}
+
+/// The display name for the root module: its file stem (`main.ax.lang` -> `main`).
+fn dotted_of(path: &Path) -> String {
+    let name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("<root>");
+    for ext in VALID_EXTENSIONS {
+        if let Some(stem) = name.strip_suffix(ext) {
+            return stem.to_string();
+        }
+    }
+    name.to_string()
+}
+
+struct Graph<'a> {
+    root_dir: PathBuf,
+    dialect_override: Option<Dialect>,
+    require_dialect: Option<&'a (Dialect, PathBuf)>,
+    json: bool,
+    /// Loaded file path -> node index (a module is loaded once, however many times it is imported).
+    by_file: BTreeMap<PathBuf, usize>,
+    nodes: Vec<ResolvedModule>,
+    /// Per node: 0 = unvisited, 1 = on the DFS stack, 2 = fully explored.
+    state: Vec<u8>,
+}
+
+impl Graph<'_> {
+    fn push_node(&mut self, path: PathBuf, dotted: String, module: ParsedModule) -> usize {
+        let idx = self.nodes.len();
+        self.by_file.insert(path.clone(), idx);
+        self.nodes.push(ResolvedModule {
+            dotted,
+            path,
+            source: module.source,
+            program: module.program,
+        });
+        self.state.push(0);
+        idx
+    }
+
+    /// Visits one node: resolves every import it declares, checks the bindings those imports
+    /// introduce, and recurses. `stack` holds the live `(node, import-span)` chain for cycles.
+    fn visit(&mut self, idx: usize, stack: &mut Vec<(usize, Span)>) -> Result<(), DriverError> {
+        self.state[idx] = 1;
+        // Clone the import list so the walk can mutate `self` while iterating.
+        let imports: Vec<ImportDecl> = self.nodes[idx].program.imports.clone();
+        for (decl_index, decl) in imports.iter().enumerate() {
+            let Some(file) = self.find_module_file(idx, &decl.path) else {
+                let node = &self.nodes[idx];
+                return Err(source_failure(
+                    &node.source,
+                    &node.path,
+                    &Diagnostic::new(
+                        format!(
+                            "E0507: module `{}` not found (looked for `{}` next to `{}` and in the project root `{}`)",
+                            decl.path.join("."),
+                            decl.path.join("/"),
+                            node.path
+                                .parent()
+                                .map(|p| p.display().to_string())
+                                .unwrap_or_else(|| ".".to_string()),
+                            self.root_dir.display()
+                        ),
+                        decl.span,
+                    ),
+                    self.json,
+                ));
+            };
+
+            // Cycle: the target file is already on the live stack. The chain is the stack slice
+            // from the target's frame to the top, plus this closing import.
+            if let Some(cycle_start) = stack
+                .iter()
+                .position(|(n, _)| self.nodes[*n].path == file)
+            {
+                let start_node = stack[cycle_start].0;
+                let mut chain: Vec<String> = Vec::new();
+                for k in cycle_start..stack.len() {
+                    chain.push(format!("`{}`", self.nodes[stack[k].0].dotted));
+                }
+                chain.push(format!("`{}`", self.nodes[start_node].dotted));
+                // Hops: frame k+1's span is the import in frame k's module that led onward.
+                let mut hops: Vec<String> = Vec::new();
+                for k in cycle_start..stack.len() - 1 {
+                    let (from, _) = stack[k];
+                    let (to, span) = stack[k + 1];
+                    hops.push(format!(
+                        "`{}` imports `{}` at {}:{}:{}",
+                        self.nodes[from].dotted,
+                        self.nodes[to].dotted,
+                        self.nodes[from].path.display(),
+                        span.line,
+                        span.col
+                    ));
+                }
+                hops.push(format!(
+                    "`{}` imports `{}` at {}:{}:{}",
+                    self.nodes[idx].dotted,
+                    self.nodes[start_node].dotted,
+                    self.nodes[idx].path.display(),
+                    decl.span.line,
+                    decl.span.col
+                ));
+                let node = &self.nodes[idx];
+                return Err(source_failure(
+                    &node.source,
+                    &node.path,
+                    &Diagnostic::new(
+                        format!(
+                            "E0508: import cycle: {} — a module cannot import itself, even transitively ({})",
+                            chain.join(" -> "),
+                            hops.join("; ")
+                        ),
+                        decl.span,
+                    ),
+                    self.json,
+                ));
+            }
+
+            // Load the target once, then check this import's bindings against it.
+            let target_idx = match self.by_file.get(&file) {
+                Some(target) => *target,
+                None => {
+                    let parsed = parse_module_file(
+                        &file,
+                        self.dialect_override,
+                        self.require_dialect,
+                        self.json,
+                    )?;
+                    let dotted = decl.path.join(".");
+                    self.push_node(file.clone(), dotted, parsed)
+                }
+            };
+            self.check_bindings(idx, target_idx, decl, decl_index)?;
+
+            if self.state[target_idx] == 0 {
+                stack.push((target_idx, decl.span));
+                self.visit(target_idx, stack)?;
+                stack.pop();
+            }
+        }
+        self.state[idx] = 2;
+        Ok(())
+    }
+
+    /// The file for dotted path `a.b`, importer directory first, then the root directory;
+    /// `<base>/a/b.<ext>` before `<base>/a/b/__init__.<ext>`. First existing candidate wins.
+    fn find_module_file(&self, importer: usize, path: &[String]) -> Option<PathBuf> {
+        let rel: PathBuf = path.iter().map(|s| s.as_str()).collect();
+        let importer_dir = self.nodes[importer]
+            .path
+            .parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| PathBuf::from("."));
+        let mut bases: Vec<PathBuf> = vec![importer_dir];
+        if !bases.contains(&self.root_dir) {
+            bases.push(self.root_dir.clone());
+        }
+        for base in &bases {
+            let dir = base.join(&rel);
+            for ext in VALID_EXTENSIONS {
+                // The module names are dot-free identifiers, so `with_extension` only ever
+                // appends: `a/b` + `.archx.lang` -> `a/b.archx.lang`.
+                let candidate = dir.with_extension(ext.trim_start_matches('.'));
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+            for ext in VALID_EXTENSIONS {
+                let candidate = dir.join(format!("__init__{ext}"));
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+        None
+    }
+
+    /// The names one import introduces into the importing module, and their consistency: a
+    /// `from m import f` name must exist at `m`'s top level (`E0504`), and no binding may
+    /// collide with a top-level definition or an earlier import in the same module (`E0505`).
+    /// `decl_index` is the declaration's position in the module's import list, so "earlier"
+    /// imports are exactly `imports[..decl_index]`.
+    fn check_bindings(
+        &self,
+        importer: usize,
+        target: usize,
+        decl: &ImportDecl,
+        decl_index: usize,
+    ) -> Result<(), DriverError> {
+        // The names this declaration binds.
+        let bound: Vec<(String, Span)> = bindings_of(decl);
+
+        // `from m import f`: `f` must be a top-level definition of `m`.
+        if let Some(names) = &decl.names {
+            let exports = self.nodes[target].exports();
+            for import_name in names {
+                if !exports.contains(&import_name.name.as_str()) {
+                    let node = &self.nodes[importer];
+                    return Err(source_failure(
+                        &node.source,
+                        &node.path,
+                        &Diagnostic::new(
+                            format!(
+                                "E0504: module `{}` has no top-level definition `{}` to import",
+                                self.nodes[target].dotted, import_name.name
+                            ),
+                            import_name.span,
+                        ),
+                        self.json,
+                    ));
+                }
+            }
+        }
+
+        // Collisions: against the module's own top-level definitions, then against the names
+        // earlier imports bound. The diagnostic sits on the second binding and names the first.
+        let module = &self.nodes[importer];
+        let mut taken: BTreeMap<String, String> = BTreeMap::new();
+        for f in &module.program.funcs {
+            taken.insert(
+                f.name.clone(),
+                format!("defined as a function at {}:{}", f.span.line, f.span.col),
+            );
+        }
+        for s in &module.program.structs {
+            taken.insert(
+                s.name.clone(),
+                format!("defined as a struct at {}:{}", s.span.line, s.span.col),
+            );
+        }
+        for e in &module.program.enums {
+            taken.insert(
+                e.name.clone(),
+                format!("defined as an enum at {}:{}", e.span.line, e.span.col),
+            );
+        }
+        for c in &module.program.consts {
+            taken.insert(
+                c.name.clone(),
+                format!("defined as a constant at {}:{}", c.span.line, c.span.col),
+            );
+        }
+        for other in module.program.imports[..decl_index].iter() {
+            for (name, span) in bindings_of(other) {
+                taken
+                    .entry(name)
+                    .or_insert_with(|| format!("imported at {}:{}", span.line, span.col));
+            }
+        }
+
+        for (name, span) in bound {
+            if let Some(first) = taken.get(&name) {
+                let node = &self.nodes[importer];
+                return Err(source_failure(
+                    &node.source,
+                    &node.path,
+                    &Diagnostic::new(
+                        format!("E0505: `{name}` is bound twice — first {first}, then imported here"),
+                        span,
+                    ),
+                    self.json,
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Post-order DFS from the root (node 0), children in dotted-name order: dependencies before
+    /// importers, deterministic across filesystems (AX-012). Requires an acyclic graph.
+    fn topological_order(&self) -> Vec<usize> {
+        let mut order: Vec<usize> = Vec::with_capacity(self.nodes.len());
+        let mut done = vec![false; self.nodes.len()];
+        // Iterative post-order so deep graphs cannot overflow the call stack.
+        let mut stack: Vec<(usize, bool)> = vec![(0, false)];
+        while let Some((idx, expanded)) = stack.pop() {
+            if expanded {
+                order.push(idx);
+                continue;
+            }
+            if done[idx] {
+                continue;
+            }
+            done[idx] = true;
+            stack.push((idx, true));
+            let mut children: Vec<usize> = self.nodes[idx]
+                .program
+                .imports
+                .iter()
+                .filter_map(|decl| {
+                    self.find_module_file(idx, &decl.path)
+                        .and_then(|file| self.by_file.get(&file).copied())
+                })
+                .collect();
+            children.sort_by(|a, b| self.nodes[*a].dotted.cmp(&self.nodes[*b].dotted));
+            children.dedup();
+            // Pushed in reverse so the smallest dotted name pops first.
+            for child in children.into_iter().rev() {
+                if !done[child] {
+                    stack.push((child, false));
+                }
+            }
+        }
+        order
+    }
+}
+
+/// The names one import declaration binds (shared by the collision check).
+fn bindings_of(decl: &ImportDecl) -> Vec<(String, Span)> {
+    match (&decl.alias, &decl.names) {
+        (Some(alias), None) => vec![(alias.clone(), decl.span)],
+        (None, None) => vec![(decl.path[0].clone(), decl.span)],
+        (None, Some(names)) => names
+            .iter()
+            .map(|n| (n.alias.clone().unwrap_or_else(|| n.name.clone()), n.span))
+            .collect(),
+        (Some(_), Some(_)) => Vec::new(),
+    }
+}
+
+impl ResolvedModule {
+    /// The names this module exports: every top-level function, struct, enum, and constant.
+    /// (Visibility rules arrive with AX-031; today the top level is the interface.)
+    fn exports(&self) -> Vec<&str> {
+        let mut out: Vec<&str> = Vec::new();
+        for f in &self.program.funcs {
+            out.push(f.name.as_str());
+        }
+        for s in &self.program.structs {
+            out.push(s.name.as_str());
+        }
+        for e in &self.program.enums {
+            out.push(e.name.as_str());
+        }
+        for c in &self.program.consts {
+            out.push(c.name.as_str());
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Writes a tiny project into a fresh temp directory and returns its root path.
+    /// Every file gets the compat directive so parsing cannot fail on dialect grounds.
+    fn write_project(tag: &str, files: &[(&str, &str)]) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "archx_resolve_test_{}_{}",
+            std::process::id(),
+            tag
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        for (name, body) in files {
+            let path = dir.join(name);
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent).unwrap();
+            }
+            fs::write(path, body).unwrap();
+        }
+        dir
+    }
+
+    fn resolve_root(dir: &Path, entry: &str) -> Result<Resolution, DriverError> {
+        let root_path = dir.join(entry);
+        let parsed = parse_module_file(&root_path, None, None, false).unwrap();
+        resolve(&root_path, parsed, None, None, false)
+    }
+
+    #[test]
+    fn topological_order_is_deterministic_and_dependencies_first() {
+        let dir = write_project(
+            "topo",
+            &[
+                ("main.ax.lang", "# archx: dialect=compat\nimport util\nimport lib\nprint('ok')\n"),
+                ("util.ax.lang", "# archx: dialect=compat\nimport lib\nprint('util')\n"),
+                ("lib.ax.lang", "# archx: dialect=compat\nprint('lib')\n"),
+            ],
+        );
+        let resolution = resolve_root(&dir, "main.ax.lang").unwrap();
+        let names: Vec<&str> = resolution.order.iter().map(|m| m.dotted.as_str()).collect();
+        assert_eq!(names, vec!["lib", "util", "main"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn import_cycle_reports_the_full_chain() {
+        let dir = write_project(
+            "cycle",
+            &[
+                ("a.ax.lang", "# archx: dialect=compat\nimport b\nprint('a')\n"),
+                ("b.ax.lang", "# archx: dialect=compat\nimport a\nprint('b')\n"),
+            ],
+        );
+        let err = resolve_root(&dir, "a.ax.lang").unwrap_err();
+        let text = format!("{err}");
+        assert!(text.contains("E0508"), "{text}");
+        assert!(text.contains("`a`"), "{text}");
+        assert!(text.contains("`b`"), "{text}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn missing_module_is_e0507() {
+        let dir = write_project(
+            "missing",
+            &[("main.ax.lang", "# archx: dialect=compat\nimport absent\nprint('x')\n")],
+        );
+        let err = resolve_root(&dir, "main.ax.lang").unwrap_err();
+        assert!(format!("{err}").contains("E0507"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn duplicate_import_binding_is_e0505() {
+        let dir = write_project(
+            "dup",
+            &[
+                (
+                    "main.ax.lang",
+                    "# archx: dialect=compat\nimport one\nimport two\nfrom two import one\nprint('x')\n",
+                ),
+                ("one.ax.lang", "# archx: dialect=compat\nprint('1')\n"),
+                ("two.ax.lang", "# archx: dialect=compat\none: int = 1\n"),
+            ],
+        );
+        let err = resolve_root(&dir, "main.ax.lang").unwrap_err();
+        assert!(format!("{err}").contains("E0505"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn from_import_of_unknown_member_is_e0504() {
+        let dir = write_project(
+            "unknown_member",
+            &[
+                (
+                    "main.ax.lang",
+                    "# archx: dialect=compat\nfrom util import missing\nprint('x')\n",
+                ),
+                ("util.ax.lang", "# archx: dialect=compat\ndef present():\n    print('p')\n"),
+            ],
+        );
+        let err = resolve_root(&dir, "main.ax.lang").unwrap_err();
+        assert!(format!("{err}").contains("E0504"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn packages_resolve_through_init_and_aliases_bind() {
+        let dir = write_project(
+            "pkg",
+            &[
+                (
+                    "main.ax.lang",
+                    "# archx: dialect=compat\nimport pkg as p\nfrom pkg import answer\nprint('x')\n",
+                ),
+                ("pkg/__init__.ax.lang", "# archx: dialect=compat\nanswer: int = 42\n"),
+            ],
+        );
+        let resolution = resolve_root(&dir, "main.ax.lang").unwrap();
+        let names: Vec<&str> = resolution.order.iter().map(|m| m.dotted.as_str()).collect();
+        assert_eq!(names, vec!["pkg", "main"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

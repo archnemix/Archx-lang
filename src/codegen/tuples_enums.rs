@@ -20,6 +20,7 @@ pub(crate) struct EnumInfo {
 pub(super) fn resolve_program_types(raw: &Program, enum_names: &HashSet<String>) -> Program {
     Program {
         dialect: raw.dialect,
+        imports: raw.imports.clone(),
         structs: raw
             .structs
             .iter()

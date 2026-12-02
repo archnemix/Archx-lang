@@ -101,6 +101,7 @@ fn lower_module(raw_program: &Program) -> Result<String> {
     // them (their fields are spelled with type parameters like `T`).
     let program: Program = Program {
         dialect: program.dialect,
+        imports: program.imports,
         structs: program
             .structs
             .iter()

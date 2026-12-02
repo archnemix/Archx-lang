@@ -66,12 +66,41 @@ pub struct Program {
     /// The dialect this module declared, and how it was chosen. Later passes read this instead of
     /// inferring a contract from syntax.
     pub dialect: crate::dialect::DialectSpec,
+    /// `import` / `from ... import` declarations, in source order (AX-030). The resolver
+    /// (`src/resolve.rs`) turns these into the module graph before codegen runs; codegen itself
+    /// only ever sees a program whose imports were resolved (or empty).
+    pub imports: Vec<ImportDecl>,
     pub structs: Vec<StructDef>,
     pub enums: Vec<EnumDef>,
     pub funcs: Vec<Func>,
     /// Module-level `CONST: int = 3` bindings: compile-time constants readable from every
     /// function, compiled to SSA immediates with no global storage.
     pub consts: Vec<GlobalConst>,
+}
+
+/// One top-level import declaration (AX-030).
+///
+/// Three spellings, matching Python:
+/// - `import a.b` — binds `a` (the top segment) as the module alias
+/// - `import a.b as x` — binds `x`
+/// - `from a.b import f, g as h` — binds `f` and `h` to members of `a.b`
+#[derive(Debug, Clone)]
+pub struct ImportDecl {
+    /// The dotted module path as written: `a.b.c` is `["a", "b", "c"]`.
+    pub path: Vec<String>,
+    /// The `as` alias of a plain `import`; always `None` for a `from` import.
+    pub alias: Option<String>,
+    /// `Some(names)` for `from m import ...`, `None` for plain `import m`.
+    pub names: Option<Vec<ImportName>>,
+    pub span: Span,
+}
+
+/// One name in a `from m import name [as alias]` list.
+#[derive(Debug, Clone)]
+pub struct ImportName {
+    pub name: String,
+    pub alias: Option<String>,
+    pub span: Span,
 }
 
 /// One module-level binding. Only initializers that fold to a literal (or a literal container of

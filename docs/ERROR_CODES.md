@@ -19,7 +19,7 @@ The codes are grouped by area, and the grouping is part of the contract:
 | `E02xx` | lexing; the project manifest (E0205+) |
 | `E03xx` | parsing |
 | `E04xx` | types and calls |
-| `E05xx` | names |
+| `E05xx` | names and module imports |
 | `E06xx` | collections |
 | `E07xx` | control flow |
 | `E08xx` | dialect-specific constructs |
@@ -97,6 +97,9 @@ Names (E05xx)
   E0504  unknown member
   E0505  duplicate definition
   E0506  reserved name
+  E0507  module not found
+  E0508  import cycle
+  E0509  imports are not linked yet
 
 Collections (E06xx)
   E0601  index out of range

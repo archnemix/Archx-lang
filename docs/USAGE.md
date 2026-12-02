@@ -358,6 +358,39 @@ Rules worth knowing:
 * **`[package] dialect` is a consistency pin**, not a default: every module still carries its own
   `# archx: dialect=…` directive, and a module that declares a different dialect fails the build.
 
+### Importing other modules (`import`, `from ... import`)
+
+A module can name another module at the top level, in Python's spelling:
+
+```python
+import util                 # binds `util`
+import pkg.tools as tools   # binds `tools`
+from util import answer     # binds `answer`, which `util` must define at its top level
+from pkg.tools import run as go
+```
+
+The resolver (AX-030) turns those declarations into a module graph before anything is compiled:
+
+* **Lookup is relative and deterministic.** `a.b` is searched next to the *importing* file first,
+  then in the root module's directory: `<dir>/a/b.archx.lang` (or the other source extensions),
+  then `<dir>/a/b/__init__.archx.lang` for a package. First match wins; nothing is searched on
+  `$PATH` or in system directories.
+* **Every module declares its own dialect.** A compat module may import a native one; under
+  `archx build` the manifest pin (`[package] dialect`) applies to every module in the graph.
+* **The graph must be acyclic.** A cycle is `E0508` and the diagnostic prints the whole chain
+  with the location of every hop. A module that cannot be found is `E0507`. A name bound twice
+  (two imports, or an import colliding with a local definition) is `E0505`, and
+  `from m import f` where `m` has no top-level `f` is `E0504`.
+* **`from m import *` does not exist.** Every binding a module introduces must be nameable in
+  the source, so star imports are rejected at parse time.
+* Imports are **top-level only** — inside a function body they are `E0304`.
+
+**Status:** the graph resolves end to end today (you can watch it work: any program with imports
+compiles far enough to report `E0509`). *Linking* the resolved modules into one binary — symbol
+mangling and visibility (AX-031), separate compilation (AX-033) — is the next milestone, so a
+program with imports does not produce an executable yet. Multi-binary projects work today:
+`archx build` compiles each manifest target as its own program.
+
 ---
 
 ## 3. Program Structure: Pythonic Script Mode & `def main():`
