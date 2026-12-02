@@ -41,6 +41,7 @@ struct Options {
     input: Option<PathBuf>,
     output: Option<PathBuf>,
     emit_ir: bool,
+    emit_interface: bool,
     run: bool,
     /// `--dialect compat|native`. Overrides the module's own directive (the directive is still
     /// required, so a module cannot be silently compiled against a contract it never declared).
@@ -237,6 +238,7 @@ fn run(args: &[String], json: bool) -> DriverResult<i32> {
         input: None,
         output: None,
         emit_ir: false,
+        emit_interface: false,
         run: false,
         dialect: None,
         opt_level: DEFAULT_OPT_LEVEL.to_string(),
