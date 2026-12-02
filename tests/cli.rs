@@ -4063,3 +4063,138 @@ fn pub_stays_an_ordinary_identifier_elsewhere() {
         "4\n"
     );
 }
+
+#[test]
+fn emit_interface_prints_the_pub_surface_of_a_library_module() {
+    // A library module has no `main` — the interface renders straight from the parsed AST, so
+    // `--emit-interface` works where a full compile would demand an entry point.
+    let dir = temp_project(
+        "ax032-emit",
+        &[(
+            "util.ax.lang",
+            concat!(
+                "# archx: dialect=compat, version=1\n",
+                "pub fn answer() -> int:\n    return 42\n\n",
+                "def helper():\n    print('secret')\n\n",
+                "pub LIMIT: int = 100\n",
+            ),
+        )],
+    );
+    let out = Command::new(archx())
+        .arg("--emit-interface")
+        .arg(dir.join("util.ax.lang"))
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let axi = String::from_utf8_lossy(&out.stdout);
+    assert!(axi.starts_with("# archx interface v1\n# hash: "), "{axi}");
+    assert!(axi.contains("# module: util"), "{axi}");
+    assert!(axi.contains("pub fn answer() -> int"), "{axi}");
+    assert!(axi.contains("pub LIMIT: int = 100"), "{axi}");
+    assert!(!axi.contains("helper"), "private names never appear: {axi}");
+}
+
+#[test]
+fn editing_a_body_does_not_invalidate_the_interface() {
+    // The AX-032 acceptance property: a body-only edit leaves the .axi byte-identical, so a
+    // build system can skip rebuilding every dependent.
+    let dir = temp_project(
+        "ax032-body",
+        &[(
+            "util.ax.lang",
+            "# archx: dialect=compat, version=1\npub fn answer() -> int:\n    return 42\n",
+        )],
+    );
+    let emit = |dir: &std::path::Path| {
+        let out = Command::new(archx())
+            .arg("--emit-interface")
+            .arg(dir.join("util.ax.lang"))
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0));
+        out.stdout
+    };
+    let before = emit(&dir);
+    std::fs::write(
+        dir.join("util.ax.lang"),
+        "# archx: dialect=compat, version=1\npub fn answer() -> int:\n    x = 6 * 7\n    return x\n",
+    )
+    .unwrap();
+    let after = emit(&dir);
+    assert_eq!(before, after, "a body edit must not change the interface");
+}
+
+#[test]
+fn editing_a_signature_changes_the_interface_hash() {
+    let dir = temp_project(
+        "ax032-sig",
+        &[(
+            "util.ax.lang",
+            "# archx: dialect=compat, version=1\npub fn answer() -> int:\n    return 42\n",
+        )],
+    );
+    let emit = |dir: &std::path::Path| {
+        let out = Command::new(archx())
+            .arg("--emit-interface")
+            .arg(dir.join("util.ax.lang"))
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0));
+        String::from_utf8_lossy(&out.stdout).to_string()
+    };
+    let before = emit(&dir);
+    std::fs::write(
+        dir.join("util.ax.lang"),
+        "# archx: dialect=compat, version=1\npub fn answer(scale: int) -> int:\n    return 42 * scale\n",
+    )
+    .unwrap();
+    let after = emit(&dir);
+    assert_ne!(before, after, "a signature edit must change the interface");
+    assert!(after.contains("pub fn answer(scale: int) -> int"), "{after}");
+}
+
+#[test]
+fn build_writes_an_axi_next_to_each_target() {
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax032-build",
+        &[
+            (
+                "archx.toml",
+                "[package]\nname = \"demo\"\nversion = \"1.0.0\"\ntargets = [\"src/main.archx.lang\", \"src/lib.archx.lang\"]\n",
+            ),
+            (
+                "src/main.archx.lang",
+                "# archx: dialect=compat, version=1\nprint(\"main\")\n",
+            ),
+            (
+                "src/lib.archx.lang",
+                "# archx: dialect=compat, version=1\npub fn answer() -> int:\n    return 42\nprint(\"lib\")\n",
+            ),
+        ],
+    );
+    let out = Command::new(archx())
+        .arg("build")
+        .arg("--manifest-path")
+        .arg(&dir)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let axi_path = dir.join("target").join("dev").join("lib.axi");
+    let axi = std::fs::read_to_string(&axi_path)
+        .unwrap_or_else(|e| panic!("missing {}: {e}", axi_path.display()));
+    assert!(axi.contains("# module: lib"), "{axi}");
+    assert!(axi.contains("pub fn answer() -> int"), "{axi}");
+    assert!(dir.join("target").join("dev").join("main.axi").is_file());
+}

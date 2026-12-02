@@ -14,6 +14,7 @@ mod lexer;
 mod manifest;
 mod migrate;
 mod parser;
+mod interface;
 mod resolve;
 mod token;
 
@@ -332,6 +333,7 @@ fn run(args: &[String], json: bool) -> DriverResult<i32> {
                 args_i_split(&mut options, &args[i])?;
             }
             "--emit-ir" => options.emit_ir = true,
+            "--emit-interface" => options.emit_interface = true,
             "--run" => options.run = true,
             "-o" | "--output" => {
                 i += 1;
@@ -376,6 +378,7 @@ fn run(args: &[String], json: bool) -> DriverResult<i32> {
     let compile = CompileOptions {
         output: options.output,
         emit_ir: options.emit_ir,
+        emit_interface: options.emit_interface,
         run: options.run,
         dialect: options.dialect,
         opt_level: options.opt_level,
@@ -388,6 +391,7 @@ fn run(args: &[String], json: bool) -> DriverResult<i32> {
 struct CompileOptions {
     output: Option<PathBuf>,
     emit_ir: bool,
+    emit_interface: bool,
     run: bool,
     /// `--dialect compat|native` (single-file form only).
     dialect: Option<dialect::Dialect>,
@@ -406,6 +410,12 @@ fn compile_module(input: &Path, options: &CompileOptions, json: bool) -> DriverR
         options.require_dialect.as_ref(),
         json,
     )?;
+
+    if options.emit_interface {
+        let module = resolve::dotted_of(input);
+        print!("{}", interface::render_interface(&parsed.program, &module));
+        return Ok(0);
+    }
 
     // AX-030: imports turn one file into a module graph. Resolve it fully here — a missing
     // module (E0507), an import cycle (E0508), a duplicate or unknown binding (E0505/E0504) is
@@ -721,12 +731,26 @@ fn build_command(args: &[String], json: bool) -> DriverResult<i32> {
         let options = CompileOptions {
             output: Some(output),
             emit_ir: false,
+            emit_interface: false,
             run: false,
             dialect: None,
             opt_level: opt_level.clone(),
             require_dialect: manifest.dialect.map(|d| (d, manifest_path.clone())),
         };
         compile_module(target, &options, json)?;
+        // AX-032: every target also emits its hash-stamped interface file. Separate compilation
+        // (AX-033) will compile dependents against these without re-reading the sources; a body
+        // edit leaves the .axi byte-identical, which is what makes dependent rebuilds skippable.
+        let parsed = resolve::parse_module_file(target, None, manifest.dialect.map(|d| (d, manifest_path.clone())).as_ref(), json)?;
+        let module = resolve::dotted_of(target);
+        let axi = interface::render_interface(&parsed.program, &module);
+        let axi_path = out_dir.join(format!("{stem}.axi"));
+        fs::write(&axi_path, axi).map_err(|e| {
+            DriverError::new(
+                error_codes::Code::InternalInvariant,
+                format!("cannot write `{}`: {e}", axi_path.display()),
+            )
+        })?;
     }
     println!(
         "built `{}` v{} — {} target(s) -> `{}`",
@@ -1022,6 +1046,7 @@ fn print_help() {
     println!("    build [--manifest-path <path>] [--profile <name>] [-O <0|1|2|3|s>]");
     println!("                          compile every target of the project described by `archx.toml`");
     println!("    --emit-ir             print the generated LLVM IR and exit");
+    println!("    --emit-interface      print the module's .axi interface file and exit");
     println!("    --run                 compile, then run the resulting program");
     println!("    --dialect <name>      override the module's `# archx: dialect=…` (compat|native)");
     println!("    -h, --help            show this help");

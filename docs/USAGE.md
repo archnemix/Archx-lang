@@ -417,6 +417,32 @@ so `a_b.c` and `a.b_c` can never collide). `pub` functions get external linkage 
 binary's symbol table (`nm` shows the mangled names); private functions keep `internal` linkage,
 are unreachable from other objects, and may be discarded by the linker.
 
+#### Interface files (`.axi`)
+
+`archx <file> --emit-interface` prints the module's interface: the dialect plus every `pub`
+signature and layout — generic templates as written (`pub fn ident[T](x: T) -> T`), struct fields
+in declaration order (that *is* the layout), enum variants, and constants with their literal
+values. Nothing else appears: a private helper, and above all a function **body**, are invisible.
+The file is stamped with a hash of its own contents (`# hash:`), so a build system compares hashes
+instead of timestamps:
+
+```console
+$ archx util.ax.lang --emit-interface
+# archx interface v1
+# hash: 8c2f…
+# module: util
+# dialect: compat, version=1
+pub fn answer() -> int
+pub LIMIT: int = 100
+```
+
+Editing `answer`'s body leaves the file byte-identical — a dependent module rebuilds only when the
+contract it compiles against actually changes (that is the acceptance property of AX-032).
+`archx build` writes one `<target>.axi` per target into `target/<profile>/` next to the binaries.
+Two deliberate v1 limits: a parameter default that is not a literal is marked
+`# default is a runtime expression`, and a module's own imports are not recorded — both become
+meaningful when consumers link against these files (AX-033/AX-034).
+
 **Status:** the graph resolves end to end today (you can watch it work: any program with imports
 compiles far enough to report `E0509`). *Linking* the resolved modules into one binary — symbol
 mangling and visibility (AX-031), separate compilation (AX-033) — is the next milestone, so a
