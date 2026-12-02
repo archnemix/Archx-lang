@@ -264,7 +264,8 @@ mod tests {
         assert!(axi.contains("pub fn ident[T](x: T) -> T"), "{axi}");
         assert!(axi.contains("pub class Point:"), "{axi}");
         assert!(axi.contains("    x: int"), "{axi}");
-        assert!(axi.contains("    def move(self, dx: int) -> None"), "{axi}");
+        // `self` carries the struct type into the interface: a consumer needs it to type calls.
+        assert!(axi.contains("    def move(self: Point, dx: int) -> None"), "{axi}");
         assert!(axi.contains("    Custom(int, int, int)"), "{axi}");
         assert!(axi.contains("pub LIMIT: int = 100"), "{axi}");
         assert!(axi.starts_with("# archx interface v1\n# hash: "), "{axi}");
