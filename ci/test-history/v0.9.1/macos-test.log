@@ -7,32 +7,147 @@ Thread model: posix
 InstalledDir: /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin
 --- warning gate ---
 [1m[92m   Compiling[0m archx v0.9.1 (/Users/runner/work/Archx-lang/Archx-lang)
-[1m[91merror[E0609][0m[1m: no field `imports` on type `Rewritten`[0m
-  [1m[94m--> [0msrc/codegen/generics.rs:67:28
-   [1m[94m|[0m
-[1m[94m67[0m [1m[94m|[0m         imports: rewritten.imports,
-   [1m[94m|[0m                            [1m[91m^^^^^^^[0m [1m[91munknown field[0m
-   [1m[94m|[0m
-   [1m[94m= [0m[1mnote[0m: available fields are: `dialect`, `structs`, `enums`, `funcs`, `consts`
+[1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 11.36s
+--- cargo test ---
+[1m[92m   Compiling[0m archx v0.9.1 (/Users/runner/work/Archx-lang/Archx-lang)
+[1m[92m    Finished[0m `test` profile [unoptimized + debuginfo] target(s) in 10.30s
+[1m[92m     Running[0m unittests src/main.rs (target/debug/build/archx/bb9b4715633e7868/out/archx-bb9b4715633e7868)
 
-[1m[91merror[E0308][0m[1m: `match` arms have incompatible types[0m
-   [1m[94m--> [0msrc/parser.rs:228:17
-    [1m[94m|[0m
-[1m[94m225[0m [1m[94m|[0m           match &self.peek().kind {
-    [1m[94m|[0m           [1m[94m-----------------------[0m [1m[94m`match` arms have incompatible types[0m
-[1m[94m226[0m [1m[94m|[0m               TokenKind::Ident(k) if k == "import" => self.bump(),
-    [1m[94m|[0m                                                       [1m[94m-----------[0m [1m[94mthis is found to be of type `Token`[0m
-[1m[94m227[0m [1m[94m|[0m               _ => {
-[1m[94m228[0m [1m[94m|[0m [1m[91m/[0m                 return Err(self.error(
-[1m[94m229[0m [1m[94m|[0m [1m[91m|[0m                     "E0301: expected `import` after the `from` module path",
-[1m[94m230[0m [1m[94m|[0m [1m[91m|[0m                 ))
-    [1m[94m|[0m [1m[91m|[0m                  [1m[91m^[0m
-    [1m[94m|[0m [1m[91m|[0m                  [1m[91m|[0m
-    [1m[94m|[0m [1m[91m|__________________expected `Token`, found `()`[0m
-    [1m[94m|[0m                    [1m[91mthis expression is of type `!`, but it is coerced to `()` due to its surrounding expression[0m
+running 91 tests
+test check::tests::xml_escaping_keeps_the_document_legal ... ok
+test check::tests::exit_codes_distinguish_pass_fail_and_cannot_compare ... ok
+test check::tests::only_a_predicted_difference_gets_a_rule_name ... ok
+test codegen::tests::bounds_check_emitted_for_unproven_dynamic_index ... ok
+test codegen::tests::adaptive_engine_specializes_static_dict_without_any_overhead ... ok
+test codegen::tests::compile_time_rejects_constant_oob_and_negative_repeat ... ok
+test codegen::tests::bounds_checks_elided_for_proven_range_and_sized_arrays ... ok
+test codegen::tests::lowers_hello_world_to_llvm_ir ... ok
+test codegen::tests::lowers_recursion_and_arithmetic_with_fastcc ... ok
+test codegen::tests::adaptive_engine_promotes_mixed_literals_and_rebinding_to_any ... ok
+test codegen::tests::non_exhaustive_enum_match_and_oob_tuple_index_are_rejected ... ok
+test codegen::tests::overflow_assume_never_emits_nsw ... ok
+test codegen::tests::monomorphized_definitions_have_canonical_order ... ok
+test codegen::tests::pythonic_float_soa_range_methods_and_io_lower_cleanly ... ok
+test codegen::tests::region_rejects_escape_to_outer_variable ... ok
+test codegen::tests::source_filename_names_the_module_and_escapes_safely ... ok
+test codegen::tests::sso_strings_and_soa_structs_lower_cleanly ... ok
+test codegen::tests::safety_opt_outs_remove_the_checks_in_that_function_only ... ok
+test diagnose::tests::every_rule_names_a_real_code ... ok
+test diagnose::tests::representative_messages_get_their_area ... ok
+test diagnose::tests::rules_are_ordered_specific_before_general ... ok
+test codegen::tests::tuples_optionals_enums_and_match_compile_without_any_overhead ... ok
+test diagnose::tests::unclassified_messages_stay_unclassified ... ok
+test dialect::tests::a_second_directive_is_rejected ... ok
+test dialect::tests::field_order_and_spacing_do_not_matter ... ok
+test dialect::tests::malformed_directives_are_errors ... ok
+test dialect::tests::ordinary_comments_are_not_directives ... ok
+test dialect::tests::parses_both_dialects ... ok
+test dialect::tests::the_fix_it_is_only_offered_when_it_is_provably_right ... ok
+test dialect_rules::tests::a_row_that_claims_to_diverge_actually_does ... ok
+test dialect_rules::tests::all_lists_every_rule_exactly_once ... ok
+test dialect_rules::tests::every_rule_is_decided_for_both_dialects ... ok
+test dialect_rules::tests::the_matrix_is_complete_and_enforcement_flags_are_honest ... ok
+test dialect_rules::tests::the_safety_relevant_rules_never_permit_wrapping_in_compat ... ok
+test error_codes::tests::codes_are_unique_and_well_formed ... ok
+test error_codes::tests::codes_round_trip_through_parse ... ok
+test error_codes::tests::error_codes_doc_matches_the_registry ... ok
+test error_codes::tests::every_code_has_an_explain_entry ... ok
+test explain_perf::tests::a_clean_program_produces_no_notes ... ok
+test error_codes::tests::explain_wraps_long_lines ... ok
+test explain_perf::tests::min_tier_filters_by_cost_and_notes_are_deterministic ... ok
+test explain_perf::tests::no_fix_ever_trades_a_safety_check_for_speed ... ok
+test lexer::tests::array_elif_and_compound_assign_tokens ... ok
+test explain_perf::tests::the_four_named_constructs_each_get_a_specific_actionable_note ... ok
+test lexer::tests::comments_and_blank_lines_are_ignored ... ok
+test lexer::tests::comparison_and_boolean_tokens ... ok
+test lexer::tests::equality_operators ... ok
+test lexer::tests::indents_and_dedents ... ok
+test lexer::tests::loop_tokens ... ok
+test lexer::tests::pythonic_keywords_floats_underscores_and_fstrings ... ok
+test lexer::tests::rejects_bad_unindent ... ok
+test lexer::tests::strings_with_both_quote_styles ... ok
+test manifest::tests::dependencies_are_recognised_but_deferred ... ok
+test manifest::tests::parses_a_full_manifest ... ok
+test manifest::tests::schema_errors_distinguish_unknown_keys_from_wrong_types ... ok
+test manifest::tests::syntax_errors_carry_a_span_and_the_manifest_code ... ok
+test parser::tests::ast_nodes_carry_their_origin_tag ... ok
+test codegen::tests::every_runtime_feature_lowers_to_ir ... ok
+test parser::tests::def_and_fn_are_both_accepted_and_the_dialect_sets_the_abi ... ok
+test parser::tests::empty_proof_is_rejected ... ok
+test parser::tests::compat_rejects_safety_opt_outs ... ok
+test parser::tests::fn_is_a_keyword_and_rejects_expression_position ... ok
+test parser::tests::fn_keyword_defines_a_function_in_both_dialects ... ok
+test parser::tests::opt_out_without_unsafe_marker_is_e0803 ... ok
+test parser::tests::methods_accept_decorators_too ... ok
+test parser::tests::parses_booleans_and_comparisons ... ok
+test parser::tests::parses_arrays_indexing_and_compound_assign ... ok
+test parser::tests::parses_elif_chain ... ok
+test parser::tests::parses_functions_with_params ... ok
+test parser::tests::parses_for_and_break_continue ... ok
+test parser::tests::parses_enums_tuples_optionals_match_and_init_class ... ok
+test parser::tests::parses_main_and_print ... ok
+test parser::tests::parses_if_else ... ok
+test parser::tests::parses_let_and_arithmetic ... ok
+test parser::tests::parses_structs_regions_step_and_foreach ... ok
+test parser::tests::parses_safety_opt_out_decorators ... ok
+test parser::tests::parses_pythonic_def_class_range_enumerate_fstring_and_script ... ok
+test parser::tests::pub_fn_parses_as_a_native_function ... ok
+test parser::tests::parses_while_and_assignment ... ok
+test parser::tests::pub_without_fn_is_an_identifier_not_a_modifier ... ok
+test parser::tests::rejects_invalid_assignment_target ... ok
+test parser::tests::rejects_deeply_nested_unary_without_stack_overflow ... ok
+test parser::tests::rejects_missing_colon ... ok
+test parser::tests::unknown_and_malformed_decorators_are_syntax_errors ... ok
+test resolve::tests::import_cycle_reports_the_full_chain ... FAILED
+test resolve::tests::from_import_of_unknown_member_is_e0504 ... FAILED
+test resolve::tests::duplicate_import_binding_is_e0505 ... FAILED
+test resolve::tests::topological_order_is_deterministic_and_dependencies_first ... FAILED
+test resolve::tests::packages_resolve_through_init_and_aliases_bind ... FAILED
+test resolve::tests::missing_module_is_e0507 ... FAILED
+test tests::default_output_strips_archx_extensions ... ok
 
-[1mSome errors have detailed explanations: E0308, E0609.[0m
-[1mFor more information about an error, try `rustc --explain E0308`.[0m
-[1m[91merror[0m: could not compile `archx` (bin "archx") due to 2 previous errors
-[1m[33mwarning[0m: build failed, waiting for other jobs to finish...
-[1m[91merror[0m: could not compile `archx` (bin "archx" test) due to 2 previous errors
+failures:
+
+---- resolve::tests::import_cycle_reports_the_full_chain stdout ----
+
+thread 'resolve::tests::import_cycle_reports_the_full_chain' (8792) panicked at src/resolve.rs:555:71:
+called `Result::unwrap()` on an `Err` value: DriverError { code: MalformedDirective, message: "error[E0101]: the directive is missing `version=` (expected `version=1`)\n  --> 1:1\n   |\n  1 | # archx: dialect=compat\n   | ^\n", rendered: true }
+
+---- resolve::tests::from_import_of_unknown_member_is_e0504 stdout ----
+
+thread 'resolve::tests::from_import_of_unknown_member_is_e0504' (8791) panicked at src/resolve.rs:555:71:
+called `Result::unwrap()` on an `Err` value: DriverError { code: MalformedDirective, message: "error[E0101]: the directive is missing `version=` (expected `version=1`)\n  --> 1:1\n   |\n  1 | # archx: dialect=compat\n   | ^\n", rendered: true }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- resolve::tests::duplicate_import_binding_is_e0505 stdout ----
+
+thread 'resolve::tests::duplicate_import_binding_is_e0505' (8790) panicked at src/resolve.rs:555:71:
+called `Result::unwrap()` on an `Err` value: DriverError { code: MalformedDirective, message: "error[E0101]: the directive is missing `version=` (expected `version=1`)\n  --> 1:1\n   |\n  1 | # archx: dialect=compat\n   | ^\n", rendered: true }
+
+---- resolve::tests::topological_order_is_deterministic_and_dependencies_first stdout ----
+
+thread 'resolve::tests::topological_order_is_deterministic_and_dependencies_first' (8795) panicked at src/resolve.rs:555:71:
+called `Result::unwrap()` on an `Err` value: DriverError { code: MalformedDirective, message: "error[E0101]: the directive is missing `version=` (expected `version=1`)\n  --> 1:1\n   |\n  1 | # archx: dialect=compat\n   | ^\n", rendered: true }
+
+---- resolve::tests::packages_resolve_through_init_and_aliases_bind stdout ----
+
+thread 'resolve::tests::packages_resolve_through_init_and_aliases_bind' (8794) panicked at src/resolve.rs:555:71:
+called `Result::unwrap()` on an `Err` value: DriverError { code: MalformedDirective, message: "error[E0101]: the directive is missing `version=` (expected `version=1`)\n  --> 1:1\n   |\n  1 | # archx: dialect=compat\n   | ^\n", rendered: true }
+
+---- resolve::tests::missing_module_is_e0507 stdout ----
+
+thread 'resolve::tests::missing_module_is_e0507' (8793) panicked at src/resolve.rs:555:71:
+called `Result::unwrap()` on an `Err` value: DriverError { code: MalformedDirective, message: "error[E0101]: the directive is missing `version=` (expected `version=1`)\n  --> 1:1\n   |\n  1 | # archx: dialect=compat\n   | ^\n", rendered: true }
+
+
+failures:
+    resolve::tests::duplicate_import_binding_is_e0505
+    resolve::tests::from_import_of_unknown_member_is_e0504
+    resolve::tests::import_cycle_reports_the_full_chain
+    resolve::tests::missing_module_is_e0507
+    resolve::tests::packages_resolve_through_init_and_aliases_bind
+    resolve::tests::topological_order_is_deterministic_and_dependencies_first
+
+test result: FAILED. 85 passed; 6 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+[1m[91merror[0m: test failed, to rerun pass `--bin archx`
