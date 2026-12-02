@@ -494,7 +494,7 @@ impl Codegen {
         }
 
         if sig.ret.is_none() {
-            let mut call = format!("  call fastcc void {}(", mangle(name));
+            let mut call = format!("  call fastcc void {}(", mangle(&self.module, name));
             for (i, (ty, val)) in arg_vals.iter().enumerate() {
                 if i > 0 {
                     call.push_str(", ");
@@ -508,7 +508,10 @@ impl Codegen {
 
         let reg = self.next_tmp();
         let ret_ir = ir_ret_type(sig.ret.as_ref());
-        let mut call = format!("  {reg} = call fastcc {ret_ir} {}(", mangle(name));
+        let mut call = format!(
+            "  {reg} = call fastcc {ret_ir} {}(",
+            mangle(&self.module, name)
+        );
         for (i, (ty, val)) in arg_vals.iter().enumerate() {
             if i > 0 {
                 call.push_str(", ");

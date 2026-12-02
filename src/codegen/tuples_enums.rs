@@ -27,6 +27,7 @@ pub(super) fn resolve_program_types(raw: &Program, enum_names: &HashSet<String>)
             .map(|s| StructDef {
                 name: s.name.clone(),
                 type_params: s.type_params.clone(),
+                is_pub: s.is_pub,
                 fields: s
                     .fields
                     .iter()
@@ -49,6 +50,7 @@ pub(super) fn resolve_program_types(raw: &Program, enum_names: &HashSet<String>)
             .iter()
             .map(|e| EnumDef {
                 name: e.name.clone(),
+                is_pub: e.is_pub,
                 variants: e
                     .variants
                     .iter()
@@ -73,6 +75,7 @@ pub(super) fn resolve_program_types(raw: &Program, enum_names: &HashSet<String>)
                 name: c.name.clone(),
                 ty: c.ty.as_ref().map(|t| resolve_ty(t, enum_names)),
                 value: c.value.clone(),
+                is_pub: c.is_pub,
                 span: c.span,
             })
             .collect(),
@@ -83,6 +86,7 @@ fn resolve_func(f: &Func, enum_names: &HashSet<String>) -> Func {
     Func {
         name: f.name.clone(),
         type_params: f.type_params.clone(),
+        is_pub: f.is_pub,
         params: f
             .params
             .iter()

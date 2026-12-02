@@ -10,6 +10,16 @@ fn archx() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_archx"))
 }
 
+
+/// True when a POSIX `nm` is on PATH to inspect a binary's symbol table (AX-031 acceptance).
+fn has_nm() -> bool {
+    Command::new("nm")
+        .arg("--version")
+        .output()
+        .map(|output| output.status.success())
+        .unwrap_or(false)
+}
+
 fn has_clang() -> bool {
     if Command::new("clang")
         .arg("--version")
@@ -3830,4 +3840,221 @@ fn a_thirty_module_project_resolves() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("E0509"), "{stderr}");
     assert!(stderr.contains("31 modules"), "{stderr}");
+}
+
+#[test]
+fn a_private_symbol_is_unreachable_from_another_module() {
+    // AX-031 acceptance: `hidden` exists in `util`, but without `pub` it is not part of the
+    // module's interface, so the import fails and names the fix.
+    let dir = temp_project(
+        "ax031-private",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nfrom util import hidden\nprint(1)\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\ndef hidden():\n    print('h')\n",
+            ),
+        ],
+    );
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0510"), "{stderr}");
+    assert!(stderr.contains("`hidden`"), "{stderr}");
+    assert!(stderr.contains("pub"), "{stderr}");
+}
+
+#[test]
+fn the_private_member_error_is_structured_json() {
+    let dir = temp_project(
+        "ax031-json",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nfrom util import hidden\nprint(1)\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\ndef hidden():\n    print('h')\n",
+            ),
+        ],
+    );
+    let out = Command::new(archx())
+        .arg("--message-format=json")
+        .arg(dir.join("main.ax.lang"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("\"code\":\"E0510\""), "{stderr}");
+}
+
+#[test]
+fn a_pub_definition_resolves_across_modules() {
+    // With `pub` on the definition the import binds cleanly; resolution succeeding is
+    // observable as the staged-link E0509 (the graph is whole, linking is AX-033).
+    let dir = temp_project(
+        "ax031-pub",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nfrom util import answer\nprint(answer())\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\npub fn answer():\n    return 42\n",
+            ),
+        ],
+    );
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0509"), "{stderr}");
+}
+
+#[test]
+fn pub_fn_emits_an_external_module_qualified_symbol() {
+    let dir = temp_project(
+        "ax031-emit-ir",
+        &[(
+            "main.ax.lang",
+            concat!(
+                "# archx: dialect=native, version=1\n",
+                "pub fn answer() -> int:\n    return 42\n\n",
+                "fn helper() -> int:\n    return 1\n\n",
+                "fn main() -> int:\n    return answer() + helper()\n",
+            ),
+        )],
+    );
+    let out = Command::new(archx())
+        .arg("--emit-ir")
+        .arg(dir.join("main.ax.lang"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let ir = String::from_utf8_lossy(&out.stdout);
+    // The file `main.ax.lang` is the module `main`, so `answer` is `main.answer` (AX-031).
+    assert!(
+        ir.contains("define fastcc i64 @archx_fn_4_main_6_answer("),
+        "pub fn must be external with a module-qualified name: {ir}"
+    );
+    assert!(
+        ir.contains("define internal fastcc i64 @archx_fn_4_main_6_helper("),
+        "private fn must stay internal: {ir}"
+    );
+    assert!(ir.contains("define i32 @main("), "{ir}");
+}
+
+#[test]
+fn nm_shows_mangled_stable_names_in_the_binary() {
+    // AX-031 acceptance, verbatim: the compiled binary's symbol table carries the stable
+    // mangled name. (macOS prepends an underscore to symbols; the substring matches either way.)
+    if !has_clang() || !has_nm() || cfg!(windows) {
+        return;
+    }
+    let dir = temp_project(
+        "ax031-nm",
+        &[(
+            "main.ax.lang",
+            concat!(
+                "# archx: dialect=native, version=1\n",
+                "pub fn answer() -> int:\n    return 42\n\n",
+                "fn main() -> int:\n    return answer()\n",
+            ),
+        )],
+    );
+    let binary = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&binary)
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let nm = Command::new("nm").arg(&binary).output().unwrap();
+    let symbols = String::from_utf8_lossy(&nm.stdout);
+    assert!(
+        symbols.contains("archx_fn_4_main_6_answer"),
+        "nm must show the mangled stable name: {symbols}"
+    );
+}
+
+#[test]
+fn pub_def_is_rejected_with_the_fn_spelling() {
+    let dir = temp_project(
+        "ax031-pub-def",
+        &[(
+            "main.ax.lang",
+            "# archx: dialect=compat, version=1\npub def f():\n    print(1)\n",
+        )],
+    );
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0301"), "{stderr}");
+    assert!(stderr.contains("pub fn"), "{stderr}");
+}
+
+#[test]
+fn a_pub_constant_cannot_be_rebound_later() {
+    let dir = temp_project(
+        "ax031-pub-rebind",
+        &[(
+            "main.ax.lang",
+            "# archx: dialect=compat, version=1\npub x: int = 1\nx = 2\nprint(x)\n",
+        )],
+    );
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0301"), "{stderr}");
+    assert!(stderr.contains("`x`"), "{stderr}");
+}
+
+#[test]
+fn pub_stays_an_ordinary_identifier_elsewhere() {
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax031-pub-var",
+        &[(
+            "main.ax.lang",
+            "# archx: dialect=compat, version=1\npub = 3\npub2 = pub + 1\nprint(pub2)\n",
+        )],
+    );
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "4\n");
 }

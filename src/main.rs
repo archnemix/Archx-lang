@@ -455,7 +455,10 @@ fn compile_module(input: &Path, options: &CompileOptions, json: bool) -> DriverR
     let source = parsed.source;
     let program = parsed.program;
 
-    let ir = codegen::lower_with_source(&program, Some(&source_name_for_debug(input)))
+    // The module's symbols are qualified with its dotted name (AX-031) — the same convention
+    // the resolver uses, so a graph and a lone file agree on what a module is called.
+    let module = resolve::dotted_of(input);
+    let ir = codegen::lower_with_source(&program, &module, Some(&source_name_for_debug(input)))
         .map_err(|diagnostic| source_failure(&source, input, &diagnostic, json))?;
 
     if options.emit_ir {

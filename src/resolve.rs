@@ -17,7 +17,7 @@
 //! - Every name an import binds (`import a.b` binds `a`, `import a.b as x` binds `x`,
 //!   `from m import f` binds `f`) must not collide with another binding in the same module —
 //!   a collision is `E0505` — and `from m import f` requires `m` to actually define `f` at the
-//!   top level, else `E0504`.
+//!   top level and marked `pub` — a missing name is `E0504`, a private one is `E0510` (AX-031).
 //!
 //! What this module does NOT do yet: lower the graph into one binary. That is symbol mangling
 //! and visibility (AX-031) and separate compilation (AX-033); a resolved graph is reported with
@@ -186,7 +186,9 @@ pub(crate) fn resolve(
 }
 
 /// The display name for the root module: its file stem (`main.ax.lang` -> `main`).
-fn dotted_of(path: &Path) -> String {
+/// The codegen uses the same name to qualify the module's symbols (AX-031), so the two never
+/// disagree about what module a file is.
+pub(crate) fn dotted_of(path: &Path) -> String {
     let name = path
         .file_name()
         .and_then(|s| s.to_str())
@@ -378,25 +380,46 @@ impl Graph<'_> {
         // The names this declaration binds.
         let bound: Vec<(String, Span)> = bindings_of(decl);
 
-        // `from m import f`: `f` must be a top-level definition of `m`.
+        // `from m import f`: `f` must be a *pub* top-level definition of `m`. A private
+        // definition answers E0510 (it exists — the exporter just did not publish it), a name
+        // that does not exist at all answers E0504.
         if let Some(names) = &decl.names {
             let exports = self.nodes[target].exports();
             for import_name in names {
-                if !exports.contains(&import_name.name.as_str()) {
-                    let node = &self.nodes[importer];
+                if exports.contains(&import_name.name.as_str()) {
+                    continue;
+                }
+                let node = &self.nodes[importer];
+                if let Some(def_span) = self.nodes[target].definition_span(&import_name.name) {
                     return Err(source_failure(
                         &node.source,
                         &node.path,
                         &Diagnostic::new(
                             format!(
-                                "E0504: module `{}` has no top-level definition `{}` to import",
-                                self.nodes[target].dotted, import_name.name
+                                "E0510: module `{}` defines `{}` but does not export it — add `pub` to the definition at {}:{}:{}",
+                                self.nodes[target].dotted,
+                                import_name.name,
+                                self.nodes[target].path.display(),
+                                def_span.line,
+                                def_span.col
                             ),
                             import_name.span,
                         ),
                         self.json,
                     ));
                 }
+                return Err(source_failure(
+                    &node.source,
+                    &node.path,
+                    &Diagnostic::new(
+                        format!(
+                            "E0504: module `{}` has no top-level definition `{}` to import",
+                            self.nodes[target].dotted, import_name.name
+                        ),
+                        import_name.span,
+                    ),
+                    self.json,
+                ));
             }
         }
 
@@ -506,23 +529,59 @@ fn bindings_of(decl: &ImportDecl) -> Vec<(String, Span)> {
 }
 
 impl ResolvedModule {
-    /// The names this module exports: every top-level function, struct, enum, and constant.
-    /// (Visibility rules arrive with AX-031; today the top level is the interface.)
+    /// The names this module exports: top-level definitions declared `pub` (AX-031).
+    /// Private-by-default is the language rule — a module's interface is exactly the names it
+    /// opted in, so an importer can never couple itself to an implementation detail by accident.
     fn exports(&self) -> Vec<&str> {
         let mut out: Vec<&str> = Vec::new();
         for f in &self.program.funcs {
-            out.push(f.name.as_str());
+            if f.is_pub {
+                out.push(f.name.as_str());
+            }
         }
         for s in &self.program.structs {
-            out.push(s.name.as_str());
+            if s.is_pub {
+                out.push(s.name.as_str());
+            }
         }
         for e in &self.program.enums {
-            out.push(e.name.as_str());
+            if e.is_pub {
+                out.push(e.name.as_str());
+            }
         }
         for c in &self.program.consts {
-            out.push(c.name.as_str());
+            if c.is_pub {
+                out.push(c.name.as_str());
+            }
         }
         out
+    }
+
+    /// Every top-level definition, exported or not — used to tell `from m import f` apart:
+    /// a name that does not exist at all is E0504, one that exists but is not `pub` is E0510
+    /// (with the definition's own span, so the diagnostic can point at the missing modifier).
+    fn definition_span(&self, name: &str) -> Option<Span> {
+        for f in &self.program.funcs {
+            if f.name == name {
+                return Some(f.span);
+            }
+        }
+        for s in &self.program.structs {
+            if s.name == name {
+                return Some(s.span);
+            }
+        }
+        for e in &self.program.enums {
+            if e.name == name {
+                return Some(e.span);
+            }
+        }
+        for c in &self.program.consts {
+            if c.name == name {
+                return Some(c.span);
+            }
+        }
+        None
     }
 }
 
@@ -610,7 +669,7 @@ mod tests {
                     "# archx: dialect=compat, version=1\nimport one\nimport two\nfrom two import one\nprint('x')\n",
                 ),
                 ("one.ax.lang", "# archx: dialect=compat, version=1\nprint('1')\n"),
-                ("two.ax.lang", "# archx: dialect=compat, version=1\none: int = 1\n"),
+                ("two.ax.lang", "# archx: dialect=compat, version=1\npub one: int = 1\n"),
             ],
         );
         let err = resolve_root(&dir, "main.ax.lang").unwrap_err();
@@ -644,12 +703,78 @@ mod tests {
                     "main.ax.lang",
                     "# archx: dialect=compat, version=1\nimport pkg as p\nfrom pkg import answer\nprint('x')\n",
                 ),
-                ("pkg/__init__.ax.lang", "# archx: dialect=compat, version=1\nanswer: int = 42\n"),
+                ("pkg/__init__.ax.lang", "# archx: dialect=compat, version=1\npub answer: int = 42\n"),
             ],
         );
         let resolution = resolve_root(&dir, "main.ax.lang").unwrap();
         let names: Vec<&str> = resolution.order.iter().map(|m| m.dotted.as_str()).collect();
         assert_eq!(names, vec!["pkg", "main"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn from_import_of_private_member_is_e0510_with_the_fix() {
+        let dir = write_project(
+            "private_member",
+            &[
+                (
+                    "main.ax.lang",
+                    "# archx: dialect=compat, version=1\nfrom util import hidden\nprint('x')\n",
+                ),
+                ("util.ax.lang", "# archx: dialect=compat, version=1\ndef hidden():\n    print('h')\n"),
+            ],
+        );
+        let err = resolve_root(&dir, "main.ax.lang").unwrap_err();
+        let text = format!("{err}");
+        assert!(text.contains("E0510"), "{text}");
+        assert!(text.contains("`hidden`"), "{text}");
+        assert!(text.contains("pub"), "{text}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn private_structs_enums_and_consts_are_not_exported_either() {
+        let dir = write_project(
+            "private_types",
+            &[
+                (
+                    "main.ax.lang",
+                    "# archx: dialect=compat, version=1\nfrom util import Point\nprint('x')\n",
+                ),
+                (
+                    "util.ax.lang",
+                    "# archx: dialect=compat, version=1\nclass Point:\n    x: int\n",
+                ),
+            ],
+        );
+        let err = resolve_root(&dir, "main.ax.lang").unwrap_err();
+        assert!(format!("{err}").contains("E0510"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pub_definitions_are_importable() {
+        let dir = write_project(
+            "pub_defs",
+            &[
+                (
+                    "main.ax.lang",
+                    "# archx: dialect=compat, version=1\nfrom util import answer, Point, Color\nprint('x')\n",
+                ),
+                (
+                    "util.ax.lang",
+                    concat!(
+                        "# archx: dialect=compat, version=1\n",
+                        "pub answer: int = 42\n",
+                        "pub class Point:\n    x: int\n",
+                        "pub enum Color:\n    Red\n",
+                    ),
+                ),
+            ],
+        );
+        let resolution = resolve_root(&dir, "main.ax.lang").unwrap();
+        let names: Vec<&str> = resolution.order.iter().map(|m| m.dotted.as_str()).collect();
+        assert_eq!(names, vec!["util", "main"]);
         let _ = fs::remove_dir_all(&dir);
     }
 }

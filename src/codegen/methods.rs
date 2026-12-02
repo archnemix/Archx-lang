@@ -1770,12 +1770,20 @@ impl Codegen {
     }
 }
 
-fn extract_struct_from_mangled(ir_name: &str) -> &str {
-    // Format: `@archx_method_{len}_{StructName}_{MethodName}`
+pub(super) fn extract_struct_from_mangled(ir_name: &str) -> &str {
+    // Format: `@archx_method_{module...}_{len}_{StructName}_{len}_{MethodName}` with every
+    // segment length-prefixed (AX-031), so the struct name is the second-to-last segment.
     let rest = ir_name
         .strip_prefix("@archx_method_")
         .expect("valid method symbol");
-    let (len_str, after_len) = rest.split_once('_').expect("length prefix");
-    let slen: usize = len_str.parse().expect("valid struct length");
-    &after_len[..slen]
+    let mut segments = Vec::new();
+    let mut cursor = rest;
+    while !cursor.is_empty() {
+        let (len_str, after_len) = cursor.split_once('_').expect("length prefix");
+        let len: usize = len_str.parse().expect("valid segment length");
+        let (segment, tail) = after_len.split_at(len);
+        segments.push(segment);
+        cursor = tail.strip_prefix('_').unwrap_or("");
+    }
+    segments[segments.len() - 2]
 }

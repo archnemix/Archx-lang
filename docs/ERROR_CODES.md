@@ -100,6 +100,7 @@ Names (E05xx)
   E0507  module not found
   E0508  import cycle
   E0509  imports are not linked yet
+  E0510  module member is not exported
 
 Collections (E06xx)
   E0601  index out of range

@@ -5,14 +5,74 @@
     use crate::parser::Parser;
 
     /// Lowers without a `source_filename`; the driver passes the real name to `lower_with_source`.
+    /// Tests lower as the module `test`, so a function `f` lands at `@archx_fn_4_test_1_f`.
     fn lower(program: &crate::ast::Program) -> Result<String> {
-        lower_with_source(program, None)
+        lower_with_source(program, "test", None)
     }
 
     fn lower_src(src: &str) -> Result<String> {
         let toks = Lexer::new(src).tokenize()?;
         let prog = Parser::new(toks, crate::dialect::Dialect::Native).parse_program()?;
         lower(&prog)
+    }
+
+
+    #[test]
+    fn pub_fn_gets_external_linkage_and_a_module_qualified_name() {
+        let src = concat!(
+            "pub fn answer() -> int:\n    return 42\n\n",
+            "fn helper() -> int:\n    return 1\n\n",
+            "fn main() -> int:\n    return answer() + helper()\n",
+        );
+        let ir = lower_src(src).unwrap();
+        // `pub` is the interface: external linkage, stable module-qualified ABI name (AX-031).
+        assert!(
+            ir.contains("define fastcc i64 @archx_fn_4_test_6_answer("),
+            "pub fn must be externally visible: {ir}"
+        );
+        // Private stays internal — unreachable from another object, discardable by the linker.
+        assert!(
+            ir.contains("define internal fastcc i64 @archx_fn_4_test_6_helper("),
+            "private fn must keep internal linkage: {ir}"
+        );
+        // Calls resolve to the same qualified name on both sides.
+        assert!(ir.contains("call fastcc i64 @archx_fn_4_test_6_answer()"), "{ir}");
+    }
+
+    #[test]
+    fn mangled_names_are_module_qualified_stable_and_unambiguous() {
+        use super::{mangle, mangle_method};
+        assert_eq!(mangle("util", "answer"), "@archx_fn_4_util_6_answer");
+        assert_eq!(mangle("pkg.tools", "run"), "@archx_fn_3_pkg_5_tools_3_run");
+        // Every segment is length-prefixed, so module names with dots or underscores cannot
+        // collide: `a_b.c` and `a.b_c` encode differently.
+        assert_ne!(mangle("a_b.c", "f"), mangle("a.b_c", "f"));
+        // A file stem that is not an identifier still yields a valid symbol.
+        assert_eq!(mangle("my-app", "main_"), "@archx_fn_6_my_app_5_main_");
+        assert_eq!(
+            mangle_method("util", "Point", "get"),
+            "@archx_method_4_util_5_Point_3_get"
+        );
+        // The method decoder recovers the struct name from any module depth.
+        assert_eq!(
+            crate::codegen::methods::extract_struct_from_mangled(&mangle_method(
+                "pkg.tools", "Point", "get",
+            )),
+            "Point"
+        );
+    }
+
+    #[test]
+    fn the_module_name_qualifies_every_emitted_symbol() {
+        let src = "fn f() -> int:\n    return 1\n\nfn main() -> int:\n    return f()\n";
+        let toks = Lexer::new(src).tokenize().unwrap();
+        let prog = Parser::new(toks, crate::dialect::Dialect::Native)
+            .parse_program()
+            .unwrap();
+        let ir = lower_with_source(&prog, "pkg.tools", None).unwrap();
+        assert!(ir.contains("@archx_fn_3_pkg_5_tools_1_f("), "{ir}");
+        // The entry point is the C ABI and is never mangled.
+        assert!(ir.contains("define i32 @main("), "{ir}");
     }
 
     #[test]
@@ -27,7 +87,7 @@
 
     /// Splits emitted IR into `define ...` chunks and returns the one defining `name`.
     fn fn_ir<'a>(ir: &'a str, name: &str) -> &'a str {
-        let needle = format!("@archx_fn_{name}(");
+        let needle = format!("@archx_fn_4_test_{}_{name}(", name.len());
         let mut start = None;
         let mut spans = Vec::new();
         for (i, _) in ir.match_indices("\ndefine ") {
@@ -114,7 +174,7 @@ func main():
     print(fib(10))
 ";
         let ir = lower_src(src).unwrap();
-        assert!(ir.contains("define internal fastcc i64 @archx_fn_fib(i64 %arg.n)"));
+        assert!(ir.contains("define internal fastcc i64 @archx_fn_4_test_3_fib(i64 %arg.n)"));
         assert!(ir.contains("icmp sle i64"));
         // AX-002: integer arithmetic is trapping. `n - 1` and the `+` in `fib(n-1) + fib(n-2)`
         // must go through the overflow-checking intrinsics, never a bare wrapping `add`/`sub`.
@@ -453,8 +513,8 @@ def main():
     for _ in 0..8 {
         assert_eq!(lower(&prog).unwrap(), first, "lowering is not deterministic");
     }
-    let int_pos = first.find("@archx_fn_ident__i").expect("int instance");
-    let str_pos = first.find("@archx_fn_ident__s").expect("str instance");
+    let int_pos = first.find("@archx_fn_4_test_8_ident__i").expect("int instance");
+    let str_pos = first.find("@archx_fn_4_test_8_ident__s").expect("str instance");
     assert!(
         int_pos < str_pos,
         "instances must be emitted in sorted order (`ident__i` before `ident__s`)"
@@ -466,13 +526,13 @@ fn source_filename_names_the_module_and_escapes_safely() {
     let src = "func main():\n    print(1)\n";
     let toks = Lexer::new(src).tokenize().unwrap();
     let prog = Parser::new(toks, crate::dialect::Dialect::Native).parse_program().unwrap();
-    let ir = lower_with_source(&prog, Some("demo.archx.lang")).unwrap();
+    let ir = lower_with_source(&prog, "demo", Some("demo.archx.lang")).unwrap();
     assert!(
         ir.contains("source_filename = \"demo.archx.lang\""),
         "the module should name its source: {ir}"
     );
     // A quote or backslash in a path must not break the IR literal.
-    let escaped = lower_with_source(&prog, Some("odd\"name\\x.archx.lang")).unwrap();
+    let escaped = lower_with_source(&prog, "odd", Some("odd\"name\\x.archx.lang")).unwrap();
     assert!(escaped.contains(r#"source_filename = "odd\22name\5Cx.archx.lang""#));
     // Omitting the name leaves the module unchanged, so `lower` keeps its old output.
     assert!(!lower(&prog).unwrap().contains("source_filename"));

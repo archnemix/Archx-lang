@@ -243,6 +243,7 @@ impl<'a> Monomorphizer<'a> {
         StructDef {
             name: mangled.clone(),
             type_params: Vec::new(),
+            is_pub: def.is_pub,
             fields: def
                 .fields
                 .iter()
@@ -355,6 +356,7 @@ impl<'a> Monomorphizer<'a> {
         let mut out = StructDef {
             name: sdef.name.clone(),
             type_params: Vec::new(),
+            is_pub: sdef.is_pub,
             fields: Vec::new(),
             methods: Vec::new(),
             span: sdef.span,
@@ -426,6 +428,7 @@ impl<'a> Monomorphizer<'a> {
             body,
             globals: f.globals.clone(),
             abi: f.abi,
+            is_pub: f.is_pub,
             safety: f.safety.clone(),
             span: f.span,
         })
@@ -922,6 +925,8 @@ impl<'a> Monomorphizer<'a> {
                     crate::dialect::Dialect::Compat => crate::ast::FuncAbi::Compat,
                     crate::dialect::Dialect::Native => crate::ast::FuncAbi::Native,
                 },
+                // A lifted closure is a compiler artifact, not a name any module can import.
+                is_pub: false,
                 safety: crate::ast::SafetyOptOuts::default(),
                 span: expr.span,
             },
@@ -1376,6 +1381,7 @@ fn subst_func(f: &Func, new_name: &str, subst: &HashMap<String, Type>) -> Func {
         body: f.body.clone(),
         globals: f.globals.clone(),
         abi: f.abi,
+        is_pub: f.is_pub,
         safety: f.safety.clone(),
         span: f.span,
     }

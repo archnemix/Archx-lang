@@ -121,6 +121,8 @@ pub enum Code {
     ImportCycle,
     /// `E0509`: the import graph resolved, but linking modules into one binary is not yet implemented.
     UnlinkedImports,
+    /// `E0510`: an import names a module member that exists but is not exported with `pub`.
+    NotExported,
 
     // ---- E06xx: collections -----------------------------------------------------------------
     /// `E0601`: an index or length is out of the range the operation allows.
@@ -195,6 +197,7 @@ impl Code {
             Code::UnresolvedModule => "E0507",
             Code::ImportCycle => "E0508",
             Code::UnlinkedImports => "E0509",
+            Code::NotExported => "E0510",
             Code::IndexOutOfRange => "E0601",
             Code::UnsupportedCollectionOp => "E0602",
             Code::HeterogeneousLiteral => "E0603",
@@ -250,6 +253,7 @@ impl Code {
             Code::UnresolvedModule => "module not found",
             Code::ImportCycle => "import cycle",
             Code::UnlinkedImports => "imports are not linked yet",
+            Code::NotExported => "module member is not exported",
             Code::IndexOutOfRange => "index out of range",
             Code::UnsupportedCollectionOp => "unsupported collection operation",
             Code::HeterogeneousLiteral => "mixed element types in a literal",
@@ -445,10 +449,19 @@ impl Code {
                  into a third module both sides can import."
             }
             Code::UnlinkedImports => {
-                "The module graph resolved cleanly — every import was found, in a deterministic \
-                 topological order, with no cycles — but lowering a multi-module graph into one \
-                 binary is a later work order (symbol mangling and visibility, AX-031; separate \
-                 compilation, AX-033). For now, compile modules as separate targets."
+                "The module graph resolved cleanly — every import was found, visibility checked \
+                 (AX-031), in a deterministic topological order, with no cycles — but lowering a \
+                 multi-module graph into one binary is a later work order (interface files, \
+                 AX-032; separate compilation, AX-033). For now, compile modules as separate \
+                 targets."
+            }
+            Code::NotExported => {
+                "Every top-level definition is private to its module unless it is declared with \
+                 `pub`. A `from module import name` that reaches a private member fails here — \
+                 the fix is the exporter's decision: add `pub` to the definition (which makes its \
+                 name and layout part of the module's stable interface), or import one of the \
+                 names the module does export. Inside its own module a private name is fully \
+                 usable; the boundary only exists between modules."
             }
             Code::IndexOutOfRange => {
                 "An index or length is outside what the operation allows. A negative index is checked \
@@ -558,6 +571,7 @@ impl Code {
             Code::UnresolvedModule,
             Code::ImportCycle,
             Code::UnlinkedImports,
+            Code::NotExported,
             Code::IndexOutOfRange,
             Code::UnsupportedCollectionOp,
             Code::HeterogeneousLiteral,

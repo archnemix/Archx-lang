@@ -110,6 +110,9 @@ pub struct GlobalConst {
     pub name: String,
     pub ty: Option<Type>,
     pub value: Expr,
+    /// `pub X = ...` exports the constant to other modules (AX-031); anything without `pub`
+    /// is private to its own module.
+    pub is_pub: bool,
     pub span: Span,
 }
 
@@ -117,6 +120,8 @@ pub struct GlobalConst {
 pub struct EnumDef {
     pub name: String,
     pub variants: Vec<EnumVariant>,
+    /// `pub enum` exports the type to other modules (AX-031); private by default.
+    pub is_pub: bool,
     pub span: Span,
 }
 
@@ -133,6 +138,9 @@ pub struct StructDef {
     pub type_params: Vec<String>,
     pub fields: Vec<Param>,
     pub methods: Vec<Func>,
+    /// `pub class`/`pub struct` exports the type (and with it, its methods) to other modules
+    /// (AX-031); private by default.
+    pub is_pub: bool,
     pub span: Span,
 }
 
@@ -155,6 +163,11 @@ pub struct Func {
     /// untyped function is indistinguishable from the compat ABI, so the parser requires the
     /// native keyword instead of guessing.
     pub abi: FuncAbi,
+    /// `pub fn` marks the symbol for export to other modules (AX-031): it gets external linkage
+    /// and a module-qualified ABI name, while a private function stays `internal` and is
+    /// unreachable from another module. On a method this records the spelling but visibility is
+    /// governed by the enclosing `pub class`/`pub struct`.
+    pub is_pub: bool,
     /// Explicit safety opt-outs declared by `@archx.*` decorators (AX-022). All `None` means the
     /// full default contract: bounds-checked indexing, negative-index wraparound, trapping
     /// arithmetic.

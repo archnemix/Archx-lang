@@ -55,8 +55,12 @@ pub(super) const MAX_NESTING: usize = 128;
 /// temporary `.ll` with a fresh PID in it. That made every link produce a different binary and embedded
 /// a sandbox path in shipped executables (AX-012). `source_filename` overrides it, so the compiled
 /// object depends only on the source text.
-pub fn lower_with_source(raw_program: &Program, source_name: Option<&str>) -> Result<String> {
-    let mut ir = lower_module(raw_program)?;
+pub fn lower_with_source(
+    raw_program: &Program,
+    module: &str,
+    source_name: Option<&str>,
+) -> Result<String> {
+    let mut ir = lower_module(raw_program, module)?;
     if let Some(name) = source_name {
         // Inserted after the header comment so `--emit-ir` output stays readable.
         let header_end = ir
@@ -85,7 +89,7 @@ fn quote_ir_string(text: &str) -> String {
     out
 }
 
-fn lower_module(raw_program: &Program) -> Result<String> {
+fn lower_module(raw_program: &Program, module: &str) -> Result<String> {
     let enum_names: HashSet<String> = raw_program.enums.iter().map(|e| e.name.clone()).collect();
     let resolved = resolve_program_types(raw_program, &enum_names);
     // `v0.9.0`: PEP 695 monomorphization + zero-heap closure lifting run as one
@@ -257,7 +261,7 @@ fn lower_module(raw_program: &Program) -> Result<String> {
             methods.insert(
                 key,
                 MethodSig {
-                    ir_name: mangle_method(&sdef.name, &m.name),
+                    ir_name: mangle_method(module, &sdef.name, &m.name),
                     self_by_ptr,
                     params: m.params[1..].iter().map(|p| p.ty.clone()).collect(),
                     ret,
@@ -498,6 +502,7 @@ fn lower_module(raw_program: &Program) -> Result<String> {
     }
 
     let mut cg = Codegen {
+        module: module.to_string(),
         dialect: program.dialect.dialect,
         strings: StringTable::new(),
         structs: struct_map,
@@ -1248,6 +1253,10 @@ impl StringTable {
 }
 
 pub(super) struct Codegen {
+    /// The dotted module name (`pkg.tools`) every emitted symbol is qualified with (AX-031):
+    /// a function's ABI name is stable across rebuilds and unique across modules, which is what
+    /// lets separately compiled objects link without colliding.
+    pub(super) module: String,
     /// The contract this module is being lowered against. Behaviour that legitimately differs between
     /// the two dialects (value `repr`, integer width, string indexing) is selected from here and
     /// nowhere else, so "which dialect am I in?" has exactly one answer per module.
@@ -1482,7 +1491,19 @@ impl Codegen {
         if self.is_main {
             let _ = write!(header, "define i32 @main(");
         } else {
-            let _ = write!(header, "define internal fastcc {ir_ret} {}(", mangle(&func.name));
+            // AX-031: `pub fn` is the module's interface — external linkage and a stable,
+            // module-qualified ABI name. A private function stays `internal`: it cannot be
+            // referenced from another object, and the linker may discard it outright.
+            let linkage = if func.is_pub {
+                "define fastcc"
+            } else {
+                "define internal fastcc"
+            };
+            let _ = write!(
+                header,
+                "{linkage} {ir_ret} {}(",
+                mangle(&self.module, &func.name)
+            );
         }
         for (i, param) in func.params.iter().enumerate() {
             if i > 0 {
@@ -1711,12 +1732,39 @@ impl Codegen {
 // LLVM IR formatting helpers
 // ============================================================================
 
-pub(super) fn mangle(name: &str) -> String {
-    format!("@archx_fn_{name}")
+/// A function's ABI name: `@archx_fn_` followed by the module's dotted segments and the
+/// function name, each length-prefixed — `@archx_fn_4_util_6_answer` is `util.answer`,
+/// `@archx_fn_3_pkg_5_tools_3_run` is `pkg.tools.run` (AX-031). Length prefixes keep the
+/// encoding unambiguous (`a_b.c` and `a.b_c` can never collide) and the symbol depends only on
+/// the module path and the function name, so it is stable across rebuilds and machines (AX-012).
+pub(super) fn mangle(module: &str, name: &str) -> String {
+    let mut out = String::from("@archx_fn");
+    for seg in module.split('.') {
+        let seg = sanitize_symbol(seg);
+        let _ = write!(out, "_{}_{}", seg.len(), seg);
+    }
+    let _ = write!(out, "_{}_{}", name.len(), name);
+    out
 }
 
-pub(super) fn mangle_method(struct_name: &str, method_name: &str) -> String {
-    format!("@archx_method_{}_{struct_name}_{method_name}", struct_name.len())
+/// A method's ABI name: the same scheme with the struct and method names as the final two
+/// segments (the struct is always second-to-last, which is how `extract_struct_from_mangled`
+/// recovers it).
+pub(super) fn mangle_method(module: &str, struct_name: &str, method_name: &str) -> String {
+    let mut out = String::from("@archx_method");
+    for seg in module.split('.') {
+        let seg = sanitize_symbol(seg);
+        let _ = write!(out, "_{}_{}", seg.len(), seg);
+    }
+    let _ = write!(
+        out,
+        "_{}_{}_{}_{}",
+        struct_name.len(),
+        struct_name,
+        method_name.len(),
+        method_name
+    );
+    out
 }
 
 pub(super) fn format_llvm_double(v: f64) -> String {

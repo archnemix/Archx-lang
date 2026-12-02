@@ -39,13 +39,68 @@ impl Parser {
         self.skip_newlines();
 
         while !self.check(&TokenKind::Eof) {
-            if self.check(&TokenKind::Struct) {
-                structs.push(self.parse_struct()?);
+            // AX-031: `pub` marks a top-level definition for export to other modules. The
+            // modifier attaches to exactly four declaration heads — `fn`, `class`/`struct`,
+            // `enum`, and a module constant — and everywhere else `pub` stays an ordinary
+            // identifier, so each guard looks one token past it before committing.
+            let pub_struct = matches!(&self.peek().kind, TokenKind::Ident(k) if k == "pub")
+                && self.peek_at(1).kind == TokenKind::Struct;
+            let pub_enum = matches!(&self.peek().kind, TokenKind::Ident(k) if k == "pub")
+                && matches!(&self.peek_at(1).kind, TokenKind::Ident(k) if k == "enum")
+                && matches!(&self.peek_at(2).kind, TokenKind::Ident(_))
+                && self.peek_at(3).kind == TokenKind::Colon;
+            let pub_const = matches!(&self.peek().kind, TokenKind::Ident(k) if k == "pub")
+                && matches!(&self.peek_at(1).kind, TokenKind::Ident(_))
+                && matches!(
+                    self.peek_at(2).kind,
+                    TokenKind::Eq | TokenKind::Colon
+                );
+            let pub_def = matches!(&self.peek().kind, TokenKind::Ident(k) if k == "pub")
+                && self.peek_at(1).kind == TokenKind::Func;
+            if pub_def {
+                // Compat's function keyword is `def`, but the export modifier only pairs with
+                // `fn`: the dialect — never the keyword — decides the ABI, so there is one
+                // exported spelling in both dialects.
+                return Err(Diagnostic::new(
+                    "E0301: `pub def` is not a declaration — write `pub fn` (the module's dialect, not the keyword, decides the ABI)",
+                    self.peek().span,
+                ));
+            } else if pub_struct {
+                self.bump(); // `pub`
+                structs.push(self.parse_struct(true)?);
+            } else if pub_enum {
+                self.bump(); // `pub`
+                enums.push(self.parse_enum(true)?);
+            } else if pub_const {
+                let pub_span = self.peek().span;
+                self.bump(); // `pub`
+                let stmt = self.parse_stmt()?;
+                match script_binding_kind(&stmt) {
+                    Some((name, ty, value, span)) => {
+                        module_entries.push(ModuleEntry::Const(GlobalConst {
+                            name,
+                            ty,
+                            value,
+                            is_pub: true,
+                            span,
+                        }));
+                    }
+                    None => {
+                        // `pub x = f()` would be a runtime binding with no stable layout to
+                        // promise other modules, so only compile-time constants may export.
+                        return Err(Diagnostic::new(
+                            "E0301: a `pub` module binding must be a compile-time constant literal (its value is part of the module's interface)",
+                            pub_span,
+                        ));
+                    }
+                }
+            } else if self.check(&TokenKind::Struct) {
+                structs.push(self.parse_struct(false)?);
             } else if matches!(&self.peek().kind, TokenKind::Ident(k) if k == "enum")
                 && matches!(&self.peek_at(1).kind, TokenKind::Ident(_))
                 && self.peek_at(2).kind == TokenKind::Colon
             {
-                enums.push(self.parse_enum()?);
+                enums.push(self.parse_enum(false)?);
             } else if self.is_import_decl() {
                 imports.push(self.parse_import()?);
             } else if self.is_pub_fn()
@@ -67,6 +122,7 @@ impl Parser {
                             name,
                             ty,
                             value,
+                            is_pub: false,
                             span,
                         }));
                     }
@@ -94,6 +150,21 @@ impl Parser {
             let is_lambda = matches!(c.value.kind, ExprKind::Lambda { .. });
             if before_first_stmt && !rebound_later && !is_lambda {
                 consts.push(c.clone());
+            } else if c.is_pub {
+                // `pub` is a promise other modules compile against; a binding that keeps a
+                // runtime value cannot keep that promise, so this is a hard error, not a
+                // silent demotion to a private script variable.
+                let reason = if rebound_later {
+                    "it is rebound later in the module"
+                } else if is_lambda {
+                    "a lambda is a runtime value, not a compile-time constant"
+                } else {
+                    "it must be declared before the module's first statement"
+                };
+                return Err(Diagnostic::new(
+                    format!("E0301: `pub` constant `{}` cannot be exported: {reason}", c.name),
+                    c.span,
+                ));
             }
         }
 
@@ -164,6 +235,8 @@ impl Parser {
                     crate::dialect::Dialect::Compat => crate::ast::FuncAbi::Compat,
                     crate::dialect::Dialect::Native => crate::ast::FuncAbi::Native,
                 },
+                // The synthesized script `main` is the C entry point, never an exported symbol.
+                is_pub: false,
                 safety: crate::ast::SafetyOptOuts::default(),
                 span: script_span,
             });
@@ -293,7 +366,7 @@ impl Parser {
         }
     }
 
-    fn parse_enum(&mut self) -> Result<EnumDef> {
+    fn parse_enum(&mut self, is_pub: bool) -> Result<EnumDef> {
         let span = self.peek().span;
         self.bump(); // `enum`
         let name = self.expect_ident("an enum name")?;
@@ -357,6 +430,7 @@ impl Parser {
         Ok(EnumDef {
             name,
             variants,
+            is_pub,
             span,
         })
     }
@@ -411,7 +485,7 @@ impl Parser {
         Ok(params)
     }
 
-    fn parse_struct(&mut self) -> Result<StructDef> {
+    fn parse_struct(&mut self, is_pub: bool) -> Result<StructDef> {
         let span = self.peek().span;
         self.expect(TokenKind::Struct, "`class` or `struct`")?;
         let name = self.expect_ident("a class/struct name")?;
@@ -465,6 +539,7 @@ impl Parser {
             type_params,
             fields,
             methods,
+            is_pub,
             span,
         })
     }
@@ -576,13 +651,16 @@ impl Parser {
             body,
             globals,
             abi,
+            // A method's reachability is governed by its enclosing type's `pub`, not its own.
+            is_pub: false,
             safety,
             span,
         })
     }
 
-    /// True when the next tokens are `pub fn` — the only place `pub` is a modifier. Everywhere
-    /// else `pub` is an ordinary identifier, so no lookahead ambiguity is possible.
+    /// True when the next tokens are `pub fn` (AX-031). `pub` also marks `class`/`struct`,
+    /// `enum`, and module constants — those heads are detected in `parse_program` — and
+    /// everywhere else `pub` is an ordinary identifier, so no lookahead ambiguity is possible.
     fn is_pub_fn(&self) -> bool {
         matches!(&self.peek().kind, TokenKind::Ident(k) if k == "pub")
             && self.peek_at(1).kind == TokenKind::NativeFn
@@ -757,8 +835,8 @@ impl Parser {
         // AX-015: `def` and `fn` both introduce a function; the *module dialect* decides the
         // ABI (the AX-016 divergence matrix holds no function-definition row, so there is no
         // per-keyword behavioral split to enforce). `fn` is the idiomatic native spelling,
-        // `def`/`func` the compat one, and `pub fn` additionally marks the symbol for export to
-        // other modules (the compat-callable wrapper arrives with the module graph).
+        // `def`/`func` the compat one, and `pub fn` additionally exports the symbol to other
+        // modules (AX-031): it gets external linkage and a module-qualified ABI name in codegen.
         if self.check(&TokenKind::NativeFn) {
             self.bump();
         } else if self.check(&TokenKind::Func) {
@@ -772,7 +850,6 @@ impl Parser {
             crate::dialect::Dialect::Compat => crate::ast::FuncAbi::Compat,
             crate::dialect::Dialect::Native => crate::ast::FuncAbi::Native,
         };
-        let _ = is_pub; // reserved: `pub fn` exports once the module graph lands
         let name = self.expect_ident("a function name")?;
         let type_params = self.parse_type_params()?;
         self.expect(TokenKind::LParen, "`(`")?;
@@ -847,6 +924,7 @@ impl Parser {
             body,
             globals,
             abi,
+            is_pub,
             safety,
             span,
         })

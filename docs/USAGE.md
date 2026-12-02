@@ -380,10 +380,42 @@ The resolver (AX-030) turns those declarations into a module graph before anythi
 * **The graph must be acyclic.** A cycle is `E0508` and the diagnostic prints the whole chain
   with the location of every hop. A module that cannot be found is `E0507`. A name bound twice
   (two imports, or an import colliding with a local definition) is `E0505`, and
-  `from m import f` where `m` has no top-level `f` is `E0504`.
+  `from m import f` where `m` has no `f` at all is `E0504`.
 * **`from m import *` does not exist.** Every binding a module introduces must be nameable in
   the source, so star imports are rejected at parse time.
 * Imports are **top-level only** — inside a function body they are `E0304`.
+
+#### Visibility: `pub` exports, private by default
+
+A module's interface is exactly the definitions it marks `pub`; everything else is private and
+cannot be imported (AX-031). `pub` attaches to the four top-level declaration heads, in either
+dialect:
+
+```python
+pub fn answer() -> int:     # exported function
+    return 42
+
+pub class Point:            # exported type (its methods ride with it)
+    x: int
+
+pub enum Color:             # exported enum
+    Red
+
+pub LIMIT: int = 100        # exported constant — must be a literal declared before any
+                            # statement and never rebound (its value is part of the interface)
+```
+
+`from util import hidden` where `hidden` exists but is not `pub` fails with `E0510` and points at
+the definition that is missing the modifier; a name that does not exist at all stays `E0504`.
+`pub def` is rejected — the exported spelling is `pub fn` in both dialects, because the module's
+dialect (not the keyword) decides the ABI. Everywhere outside these four heads, `pub` remains an
+ordinary identifier, so `pub = 3` still assigns a variable.
+
+Each function's ABI name is stable and module-qualified — `@archx_fn_4_util_6_answer` is
+`util.answer`, `@archx_fn_3_pkg_5_tools_3_run` is `pkg.tools.run` (every segment length-prefixed,
+so `a_b.c` and `a.b_c` can never collide). `pub` functions get external linkage and appear in the
+binary's symbol table (`nm` shows the mangled names); private functions keep `internal` linkage,
+are unreachable from other objects, and may be discarded by the linker.
 
 **Status:** the graph resolves end to end today (you can watch it work: any program with imports
 compiles far enough to report `E0509`). *Linking* the resolved modules into one binary — symbol
