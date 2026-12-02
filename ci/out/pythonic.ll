@@ -20,7 +20,7 @@ source_filename = "pythonic.archx.lang"
 @.fmt.g17 = private unnamed_addr constant [6 x i8] c"%.17g\00", align 1
 @.str.0 = private unnamed_addr constant [31 x i8] c"  fast pythonic native archx  \00", align 4
 
-define internal fastcc void @archx_method_5_Stats_add(ptr %arg.self, double %arg.value) {
+define internal fastcc void @archx_method_8_pythonic_5_Stats_3_add(ptr %arg.self, double %arg.value) {
 entry:
   %t0 = getelementptr inbounds %ArchxStruct_Stats, ptr %arg.self, i32 0, i32 0
   %t1 = load i64, ptr %t0, align 8
@@ -40,7 +40,7 @@ overflow.ok.1:
   ret void
 }
 
-define internal fastcc double @archx_method_5_Stats_mean(%ArchxStruct_Stats %arg.self) {
+define internal fastcc double @archx_method_8_pythonic_5_Stats_4_mean(%ArchxStruct_Stats %arg.self) {
 entry:
   %ifexpr.res.6 = alloca double, align 8
   %t0 = extractvalue %ArchxStruct_Stats %arg.self, 0
@@ -61,7 +61,7 @@ ifexpr.merge.2:
   ret double %t7
 }
 
-define internal fastcc i64 @archx_fn_countdown_sum(i64 %arg.start) {
+define internal fastcc i64 @archx_fn_8_pythonic_13_countdown_sum(i64 %arg.start) {
 entry:
   %var.acc.0 = alloca i64, align 8
   %for.k.2 = alloca i64, align 8
@@ -235,7 +235,7 @@ enum.body.21:
   %t64 = getelementptr inbounds double, ptr %t59, i64 %t61
   %t65 = load double, ptr %t64, align 8
   store i64 %t63, ptr %var.idx.66, align 8
-  call fastcc void @archx_method_5_Stats_add(ptr %var.stats.2, double %t65)
+  call fastcc void @archx_method_8_pythonic_5_Stats_3_add(ptr %var.stats.2, double %t65)
   %t67 = load i64, ptr %var.idx.66, align 8
   %t68 = load %ArchxVec, ptr %var.samples.7, align 8
   %t69 = extractvalue %ArchxVec %t68, 0
@@ -352,11 +352,11 @@ for.step.33:
   br label %for.cond.31
 for.end.34:
   %t132 = load %ArchxStruct_Stats, ptr %var.stats.2, align 8
-  %t133 = call fastcc double @archx_method_5_Stats_mean(%ArchxStruct_Stats %t132)
+  %t133 = call fastcc double @archx_method_8_pythonic_5_Stats_4_mean(%ArchxStruct_Stats %t132)
   %t134 = call fastcc %ArchxStr @archx_str_from_float(double %t133, ptr %func.region)
   %t135 = call fastcc %ArchxStr @archx_str_concat(%ArchxStr { i64 7953749935738847237, i64 61 }, %ArchxStr %t134, ptr %func.region)
   %t136 = call fastcc %ArchxStr @archx_str_concat(%ArchxStr %t135, %ArchxStr { i64 8026294334255005708, i64 4426606804062203509 }, ptr %func.region)
-  %t137 = call fastcc i64 @archx_fn_countdown_sum(i64 10)
+  %t137 = call fastcc i64 @archx_fn_8_pythonic_13_countdown_sum(i64 10)
   %t138 = call fastcc %ArchxStr @archx_str_from_int(i64 %t137, ptr %func.region)
   %t139 = call fastcc %ArchxStr @archx_str_concat(%ArchxStr %t136, %ArchxStr %t138, ptr %func.region)
   %t140 = call fastcc %ArchxStr @archx_str_concat(%ArchxStr %t139, %ArchxStr { i64 8458358423505862665, i64 262801471846 }, ptr %func.region)

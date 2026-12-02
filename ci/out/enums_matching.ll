@@ -18,7 +18,7 @@ source_filename = "enums_matching.archx.lang"
 @.str.0 = private unnamed_addr constant [14 x i8] c"large-circle:\00", align 4
 @.str.1 = private unnamed_addr constant [39 x i8] c"long_region_allocated_shape_identifier\00", align 4
 
-define internal fastcc { i64, i64, i64 } @archx_fn_min_max_sum(%ArchxVec %arg.xs) {
+define internal fastcc { i64, i64, i64 } @archx_fn_14_enums_matching_11_min_max_sum(%ArchxVec %arg.xs) {
 entry:
   %var.lo.5 = alloca i64, align 8
   %var.hi.11 = alloca i64, align 8
@@ -109,7 +109,7 @@ foreach.end.7:
   ret { i64, i64, i64 } %t41
 }
 
-define internal fastcc { i1, i64 } @archx_fn_find_gt(%ArchxVec %arg.xs, i64 %arg.limit) {
+define internal fastcc { i1, i64 } @archx_fn_14_enums_matching_7_find_gt(%ArchxVec %arg.xs, i64 %arg.limit) {
 entry:
   %enum.pos.2 = alloca i64, align 8
   %var.i.7 = alloca i64, align 8
@@ -145,7 +145,7 @@ enum.end.3:
   ret { i1, i64 } zeroinitializer
 }
 
-define internal fastcc %ArchxStr @archx_fn_describe_shape(%ArchxEnum_Shape %arg.s) {
+define internal fastcc %ArchxStr @archx_fn_14_enums_matching_14_describe_shape(%ArchxEnum_Shape %arg.s) {
 entry:
   %match.subj.0 = alloca %ArchxEnum_Shape, align 8
   %pat.enum.5 = alloca %ArchxEnum_Shape, align 8
@@ -343,7 +343,7 @@ alloc.ok.0:
   %t8 = insertvalue %ArchxVec %t7, i64 5, 1
   %t9 = insertvalue %ArchxVec %t8, ptr %t0, 2
   %t10 = extractvalue %ArchxVec %t9, 2
-  %t11 = call fastcc { i64, i64, i64 } @archx_fn_min_max_sum(%ArchxVec %t9)
+  %t11 = call fastcc { i64, i64, i64 } @archx_fn_14_enums_matching_11_min_max_sum(%ArchxVec %t9)
   %t12 = extractvalue { i64, i64, i64 } %t11, 0
   %t13 = extractvalue { i64, i64, i64 } %t11, 1
   %t14 = extractvalue { i64, i64, i64 } %t11, 2
@@ -411,8 +411,8 @@ alloc.ok.0:
   call fastcc void @archx_str_drop(%ArchxStr %t38)
   call fastcc void @archx_str_drop(%ArchxStr %t37)
   call fastcc void @archx_str_drop(%ArchxStr %t36)
-  %t55 = call fastcc { i1, i64 } @archx_fn_find_gt(%ArchxVec %t9, i64 20)
-  %t56 = call fastcc { i1, i64 } @archx_fn_find_gt(%ArchxVec %t9, i64 500)
+  %t55 = call fastcc { i1, i64 } @archx_fn_14_enums_matching_7_find_gt(%ArchxVec %t9, i64 20)
+  %t56 = call fastcc { i1, i64 } @archx_fn_14_enums_matching_7_find_gt(%ArchxVec %t9, i64 500)
   %t57 = extractvalue { i1, i64 } %t55, 0
   br i1 %t57, label %if.then.2, label %if.else.3
 if.then.2:
@@ -549,7 +549,7 @@ foreach.body.14:
   %t131 = call fastcc %ArchxEnum_Shape @archx_enum_clone_Shape(%ArchxEnum_Shape %t129)
   store %ArchxEnum_Shape %t131, ptr %var.sh.125, align 8
   %t132 = load %ArchxEnum_Shape, ptr %var.sh.125, align 8
-  %t133 = call fastcc %ArchxStr @archx_fn_describe_shape(%ArchxEnum_Shape %t132)
+  %t133 = call fastcc %ArchxStr @archx_fn_14_enums_matching_14_describe_shape(%ArchxEnum_Shape %t132)
   call fastcc void @archx_str_print(%ArchxStr %t133, i1 true)
   call fastcc void @archx_str_drop(%ArchxStr %t133)
   br label %foreach.step.15

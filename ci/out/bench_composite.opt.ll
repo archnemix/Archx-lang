@@ -316,9 +316,9 @@ mod.ok.80.i:                                      ; preds = %overflow.ok.76.i
   %t236.i = add nsw i64 %t235.i, %t229.i
   %t238.i = add nuw nsw i64 %foreach.idx.190.036.i, 1
   %exitcond42.not.i = icmp eq i64 %t238.i, 100000
-  br i1 %exitcond42.not.i, label %archx_fn_particle_sim.exit, label %foreach.body.70.i
+  br i1 %exitcond42.not.i, label %archx_fn_9_composite_12_particle_sim.exit, label %foreach.body.70.i
 
-archx_fn_particle_sim.exit:                       ; preds = %mod.ok.80.i
+archx_fn_9_composite_12_particle_sim.exit:        ; preds = %mod.ok.80.i
   tail call void @free(ptr %t36.i)
   tail call void @free(ptr %t26.i)
   tail call void @free(ptr %t16.i)
@@ -335,12 +335,12 @@ archx_fn_particle_sim.exit:                       ; preds = %mod.ok.80.i
   %btmp.i.i.1.sroa_idx = getelementptr inbounds nuw i8, ptr %btmp.i.i, i64 1
   br label %mod.ok.5.i
 
-mod.ok.5.i:                                       ; preds = %mod.ok.5.i.backedge, %archx_fn_particle_sim.exit
-  %indvar = phi i4 [ %indvar.next, %mod.ok.5.i.backedge ], [ 0, %archx_fn_particle_sim.exit ]
-  %end.i35.i = phi ptr [ %end.i35.i.be, %mod.ok.5.i.backedge ], [ null, %archx_fn_particle_sim.exit ]
-  %cur.i.i = phi ptr [ %cur.i.i.be, %mod.ok.5.i.backedge ], [ null, %archx_fn_particle_sim.exit ]
-  %var.total.0.0143.i = phi i64 [ %t189.i, %mod.ok.5.i.backedge ], [ 0, %archx_fn_particle_sim.exit ]
-  %for.r.1.0142.i = phi i64 [ %for.r.1.0142.i.be, %mod.ok.5.i.backedge ], [ 0, %archx_fn_particle_sim.exit ]
+mod.ok.5.i:                                       ; preds = %mod.ok.5.i.backedge, %archx_fn_9_composite_12_particle_sim.exit
+  %indvar = phi i4 [ %indvar.next, %mod.ok.5.i.backedge ], [ 0, %archx_fn_9_composite_12_particle_sim.exit ]
+  %end.i35.i = phi ptr [ %end.i35.i.be, %mod.ok.5.i.backedge ], [ null, %archx_fn_9_composite_12_particle_sim.exit ]
+  %cur.i.i = phi ptr [ %cur.i.i.be, %mod.ok.5.i.backedge ], [ null, %archx_fn_9_composite_12_particle_sim.exit ]
+  %var.total.0.0143.i = phi i64 [ %t189.i, %mod.ok.5.i.backedge ], [ 0, %archx_fn_9_composite_12_particle_sim.exit ]
+  %for.r.1.0142.i = phi i64 [ %for.r.1.0142.i.be, %mod.ok.5.i.backedge ], [ 0, %archx_fn_9_composite_12_particle_sim.exit ]
   %45 = zext i4 %indvar to i64
   %46 = add nuw nsw i64 %45, 255
   %47 = lshr i64 %46, 2
@@ -607,7 +607,7 @@ archx_str_drop.exit56.i:                          ; preds = %do_free.i53.i, %mod
 archx_region_rewind_root.exit.i:                  ; preds = %archx_str_drop.exit56.i
   %t195.i = add nuw nsw i64 %for.r.1.0142.i, 1
   %exitcond.not.i17 = icmp eq i64 %t195.i, 40000
-  br i1 %exitcond.not.i17, label %archx_fn_arena_and_strings.exit, label %archx_region_rewind_root.exit.i.mod.ok.5.backedge.i_crit_edge
+  br i1 %exitcond.not.i17, label %archx_fn_9_composite_17_arena_and_strings.exit, label %archx_region_rewind_root.exit.i.mod.ok.5.backedge.i_crit_edge
 
 archx_region_rewind_root.exit.i.mod.ok.5.backedge.i_crit_edge: ; preds = %archx_region_rewind_root.exit.i
   %cur.i.i.pre.pre = load ptr, ptr %func.region.i, align 8
@@ -638,9 +638,9 @@ loop.i.i:                                         ; preds = %archx_region_rewind
   %next.i115.i = load ptr, ptr %cur.i114.i, align 8
   tail call void @free(ptr nonnull %cur.i114.i)
   %more.not.i.i = icmp eq ptr %next.i115.i, null
-  br i1 %more.not.i.i, label %archx_fn_arena_and_strings.exit, label %loop.i.i
+  br i1 %more.not.i.i, label %archx_fn_9_composite_17_arena_and_strings.exit, label %loop.i.i
 
-archx_fn_arena_and_strings.exit:                  ; preds = %archx_region_rewind_root.exit.i, %loop.i.i
+archx_fn_9_composite_17_arena_and_strings.exit:   ; preds = %archx_region_rewind_root.exit.i, %loop.i.i
   call void @llvm.lifetime.end.p0(i64 32, ptr nonnull %func.region.i)
   %t3 = tail call i32 (ptr, ...) @printf(ptr nonnull dereferenceable(1) @.fmt.int, i64 %t189.i)
   ret i32 0

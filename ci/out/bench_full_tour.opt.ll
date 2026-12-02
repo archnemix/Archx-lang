@@ -232,9 +232,9 @@ for.body.27.i:                                    ; preds = %for.step.20.i, %for
   %t121.i.1 = fadd double %t121.i, %t9.i.i.1
   %t123.i.1 = add nuw nsw i64 %for.i.99.021.i, 2
   %exitcond24.not.i.1 = icmp eq i64 %t123.i.1, 40000
-  br i1 %exitcond24.not.i.1, label %archx_fn_simulate_field.exit, label %for.body.27.i
+  br i1 %exitcond24.not.i.1, label %archx_fn_15_full_tour_speed_14_simulate_field.exit, label %for.body.27.i
 
-archx_fn_simulate_field.exit:                     ; preds = %for.body.27.i
+archx_fn_15_full_tour_speed_14_simulate_field.exit: ; preds = %for.body.27.i
   %t125.i = fmul double %t121.i.1, 1.000000e+03
   %t126.i = tail call i64 @llvm.fptosi.sat.i64.f64(double %t125.i)
   tail call void @free(ptr nonnull %t19.i)
@@ -264,10 +264,10 @@ archx_fn_simulate_field.exit:                     ; preds = %for.body.27.i
   %sso.i.i.i.8.sroa_idx = getelementptr inbounds nuw i8, ptr %sso.i.i.i, i64 8
   br label %mod.ok.5.i
 
-mod.ok.5.i:                                       ; preds = %for.step.2.i, %archx_fn_simulate_field.exit
-  %var.vocab.4.sroa.34.0869.i = phi ptr [ null, %archx_fn_simulate_field.exit ], [ %var.vocab.4.sroa.34.3.i, %for.step.2.i ]
-  %var.vocab.4.sroa.17.0868.i = phi i64 [ 0, %archx_fn_simulate_field.exit ], [ %var.vocab.4.sroa.17.3.i, %for.step.2.i ]
-  %var.vocab.4.sroa.0.0867.i = phi i64 [ 0, %archx_fn_simulate_field.exit ], [ %var.vocab.4.sroa.0.3.i, %for.step.2.i ]
+mod.ok.5.i:                                       ; preds = %for.step.2.i, %archx_fn_15_full_tour_speed_14_simulate_field.exit
+  %var.vocab.4.sroa.34.0869.i = phi ptr [ null, %archx_fn_15_full_tour_speed_14_simulate_field.exit ], [ %var.vocab.4.sroa.34.3.i, %for.step.2.i ]
+  %var.vocab.4.sroa.17.0868.i = phi i64 [ 0, %archx_fn_15_full_tour_speed_14_simulate_field.exit ], [ %var.vocab.4.sroa.17.3.i, %for.step.2.i ]
+  %var.vocab.4.sroa.0.0867.i = phi i64 [ 0, %archx_fn_15_full_tour_speed_14_simulate_field.exit ], [ %var.vocab.4.sroa.0.3.i, %for.step.2.i ]
   %t15.i1138 = and i64 %var.vocab.4.sroa.0.0867.i, 1
   %t23.i = icmp eq i64 %t15.i1138, 0
   br i1 %t23.i, label %if.then.6.i, label %if.else.7.i
@@ -2789,16 +2789,16 @@ do.free.i.i:                                      ; preds = %check.free.i.i
 archx_vec_drop_s.exit.i:                          ; preds = %do.free.i.i, %check.free.i.i
   %t431.i = load ptr, ptr %.fca.2.gep.i, align 8
   %empty.i761.i = icmp eq ptr %t431.i, null
-  br i1 %empty.i761.i, label %archx_fn_dict_and_slicing_tour.exit, label %loop.i762.i
+  br i1 %empty.i761.i, label %archx_fn_15_full_tour_speed_21_dict_and_slicing_tour.exit, label %loop.i762.i
 
 loop.i762.i:                                      ; preds = %archx_vec_drop_s.exit.i, %loop.i762.i
   %cur.i.i = phi ptr [ %next.i.i, %loop.i762.i ], [ %t431.i, %archx_vec_drop_s.exit.i ]
   %next.i.i = load ptr, ptr %cur.i.i, align 8
   call void @free(ptr nonnull %cur.i.i)
   %more.not.i.i = icmp eq ptr %next.i.i, null
-  br i1 %more.not.i.i, label %archx_fn_dict_and_slicing_tour.exit, label %loop.i762.i
+  br i1 %more.not.i.i, label %archx_fn_15_full_tour_speed_21_dict_and_slicing_tour.exit, label %loop.i762.i
 
-archx_fn_dict_and_slicing_tour.exit:              ; preds = %loop.i762.i, %archx_vec_drop_s.exit.i
+archx_fn_15_full_tour_speed_21_dict_and_slicing_tour.exit: ; preds = %loop.i762.i, %archx_vec_drop_s.exit.i
   %t421.i = extractvalue { i64, i1 } %t420.i, 0
   %pref64.i.i645.i = zext i32 %pref32.i.i644.i to i64
   %pref_sh.i.i646.i = shl nuw i64 %pref64.i.i645.i, 32
@@ -2808,9 +2808,9 @@ archx_fn_dict_and_slicing_tour.exit:              ; preds = %loop.i762.i, %archx
   %t8 = icmp eq ptr %t7, null
   br i1 %t8, label %calloc.oom.1, label %vector.body2052
 
-vector.body2052:                                  ; preds = %archx_fn_dict_and_slicing_tour.exit, %vector.body2052
-  %index2053 = phi i64 [ %index.next2055, %vector.body2052 ], [ 0, %archx_fn_dict_and_slicing_tour.exit ]
-  %vec.ind2054 = phi <2 x i16> [ %vec.ind.next2056, %vector.body2052 ], [ <i16 0, i16 1>, %archx_fn_dict_and_slicing_tour.exit ]
+vector.body2052:                                  ; preds = %archx_fn_15_full_tour_speed_21_dict_and_slicing_tour.exit, %vector.body2052
+  %index2053 = phi i64 [ %index.next2055, %vector.body2052 ], [ 0, %archx_fn_15_full_tour_speed_21_dict_and_slicing_tour.exit ]
+  %vec.ind2054 = phi <2 x i16> [ %vec.ind.next2056, %vector.body2052 ], [ <i16 0, i16 1>, %archx_fn_15_full_tour_speed_21_dict_and_slicing_tour.exit ]
   %102 = getelementptr inbounds nuw i64, ptr %t7, i64 %index2053
   %103 = mul nuw nsw <2 x i16> %vec.ind2054, splat (i16 37)
   %104 = mul <2 x i16> %vec.ind2054, splat (i16 37)
@@ -2830,7 +2830,7 @@ vector.body2052:                                  ; preds = %archx_fn_dict_and_s
   %114 = icmp eq i64 %index.next2055, 64
   br i1 %114, label %for.end.5, label %vector.body2052, !llvm.loop !15
 
-calloc.oom.1:                                     ; preds = %archx_fn_dict_and_slicing_tour.exit
+calloc.oom.1:                                     ; preds = %archx_fn_15_full_tour_speed_21_dict_and_slicing_tour.exit
   call fastcc void @archx_oom_fail()
   unreachable
 
@@ -2894,7 +2894,7 @@ overflow.add.9.i:                                 ; preds = %overflow.ok.8.i
 overflow.ok.10.i:                                 ; preds = %overflow.ok.8.i
   %t14.i = extractvalue { i64, i1 } %t13.i, 0
   %t17.i = insertvalue { i1, i64 } { i1 true, i64 undef }, i64 %t14.i, 1
-  br label %archx_fn_find_spike.exit
+  br label %archx_fn_15_full_tour_speed_10_find_spike.exit
 
 enum.step.2.i:                                    ; preds = %enum.body.1.i
   %t19.i1161 = or disjoint i64 %enum.pos.2.03.i, 1
@@ -2920,14 +2920,14 @@ enum.step.2.i.2:                                  ; preds = %enum.step.2.i.1
 enum.step.2.i.3:                                  ; preds = %enum.step.2.i.2
   %t19.i1161.3 = add nuw nsw i64 %enum.pos.2.03.i, 4
   %exitcond.not.i1162.3 = icmp eq i64 %t19.i1161.3, 64
-  br i1 %exitcond.not.i1162.3, label %archx_fn_find_spike.exit, label %enum.body.1.i
+  br i1 %exitcond.not.i1162.3, label %archx_fn_15_full_tour_speed_10_find_spike.exit, label %enum.body.1.i
 
-archx_fn_find_spike.exit:                         ; preds = %enum.step.2.i.3, %overflow.ok.10.i
+archx_fn_15_full_tour_speed_10_find_spike.exit:   ; preds = %enum.step.2.i.3, %overflow.ok.10.i
   %common.ret.op.i1160 = phi { i1, i64 } [ %t17.i, %overflow.ok.10.i ], [ zeroinitializer, %enum.step.2.i.3 ]
   br label %enum.body.1.i1163
 
-enum.body.1.i1163:                                ; preds = %enum.step.2.i1177.3, %archx_fn_find_spike.exit
-  %enum.pos.2.03.i1164 = phi i64 [ 0, %archx_fn_find_spike.exit ], [ %t19.i1178.3, %enum.step.2.i1177.3 ]
+enum.body.1.i1163:                                ; preds = %enum.step.2.i1177.3, %archx_fn_15_full_tour_speed_10_find_spike.exit
+  %enum.pos.2.03.i1164 = phi i64 [ 0, %archx_fn_15_full_tour_speed_10_find_spike.exit ], [ %t19.i1178.3, %enum.step.2.i1177.3 ]
   %t5.i1165 = getelementptr inbounds nuw i64, ptr %t7, i64 %enum.pos.2.03.i1164
   %t6.i1166 = load i64, ptr %t5.i1165, align 16
   %t8.not.i1167 = icmp slt i64 %t6.i1166, 999
@@ -2948,7 +2948,7 @@ overflow.add.9.i1176:                             ; preds = %overflow.ok.8.i1168
 overflow.ok.10.i1172:                             ; preds = %overflow.ok.8.i1168
   %t14.i1173 = extractvalue { i64, i1 } %t13.i1170, 0
   %t17.i1174 = insertvalue { i1, i64 } { i1 true, i64 undef }, i64 %t14.i1173, 1
-  br label %archx_fn_find_spike.exit1180
+  br label %archx_fn_15_full_tour_speed_10_find_spike.exit1180
 
 enum.step.2.i1177:                                ; preds = %enum.body.1.i1163
   %t19.i1178 = or disjoint i64 %enum.pos.2.03.i1164, 1
@@ -2974,14 +2974,14 @@ enum.step.2.i1177.2:                              ; preds = %enum.step.2.i1177.1
 enum.step.2.i1177.3:                              ; preds = %enum.step.2.i1177.2
   %t19.i1178.3 = add nuw nsw i64 %enum.pos.2.03.i1164, 4
   %exitcond.not.i1179.3 = icmp eq i64 %t19.i1178.3, 64
-  br i1 %exitcond.not.i1179.3, label %archx_fn_find_spike.exit1180, label %enum.body.1.i1163
+  br i1 %exitcond.not.i1179.3, label %archx_fn_15_full_tour_speed_10_find_spike.exit1180, label %enum.body.1.i1163
 
-archx_fn_find_spike.exit1180:                     ; preds = %enum.step.2.i1177.3, %overflow.ok.10.i1172
+archx_fn_15_full_tour_speed_10_find_spike.exit1180: ; preds = %enum.step.2.i1177.3, %overflow.ok.10.i1172
   %common.ret.op.i1175 = phi { i1, i64 } [ %t17.i1174, %overflow.ok.10.i1172 ], [ zeroinitializer, %enum.step.2.i1177.3 ]
   %t51 = extractvalue { i1, i64 } %common.ret.op.i1160, 0
   br i1 %t51, label %ifexpr.then.14, label %ifexpr.merge.16
 
-ifexpr.then.14:                                   ; preds = %archx_fn_find_spike.exit1180
+ifexpr.then.14:                                   ; preds = %archx_fn_15_full_tour_speed_10_find_spike.exit1180
   %t52 = extractvalue { i1, i64 } %common.ret.op.i1160, 1
   %t53 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t52, i64 1)
   %t55 = extractvalue { i64, i1 } %t53, 1
@@ -2995,8 +2995,8 @@ overflow.ok.18:                                   ; preds = %ifexpr.then.14
   %t54 = extractvalue { i64, i1 } %t53, 0
   br label %ifexpr.merge.16
 
-ifexpr.merge.16:                                  ; preds = %archx_fn_find_spike.exit1180, %overflow.ok.18
-  %ifexpr.res.56.0 = phi i64 [ %t54, %overflow.ok.18 ], [ -1, %archx_fn_find_spike.exit1180 ]
+ifexpr.merge.16:                                  ; preds = %archx_fn_15_full_tour_speed_10_find_spike.exit1180, %overflow.ok.18
+  %ifexpr.res.56.0 = phi i64 [ %t54, %overflow.ok.18 ], [ -1, %archx_fn_15_full_tour_speed_10_find_spike.exit1180 ]
   %t50.fca.0.extract = extractvalue { i1, i64 } %common.ret.op.i1175, 0
   br i1 %t50.fca.0.extract, label %pat.opt.some.22, label %match.end.19
 
@@ -3139,7 +3139,7 @@ mod.ok.5.i1196:                                   ; preds = %for.step.2.i1201, %
   %t31.lhs.trunc.i = add nuw nsw i32 %115, 3
   %t3125.i = urem i32 %t31.lhs.trunc.i, 40
   %t31.zext.i = zext nneg i32 %t3125.i to i64
-  switch i32 %t1124.i, label %archx_fn_make_event.exit.i [
+  switch i32 %t1124.i, label %archx_fn_15_full_tour_speed_10_make_event.exit.i [
     i32 0, label %pat.int.ok.2.i.i
     i32 1, label %pat.int.ok.4.i.i
     i32 2, label %pat.int.ok.6.i.i
@@ -3149,7 +3149,7 @@ mod.ok.5.i1196:                                   ; preds = %for.step.2.i1201, %
 pat.int.ok.2.i.i:                                 ; preds = %mod.ok.5.i1196
   %t5.fca.1.0.insert.i.i = insertvalue %ArchxEnum_Event { i64 0, [2 x i64] poison }, i64 %t31.zext.i, 1, 0
   %t5.fca.1.1.insert.i.i = insertvalue %ArchxEnum_Event %t5.fca.1.0.insert.i.i, i64 0, 1, 1
-  br label %archx_fn_make_event.exit.i
+  br label %archx_fn_15_full_tour_speed_10_make_event.exit.i
 
 pat.int.ok.4.i.i:                                 ; preds = %mod.ok.5.i1196
   %116 = mul nuw nsw i32 %t11.lhs.trunc.i, 13
@@ -3158,19 +3158,19 @@ pat.int.ok.4.i.i:                                 ; preds = %mod.ok.5.i1196
   %t51.zext.i = zext nneg i32 %t5126.i to i64
   %t11.fca.1.0.insert.i.i = insertvalue %ArchxEnum_Event { i64 1, [2 x i64] poison }, i64 %t31.zext.i, 1, 0
   %t11.fca.1.1.insert.i.i = insertvalue %ArchxEnum_Event %t11.fca.1.0.insert.i.i, i64 %t51.zext.i, 1, 1
-  br label %archx_fn_make_event.exit.i
+  br label %archx_fn_15_full_tour_speed_10_make_event.exit.i
 
 pat.int.ok.6.i.i:                                 ; preds = %mod.ok.5.i1196
   %t16.fca.1.0.insert.i.i = insertvalue %ArchxEnum_Event { i64 2, [2 x i64] poison }, i64 %t31.zext.i, 1, 0
   %t16.fca.1.1.insert.i.i = insertvalue %ArchxEnum_Event %t16.fca.1.0.insert.i.i, i64 0, 1, 1
-  br label %archx_fn_make_event.exit.i
+  br label %archx_fn_15_full_tour_speed_10_make_event.exit.i
 
 pat.int.ok.8.i.i:                                 ; preds = %mod.ok.5.i1196
   %t21.fca.1.0.insert.i.i = insertvalue %ArchxEnum_Event { i64 3, [2 x i64] poison }, i64 %t31.zext.i, 1, 0
   %t21.fca.1.1.insert.i.i = insertvalue %ArchxEnum_Event %t21.fca.1.0.insert.i.i, i64 0, 1, 1
-  br label %archx_fn_make_event.exit.i
+  br label %archx_fn_15_full_tour_speed_10_make_event.exit.i
 
-archx_fn_make_event.exit.i:                       ; preds = %pat.int.ok.8.i.i, %pat.int.ok.6.i.i, %pat.int.ok.4.i.i, %pat.int.ok.2.i.i, %mod.ok.5.i1196
+archx_fn_15_full_tour_speed_10_make_event.exit.i: ; preds = %pat.int.ok.8.i.i, %pat.int.ok.6.i.i, %pat.int.ok.4.i.i, %pat.int.ok.2.i.i, %mod.ok.5.i1196
   %common.ret.op.i.i1197 = phi %ArchxEnum_Event [ %t5.fca.1.1.insert.i.i, %pat.int.ok.2.i.i ], [ %t11.fca.1.1.insert.i.i, %pat.int.ok.4.i.i ], [ %t16.fca.1.1.insert.i.i, %pat.int.ok.6.i.i ], [ %t21.fca.1.1.insert.i.i, %pat.int.ok.8.i.i ], [ { i64 4, [2 x i64] zeroinitializer }, %mod.ok.5.i1196 ]
   %t59.fca.0.extract.i = extractvalue %ArchxEnum_Event %common.ret.op.i.i1197, 0
   %t59.fca.1.0.extract.i = extractvalue %ArchxEnum_Event %common.ret.op.i.i1197, 1, 0
@@ -3180,7 +3180,7 @@ archx_fn_make_event.exit.i:                       ; preds = %pat.int.ok.8.i.i, %
   %or.cond.i1200 = select i1 %t63.i1198, i1 %t69.i1199, i1 false
   br i1 %or.cond.i1200, label %match.body.21.i, label %match.next.19.i
 
-match.body.21.i:                                  ; preds = %archx_fn_make_event.exit.i
+match.body.21.i:                                  ; preds = %archx_fn_15_full_tour_speed_10_make_event.exit.i
   %t71.i1212 = call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t59.fca.1.0.extract.i, i64 %t59.fca.1.0.extract.i)
   %t73.i = extractvalue { i64, i1 } %t71.i1212, 1
   br i1 %t73.i, label %overflow.mul.23.i, label %overflow.ok.24.i
@@ -3213,7 +3213,7 @@ overflow.ok.28.i:                                 ; preds = %overflow.ok.26.i
   %t78.i = extractvalue { i64, i1 } %t77.i1217, 0
   br label %for.step.2.i1201
 
-match.next.19.i:                                  ; preds = %archx_fn_make_event.exit.i
+match.next.19.i:                                  ; preds = %archx_fn_15_full_tour_speed_10_make_event.exit.i
   br i1 %t63.i1198, label %pat.enum.ok.30.i, label %match.next.29.i
 
 pat.enum.ok.30.i:                                 ; preds = %match.next.19.i
@@ -3312,19 +3312,19 @@ for.step.2.i1201:                                 ; preds = %overflow.ok.56.i, %
   %var.acc.0.1.i = phi i64 [ %t78.i, %overflow.ok.28.i ], [ %t96.i1211, %overflow.ok.36.i ], [ %t115.i1207, %overflow.ok.42.i ], [ %t138.i, %overflow.ok.53.i ], [ %t145.i, %overflow.ok.56.i ], [ %var.acc.0.039.i, %match.next.29.i ]
   %t148.i = add nuw nsw i64 %for.i.1.038.i, 1
   %exitcond.not.i1202 = icmp eq i64 %t148.i, 200000
-  br i1 %exitcond.not.i1202, label %archx_fn_dispatch_events.exit, label %mod.ok.5.i1196
+  br i1 %exitcond.not.i1202, label %archx_fn_15_full_tour_speed_15_dispatch_events.exit, label %mod.ok.5.i1196
 
-archx_fn_dispatch_events.exit:                    ; preds = %for.step.2.i1201
+archx_fn_15_full_tour_speed_15_dispatch_events.exit: ; preds = %for.step.2.i1201
   %t3.i1218 = call noalias align 16 dereferenceable_or_null(16000) ptr @calloc(i64 2000, i64 8)
   %t4.i1219 = icmp eq ptr %t3.i1218, null
   br i1 %t4.i1219, label %calloc.oom.3.i1267, label %overflow.ok.9.i
 
-calloc.oom.3.i1267:                               ; preds = %archx_fn_dispatch_events.exit
+calloc.oom.3.i1267:                               ; preds = %archx_fn_15_full_tour_speed_15_dispatch_events.exit
   call fastcc void @archx_oom_fail()
   unreachable
 
-overflow.ok.9.i:                                  ; preds = %archx_fn_dispatch_events.exit, %overflow.ok.9.i
-  %for.i.9.0113.i = phi i64 [ %t22.i.4, %overflow.ok.9.i ], [ 0, %archx_fn_dispatch_events.exit ]
+overflow.ok.9.i:                                  ; preds = %archx_fn_15_full_tour_speed_15_dispatch_events.exit, %overflow.ok.9.i
+  %for.i.9.0113.i = phi i64 [ %t22.i.4, %overflow.ok.9.i ], [ 0, %archx_fn_15_full_tour_speed_15_dispatch_events.exit ]
   %t18.i = mul nuw nsw i64 %for.i.9.0113.i, %for.i.9.0113.i
   %t15.i1220 = getelementptr inbounds nuw i64, ptr %t3.i1218, i64 %for.i.9.0113.i
   store i64 %t18.i, ptr %t15.i1220, align 8
@@ -4761,9 +4761,9 @@ overflow.ok.394.i:                                ; preds = %mod.ok.392.i
   %t1105.i = extractvalue { i64, i1 } %t1104.i, 0
   %t1108.i = add nuw nsw i64 %foreach.idx.1083.0190.i, 1
   %exitcond217.not.i = icmp eq i64 %t1108.i, 2000
-  br i1 %exitcond217.not.i, label %archx_fn_pipeline_tour.exit, label %mod.ok.392.i
+  br i1 %exitcond217.not.i, label %archx_fn_15_full_tour_speed_13_pipeline_tour.exit, label %mod.ok.392.i
 
-archx_fn_pipeline_tour.exit:                      ; preds = %overflow.ok.394.i
+archx_fn_15_full_tour_speed_13_pipeline_tour.exit: ; preds = %overflow.ok.394.i
   call void @free(ptr %t864.i)
   call void @free(ptr nonnull %t673.i)
   call void @free(ptr %t536.i)
@@ -4783,7 +4783,7 @@ oom.i.i1288:                                      ; preds = %alloc_heap.i.i1275
   call fastcc void @archx_oom_fail()
   unreachable
 
-chk_sso.i.i1273:                                  ; preds = %archx_fn_pipeline_tour.exit
+chk_sso.i.i1273:                                  ; preds = %archx_fn_15_full_tour_speed_13_pipeline_tour.exit
   %short.i.i1274 = icmp samesign ult i32 %n32.i1270, 13
   br i1 %short.i.i1274, label %pack_sso.i.i1289, label %alloc_heap.i.i1275
 
@@ -4816,8 +4816,8 @@ copy_long.i.i1278:                                ; preds = %alloc_heap.i.i1275
   %ls1.i.i1286 = insertvalue %ArchxStr %ls0.i.i1285, i64 %htagged.i.i1280, 1
   br label %archx_str_from_int.exit1296
 
-archx_str_from_int.exit1296:                      ; preds = %archx_fn_pipeline_tour.exit, %pack_sso.i.i1289, %copy_long.i.i1278
-  %common.ret.op.i.i1287 = phi %ArchxStr [ %ss1.i.i1295, %pack_sso.i.i1289 ], [ %ls1.i.i1286, %copy_long.i.i1278 ], [ zeroinitializer, %archx_fn_pipeline_tour.exit ]
+archx_str_from_int.exit1296:                      ; preds = %archx_fn_15_full_tour_speed_13_pipeline_tour.exit, %pack_sso.i.i1289, %copy_long.i.i1278
+  %common.ret.op.i.i1287 = phi %ArchxStr [ %ss1.i.i1295, %pack_sso.i.i1289 ], [ %ls1.i.i1286, %copy_long.i.i1278 ], [ zeroinitializer, %archx_fn_15_full_tour_speed_13_pipeline_tour.exit ]
   call void @llvm.lifetime.end.p0(i64 16, ptr nonnull %sso.i.i1268)
   call void @llvm.lifetime.end.p0(i64 32, ptr nonnull %buf.i1269)
   call void @llvm.lifetime.start.p0(i64 12, ptr nonnull %btmp.i293)

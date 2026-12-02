@@ -173,9 +173,9 @@ for.step.35.i.1:                                  ; preds = %overflow.ok.41.i.1,
   %var.count.76.1.i.1 = phi i64 [ %t88.i.1, %overflow.ok.41.i.1 ], [ %var.count.76.1.i, %for.step.35.i ]
   %t91.i.1 = add nuw nsw i64 %for.i.77.026.i, 2
   %exitcond.not.i.1 = icmp eq i64 %t91.i.1, 100
-  br i1 %exitcond.not.i.1, label %archx_fn_sieve_count.exit, label %for.body.34.i
+  br i1 %exitcond.not.i.1, label %archx_fn_6_arrays_11_sieve_count.exit, label %for.body.34.i
 
-archx_fn_sieve_count.exit:                        ; preds = %for.step.35.i.1
+archx_fn_6_arrays_11_sieve_count.exit:            ; preds = %for.step.35.i.1
   tail call void @free(ptr nonnull %t3.i)
   %t135 = tail call i32 (ptr, ...) @printf(ptr nonnull dereferenceable(1) @.fmt.int, i64 %var.count.76.1.i.1)
   call void @llvm.lifetime.start.p0(i64 12, ptr nonnull %tmp.i)

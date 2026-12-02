@@ -32,7 +32,7 @@ source_filename = "collections_dynamic.archx.lang"
 @.str.6 = private unnamed_addr constant [14 x i8] c"after rebind:\00", align 4
 @.str.7 = private unnamed_addr constant [14 x i8] c"rebound list:\00", align 4
 
-define internal fastcc %ArchxAny @archx_fn_summarize_tag(%ArchxAny %arg.val) {
+define internal fastcc %ArchxAny @archx_fn_19_collections_dynamic_13_summarize_tag(%ArchxAny %arg.val) {
 entry:
   br label %any.clone.guard.0
 any.clone.guard.0:
@@ -125,7 +125,7 @@ if.merge.7:
   ret %ArchxAny %t46
 }
 
-define internal fastcc i64 @archx_fn_count_words_in_region(%ArchxVec %arg.words) {
+define internal fastcc i64 @archx_fn_19_collections_dynamic_21_count_words_in_region(%ArchxVec %arg.words) {
 entry:
   %func.region = alloca %ArchxRegion, align 8
   %var.freq.1 = alloca i64, align 8
@@ -321,7 +321,7 @@ alloc.ok.0:
   %t14 = insertvalue %ArchxStr poison, i64 7595150836884307981, 0
   %t15 = insertvalue %ArchxStr %t14, i64 %t13, 1
   %t16 = load %ArchxVec, ptr %var.words.12, align 8
-  %t17 = call fastcc i64 @archx_fn_count_words_in_region(%ArchxVec %t16)
+  %t17 = call fastcc i64 @archx_fn_19_collections_dynamic_21_count_words_in_region(%ArchxVec %t16)
   call fastcc void @archx_str_print(%ArchxStr %t15, i1 false)
   %t18 = call i32 @putchar(i32 32)
   %t19 = call i32 (ptr, ...) @printf(ptr @.fmt.int.elem, i64 %t17)
@@ -966,7 +966,7 @@ any.drop.done.105:
   %t375 = insertvalue %ArchxStr poison, i64 8027214857415688206, 0
   %t376 = insertvalue %ArchxStr %t375, i64 %t374, 1
   %t377 = load %ArchxAny, ptr %var.name.373, align 8
-  %t378 = call fastcc %ArchxAny @archx_fn_summarize_tag(%ArchxAny %t377)
+  %t378 = call fastcc %ArchxAny @archx_fn_19_collections_dynamic_13_summarize_tag(%ArchxAny %t377)
   call fastcc void @archx_str_print(%ArchxStr %t376, i1 false)
   %t379 = call i32 @putchar(i32 32)
   call fastcc void @archx_any_print(%ArchxAny %t378, i1 false)
@@ -1027,7 +1027,7 @@ any.spec.slow.113:
   br label %any.spec.merge.114
 any.spec.merge.114:
   %t413 = load %ArchxAny, ptr %any.spec.392, align 8
-  %t414 = call fastcc %ArchxAny @archx_fn_summarize_tag(%ArchxAny %t413)
+  %t414 = call fastcc %ArchxAny @archx_fn_19_collections_dynamic_13_summarize_tag(%ArchxAny %t413)
   call fastcc void @archx_str_print(%ArchxStr %t389, i1 false)
   %t415 = call i32 @putchar(i32 32)
   call fastcc void @archx_any_print(%ArchxAny %t414, i1 false)
@@ -1102,7 +1102,7 @@ any.drop.done.126:
   %t449 = insertvalue %ArchxStr poison, i64 8026089026228322317, 0
   %t450 = insertvalue %ArchxStr %t449, i64 %t448, 1
   %t451 = load %ArchxAny, ptr %var.name.373, align 8
-  %t452 = call fastcc %ArchxAny @archx_fn_summarize_tag(%ArchxAny %t451)
+  %t452 = call fastcc %ArchxAny @archx_fn_19_collections_dynamic_13_summarize_tag(%ArchxAny %t451)
   %t453 = load %ArchxAny, ptr %var.name.373, align 8
   %t454 = sub i64 0, 1
   %t455 = insertvalue %ArchxAny { i64 2, i64 0, i64 0 }, i64 %t454, 1

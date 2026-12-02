@@ -38,7 +38,7 @@ target triple = "x86_64-pc-linux-gnu"
 @str.3 = private unnamed_addr constant [57 x i8] c"archx runtime panic: KeyError: key not found in dict/set\00", align 1
 
 ; Function Attrs: nounwind
-define internal fastcc { i64, i64, i64 } @archx_fn_summarize_tag(%ArchxAny %arg.val) unnamed_addr #0 {
+define internal fastcc { i64, i64, i64 } @archx_fn_19_collections_dynamic_13_summarize_tag(%ArchxAny %arg.val) unnamed_addr #0 {
 entry:
   %sso.i.i = alloca [16 x i8], align 8
   %buf.i = alloca [32 x i8], align 8
@@ -2939,7 +2939,7 @@ any.drop.heap.104:                                ; preds = %any.drop.done.103
   br label %any.drop.done.105
 
 any.drop.done.105:                                ; preds = %any.drop.heap.104, %any.drop.done.103
-  %t378 = call fastcc { i64, i64, i64 } @archx_fn_summarize_tag(%ArchxAny { i64 4, i64 8458994031421030408, i64 1751215212 })
+  %t378 = call fastcc { i64, i64, i64 } @archx_fn_19_collections_dynamic_13_summarize_tag(%ArchxAny { i64 4, i64 8458994031421030408, i64 1751215212 })
   %newret965 = extractvalue { i64, i64, i64 } %t378, 0
   %oldret966 = insertvalue %ArchxAny poison, i64 %newret965, 0
   %newret967 = extractvalue { i64, i64, i64 } %t378, 1
@@ -2958,7 +2958,7 @@ any.drop.heap.106:                                ; preds = %any.drop.done.105
   br label %any.drop.heap.108
 
 any.drop.heap.108:                                ; preds = %any.drop.done.105, %any.drop.heap.106
-  %t414 = call fastcc { i64, i64, i64 } @archx_fn_summarize_tag(%ArchxAny { i64 2, i64 25, i64 0 })
+  %t414 = call fastcc { i64, i64, i64 } @archx_fn_19_collections_dynamic_13_summarize_tag(%ArchxAny { i64 2, i64 25, i64 0 })
   %newret959 = extractvalue { i64, i64, i64 } %t414, 0
   %oldret960 = insertvalue %ArchxAny poison, i64 %newret959, 0
   %newret961 = extractvalue { i64, i64, i64 } %t414, 1
@@ -3021,7 +3021,7 @@ alloc.ok.123:                                     ; preds = %alloc.ok.121
   %t443 = or disjoint i64 %t442, 1
   %t451.fca.1.insert = insertvalue %ArchxAny { i64 5, i64 0, i64 0 }, i64 %t443, 1
   %t451.fca.2.insert = insertvalue %ArchxAny %t451.fca.1.insert, i64 0, 2
-  %t452 = call fastcc { i64, i64, i64 } @archx_fn_summarize_tag(%ArchxAny %t451.fca.2.insert)
+  %t452 = call fastcc { i64, i64, i64 } @archx_fn_19_collections_dynamic_13_summarize_tag(%ArchxAny %t451.fca.2.insert)
   %newret = extractvalue { i64, i64, i64 } %t452, 0
   %oldret = insertvalue %ArchxAny poison, i64 %newret, 0
   %newret955 = extractvalue { i64, i64, i64 } %t452, 1

@@ -18,7 +18,7 @@ source_filename = "arrays.archx.lang"
 @.fmt.rbrack = private unnamed_addr constant [3 x i8] c"]\0A\00", align 1
 @.fmt.rbrack.inline = private unnamed_addr constant [2 x i8] c"]\00", align 1
 
-define internal fastcc i64 @archx_fn_dot(%ArchxVec %arg.a, %ArchxVec %arg.b) {
+define internal fastcc i64 @archx_fn_6_arrays_3_dot(%ArchxVec %arg.a, %ArchxVec %arg.b) {
 entry:
   %var.total.0 = alloca i64, align 8
   %for.i.2 = alloca i64, align 8
@@ -118,7 +118,7 @@ for.end.6:
   ret i64 %t46
 }
 
-define internal fastcc i64 @archx_fn_sieve_count(i64 %arg.limit) {
+define internal fastcc i64 @archx_fn_6_arrays_11_sieve_count(i64 %arg.limit) {
 entry:
   %var.p.20 = alloca i64, align 8
   %var.j.39 = alloca i64, align 8
@@ -329,7 +329,7 @@ for.end.36:
   ret i64 %t92
 }
 
-define internal fastcc %ArchxStr @archx_fn_classify(i64 %arg.score) {
+define internal fastcc %ArchxStr @archx_fn_6_arrays_8_classify(i64 %arg.score) {
 entry:
   %t0 = icmp sge i64 %arg.score, 90
   br i1 %t0, label %if.then.0, label %if.else.1
@@ -607,7 +607,7 @@ alloc.ok.40:
   %t123 = insertvalue %ArchxVec poison, i64 4, 0
   %t124 = insertvalue %ArchxVec %t123, i64 4, 1
   %t125 = insertvalue %ArchxVec %t124, ptr %t117, 2
-  %t126 = call fastcc i64 @archx_fn_dot(%ArchxVec %t116, %ArchxVec %t125)
+  %t126 = call fastcc i64 @archx_fn_6_arrays_3_dot(%ArchxVec %t116, %ArchxVec %t125)
   %t127 = call i32 (ptr, ...) @printf(ptr @.fmt.int, i64 %t126)
   %t128 = extractvalue %ArchxVec %t125, 1
   %t129 = icmp sgt i64 %t128, 0
@@ -625,9 +625,9 @@ drop.vec.free.44:
   call void @free(ptr %t133)
   br label %drop.vec.done.45
 drop.vec.done.45:
-  %t134 = call fastcc i64 @archx_fn_sieve_count(i64 100)
+  %t134 = call fastcc i64 @archx_fn_6_arrays_11_sieve_count(i64 100)
   %t135 = call i32 (ptr, ...) @printf(ptr @.fmt.int, i64 %t134)
-  %t136 = call fastcc %ArchxStr @archx_fn_classify(i64 85)
+  %t136 = call fastcc %ArchxStr @archx_fn_6_arrays_8_classify(i64 85)
   store %ArchxStr %t136, ptr %var.grade.137, align 8
   %t138 = load %ArchxStr, ptr %var.grade.137, align 8
   call fastcc void @archx_str_print(%ArchxStr %t138, i1 true)

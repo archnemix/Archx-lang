@@ -191,9 +191,9 @@ for.body.31.i:                                    ; preds = %for.step.24.i, %for
   %t157.i.1 = fadd double %t157.i, %t13.i.i.1
   %t159.i.1 = add nuw nsw i64 %for.i.129.027.i, 2
   %exitcond30.not.i.1 = icmp eq i64 %t159.i.1, 100000
-  br i1 %exitcond30.not.i.1, label %archx_fn_central_field_sim.exit, label %for.body.31.i
+  br i1 %exitcond30.not.i.1, label %archx_fn_11_nbody_float_17_central_field_sim.exit, label %for.body.31.i
 
-archx_fn_central_field_sim.exit:                  ; preds = %for.body.31.i
+archx_fn_11_nbody_float_17_central_field_sim.exit: ; preds = %for.body.31.i
   %t161.i = fmul double %t157.i.1, 1.000000e+02
   %t162.i = tail call i64 @llvm.fptosi.sat.i64.f64(double %t161.i)
   tail call void @free(ptr nonnull %t27.i)
@@ -208,11 +208,11 @@ archx_fn_central_field_sim.exit:                  ; preds = %for.body.31.i
   %t4.i2 = icmp eq ptr %t3.i1, null
   br i1 %t4.i2, label %calloc.oom.3.i80, label %calloc.ok.2.i3
 
-calloc.oom.3.i80:                                 ; preds = %archx_fn_central_field_sim.exit
+calloc.oom.3.i80:                                 ; preds = %archx_fn_11_nbody_float_17_central_field_sim.exit
   tail call fastcc void @archx_oom_fail()
   unreachable
 
-calloc.ok.2.i3:                                   ; preds = %archx_fn_central_field_sim.exit
+calloc.ok.2.i3:                                   ; preds = %archx_fn_11_nbody_float_17_central_field_sim.exit
   %t7.i4 = tail call noalias align 16 dereferenceable_or_null(512) ptr @calloc(i64 64, i64 8)
   %t8.i5 = icmp eq ptr %t7.i4, null
   br i1 %t8.i5, label %calloc.oom.5.i79, label %calloc.ok.4.i6
@@ -431,9 +431,9 @@ for.body.39.i:                                    ; preds = %for.step.24.i66, %f
   %t198.i.1 = fadd double %t198.i, %t13.i.i73.1
   %t200.i.1 = add nuw nsw i64 %for.i.170.036.i, 2
   %exitcond41.not.i.1 = icmp eq i64 %t200.i.1, 64
-  br i1 %exitcond41.not.i.1, label %archx_fn_pairwise_nbody.exit, label %for.body.39.i
+  br i1 %exitcond41.not.i.1, label %archx_fn_11_nbody_float_14_pairwise_nbody.exit, label %for.body.39.i
 
-archx_fn_pairwise_nbody.exit:                     ; preds = %for.body.39.i
+archx_fn_11_nbody_float_14_pairwise_nbody.exit:   ; preds = %for.body.39.i
   %t202.i = fmul double %t198.i.1, 1.000000e+04
   %t203.i = tail call i64 @llvm.fptosi.sat.i64.f64(double %t202.i)
   tail call void @free(ptr nonnull %t27.i19)

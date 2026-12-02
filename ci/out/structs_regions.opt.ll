@@ -247,9 +247,9 @@ overflow.ok.49.i.1:                               ; preds = %overflow.ok.47.i.1
   %t112.i.1 = extractvalue { i64, i1 } %t111.i.1, 0
   %t115.i.1 = add nuw nsw i64 %foreach.idx.90.020.i, 2
   %exitcond23.not.i.1 = icmp eq i64 %t115.i.1, 32
-  br i1 %exitcond23.not.i.1, label %archx_fn_advance.exit, label %foreach.body.43.i
+  br i1 %exitcond23.not.i.1, label %archx_fn_15_structs_regions_7_advance.exit, label %foreach.body.43.i
 
-archx_fn_advance.exit:                            ; preds = %overflow.ok.49.i.1
+archx_fn_15_structs_regions_7_advance.exit:       ; preds = %overflow.ok.49.i.1
   tail call void @free(ptr %t22.i)
   tail call void @free(ptr %t12.i)
   tail call void @free(ptr nonnull %t7.i)
@@ -331,12 +331,12 @@ archx_fn_advance.exit:                            ; preds = %overflow.ok.49.i.1
   %fits.not.i.i.i = icmp slt i64 %rem.i.i.i, 32
   br i1 %fits.not.i.i.i, label %fallback.i.i.i, label %fast.i.i.i
 
-fast.i.i.i:                                       ; preds = %archx_fn_advance.exit
+fast.i.i.i:                                       ; preds = %archx_fn_15_structs_regions_7_advance.exit
   %next.i.i.i = getelementptr inbounds nuw i8, ptr %cur.i.i.i, i64 32
   store ptr %next.i.i.i, ptr %func.region.i, align 8
   br label %if.then.11.i
 
-fallback.i.i.i:                                   ; preds = %archx_fn_advance.exit
+fallback.i.i.i:                                   ; preds = %archx_fn_15_structs_regions_7_advance.exit
   %res.i.i.i = call fastcc nonnull align 16 ptr @archx_region_alloc_fallback(ptr nonnull %func.region.i, i64 32)
   %.pre.i = ptrtoint ptr %res.i.i.i to i64
   %cur.i.i26.i.pre = load ptr, ptr %func.region.i, align 8
@@ -418,16 +418,16 @@ do_free.i.i:                                      ; preds = %archx_str_promote.e
 archx_str_drop.exit.i:                            ; preds = %do_free.i.i, %archx_str_promote.exit.i
   %t41.i = load ptr, ptr %.fca.2.gep.i, align 8
   %empty.i55.i = icmp eq ptr %t41.i, null
-  br i1 %empty.i55.i, label %archx_fn_format_report.exit, label %loop.i.i
+  br i1 %empty.i55.i, label %archx_fn_15_structs_regions_13_format_report.exit, label %loop.i.i
 
 loop.i.i:                                         ; preds = %archx_str_drop.exit.i, %loop.i.i
   %cur.i56.i = phi ptr [ %next.i57.i, %loop.i.i ], [ %t41.i, %archx_str_drop.exit.i ]
   %next.i57.i = load ptr, ptr %cur.i56.i, align 8
   tail call void @free(ptr nonnull %cur.i56.i)
   %more.not.i.i = icmp eq ptr %next.i57.i, null
-  br i1 %more.not.i.i, label %archx_fn_format_report.exit, label %loop.i.i
+  br i1 %more.not.i.i, label %archx_fn_15_structs_regions_13_format_report.exit, label %loop.i.i
 
-archx_fn_format_report.exit:                      ; preds = %loop.i.i, %archx_str_drop.exit.i
+archx_fn_15_structs_regions_13_format_report.exit: ; preds = %loop.i.i, %archx_str_drop.exit.i
   call void @llvm.lifetime.end.p0(i64 32, ptr nonnull %func.region.i)
   call void @llvm.lifetime.start.p0(i64 12, ptr nonnull %tmp.i)
   %w0.i3 = extractvalue %ArchxStr %common.ret.op.i52.i, 0
@@ -436,12 +436,12 @@ archx_fn_format_report.exit:                      ; preds = %loop.i.i, %archx_st
   %short.i = icmp samesign ult i64 %len.i5, 13
   br i1 %short.i, label %emit.i, label %emit.thread.i
 
-emit.thread.i:                                    ; preds = %archx_fn_format_report.exit
+emit.thread.i:                                    ; preds = %archx_fn_15_structs_regions_13_format_report.exit
   %raw.i6 = and i64 %w1.i4, -4
   %lptr.i = inttoptr i64 %raw.i6 to ptr
   br label %chk_nul.i
 
-emit.i:                                           ; preds = %archx_fn_format_report.exit
+emit.i:                                           ; preds = %archx_fn_15_structs_regions_13_format_report.exit
   %p4.i = lshr i64 %w0.i3, 32
   %p4_32.i = trunc nuw i64 %p4.i to i32
   store i32 %p4_32.i, ptr %tmp.i, align 4

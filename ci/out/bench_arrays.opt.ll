@@ -100,20 +100,20 @@ overflow.ok.12.i.i:                               ; preds = %overflow.ok.10.i.i
   store i64 %t28.i.i, ptr %t12.i.i, align 8
   %t31.i.i = add nuw nsw i64 %for.i.1.09.i.i, 1
   %exitcond.not.i.i = icmp eq i64 %t31.i.i, 1000000
-  br i1 %exitcond.not.i.i, label %archx_fn_vec_step.exit.i, label %for.fast.body.1.i.i
+  br i1 %exitcond.not.i.i, label %archx_fn_6_arrays_8_vec_step.exit.i, label %for.fast.body.1.i.i
 
-archx_fn_vec_step.exit.i:                         ; preds = %overflow.ok.12.i.i
+archx_fn_6_arrays_8_vec_step.exit.i:              ; preds = %overflow.ok.12.i.i
   %t103.i = getelementptr inbounds nuw i64, ptr %t21.i, i64 %for.r.80.020.i
   %t104.i = load i64, ptr %t103.i, align 8
   %t105.i = tail call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %var.checksum.79.019.i, i64 %t104.i)
   %t107.i = extractvalue { i64, i1 } %t105.i, 1
   br i1 %t107.i, label %overflow.add.36.i, label %overflow.ok.39.i
 
-overflow.add.36.i:                                ; preds = %archx_fn_vec_step.exit.i
+overflow.add.36.i:                                ; preds = %archx_fn_6_arrays_8_vec_step.exit.i
   tail call fastcc void @archx_int_overflow_fail()
   unreachable
 
-overflow.ok.39.i:                                 ; preds = %archx_fn_vec_step.exit.i
+overflow.ok.39.i:                                 ; preds = %archx_fn_6_arrays_8_vec_step.exit.i
   %t106.i = extractvalue { i64, i1 } %t105.i, 0
   %t111.i = sub nuw nsw i64 999999, %for.r.80.020.i
   %t117.i = getelementptr inbounds nuw i64, ptr %t21.i, i64 %t111.i
@@ -157,9 +157,9 @@ mod.ok.55.i:                                      ; preds = %for.body.49.i
   %t163.i = add nsw i64 %t162.i, %t156.i
   %t165.i = add nuw nsw i64 %for.i.139.022.i, 1
   %exitcond24.not.i = icmp eq i64 %t165.i, 1000000
-  br i1 %exitcond24.not.i, label %archx_fn_vec_kernel.exit, label %for.body.49.i
+  br i1 %exitcond24.not.i, label %archx_fn_6_arrays_10_vec_kernel.exit, label %for.body.49.i
 
-archx_fn_vec_kernel.exit:                         ; preds = %mod.ok.55.i
+archx_fn_6_arrays_10_vec_kernel.exit:             ; preds = %mod.ok.55.i
   tail call void @free(ptr nonnull %t21.i)
   tail call void @free(ptr %t12.i)
   tail call void @free(ptr %t3.i)
@@ -168,11 +168,11 @@ archx_fn_vec_kernel.exit:                         ; preds = %mod.ok.55.i
   %t4.i2 = icmp eq ptr %t3.i1, null
   br i1 %t4.i2, label %alloc.oom.3.i, label %alloc.ok.2.i
 
-alloc.oom.3.i:                                    ; preds = %archx_fn_vec_kernel.exit
+alloc.oom.3.i:                                    ; preds = %archx_fn_6_arrays_10_vec_kernel.exit
   tail call fastcc void @archx_oom_fail()
   unreachable
 
-alloc.ok.2.i:                                     ; preds = %archx_fn_vec_kernel.exit
+alloc.ok.2.i:                                     ; preds = %archx_fn_6_arrays_10_vec_kernel.exit
   tail call void @llvm.memset.p0.i64(ptr noundef nonnull align 16 dereferenceable(5000000) %t3.i1, i8 1, i64 5000000, i1 false)
   store i8 0, ptr %t3.i1, align 16
   %t18.i = getelementptr inbounds nuw i8, ptr %t3.i1, i64 1
@@ -265,9 +265,9 @@ for.step.35.i.1:                                  ; preds = %overflow.ok.41.i.1,
   %var.count.76.1.i.1 = phi i64 [ %t88.i.1, %overflow.ok.41.i.1 ], [ %var.count.76.1.i, %for.step.35.i ]
   %t91.i.1 = add nuw nsw i64 %for.i.77.026.i, 2
   %exitcond29.not.i.1 = icmp eq i64 %t91.i.1, 5000000
-  br i1 %exitcond29.not.i.1, label %archx_fn_sieve_count.exit, label %for.body.34.i
+  br i1 %exitcond29.not.i.1, label %archx_fn_6_arrays_11_sieve_count.exit, label %for.body.34.i
 
-archx_fn_sieve_count.exit:                        ; preds = %for.step.35.i.1
+archx_fn_6_arrays_11_sieve_count.exit:            ; preds = %for.step.35.i.1
   tail call void @free(ptr nonnull %t3.i1)
   %t3 = tail call i32 (ptr, ...) @printf(ptr nonnull dereferenceable(1) @.fmt.int, i64 %var.count.76.1.i.1)
   ret i32 0

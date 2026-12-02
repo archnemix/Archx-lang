@@ -8,7 +8,7 @@ source_filename = "loops.archx.lang"
 @.str.false = private unnamed_addr constant [6 x i8] c"false\00", align 1
 @.fmt.str.repr = private unnamed_addr constant [3 x i8] c"%s\00", align 1
 
-define internal fastcc i64 @archx_fn_sum_to(i64 %arg.n) {
+define internal fastcc i64 @archx_fn_5_loops_6_sum_to(i64 %arg.n) {
 entry:
   %var.total.0 = alloca i64, align 8
   %for.i.4 = alloca i64, align 8
@@ -64,7 +64,7 @@ entry:
   %for.last.i.31 = alloca i64, align 8
   %for.j.34 = alloca i64, align 8
   %for.last.j.35 = alloca i64, align 8
-  %t0 = call fastcc i64 @archx_fn_sum_to(i64 10)
+  %t0 = call fastcc i64 @archx_fn_5_loops_6_sum_to(i64 10)
   %t1 = call i32 (ptr, ...) @printf(ptr @.fmt.int, i64 %t0)
   store i64 5, ptr %var.n.2, align 8
   store i64 1, ptr %var.factorial.3, align 8

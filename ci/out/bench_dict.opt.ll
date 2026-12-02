@@ -1474,7 +1474,7 @@ archx_dict_drop_s_i.exit.i:                       ; preds = %archx_str_drop.exit
 archx_region_rewind_root.exit.i:                  ; preds = %archx_dict_drop_s_i.exit.i
   %t215.i = add nuw nsw i64 %for.r.4.0607.i, 1
   %exitcond629.not.i = icmp eq i64 %t215.i, 120
-  br i1 %exitcond629.not.i, label %archx_fn_run_str_bench.exit, label %archx_region_rewind_root.exit.i.for.body.1.backedge.i_crit_edge
+  br i1 %exitcond629.not.i, label %archx_fn_10_dict_bench_13_run_str_bench.exit, label %archx_region_rewind_root.exit.i.for.body.1.backedge.i_crit_edge
 
 archx_region_rewind_root.exit.i.for.body.1.backedge.i_crit_edge: ; preds = %archx_region_rewind_root.exit.i
   %cur.i.i.i.pre.pre = load ptr, ptr %func.region.i, align 8
@@ -1504,20 +1504,20 @@ loop.i.i:                                         ; preds = %archx_region_rewind
   %next.i.i = load ptr, ptr %cur.i.i, align 8
   call void @free(ptr nonnull %cur.i.i)
   %more.not.i.i = icmp eq ptr %next.i.i, null
-  br i1 %more.not.i.i, label %archx_fn_run_str_bench.exit, label %loop.i.i
+  br i1 %more.not.i.i, label %archx_fn_10_dict_bench_13_run_str_bench.exit, label %loop.i.i
 
-archx_fn_run_str_bench.exit:                      ; preds = %archx_region_rewind_root.exit.i, %loop.i.i
+archx_fn_10_dict_bench_13_run_str_bench.exit:     ; preds = %archx_region_rewind_root.exit.i, %loop.i.i
   call void @llvm.lifetime.end.p0(i64 32, ptr nonnull %func.region.i)
   %t117 = call i32 (ptr, ...) @printf(ptr nonnull dereferenceable(1) @.fmt.int, i64 %var.str_checksum.0.3.lcssa644.i)
   %hp.i.i113 = call noalias align 16 dereferenceable_or_null(64) ptr @calloc(i64 1, i64 64)
   %hnull.i.i114 = icmp eq ptr %hp.i.i113, null
   br i1 %hnull.i.i114, label %oom.i.i131, label %archx_dict_new.exit.i115
 
-oom.i.i131:                                       ; preds = %archx_fn_run_str_bench.exit
+oom.i.i131:                                       ; preds = %archx_fn_10_dict_bench_13_run_str_bench.exit
   call fastcc void @archx_oom_fail()
   unreachable
 
-archx_dict_new.exit.i115:                         ; preds = %archx_fn_run_str_bench.exit
+archx_dict_new.exit.i115:                         ; preds = %archx_fn_10_dict_bench_13_run_str_bench.exit
   %h_meta_gep.i.i = getelementptr inbounds nuw i8, ptr %hp.i.i113, i64 56
   store i64 34359740416, ptr %h_meta_gep.i.i, align 8
   %hpi.i.i = ptrtoint ptr %hp.i.i113 to i64
@@ -1851,9 +1851,9 @@ for.step.45.i:                                    ; preds = %overflow.ok.59.i, %
   %var.int_checksum.114.1.lcssa.i = phi i64 [ %var.int_checksum.114.038.i, %dlen.load.48.i ], [ %t156.i, %overflow.ok.59.i ]
   %t161.i129 = add nuw nsw i64 %for._pass.115.039.i, 1
   %exitcond45.not.i = icmp eq i64 %t161.i129, 40
-  br i1 %exitcond45.not.i, label %archx_fn_run_int_bench.exit, label %dlen.load.48.i
+  br i1 %exitcond45.not.i, label %archx_fn_10_dict_bench_13_run_int_bench.exit, label %dlen.load.48.i
 
-archx_fn_run_int_bench.exit:                      ; preds = %for.step.45.i
+archx_fn_10_dict_bench_13_run_int_bench.exit:     ; preds = %for.step.45.i
   %ctrl.i20.i = load ptr, ptr %ctrl_p.i.i.i, align 16
   call void @free(ptr %ctrl.i20.i)
   call void @free(ptr %t132.i)
@@ -1862,8 +1862,8 @@ archx_fn_run_int_bench.exit:                      ; preds = %for.step.45.i
   %t119 = call i32 (ptr, ...) @printf(ptr nonnull dereferenceable(1) @.fmt.int, i64 %var.int_checksum.114.1.lcssa.i)
   br label %loop.i
 
-loop.i:                                           ; preds = %archx_fn_run_int_bench.exit, %archx_str_drop.exit.i140
-  %i.i = phi i64 [ %inext.i, %archx_str_drop.exit.i140 ], [ 0, %archx_fn_run_int_bench.exit ]
+loop.i:                                           ; preds = %archx_fn_10_dict_bench_13_run_int_bench.exit, %archx_str_drop.exit.i140
+  %i.i = phi i64 [ %inext.i, %archx_str_drop.exit.i140 ], [ 0, %archx_fn_10_dict_bench_13_run_int_bench.exit ]
   %ep.i = getelementptr inbounds nuw %ArchxStr, ptr %var.vocab.4.sroa.26.3, i64 %i.i
   %t0.unpack.i = load i64, ptr %ep.i, align 8
   %t0.elt1.i = getelementptr inbounds nuw i8, ptr %ep.i, i64 8

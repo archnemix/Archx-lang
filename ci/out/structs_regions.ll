@@ -13,7 +13,7 @@ source_filename = "structs_regions.archx.lang"
 @.str.false = private unnamed_addr constant [6 x i8] c"false\00", align 1
 @.fmt.str.repr = private unnamed_addr constant [3 x i8] c"%s\00", align 1
 
-define internal fastcc i64 @archx_fn_advance(i64 %arg.n, i64 %arg.steps) {
+define internal fastcc i64 @archx_fn_15_structs_regions_7_advance(i64 %arg.n, i64 %arg.steps) {
 entry:
   %for.i.29 = alloca i64, align 8
   %for.last.i.30 = alloca i64, align 8
@@ -278,7 +278,7 @@ foreach.end.45:
   ret i64 %t116
 }
 
-define internal fastcc %ArchxStr @archx_fn_format_report(%ArchxStr %arg.label, i64 %arg.score) {
+define internal fastcc %ArchxStr @archx_fn_15_structs_regions_13_format_report(%ArchxStr %arg.label, i64 %arg.score) {
 entry:
   %func.region = alloca %ArchxRegion, align 8
   %for.i.15 = alloca i64, align 8
@@ -375,9 +375,9 @@ if.merge.13:
 
 define i32 @main() {
 entry:
-  %t0 = call fastcc i64 @archx_fn_advance(i64 32, i64 5)
+  %t0 = call fastcc i64 @archx_fn_15_structs_regions_7_advance(i64 32, i64 5)
   %t1 = call i32 (ptr, ...) @printf(ptr @.fmt.int, i64 %t0)
-  %t2 = call fastcc %ArchxStr @archx_fn_format_report(%ArchxStr { i64 7308332212187824138, i64 58709760767091 }, i64 %t0)
+  %t2 = call fastcc %ArchxStr @archx_fn_15_structs_regions_13_format_report(%ArchxStr { i64 7308332212187824138, i64 58709760767091 }, i64 %t0)
   call fastcc void @archx_str_print(%ArchxStr %t2, i1 true)
   call fastcc void @archx_str_drop(%ArchxStr %t2)
   ret i32 0

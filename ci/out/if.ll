@@ -10,7 +10,7 @@ source_filename = "if.archx.lang"
 @.str.0 = private unnamed_addr constant [4 x i8] c"big\00", align 4
 @.str.1 = private unnamed_addr constant [6 x i8] c"small\00", align 4
 
-define internal fastcc i64 @archx_fn_sign(i64 %arg.n) {
+define internal fastcc i64 @archx_fn_2_if_4_sign(i64 %arg.n) {
 entry:
   %t0 = icmp sgt i64 %arg.n, 0
   br i1 %t0, label %if.then.0, label %if.else.1
@@ -35,10 +35,10 @@ if.else.1:
   %t2 = call i32 (ptr, ...) @printf(ptr @.fmt.str, ptr @.str.1)
   br label %if.merge.2
 if.merge.2:
-  %t3 = call fastcc i64 @archx_fn_sign(i64 5)
+  %t3 = call fastcc i64 @archx_fn_2_if_4_sign(i64 5)
   %t4 = call i32 (ptr, ...) @printf(ptr @.fmt.int, i64 %t3)
   %t5 = sub i64 0, 5
-  %t6 = call fastcc i64 @archx_fn_sign(i64 %t5)
+  %t6 = call fastcc i64 @archx_fn_2_if_4_sign(i64 %t5)
   %t7 = call i32 (ptr, ...) @printf(ptr @.fmt.int, i64 %t6)
   %t8 = select i1 true, ptr @.str.true, ptr @.str.false
   %t9 = call i32 (ptr, ...) @printf(ptr @.fmt.str, ptr %t8)

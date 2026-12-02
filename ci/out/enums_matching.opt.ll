@@ -106,13 +106,13 @@ entry:
   %out_sso.i.sroa.6.sroa.5.sroa.0 = alloca i48, align 8
   %t0 = tail call noalias align 16 dereferenceable_or_null(40) ptr @malloc(i64 40)
   %t1 = icmp eq ptr %t0, null
-  br i1 %t1, label %alloc.oom.1, label %archx_fn_min_max_sum.exit
+  br i1 %t1, label %alloc.oom.1, label %archx_fn_14_enums_matching_11_min_max_sum.exit
 
 alloc.oom.1:                                      ; preds = %entry
   tail call fastcc void @archx_oom_fail()
   unreachable
 
-archx_fn_min_max_sum.exit:                        ; preds = %entry
+archx_fn_14_enums_matching_11_min_max_sum.exit:   ; preds = %entry
   store i64 12, ptr %t0, align 16
   %t3 = getelementptr inbounds nuw i8, ptr %t0, i64 8
   store i64 5, ptr %t3, align 8
@@ -133,7 +133,7 @@ oom.i.i:                                          ; preds = %alloc_heap.i.i
   tail call fastcc void @archx_oom_fail()
   unreachable
 
-chk_sso.i.i:                                      ; preds = %archx_fn_min_max_sum.exit
+chk_sso.i.i:                                      ; preds = %archx_fn_14_enums_matching_11_min_max_sum.exit
   %short.i.i = icmp samesign ult i32 %n32.i, 13
   br i1 %short.i.i, label %pack_sso.i.i, label %alloc_heap.i.i
 
@@ -166,8 +166,8 @@ copy_long.i.i:                                    ; preds = %alloc_heap.i.i
   %ls1.i.i = insertvalue %ArchxStr %ls0.i.i, i64 %htagged.i.i, 1
   br label %archx_str_from_int.exit
 
-archx_str_from_int.exit:                          ; preds = %archx_fn_min_max_sum.exit, %pack_sso.i.i, %copy_long.i.i
-  %common.ret.op.i.i = phi %ArchxStr [ %ss1.i.i, %pack_sso.i.i ], [ %ls1.i.i, %copy_long.i.i ], [ zeroinitializer, %archx_fn_min_max_sum.exit ]
+archx_str_from_int.exit:                          ; preds = %archx_fn_14_enums_matching_11_min_max_sum.exit, %pack_sso.i.i, %copy_long.i.i
+  %common.ret.op.i.i = phi %ArchxStr [ %ss1.i.i, %pack_sso.i.i ], [ %ls1.i.i, %copy_long.i.i ], [ zeroinitializer, %archx_fn_14_enums_matching_11_min_max_sum.exit ]
   call void @llvm.lifetime.end.p0(i64 16, ptr nonnull %sso.i.i)
   call void @llvm.lifetime.end.p0(i64 32, ptr nonnull %buf.i)
   call void @llvm.lifetime.start.p0(i64 12, ptr nonnull %btmp.i)
@@ -2122,45 +2122,45 @@ do_free.i272:                                     ; preds = %archx_str_drop.exit
 archx_str_drop.exit275:                           ; preds = %archx_str_drop.exit264, %do_free.i272
   %t6.i = load i64, ptr %t0, align 16
   %t8.i = icmp sgt i64 %t6.i, 20
-  br i1 %t8.i, label %archx_fn_find_gt.exit, label %enum.step.2.i
+  br i1 %t8.i, label %archx_fn_14_enums_matching_7_find_gt.exit, label %enum.step.2.i
 
 enum.step.2.i:                                    ; preds = %archx_str_drop.exit275
   %t6.1.i = load i64, ptr %t3, align 8
   %t8.1.i = icmp sgt i64 %t6.1.i, 20
-  br i1 %t8.1.i, label %archx_fn_find_gt.exit.thread2012, label %enum.step.2.1.i
+  br i1 %t8.1.i, label %archx_fn_14_enums_matching_7_find_gt.exit.thread2012, label %enum.step.2.1.i
 
 enum.step.2.1.i:                                  ; preds = %enum.step.2.i
   %t6.2.i = load i64, ptr %t4, align 16
   %t8.2.i = icmp sgt i64 %t6.2.i, 20
-  br i1 %t8.2.i, label %archx_fn_find_gt.exit.thread2012, label %enum.step.2.2.i
+  br i1 %t8.2.i, label %archx_fn_14_enums_matching_7_find_gt.exit.thread2012, label %enum.step.2.2.i
 
 enum.step.2.2.i:                                  ; preds = %enum.step.2.1.i
   %t6.3.i = load i64, ptr %t5, align 8
   %t8.3.i = icmp sgt i64 %t6.3.i, 20
-  br i1 %t8.3.i, label %archx_fn_find_gt.exit.thread2012, label %enum.step.2.3.i
+  br i1 %t8.3.i, label %archx_fn_14_enums_matching_7_find_gt.exit.thread2012, label %enum.step.2.3.i
 
 enum.step.2.3.i:                                  ; preds = %enum.step.2.2.i
   %t6.4.i = load i64, ptr %t6, align 16
   %t8.4.i = icmp sgt i64 %t6.4.i, 20
-  br i1 %t8.4.i, label %archx_fn_find_gt.exit.thread2012, label %enum.step.2.i1662
+  br i1 %t8.4.i, label %archx_fn_14_enums_matching_7_find_gt.exit.thread2012, label %enum.step.2.i1662
 
-archx_fn_find_gt.exit.thread2012:                 ; preds = %enum.step.2.i, %enum.step.2.1.i, %enum.step.2.2.i, %enum.step.2.3.i
+archx_fn_14_enums_matching_7_find_gt.exit.thread2012: ; preds = %enum.step.2.i, %enum.step.2.1.i, %enum.step.2.2.i, %enum.step.2.3.i
   %enum.pos.2.03.lcssa.i.ph = phi i64 [ 4, %enum.step.2.3.i ], [ 3, %enum.step.2.2.i ], [ 2, %enum.step.2.1.i ], [ 1, %enum.step.2.i ]
   %t11.i2014 = insertvalue { i1, i64 } { i1 true, i64 undef }, i64 %enum.pos.2.03.lcssa.i.ph, 1
   br label %enum.step.2.i1662
 
-archx_fn_find_gt.exit:                            ; preds = %archx_str_drop.exit275
+archx_fn_14_enums_matching_7_find_gt.exit:        ; preds = %archx_str_drop.exit275
   %t8.i1661 = icmp samesign ugt i64 %t6.i, 500
   br i1 %t8.i1661, label %if.then.4.i1679, label %enum.step.2.i1662
 
-if.then.4.i1679:                                  ; preds = %enum.step.2.3.i1674, %enum.step.2.2.i1670, %enum.step.2.1.i1666, %enum.step.2.i1662, %archx_fn_find_gt.exit
-  %common.ret.op.i16592010 = phi { i1, i64 } [ { i1 true, i64 0 }, %archx_fn_find_gt.exit ], [ %common.ret.op.i16592011, %enum.step.2.i1662 ], [ %common.ret.op.i16592011, %enum.step.2.1.i1666 ], [ %common.ret.op.i16592011, %enum.step.2.2.i1670 ], [ %common.ret.op.i16592011, %enum.step.2.3.i1674 ]
-  %enum.pos.2.03.lcssa.i1680 = phi i64 [ 0, %archx_fn_find_gt.exit ], [ 1, %enum.step.2.i1662 ], [ 2, %enum.step.2.1.i1666 ], [ 3, %enum.step.2.2.i1670 ], [ 4, %enum.step.2.3.i1674 ]
+if.then.4.i1679:                                  ; preds = %enum.step.2.3.i1674, %enum.step.2.2.i1670, %enum.step.2.1.i1666, %enum.step.2.i1662, %archx_fn_14_enums_matching_7_find_gt.exit
+  %common.ret.op.i16592010 = phi { i1, i64 } [ { i1 true, i64 0 }, %archx_fn_14_enums_matching_7_find_gt.exit ], [ %common.ret.op.i16592011, %enum.step.2.i1662 ], [ %common.ret.op.i16592011, %enum.step.2.1.i1666 ], [ %common.ret.op.i16592011, %enum.step.2.2.i1670 ], [ %common.ret.op.i16592011, %enum.step.2.3.i1674 ]
+  %enum.pos.2.03.lcssa.i1680 = phi i64 [ 0, %archx_fn_14_enums_matching_7_find_gt.exit ], [ 1, %enum.step.2.i1662 ], [ 2, %enum.step.2.1.i1666 ], [ 3, %enum.step.2.2.i1670 ], [ 4, %enum.step.2.3.i1674 ]
   %t11.i1681 = insertvalue { i1, i64 } { i1 true, i64 undef }, i64 %enum.pos.2.03.lcssa.i1680, 1
-  br label %archx_fn_find_gt.exit1682
+  br label %archx_fn_14_enums_matching_7_find_gt.exit1682
 
-enum.step.2.i1662:                                ; preds = %enum.step.2.3.i, %archx_fn_find_gt.exit.thread2012, %archx_fn_find_gt.exit
-  %common.ret.op.i16592011 = phi { i1, i64 } [ { i1 true, i64 0 }, %archx_fn_find_gt.exit ], [ %t11.i2014, %archx_fn_find_gt.exit.thread2012 ], [ zeroinitializer, %enum.step.2.3.i ]
+enum.step.2.i1662:                                ; preds = %enum.step.2.3.i, %archx_fn_14_enums_matching_7_find_gt.exit.thread2012, %archx_fn_14_enums_matching_7_find_gt.exit
+  %common.ret.op.i16592011 = phi { i1, i64 } [ { i1 true, i64 0 }, %archx_fn_14_enums_matching_7_find_gt.exit ], [ %t11.i2014, %archx_fn_14_enums_matching_7_find_gt.exit.thread2012 ], [ zeroinitializer, %enum.step.2.3.i ]
   %t6.1.i1664 = load i64, ptr %t3, align 8
   %t8.1.i1665 = icmp sgt i64 %t6.1.i1664, 500
   br i1 %t8.1.i1665, label %if.then.4.i1679, label %enum.step.2.1.i1666
@@ -2178,15 +2178,15 @@ enum.step.2.2.i1670:                              ; preds = %enum.step.2.1.i1666
 enum.step.2.3.i1674:                              ; preds = %enum.step.2.2.i1670
   %t6.4.i1676 = load i64, ptr %t6, align 16
   %t8.4.i1677 = icmp sgt i64 %t6.4.i1676, 500
-  br i1 %t8.4.i1677, label %if.then.4.i1679, label %archx_fn_find_gt.exit1682
+  br i1 %t8.4.i1677, label %if.then.4.i1679, label %archx_fn_14_enums_matching_7_find_gt.exit1682
 
-archx_fn_find_gt.exit1682:                        ; preds = %if.then.4.i1679, %enum.step.2.3.i1674
+archx_fn_14_enums_matching_7_find_gt.exit1682:    ; preds = %if.then.4.i1679, %enum.step.2.3.i1674
   %common.ret.op.i16592009 = phi { i1, i64 } [ %common.ret.op.i16592010, %if.then.4.i1679 ], [ %common.ret.op.i16592011, %enum.step.2.3.i1674 ]
   %common.ret.op.i1678 = phi { i1, i64 } [ %t11.i1681, %if.then.4.i1679 ], [ zeroinitializer, %enum.step.2.3.i1674 ]
   %t57 = extractvalue { i1, i64 } %common.ret.op.i16592009, 0
   br i1 %t57, label %if.then.2, label %if.merge.4
 
-if.then.2:                                        ; preds = %archx_fn_find_gt.exit1682
+if.then.2:                                        ; preds = %archx_fn_14_enums_matching_7_find_gt.exit1682
   %t58 = extractvalue { i1, i64 } %common.ret.op.i16592009, 1
   %t60 = icmp ugt i64 %t58, 4
   br i1 %t60, label %idx.oob.6, label %idx.ok.5
@@ -2701,7 +2701,7 @@ do_free.i327:                                     ; preds = %archx_str_drop.exit
   call void @free(ptr %ptr.i329)
   br label %if.merge.4
 
-if.merge.4:                                       ; preds = %do_free.i327, %archx_str_drop.exit319, %archx_fn_find_gt.exit1682
+if.merge.4:                                       ; preds = %do_free.i327, %archx_str_drop.exit319, %archx_fn_14_enums_matching_7_find_gt.exit1682
   %t70 = extractvalue { i1, i64 } %common.ret.op.i1678, 0
   br i1 %t70, label %stropt.some.7, label %build.i1292.thread2221
 
@@ -3108,7 +3108,7 @@ match.body.3.i:                                   ; preds = %pat.enum.ok.2.i
 
 archx_str_concat.exit.thread.i:                   ; preds = %match.body.3.i
   call void @llvm.lifetime.end.p0(i64 12, ptr nonnull %btmp.i.i)
-  br label %archx_fn_describe_shape.exit
+  br label %archx_fn_14_enums_matching_14_describe_shape.exit
 
 calc_tot.i.i:                                     ; preds = %match.body.3.i
   %tot.i.i = add nuw nsw i64 %blen.i162.i, 13
@@ -3154,13 +3154,13 @@ archx_str_concat.exit.i:                          ; preds = %build.i.i
   %tag.i.i1895 = and i64 %newret2250, 1
   %owned.not.i.i1896 = icmp eq i64 %tag.i.i1895, 0
   %or.cond.i1897 = select i1 %bshort.i.i, i1 true, i1 %owned.not.i.i1896
-  br i1 %or.cond.i1897, label %archx_fn_describe_shape.exit, label %do_free.i.i1898
+  br i1 %or.cond.i1897, label %archx_fn_14_enums_matching_14_describe_shape.exit, label %do_free.i.i1898
 
 do_free.i.i1898:                                  ; preds = %archx_str_concat.exit.i
   %raw.i.i1899 = and i64 %newret2250, -2
   %ptr.i.i1900 = inttoptr i64 %raw.i.i1899 to ptr
   call void @free(ptr %ptr.i.i1900)
-  br label %archx_fn_describe_shape.exit
+  br label %archx_fn_14_enums_matching_14_describe_shape.exit
 
 pat.enum.ok.6.i:                                  ; preds = %pat.enum.ok.2.i
   call void @llvm.lifetime.start.p0(i64 12, ptr nonnull %btmp.i159.i)
@@ -3168,7 +3168,7 @@ pat.enum.ok.6.i:                                  ; preds = %pat.enum.ok.2.i
 
 archx_str_concat.exit194.thread.i:                ; preds = %pat.enum.ok.6.i
   call void @llvm.lifetime.end.p0(i64 12, ptr nonnull %btmp.i159.i)
-  br label %archx_fn_describe_shape.exit
+  br label %archx_fn_14_enums_matching_14_describe_shape.exit
 
 calc_tot.i164.i:                                  ; preds = %pat.enum.ok.6.i
   %tot.i165.i = add nuw nsw i64 %blen.i162.i, 7
@@ -3207,7 +3207,7 @@ archx_str_concat.exit194.thread769.i:             ; preds = %build.i172.i
   %rs0.i.pn772.i = insertvalue %ArchxStr poison, i64 %out_sso.i.sroa.0.sroa.0.0.insert.insert.pn771.i, 0
   %common.ret.op.i186773.i = insertvalue %ArchxStr %rs0.i.pn772.i, i64 %out_sso.i.sroa.6.sroa.0.0.insert.insert.i, 1
   call void @llvm.lifetime.end.p0(i64 12, ptr nonnull %btmp.i159.i)
-  br label %archx_fn_describe_shape.exit
+  br label %archx_fn_14_enums_matching_14_describe_shape.exit
 
 alloc_heap.i.i1902:                               ; preds = %build.i172.i, %build.i172.thread.i
   %bptr.i173768.i = phi ptr [ %blptr.i171.i, %build.i172.thread.i ], [ %btmp.i159.i, %build.i172.i ]
@@ -3230,13 +3230,13 @@ archx_str_concat.exit194.i:                       ; preds = %alloc_heap.i.i1902
   %tag.i65.i = and i64 %newret2250, 1
   %owned.not.i66.i = icmp eq i64 %tag.i65.i, 0
   %or.cond742.i = select i1 %bshort.i168.i, i1 true, i1 %owned.not.i66.i
-  br i1 %or.cond742.i, label %archx_fn_describe_shape.exit, label %do_free.i67.i
+  br i1 %or.cond742.i, label %archx_fn_14_enums_matching_14_describe_shape.exit, label %do_free.i67.i
 
 do_free.i67.i:                                    ; preds = %archx_str_concat.exit194.i
   %raw.i68.i = and i64 %newret2250, -2
   %ptr.i69.i = inttoptr i64 %raw.i68.i to ptr
   call void @free(ptr %ptr.i69.i)
-  br label %archx_fn_describe_shape.exit
+  br label %archx_fn_14_enums_matching_14_describe_shape.exit
 
 pat.enum.ok.8.i:                                  ; preds = %archx_enum_clone_Shape.exit
   %2 = bitcast i64 %t129.unpack58.unpack to double
@@ -3256,7 +3256,7 @@ match.body.9.i:                                   ; preds = %pat.enum.ok.8.i
 
 archx_str_concat.exit244.thread.i:                ; preds = %match.body.9.i
   call void @llvm.lifetime.end.p0(i64 12, ptr nonnull %btmp.i196.i)
-  br label %archx_fn_describe_shape.exit
+  br label %archx_fn_14_enums_matching_14_describe_shape.exit
 
 calc_tot.i202.i:                                  ; preds = %match.body.9.i
   %tot.i203.i = add nuw nsw i64 %blen.i200.i, 7
@@ -3295,7 +3295,7 @@ archx_str_concat.exit244.thread780.i:             ; preds = %build.i211.i
   %rs0.i236.pn783.i = insertvalue %ArchxStr poison, i64 %out_sso.i197.sroa.0.sroa.0.0.insert.insert.pn782.i, 0
   %common.ret.op.i227784.i = insertvalue %ArchxStr %rs0.i236.pn783.i, i64 %out_sso.i197.sroa.6.sroa.0.0.insert.insert.i, 1
   call void @llvm.lifetime.end.p0(i64 12, ptr nonnull %btmp.i196.i)
-  br label %archx_fn_describe_shape.exit
+  br label %archx_fn_14_enums_matching_14_describe_shape.exit
 
 alloc_heap.i214.i:                                ; preds = %build.i211.i, %build.i211.thread.i
   %bptr.i212779.i = phi ptr [ %blptr.i210.i, %build.i211.thread.i ], [ %btmp.i196.i, %build.i211.i ]
@@ -3318,13 +3318,13 @@ archx_str_concat.exit244.i:                       ; preds = %alloc_heap.i214.i
   %tag.i76.i = and i64 %newret2254, 1
   %owned.not.i77.i = icmp eq i64 %tag.i76.i, 0
   %or.cond743.i = select i1 %bshort.i207.i, i1 true, i1 %owned.not.i77.i
-  br i1 %or.cond743.i, label %archx_fn_describe_shape.exit, label %do_free.i78.i
+  br i1 %or.cond743.i, label %archx_fn_14_enums_matching_14_describe_shape.exit, label %do_free.i78.i
 
 do_free.i78.i:                                    ; preds = %archx_str_concat.exit244.i
   %raw.i79.i = and i64 %newret2254, -2
   %ptr.i80.i = inttoptr i64 %raw.i79.i to ptr
   call void @free(ptr %ptr.i80.i)
-  br label %archx_fn_describe_shape.exit
+  br label %archx_fn_14_enums_matching_14_describe_shape.exit
 
 pat.enum.ok.12.i:                                 ; preds = %pat.enum.ok.8.i
   call void @llvm.lifetime.start.p0(i64 12, ptr nonnull %btmp.i246.i)
@@ -3332,7 +3332,7 @@ pat.enum.ok.12.i:                                 ; preds = %pat.enum.ok.8.i
 
 archx_str_concat.exit294.thread.i:                ; preds = %pat.enum.ok.12.i
   call void @llvm.lifetime.end.p0(i64 12, ptr nonnull %btmp.i246.i)
-  br label %archx_fn_describe_shape.exit
+  br label %archx_fn_14_enums_matching_14_describe_shape.exit
 
 calc_tot.i252.i:                                  ; preds = %pat.enum.ok.12.i
   %tot.i253.i = add nuw nsw i64 %blen.i200.i, 5
@@ -3371,7 +3371,7 @@ archx_str_concat.exit294.thread791.i:             ; preds = %build.i261.i
   %rs0.i286.pn794.i = insertvalue %ArchxStr poison, i64 %out_sso.i247.sroa.0.sroa.0.0.insert.insert.pn793.i, 0
   %common.ret.op.i277795.i = insertvalue %ArchxStr %rs0.i286.pn794.i, i64 %out_sso.i247.sroa.6.sroa.0.0.insert.insert.i, 1
   call void @llvm.lifetime.end.p0(i64 12, ptr nonnull %btmp.i246.i)
-  br label %archx_fn_describe_shape.exit
+  br label %archx_fn_14_enums_matching_14_describe_shape.exit
 
 alloc_heap.i264.i:                                ; preds = %build.i261.i, %build.i261.thread.i
   %bptr.i262790.i = phi ptr [ %blptr.i260.i, %build.i261.thread.i ], [ %btmp.i246.i, %build.i261.i ]
@@ -3394,13 +3394,13 @@ archx_str_concat.exit294.i:                       ; preds = %alloc_heap.i264.i
   %tag.i87.i = and i64 %newret2254, 1
   %owned.not.i88.i = icmp eq i64 %tag.i87.i, 0
   %or.cond744.i = select i1 %bshort.i257.i, i1 true, i1 %owned.not.i88.i
-  br i1 %or.cond744.i, label %archx_fn_describe_shape.exit, label %do_free.i89.i
+  br i1 %or.cond744.i, label %archx_fn_14_enums_matching_14_describe_shape.exit, label %do_free.i89.i
 
 do_free.i89.i:                                    ; preds = %archx_str_concat.exit294.i
   %raw.i90.i = and i64 %newret2254, -2
   %ptr.i91.i = inttoptr i64 %raw.i90.i to ptr
   call void @free(ptr %ptr.i91.i)
-  br label %archx_fn_describe_shape.exit
+  br label %archx_fn_14_enums_matching_14_describe_shape.exit
 
 dup_heap.i.i1903:                                 ; preds = %archx_enum_clone_Shape.exit.thread.i
   %dst.i.i1904 = call noalias align 16 ptr @malloc(i64 %len.i569.i.pre-phi)
@@ -4056,20 +4056,20 @@ v.2.i689.i:                                       ; preds = %do_free.i155.i, %ar
   %tag.i.i692.i = and i64 %t3.fca.1.extract.i.i.pre-phi, 1
   %owned.not.i.i693.i = icmp eq i64 %tag.i.i692.i, 0
   %or.cond.i694.i = select i1 %long.i570.i, i1 true, i1 %owned.not.i.i693.i
-  br i1 %or.cond.i694.i, label %archx_fn_describe_shape.exit, label %do_free.i.i695.i
+  br i1 %or.cond.i694.i, label %archx_fn_14_enums_matching_14_describe_shape.exit, label %do_free.i.i695.i
 
 do_free.i.i695.i:                                 ; preds = %v.2.i689.i
   %raw.i.i696.i = and i64 %t3.fca.1.extract.i.i.pre-phi, -2
   %ptr.i.i697.i = inttoptr i64 %raw.i.i696.i to ptr
   call void @free(ptr %ptr.i.i697.i)
-  br label %archx_fn_describe_shape.exit
+  br label %archx_fn_14_enums_matching_14_describe_shape.exit
 
 archx_enum_drop_Shape.exit710.i:                  ; preds = %archx_enum_clone_Shape.exit
   %t90.i = icmp eq i64 %t129.unpack, 3
   call void @llvm.assume(i1 %t90.i)
-  br label %archx_fn_describe_shape.exit
+  br label %archx_fn_14_enums_matching_14_describe_shape.exit
 
-archx_fn_describe_shape.exit:                     ; preds = %archx_str_concat.exit.thread.i, %archx_str_concat.exit.i, %do_free.i.i1898, %archx_str_concat.exit194.thread.i, %archx_str_concat.exit194.thread769.i, %archx_str_concat.exit194.i, %do_free.i67.i, %archx_str_concat.exit244.thread.i, %archx_str_concat.exit244.thread780.i, %archx_str_concat.exit244.i, %do_free.i78.i, %archx_str_concat.exit294.thread.i, %archx_str_concat.exit294.thread791.i, %archx_str_concat.exit294.i, %do_free.i89.i, %v.2.i689.i, %do_free.i.i695.i, %archx_enum_drop_Shape.exit710.i
+archx_fn_14_enums_matching_14_describe_shape.exit: ; preds = %archx_str_concat.exit.thread.i, %archx_str_concat.exit.i, %do_free.i.i1898, %archx_str_concat.exit194.thread.i, %archx_str_concat.exit194.thread769.i, %archx_str_concat.exit194.i, %do_free.i67.i, %archx_str_concat.exit244.thread.i, %archx_str_concat.exit244.thread780.i, %archx_str_concat.exit244.i, %do_free.i78.i, %archx_str_concat.exit294.thread.i, %archx_str_concat.exit294.thread791.i, %archx_str_concat.exit294.i, %do_free.i89.i, %v.2.i689.i, %do_free.i.i695.i, %archx_enum_drop_Shape.exit710.i
   %dst.sroa.5.0.i2061 = phi i64 [ %t129.unpack58.unpack61, %archx_enum_drop_Shape.exit710.i ], [ %t129.unpack58.unpack61, %archx_str_concat.exit.thread.i ], [ %t129.unpack58.unpack61, %archx_str_concat.exit.i ], [ %t129.unpack58.unpack61, %do_free.i.i1898 ], [ %t129.unpack58.unpack61, %archx_str_concat.exit194.thread.i ], [ %t129.unpack58.unpack61, %archx_str_concat.exit194.i ], [ %t129.unpack58.unpack61, %do_free.i67.i ], [ %t129.unpack58.unpack61, %archx_str_concat.exit244.thread.i ], [ %t129.unpack58.unpack61, %archx_str_concat.exit244.i ], [ %t129.unpack58.unpack61, %do_free.i78.i ], [ %t129.unpack58.unpack61, %archx_str_concat.exit294.thread.i ], [ %t129.unpack58.unpack61, %archx_str_concat.exit294.i ], [ %t129.unpack58.unpack61, %do_free.i89.i ], [ %t3.fca.1.extract.i, %v.2.i689.i ], [ %t3.fca.1.extract.i, %do_free.i.i695.i ], [ %t129.unpack58.unpack61, %archx_str_concat.exit194.thread769.i ], [ %t129.unpack58.unpack61, %archx_str_concat.exit244.thread780.i ], [ %t129.unpack58.unpack61, %archx_str_concat.exit294.thread791.i ]
   %dst.sroa.2.0.i2059 = phi i64 [ %t129.unpack58.unpack, %archx_enum_drop_Shape.exit710.i ], [ %t129.unpack58.unpack, %archx_str_concat.exit.thread.i ], [ %t129.unpack58.unpack, %archx_str_concat.exit.i ], [ %t129.unpack58.unpack, %do_free.i.i1898 ], [ %t129.unpack58.unpack, %archx_str_concat.exit194.thread.i ], [ %t129.unpack58.unpack, %archx_str_concat.exit194.i ], [ %t129.unpack58.unpack, %do_free.i67.i ], [ %t129.unpack58.unpack, %archx_str_concat.exit244.thread.i ], [ %t129.unpack58.unpack, %archx_str_concat.exit244.i ], [ %t129.unpack58.unpack, %do_free.i78.i ], [ %t129.unpack58.unpack, %archx_str_concat.exit294.thread.i ], [ %t129.unpack58.unpack, %archx_str_concat.exit294.i ], [ %t129.unpack58.unpack, %do_free.i89.i ], [ %t3.fca.0.extract.i, %v.2.i689.i ], [ %t3.fca.0.extract.i, %do_free.i.i695.i ], [ %t129.unpack58.unpack, %archx_str_concat.exit194.thread769.i ], [ %t129.unpack58.unpack, %archx_str_concat.exit244.thread780.i ], [ %t129.unpack58.unpack, %archx_str_concat.exit294.thread791.i ]
   %common.ret.op.i1887 = phi %ArchxStr [ { i64 8390326386350358533, i64 121 }, %archx_enum_drop_Shape.exit710.i ], [ { i64 7454127449735954445, i64 ptrtoint (ptr @.str.0 to i64) }, %archx_str_concat.exit.thread.i ], [ %ls1.i.i1894, %archx_str_concat.exit.i ], [ %ls1.i.i1894, %do_free.i.i1898 ], [ { i64 7165905831022559239, i64 3827052 }, %archx_str_concat.exit194.thread.i ], [ %common.ret.op.i186.i, %archx_str_concat.exit194.i ], [ %common.ret.op.i186.i, %do_free.i67.i ], [ { i64 7022643932689334279, i64 3827058 }, %archx_str_concat.exit244.thread.i ], [ %common.ret.op.i227.i, %archx_str_concat.exit244.i ], [ %common.ret.op.i227.i, %do_free.i78.i ], [ { i64 8386658471394672645, i64 58 }, %archx_str_concat.exit294.thread.i ], [ %common.ret.op.i277.i, %archx_str_concat.exit294.i ], [ %common.ret.op.i277.i, %do_free.i89.i ], [ %common.ret.op.i495735.i, %v.2.i689.i ], [ %common.ret.op.i495735.i, %do_free.i.i695.i ], [ %common.ret.op.i186773.i, %archx_str_concat.exit194.thread769.i ], [ %common.ret.op.i227784.i, %archx_str_concat.exit244.thread780.i ], [ %common.ret.op.i277795.i, %archx_str_concat.exit294.thread791.i ]
@@ -4083,12 +4083,12 @@ archx_fn_describe_shape.exit:                     ; preds = %archx_str_concat.ex
   %short.i1917 = icmp samesign ult i64 %len.i1916, 13
   br i1 %short.i1917, label %emit.i1938, label %emit.thread.i1918
 
-emit.thread.i1918:                                ; preds = %archx_fn_describe_shape.exit
+emit.thread.i1918:                                ; preds = %archx_fn_14_enums_matching_14_describe_shape.exit
   %raw.i1919 = and i64 %w1.i1915, -4
   %lptr.i1920 = inttoptr i64 %raw.i1919 to ptr
   br label %chk_nul.i1921
 
-emit.i1938:                                       ; preds = %archx_fn_describe_shape.exit
+emit.i1938:                                       ; preds = %archx_fn_14_enums_matching_14_describe_shape.exit
   %p4.i1939 = lshr i64 %w0.i1914, 32
   %p4_32.i1940 = trunc nuw i64 %p4.i1939 to i32
   store i32 %p4_32.i1940, ptr %tmp.i1913, align 4

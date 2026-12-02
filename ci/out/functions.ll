@@ -8,7 +8,7 @@ source_filename = "functions.archx.lang"
 @.str.false = private unnamed_addr constant [6 x i8] c"false\00", align 1
 @.fmt.str.repr = private unnamed_addr constant [3 x i8] c"%s\00", align 1
 
-define internal fastcc i64 @archx_fn_add(i64 %arg.a, i64 %arg.b) {
+define internal fastcc i64 @archx_fn_9_functions_3_add(i64 %arg.a, i64 %arg.b) {
 entry:
   %t0 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %arg.a, i64 %arg.b)
   %t1 = extractvalue { i64, i1 } %t0, 0
@@ -23,7 +23,7 @@ overflow.ok.1:
 
 define i32 @main() {
 entry:
-  %t0 = call fastcc i64 @archx_fn_add(i64 40, i64 2)
+  %t0 = call fastcc i64 @archx_fn_9_functions_3_add(i64 40, i64 2)
   %t1 = call i32 (ptr, ...) @printf(ptr @.fmt.int, i64 %t0)
   ret i32 0
 }
