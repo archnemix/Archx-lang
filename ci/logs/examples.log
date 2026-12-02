@@ -1,0 +1,125 @@
+== emit-ir: hello ==
+exit=0
+== compile: hello ==
+exit=0
+compiled `examples/hello.archx.lang` -> `/tmp/archx-hello`
+== run: hello ==
+exit=0
+Hello, Archx!
+single quotes work too
+42
+== emit-ir: functions ==
+exit=0
+== compile: functions ==
+exit=0
+compiled `examples/functions.archx.lang` -> `/tmp/archx-functions`
+== run: functions ==
+exit=0
+42
+== emit-ir: if ==
+exit=0
+== compile: if ==
+exit=0
+compiled `examples/if.archx.lang` -> `/tmp/archx-if`
+== run: if ==
+exit=0
+big
+1
+-1
+true
+true
+true
+== emit-ir: loops ==
+exit=0
+== compile: loops ==
+exit=0
+compiled `examples/loops.archx.lang` -> `/tmp/archx-loops`
+== run: loops ==
+exit=0
+55
+120
+0
+1
+2
+4
+5
+6
+10
+== emit-ir: arrays ==
+exit=0
+== compile: arrays ==
+exit=0
+compiled `examples/arrays.archx.lang` -> `/tmp/archx-arrays`
+== run: arrays ==
+exit=0
+[10, 25, 30, 40]
+4
+40
+[10, 20, 30]
+300
+25
+B
+true
+5
+== emit-ir: structs_regions ==
+exit=0
+== compile: structs_regions ==
+exit=0
+compiled `examples/structs_regions.archx.lang` -> `/tmp/archx-structs_regions`
+== run: structs_regions ==
+exit=0
+3040
+report:milestone5:ok
+== emit-ir: pythonic ==
+exit=0
+== compile: pythonic ==
+exit=0
+compiled `examples/pythonic.archx.lang` -> `/tmp/archx-pythonic`
+== run: pythonic ==
+exit=0
+sample #5 = 7.5
+words: | 4 | FAST
+mean=4.5, countdown=30, buf900=90
+== emit-ir: collections_dynamic ==
+exit=0
+== compile: collections_dynamic ==
+exit=0
+compiled `examples/collections_dynamic.archx.lang` -> `/tmp/archx-collections_dynamic`
+== run: collections_dynamic ==
+exit=0
+region score: 70
+unique count: 4 has 42: true
+middle slice: [20, 30, 40, 50]
+reversed step: [60, 40, 20]
+prefix: Archx version: v0.7.0
+payload: Archx items: 4 age: 20
+before rebind: str(Abdullah)
+after rebind: int(25)
+rebound list: list(len=3) last: 7
+== emit-ir: enums_matching ==
+exit=0
+== compile: enums_matching ==
+exit=0
+compiled `examples/enums_matching.archx.lang` -> `/tmp/archx-enums_matching`
+== run: enums_matching ==
+exit=0
+stats=5,42,86
+swap=99,10 tup=archx:true len=3
+found=42 at 2
+missing=None
+circle:3.5
+large-circle:12.0
+square:16.0
+rect:15.0
+long_region_allocated_shape_identifier@7,9
+empty
+== optimized IR (clang -O2) ==
+hello.opt.ll exit=0
+functions.opt.ll exit=0
+if.opt.ll exit=0
+loops.opt.ll exit=0
+arrays.opt.ll exit=0
+structs_regions.opt.ll exit=0
+pythonic.opt.ll exit=0
+collections_dynamic.opt.ll exit=0
+enums_matching.opt.ll exit=0

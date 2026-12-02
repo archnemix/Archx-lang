@@ -1,0 +1,10 @@
+# archx: dialect=compat, version=1
+print(list(range(3)))
+print(list(range(5, 0, -1)))
+print(list(range(2, 8, 2)))
+print(sum(range(5)))
+print(len(range(10)))
+print(list(enumerate(['a', 'b'])))
+print(list(enumerate([10, 20], 5)))
+print(list(range(0)))
+print(list(zip(['a', 'b'], [1, 2])))
