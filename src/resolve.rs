@@ -561,9 +561,9 @@ mod tests {
         let dir = write_project(
             "topo",
             &[
-                ("main.ax.lang", "# archx: dialect=compat\nimport util\nimport lib\nprint('ok')\n"),
-                ("util.ax.lang", "# archx: dialect=compat\nimport lib\nprint('util')\n"),
-                ("lib.ax.lang", "# archx: dialect=compat\nprint('lib')\n"),
+                ("main.ax.lang", "# archx: dialect=compat, version=1\nimport util\nimport lib\nprint('ok')\n"),
+                ("util.ax.lang", "# archx: dialect=compat, version=1\nimport lib\nprint('util')\n"),
+                ("lib.ax.lang", "# archx: dialect=compat, version=1\nprint('lib')\n"),
             ],
         );
         let resolution = resolve_root(&dir, "main.ax.lang").unwrap();
@@ -577,8 +577,8 @@ mod tests {
         let dir = write_project(
             "cycle",
             &[
-                ("a.ax.lang", "# archx: dialect=compat\nimport b\nprint('a')\n"),
-                ("b.ax.lang", "# archx: dialect=compat\nimport a\nprint('b')\n"),
+                ("a.ax.lang", "# archx: dialect=compat, version=1\nimport b\nprint('a')\n"),
+                ("b.ax.lang", "# archx: dialect=compat, version=1\nimport a\nprint('b')\n"),
             ],
         );
         let err = resolve_root(&dir, "a.ax.lang").unwrap_err();
@@ -593,7 +593,7 @@ mod tests {
     fn missing_module_is_e0507() {
         let dir = write_project(
             "missing",
-            &[("main.ax.lang", "# archx: dialect=compat\nimport absent\nprint('x')\n")],
+            &[("main.ax.lang", "# archx: dialect=compat, version=1\nimport absent\nprint('x')\n")],
         );
         let err = resolve_root(&dir, "main.ax.lang").unwrap_err();
         assert!(format!("{err}").contains("E0507"));
@@ -607,10 +607,10 @@ mod tests {
             &[
                 (
                     "main.ax.lang",
-                    "# archx: dialect=compat\nimport one\nimport two\nfrom two import one\nprint('x')\n",
+                    "# archx: dialect=compat, version=1\nimport one\nimport two\nfrom two import one\nprint('x')\n",
                 ),
-                ("one.ax.lang", "# archx: dialect=compat\nprint('1')\n"),
-                ("two.ax.lang", "# archx: dialect=compat\none: int = 1\n"),
+                ("one.ax.lang", "# archx: dialect=compat, version=1\nprint('1')\n"),
+                ("two.ax.lang", "# archx: dialect=compat, version=1\none: int = 1\n"),
             ],
         );
         let err = resolve_root(&dir, "main.ax.lang").unwrap_err();
@@ -625,9 +625,9 @@ mod tests {
             &[
                 (
                     "main.ax.lang",
-                    "# archx: dialect=compat\nfrom util import missing\nprint('x')\n",
+                    "# archx: dialect=compat, version=1\nfrom util import missing\nprint('x')\n",
                 ),
-                ("util.ax.lang", "# archx: dialect=compat\ndef present():\n    print('p')\n"),
+                ("util.ax.lang", "# archx: dialect=compat, version=1\ndef present():\n    print('p')\n"),
             ],
         );
         let err = resolve_root(&dir, "main.ax.lang").unwrap_err();
@@ -642,9 +642,9 @@ mod tests {
             &[
                 (
                     "main.ax.lang",
-                    "# archx: dialect=compat\nimport pkg as p\nfrom pkg import answer\nprint('x')\n",
+                    "# archx: dialect=compat, version=1\nimport pkg as p\nfrom pkg import answer\nprint('x')\n",
                 ),
-                ("pkg/__init__.ax.lang", "# archx: dialect=compat\nanswer: int = 42\n"),
+                ("pkg/__init__.ax.lang", "# archx: dialect=compat, version=1\nanswer: int = 42\n"),
             ],
         );
         let resolution = resolve_root(&dir, "main.ax.lang").unwrap();
