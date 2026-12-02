@@ -3708,7 +3708,8 @@ fn duplicate_import_binding_is_e0505_cli() {
                 "# archx: dialect=compat, version=1\nimport one\nimport two\nfrom two import one\nprint(0)\n",
             ),
             ("one.ax.lang", "# archx: dialect=compat, version=1\nprint(1)\n"),
-            ("two.ax.lang", "# archx: dialect=compat, version=1\none: int = 1\n"),
+            // AX-031: the import must target an exported name, else E0510 fires before E0505.
+            ("two.ax.lang", "# archx: dialect=compat, version=1\npub one: int = 1\n"),
         ],
     );
     let out = Command::new(archx())
