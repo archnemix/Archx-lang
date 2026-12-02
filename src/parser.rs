@@ -223,7 +223,9 @@ impl Parser {
         }
         // `from a.b import ...`
         match &self.peek().kind {
-            TokenKind::Ident(k) if k == "import" => self.bump(),
+            TokenKind::Ident(k) if k == "import" => {
+                self.bump();
+            }
             _ => {
                 return Err(self.error(
                     "E0301: expected `import` after the `from` module path",

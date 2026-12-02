@@ -329,6 +329,7 @@ impl<'a> Monomorphizer<'a> {
         self.drain_queues()?;
         Ok(Rewritten {
             dialect: program.dialect,
+            imports: program.imports.clone(),
             structs,
             enums: program.enums.clone(),
             funcs,
@@ -1345,6 +1346,8 @@ fn restore_env(env: &mut HashMap<String, Type>, name: &str, prev: Option<Type>) 
 struct Rewritten {
     /// Carried through unchanged: monomorphization never changes the module's contract.
     dialect: crate::dialect::DialectSpec,
+    /// Import declarations pass through untouched: monomorphization never adds or drops a module.
+    imports: Vec<ImportDecl>,
     structs: Vec<StructDef>,
     enums: Vec<EnumDef>,
     funcs: Vec<Func>,
