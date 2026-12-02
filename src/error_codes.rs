@@ -687,6 +687,9 @@ mod tests {
     fn error_codes_doc_matches_the_registry() {
         let doc = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/ERROR_CODES.md"))
             .expect("docs/ERROR_CODES.md must exist");
+        // Windows checkouts carry CRLF; the Python generator reads with universal newlines, so the
+        // test normalizes the same way before comparing, otherwise the needles below never match.
+        let doc = doc.replace("\r\n", "\n");
         let fence = doc
             .split_once("## The registry\n\n```text\n")
             .and_then(|(_, rest)| rest.split_once("\n```"))
