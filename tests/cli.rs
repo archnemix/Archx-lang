@@ -4057,5 +4057,9 @@ fn pub_stays_an_ordinary_identifier_elsewhere() {
         String::from_utf8_lossy(&out.stderr)
     );
     let run = Command::new(&bin).output().unwrap();
-    assert_eq!(String::from_utf8_lossy(&run.stdout), "4\n");
+    // Windows binaries print CRLF; normalize before comparing.
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "4\n"
+    );
 }
