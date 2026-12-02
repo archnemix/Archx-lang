@@ -7,23 +7,142 @@ Thread model: posix
 InstalledDir: C:\Program Files\LLVM\bin
 --- warning gate ---
 [1m[92m   Compiling[0m archx v0.9.1 (D:\a\Archx-lang\Archx-lang)
-[1m[91merror[E0609][0m[1m[97m: no field `emit_interface` on type `Options`[0m
-   [1m[96m--> [0msrc\main.rs:336:43
-    [1m[96m|[0m
-[1m[96m336[0m [1m[96m|[0m             "--emit-interface" => options.emit_interface = true,
-    [1m[96m|[0m                                           [1m[91m^^^^^^^^^^^^^^[0m [1m[91munknown field[0m
-    [1m[96m|[0m
-    [1m[96m= [0m[1m[97mnote[0m: available fields are: `input`, `output`, `emit_ir`, `run`, `dialect`, `opt_level`
+[1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 14.88s
+--- cargo test ---
+[1m[92m   Compiling[0m archx v0.9.1 (D:\a\Archx-lang\Archx-lang)
+[1m[92m    Finished[0m `test` profile [unoptimized + debuginfo] target(s) in 15.26s
+[1m[92m     Running[0m unittests src\main.rs (target\debug\build\archx/55b1a2dd5c3450ef\out\archx-55b1a2dd5c3450ef.exe)
 
-[1m[91merror[E0609][0m[1m[97m: no field `emit_interface` on type `Options`[0m
-   [1m[96m--> [0msrc\main.rs:381:33
-    [1m[96m|[0m
-[1m[96m381[0m [1m[96m|[0m         emit_interface: options.emit_interface,
-    [1m[96m|[0m                                 [1m[91m^^^^^^^^^^^^^^[0m [1m[91munknown field[0m
-    [1m[96m|[0m
-    [1m[96m= [0m[1m[97mnote[0m: available fields are: `input`, `output`, `emit_ir`, `run`, `dialect`, `opt_level`
+running 103 tests
+test check::tests::xml_escaping_keeps_the_document_legal ... ok
+test check::tests::exit_codes_distinguish_pass_fail_and_cannot_compare ... ok
+test check::tests::only_a_predicted_difference_gets_a_rule_name ... ok
+test codegen::tests::bounds_check_emitted_for_unproven_dynamic_index ... ok
+test codegen::tests::bounds_checks_elided_for_proven_range_and_sized_arrays ... ok
+test codegen::tests::adaptive_engine_specializes_static_dict_without_any_overhead ... ok
+test codegen::tests::compile_time_rejects_constant_oob_and_negative_repeat ... ok
+test codegen::tests::lowers_hello_world_to_llvm_ir ... ok
+test codegen::tests::adaptive_engine_promotes_mixed_literals_and_rebinding_to_any ... ok
+test codegen::tests::mangled_names_are_module_qualified_stable_and_unambiguous ... ok
+test codegen::tests::lowers_recursion_and_arithmetic_with_fastcc ... ok
+test codegen::tests::non_exhaustive_enum_match_and_oob_tuple_index_are_rejected ... ok
+test codegen::tests::overflow_assume_never_emits_nsw ... ok
+test codegen::tests::pub_fn_gets_external_linkage_and_a_module_qualified_name ... ok
+test codegen::tests::monomorphized_definitions_have_canonical_order ... ok
+test codegen::tests::region_rejects_escape_to_outer_variable ... ok
+test codegen::tests::pythonic_float_soa_range_methods_and_io_lower_cleanly ... ok
+test codegen::tests::source_filename_names_the_module_and_escapes_safely ... ok
+test codegen::tests::safety_opt_outs_remove_the_checks_in_that_function_only ... ok
+test codegen::tests::the_module_name_qualifies_every_emitted_symbol ... ok
+test codegen::tests::sso_strings_and_soa_structs_lower_cleanly ... ok
+test diagnose::tests::every_rule_names_a_real_code ... ok
+test diagnose::tests::representative_messages_get_their_area ... ok
+test diagnose::tests::rules_are_ordered_specific_before_general ... ok
+test diagnose::tests::unclassified_messages_stay_unclassified ... ok
+test dialect::tests::a_second_directive_is_rejected ... ok
+test dialect::tests::field_order_and_spacing_do_not_matter ... ok
+test dialect::tests::malformed_directives_are_errors ... ok
+test codegen::tests::tuples_optionals_enums_and_match_compile_without_any_overhead ... ok
+test dialect::tests::ordinary_comments_are_not_directives ... ok
+test dialect::tests::parses_both_dialects ... ok
+test dialect::tests::the_fix_it_is_only_offered_when_it_is_provably_right ... ok
+test dialect_rules::tests::a_row_that_claims_to_diverge_actually_does ... ok
+test dialect_rules::tests::all_lists_every_rule_exactly_once ... ok
+test dialect_rules::tests::every_rule_is_decided_for_both_dialects ... ok
+test dialect_rules::tests::the_matrix_is_complete_and_enforcement_flags_are_honest ... ok
+test dialect_rules::tests::the_safety_relevant_rules_never_permit_wrapping_in_compat ... ok
+test error_codes::tests::codes_are_unique_and_well_formed ... ok
+test error_codes::tests::codes_round_trip_through_parse ... ok
+test error_codes::tests::error_codes_doc_matches_the_registry ... ok
+test codegen::tests::every_runtime_feature_lowers_to_ir ... ok
+test error_codes::tests::every_code_has_an_explain_entry ... ok
+test error_codes::tests::explain_wraps_long_lines ... ok
+test explain_perf::tests::a_clean_program_produces_no_notes ... ok
+test explain_perf::tests::min_tier_filters_by_cost_and_notes_are_deterministic ... ok
+test explain_perf::tests::no_fix_ever_trades_a_safety_check_for_speed ... ok
+test explain_perf::tests::the_four_named_constructs_each_get_a_specific_actionable_note ... ok
+test interface::tests::editing_a_body_does_not_change_the_interface ... ok
+test interface::tests::editing_a_signature_changes_the_hash ... ok
+test interface::tests::literals_render_as_source_spelling ... ok
+test interface::tests::only_pub_definitions_appear ... ok
+test interface::tests::rendering_is_deterministic ... ok
+test lexer::tests::array_elif_and_compound_assign_tokens ... ok
+test lexer::tests::comments_and_blank_lines_are_ignored ... ok
+test lexer::tests::comparison_and_boolean_tokens ... ok
+test interface::tests::generic_templates_and_layouts_serialize_as_written ... FAILED
+test lexer::tests::equality_operators ... ok
+test lexer::tests::indents_and_dedents ... ok
+test lexer::tests::loop_tokens ... ok
+test lexer::tests::pythonic_keywords_floats_underscores_and_fstrings ... ok
+test lexer::tests::rejects_bad_unindent ... ok
+test lexer::tests::strings_with_both_quote_styles ... ok
+test manifest::tests::dependencies_are_recognised_but_deferred ... ok
+test manifest::tests::parses_a_full_manifest ... ok
+test manifest::tests::schema_errors_distinguish_unknown_keys_from_wrong_types ... ok
+test manifest::tests::syntax_errors_carry_a_span_and_the_manifest_code ... ok
+test parser::tests::ast_nodes_carry_their_origin_tag ... ok
+test parser::tests::empty_proof_is_rejected ... ok
+test parser::tests::def_and_fn_are_both_accepted_and_the_dialect_sets_the_abi ... ok
+test parser::tests::compat_rejects_safety_opt_outs ... ok
+test parser::tests::fn_is_a_keyword_and_rejects_expression_position ... ok
+test parser::tests::fn_keyword_defines_a_function_in_both_dialects ... ok
+test parser::tests::methods_accept_decorators_too ... ok
+test parser::tests::opt_out_without_unsafe_marker_is_e0803 ... ok
+test parser::tests::parses_booleans_and_comparisons ... ok
+test parser::tests::parses_arrays_indexing_and_compound_assign ... ok
+test parser::tests::parses_enums_tuples_optionals_match_and_init_class ... ok
+test parser::tests::parses_elif_chain ... ok
+test parser::tests::parses_functions_with_params ... ok
+test parser::tests::parses_for_and_break_continue ... ok
+test parser::tests::parses_if_else ... ok
+test parser::tests::parses_let_and_arithmetic ... ok
+test parser::tests::parses_main_and_print ... ok
+test parser::tests::parses_safety_opt_out_decorators ... ok
+test parser::tests::parses_pythonic_def_class_range_enumerate_fstring_and_script ... ok
+test parser::tests::parses_while_and_assignment ... ok
+test parser::tests::pub_fn_parses_as_a_native_function ... ok
+test parser::tests::parses_structs_regions_step_and_foreach ... ok
+test parser::tests::pub_without_fn_is_an_identifier_not_a_modifier ... ok
+test parser::tests::rejects_invalid_assignment_target ... ok
+test parser::tests::rejects_deeply_nested_unary_without_stack_overflow ... ok
+test parser::tests::rejects_missing_colon ... ok
+test parser::tests::unknown_and_malformed_decorators_are_syntax_errors ... ok
+test resolve::tests::from_import_of_unknown_member_is_e0504 ... ok
+test resolve::tests::from_import_of_private_member_is_e0510_with_the_fix ... ok
+test resolve::tests::import_cycle_reports_the_full_chain ... ok
+test resolve::tests::duplicate_import_binding_is_e0505 ... ok
+test resolve::tests::missing_module_is_e0507 ... ok
+test resolve::tests::private_structs_enums_and_consts_are_not_exported_either ... ok
+test tests::default_output_strips_archx_extensions ... ok
+test resolve::tests::pub_definitions_are_importable ... ok
+test resolve::tests::packages_resolve_through_init_and_aliases_bind ... ok
+test resolve::tests::topological_order_is_deterministic_and_dependencies_first ... ok
 
-[1m[97mFor more information about this error, try `rustc --explain E0609`.[0m
-[1m[91merror[0m: could not compile `archx` (bin "archx") due to 2 previous errors
-[1m[93mwarning[0m: build failed, waiting for other jobs to finish...
-[1m[91merror[0m: could not compile `archx` (bin "archx" test) due to 2 previous errors
+failures:
+
+---- interface::tests::generic_templates_and_layouts_serialize_as_written stdout ----
+
+thread 'interface::tests::generic_templates_and_layouts_serialize_as_written' (8540) panicked at src\interface.rs:267:9:
+# archx interface v1
+# hash: 5f9aa28460ca8c90
+# module: util
+# dialect: compat, version=1
+pub LIMIT: int = 100
+pub class Point:
+    x: int
+    y: float
+    def move(self: Point, dx: int) -> None
+pub enum Color:
+    Red
+    Custom(int, int, int)
+pub fn ident[T](x: T) -> T
+
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    interface::tests::generic_templates_and_layouts_serialize_as_written
+
+test result: FAILED. 102 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+[1m[91merror[0m: test failed, to rerun pass `--bin archx`
