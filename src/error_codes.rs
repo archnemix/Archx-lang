@@ -679,6 +679,36 @@ mod tests {
         }
     }
 
+    /// The committed `docs/ERROR_CODES.md` must be byte-identical to what `tools/gen_error_codes.py`
+    /// renders from `--explain`. The generator runs in CI too, but only on Linux; this test makes
+    /// the same comparison everywhere, so a hand-edited or stale document fails `cargo test` with a
+    /// visible diff instead of slipping through to a generator-only gate.
+    #[test]
+    fn error_codes_doc_matches_the_registry() {
+        let doc = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/ERROR_CODES.md"))
+            .expect("docs/ERROR_CODES.md must exist");
+        let fence = doc
+            .split_once("## The registry\n\n```text\n")
+            .and_then(|(_, rest)| rest.split_once("\n```"))
+            .map(|(block, _)| block.to_string())
+            .expect("docs/ERROR_CODES.md must carry a ```text registry block");
+        // The same transformation `gen_error_codes.py` applies to `--explain`: drop the title and
+        // the hint line, keep the rest verbatim.
+        let listing = explain(None);
+        let kept: Vec<&str> = listing
+            .lines()
+            .filter(|line| {
+                !line.starts_with("Error codes") && !line.starts_with("Run `archx explain")
+            })
+            .collect();
+        let expected = kept.join("\n").trim_matches('\n').to_string();
+        assert_eq!(
+            fence,
+            expected,
+            "docs/ERROR_CODES.md is stale; run python3 tools/gen_error_codes.py"
+        );
+    }
+
     #[test]
     fn explain_wraps_long_lines() {
         for code in Code::all() {

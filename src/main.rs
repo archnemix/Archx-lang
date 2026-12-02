@@ -268,6 +268,22 @@ fn run(args: &[String], json: bool) -> DriverResult<i32> {
                 print!("{}", dialect_rules::render_matrix());
                 return Ok(0);
             }
+            "--dump-registry" => {
+                // The exact `docs/ERROR_CODES.md` listing block, byte for byte — the same
+                // transformation `tools/gen_error_codes.py` applies to `--explain` (strip the
+                // title and hint lines). The unit test in `error_codes.rs` pins the committed
+                // document to this output, so the doc can never silently drift from the registry
+                // even where the generator script cannot run.
+                let listing = error_codes::explain(None);
+                let kept: Vec<&str> = listing
+                    .lines()
+                    .filter(|line| {
+                        !line.starts_with("Error codes") && !line.starts_with("Run `archx explain")
+                    })
+                    .collect();
+                print!("{}", kept.join("\n").trim_matches('\n'));
+                return Ok(0);
+            }
             "--explain" => {
                 // `archx explain` with no code lists every code; with a code it prints the entry.
                 let code = args.get(i + 1).filter(|text| !text.starts_with('-'));
