@@ -13,7 +13,7 @@
 //! |---|---|---|
 //! | `E0xxx` | usage / driver | `src/main.rs` (bad flags, bad paths, no `clang`) |
 //! | `E01xx` | dialect contract | `src/dialect.rs` |
-//! | `E02xx` | lexing | `src/lexer.rs` |
+//! | `E02xx` | lexing; the project manifest (E0205+) | `src/lexer.rs`, `src/manifest.rs` |
 //! | `E03xx` | parsing / syntax | `src/parser.rs` |
 //! | `E04xx` | types & calls | the type checker and call lowering |
 //! | `E05xx` | names / modules | resolution of variables, functions, types |
@@ -47,12 +47,18 @@ pub enum Code {
     TemporaryFileFailed,
     /// `E0007`: `clang` is missing, failed, or could not be executed.
     ToolchainFailed,
+    /// `E0008`: `archx build` found no `archx.toml`.
+    NoManifest,
+    /// `E0009`: the manifest named no targets and none were discovered.
+    NoTargets,
 
     // ---- E01xx: the dialect contract --------------------------------------------------------
     /// `E0100`: the module has no `# archx: dialect=…` directive.
     MissingDirective,
     /// `E0101`: the directive is malformed or names an unsupported value.
     MalformedDirective,
+    /// `E0102`: a module's directive disagrees with the dialect its project manifest pins.
+    DialectMismatch,
 
     // ---- E02xx: lexing ----------------------------------------------------------------------
     /// `E0201`: a string or f-string literal is not terminated.
@@ -63,6 +69,16 @@ pub enum Code {
     InvalidCharacter,
     /// `E0204`: an f-string placeholder or format spec is malformed.
     MalformedFormat,
+
+    // ---- E02xx: the project manifest ----------------------------------------------------------
+    /// `E0205`: the `archx.toml` manifest does not parse.
+    MalformedManifest,
+    /// `E0206`: the manifest sets a key or table the schema does not define.
+    UnknownManifestKey,
+    /// `E0207`: a manifest key was given a value of the wrong type or shape.
+    ManifestTypeMismatch,
+    /// `E0208`: the manifest is valid but names a feature Archx does not implement yet.
+    UnsupportedManifest,
 
     // ---- E03xx: parsing ---------------------------------------------------------------------
     /// `E0301`: a token appeared where the grammar did not allow it.
@@ -142,12 +158,19 @@ impl Code {
             Code::OutputWouldClobberSource => "E0005",
             Code::TemporaryFileFailed => "E0006",
             Code::ToolchainFailed => "E0007",
+            Code::NoManifest => "E0008",
+            Code::NoTargets => "E0009",
             Code::MissingDirective => "E0100",
             Code::MalformedDirective => "E0101",
+            Code::DialectMismatch => "E0102",
             Code::UnterminatedLiteral => "E0201",
             Code::InvalidNumber => "E0202",
             Code::InvalidCharacter => "E0203",
             Code::MalformedFormat => "E0204",
+            Code::MalformedManifest => "E0205",
+            Code::UnknownManifestKey => "E0206",
+            Code::ManifestTypeMismatch => "E0207",
+            Code::UnsupportedManifest => "E0208",
             Code::UnexpectedToken => "E0301",
             Code::EmptyBlock => "E0302",
             Code::BadIndentation => "E0303",
@@ -187,12 +210,19 @@ impl Code {
             Code::OutputWouldClobberSource => "output path would overwrite the source",
             Code::TemporaryFileFailed => "cannot create a temporary file",
             Code::ToolchainFailed => "the C toolchain is missing or failed",
+            Code::NoManifest => "no project manifest found",
+            Code::NoTargets => "nothing to build",
             Code::MissingDirective => "the module does not declare its dialect",
             Code::MalformedDirective => "the dialect directive is malformed",
+            Code::DialectMismatch => "module dialect differs from the project's",
             Code::UnterminatedLiteral => "unterminated string literal",
             Code::InvalidNumber => "invalid numeric literal",
             Code::InvalidCharacter => "invalid character",
             Code::MalformedFormat => "malformed f-string or format spec",
+            Code::MalformedManifest => "malformed project manifest",
+            Code::UnknownManifestKey => "unknown manifest key",
+            Code::ManifestTypeMismatch => "manifest value has the wrong type",
+            Code::UnsupportedManifest => "manifest feature not supported yet",
             Code::UnexpectedToken => "unexpected token",
             Code::EmptyBlock => "empty block",
             Code::BadIndentation => "inconsistent indentation",
@@ -256,6 +286,16 @@ impl Code {
                  found on `PATH` (set `ARCHX_CC=/path/to/clang` to choose one), or it ran and \
                  rejected the IR, which is a compiler bug rather than a problem with your program."
             }
+            Code::NoManifest => {
+                "`archx build` compiles the project described by an `archx.toml` manifest, and none \
+                 was found at the project root (or at the `--manifest-path` given). Create the \
+                 manifest, or compile a single module directly with `archx <file>`."
+            }
+            Code::NoTargets => {
+                "The manifest sets no `[package] targets` list, and no Archx sources were found \
+                 under `src/` or the project root. `archx build` compiles every target in order; \
+                 add a source file, or list `targets` explicitly."
+            }
             Code::MissingDirective => {
                 "Every module must declare which contract it is compiled against, on its first line: \
                  `# archx: dialect=compat, version=1` or `# archx: dialect=native, version=1`. The two \
@@ -266,6 +306,33 @@ impl Code {
                 "The first line starts with `# archx:` but is not a valid directive. It must be two \
                  comma-separated `key=value` fields: `dialect` (`compat` or `native`) and `version` \
                  (currently `1`). The message names the offending field."
+            }
+            Code::DialectMismatch => {
+                "The project manifest pins one dialect for every module (`[package] dialect = \
+                 \"…\"`), but this module's directive declares the other. A project builds against \
+                 one contract: align the module's `# archx: dialect=…` line, or remove the pin \
+                 from the manifest."
+            }
+            Code::MalformedManifest => {
+                "`archx.toml` could not be parsed. Archx reads a deliberate subset of TOML — bare \
+                 keys, strings, integers, booleans, single-line arrays, and `[table]` headers — so \
+                 the build fails here rather than guessing. The caret points at the offending token."
+            }
+            Code::UnknownManifestKey => {
+                "The manifest sets a key or table the schema does not define. Unknown keys are \
+                 rejected instead of ignored, so a typo cannot silently change the build. The \
+                 accepted tables are `[package]`, `[profile.<name>]`, and `[dependencies]`; \
+                 `docs/USAGE.md` lists every accepted key."
+            }
+            Code::ManifestTypeMismatch => {
+                "A manifest key was given a value of the wrong type — for example `version = 3` \
+                 where a string is required, or `targets = \"src\"` where an array is required. \
+                 The message names the key and what it expects."
+            }
+            Code::UnsupportedManifest => {
+                "The manifest is valid but names a feature this compiler does not implement yet — \
+                 today that is a non-empty `[dependencies]` table, which waits on the \
+                 package-manager work order. Remove the entry to build now."
             }
             Code::UnterminatedLiteral => {
                 "A string or f-string literal reached the end of the file (or of its line) without a \
@@ -430,12 +497,19 @@ impl Code {
             Code::OutputWouldClobberSource,
             Code::TemporaryFileFailed,
             Code::ToolchainFailed,
+            Code::NoManifest,
+            Code::NoTargets,
             Code::MissingDirective,
             Code::MalformedDirective,
+            Code::DialectMismatch,
             Code::UnterminatedLiteral,
             Code::InvalidNumber,
             Code::InvalidCharacter,
             Code::MalformedFormat,
+            Code::MalformedManifest,
+            Code::UnknownManifestKey,
+            Code::ManifestTypeMismatch,
+            Code::UnsupportedManifest,
             Code::UnexpectedToken,
             Code::EmptyBlock,
             Code::BadIndentation,
@@ -510,9 +584,11 @@ pub fn explain(code: Option<Code>) -> String {
 impl Code {
     /// The area heading the code belongs to, used by `archx explain` and the generated docs.
     pub fn group(self) -> &'static str {
-        match self.as_str().as_bytes()[1] {
-            b'0' if self.as_str().as_bytes()[2] == b'0' => "Driver (E00xx)",
-            b'0' => "Dialect contract (E01xx)",
+        match self.as_str().as_bytes()[2] {
+            b'0' => "Driver (E00xx)",
+            b'1' => "Dialect contract (E01xx)",
+            // E0201–E0204 are source lexing; E0205+ are the project manifest (`src/manifest.rs`).
+            b'2' if self.as_str().as_bytes()[4] >= b'5' => "Manifest (E02xx)",
             b'2' => "Lexing (E02xx)",
             b'3' => "Parsing (E03xx)",
             b'4' => "Types and calls (E04xx)",

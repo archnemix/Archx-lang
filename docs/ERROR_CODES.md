@@ -16,7 +16,7 @@ The codes are grouped by area, and the grouping is part of the contract:
 |---|---|
 | `E00xx` | driver (flags, paths, toolchain) |
 | `E01xx` | the dialect directive |
-| `E02xx` | lexing |
+| `E02xx` | lexing; the project manifest (E0205+) |
 | `E03xx` | parsing |
 | `E04xx` | types and calls |
 | `E05xx` | names |
@@ -57,38 +57,63 @@ Driver (E00xx)
   E0005  output path would overwrite the source
   E0006  cannot create a temporary file
   E0007  the C toolchain is missing or failed
+  E0008  no project manifest found
+  E0009  nothing to build
 
 Dialect contract (E01xx)
   E0100  the module does not declare its dialect
   E0101  the dialect directive is malformed
+  E0102  module dialect differs from the project's
+
+Lexing (E02xx)
   E0201  unterminated string literal
   E0202  invalid numeric literal
   E0203  invalid character
   E0204  malformed f-string or format spec
+
+Manifest (E02xx)
+  E0205  malformed project manifest
+  E0206  unknown manifest key
+  E0207  manifest value has the wrong type
+  E0208  manifest feature not supported yet
+
+Parsing (E03xx)
   E0301  unexpected token
   E0302  empty block
   E0303  inconsistent indentation
   E0304  statement in the wrong place
+
+Types and calls (E04xx)
   E0401  operator does not accept these types
   E0402  type mismatch
   E0403  wrong number or kind of arguments
   E0404  invalid type
   E0405  invalid conversion
+
+Names (E05xx)
   E0501  undefined variable
   E0502  undefined function
   E0503  unknown type
   E0504  unknown member
   E0505  duplicate definition
   E0506  reserved name
+
+Collections (E06xx)
   E0601  index out of range
   E0602  unsupported collection operation
   E0603  mixed element types in a literal
+
+Control flow (E07xx)
   E0701  loop control outside a loop
   E0702  missing return
   E0703  non-exhaustive match
   E0704  invalid range
+
+Dialect semantics (E08xx)
   E0801  construct not available in this dialect
   E0802  safety opt-out not allowed in this dialect
   E0803  safety opt-out without an `@archx.unsafe` marker
+
+Internal (E09xx)
   E0901  internal compiler error
 ```

@@ -11,6 +11,7 @@ mod dialect_rules;
 mod explain_perf;
 mod error_codes;
 mod lexer;
+mod manifest;
 mod migrate;
 mod parser;
 mod token;
@@ -205,9 +206,9 @@ fn extract_message_format(args: &[String]) -> (Vec<String>, bool) {
     (kept, json)
 }
 
-/// Shared by `-O3` and `-O 3`: validate the level text and store the clang flag for it.
-fn args_i_split(options: &mut Options, level: &str) -> DriverResult<()> {
-    options.opt_level = match level {
+/// Validates a `-O` level and returns the clang flag for it.
+fn opt_flag(level: &str) -> DriverResult<String> {
+    Ok(match level {
         "0" => "-O0",
         "1" => "-O1",
         "2" => "-O2",
@@ -220,7 +221,12 @@ fn args_i_split(options: &mut Options, level: &str) -> DriverResult<()> {
             ))
         }
     }
-    .to_string();
+    .to_string())
+}
+
+/// Shared by `-O3` and `-O 3`: validate the level text and store the clang flag for it.
+fn args_i_split(options: &mut Options, level: &str) -> DriverResult<()> {
+    options.opt_level = opt_flag(level)?;
     Ok(())
 }
 
@@ -253,6 +259,9 @@ fn run(args: &[String], json: bool) -> DriverResult<i32> {
             }
             "migrate" => {
                 return migrate_command(&args[i + 1..], json);
+            }
+            "build" => {
+                return build_command(&args[i + 1..], json);
             }
             "--dialect-matrix" => {
                 // The matrix the compiler actually obeys, for both humans and the docs generator.
@@ -347,7 +356,34 @@ fn run(args: &[String], json: bool) -> DriverResult<i32> {
         )
     })?;
 
-    if !has_valid_archx_extension(&input) {
+    let compile = CompileOptions {
+        output: options.output,
+        emit_ir: options.emit_ir,
+        run: options.run,
+        dialect: options.dialect,
+        opt_level: options.opt_level,
+        require_dialect: None,
+    };
+    compile_module(&input, &compile, json)
+}
+
+/// Everything compiling one module needs besides the source itself.
+struct CompileOptions {
+    output: Option<PathBuf>,
+    emit_ir: bool,
+    run: bool,
+    /// `--dialect compat|native` (single-file form only).
+    dialect: Option<dialect::Dialect>,
+    opt_level: String,
+    /// AX-029: the manifest's `[package] dialect`, when the compile is part of a project build; a
+    /// module declaring another dialect is rejected with E0102 naming the manifest.
+    require_dialect: Option<(dialect::Dialect, PathBuf)>,
+}
+
+/// Compiles one module — frontend, LLVM IR, clang — exactly as the single-file form always has;
+/// `archx build` is this same pipeline applied per target.
+fn compile_module(input: &Path, options: &CompileOptions, json: bool) -> DriverResult<i32> {
+    if !has_valid_archx_extension(input) {
         return Err(DriverError::new(
             error_codes::Code::UnknownOption,
             format!(
@@ -357,7 +393,7 @@ fn run(args: &[String], json: bool) -> DriverResult<i32> {
         ));
     }
 
-    let source = fs::read_to_string(&input).map_err(|error| {
+    let source = fs::read_to_string(input).map_err(|error| {
         DriverError::new(
             error_codes::Code::UnreadableInput,
             format!("cannot read `{}`: {error}", input.display()),
@@ -371,12 +407,12 @@ fn run(args: &[String], json: bool) -> DriverResult<i32> {
         Ok(None) => {
             return Err(source_failure(
                 &source,
-                &input,
+                input,
                 &dialect::missing_directive_for(&source),
                 json,
             ))
         }
-        Err(diagnostic) => return Err(source_failure(&source, &input, &diagnostic, json)),
+        Err(diagnostic) => return Err(source_failure(&source, input, &diagnostic, json)),
     };
     let spec = match options.dialect {
         Some(over) if over != declared.dialect => dialect::DialectSpec {
@@ -387,18 +423,36 @@ fn run(args: &[String], json: bool) -> DriverResult<i32> {
         _ => declared,
     };
 
+    // AX-029: under `archx build` the manifest pins one dialect for the whole project; a module
+    // declaring another is rejected here — naming the manifest — rather than built against a
+    // contract its project did not choose.
+    if let Some((required, manifest_path)) = &options.require_dialect {
+        if spec.dialect != *required {
+            let diagnostic = diag::Diagnostic::new(
+                format!(
+                    "E0102: module declares `dialect={}` but the project manifest `{}` pins `dialect = \"{}\"` — a project builds against one contract",
+                    spec.dialect.name(),
+                    manifest_path.display(),
+                    required.name()
+                ),
+                diag::Span::new(1, 1),
+            );
+            return Err(source_failure(&source, input, &diagnostic, json));
+        }
+    }
+
     let tokens = lexer::Lexer::new(&source)
         .tokenize()
-        .map_err(|diagnostic| source_failure(&source, &input, &diagnostic, json))?;
+        .map_err(|diagnostic| source_failure(&source, input, &diagnostic, json))?;
 
     let mut parser = parser::Parser::new(tokens, spec.dialect);
     let mut program = parser
         .parse_program()
-        .map_err(|diagnostic| source_failure(&source, &input, &diagnostic, json))?;
+        .map_err(|diagnostic| source_failure(&source, input, &diagnostic, json))?;
     program.dialect = spec;
 
-    let ir = codegen::lower_with_source(&program, Some(&source_name_for_debug(&input)))
-        .map_err(|diagnostic| source_failure(&source, &input, &diagnostic, json))?;
+    let ir = codegen::lower_with_source(&program, Some(&source_name_for_debug(input)))
+        .map_err(|diagnostic| source_failure(&source, input, &diagnostic, json))?;
 
     if options.emit_ir {
         print!("{ir}");
@@ -407,9 +461,10 @@ fn run(args: &[String], json: bool) -> DriverResult<i32> {
 
     let output = options
         .output
-        .unwrap_or_else(|| default_output(&input));
+        .clone()
+        .unwrap_or_else(|| default_output(input));
 
-    if paths_refer_to_same_file(&input, &output) {
+    if paths_refer_to_same_file(input, &output) {
         return Err(DriverError::new(
             error_codes::Code::OutputWouldClobberSource,
             format!(
@@ -472,7 +527,7 @@ fn run(args: &[String], json: bool) -> DriverResult<i32> {
         ));
     }
 
-    write_opt_out_manifest(&program, &input, &output);
+    write_opt_out_manifest(&program, input, &output);
 
     if options.run {
         let run_path = if output.parent().map_or(true, |p| p.as_os_str().is_empty()) {
@@ -495,6 +550,183 @@ fn run(args: &[String], json: bool) -> DriverResult<i32> {
         "compiled `{}` -> `{}`",
         input.display(),
         output.display()
+    );
+    Ok(0)
+}
+
+
+/// `archx build`: compile every target of the project described by `archx.toml` (AX-029).
+///
+/// The single-file form (`archx <file>`) stays the way to compile one module; `build` is the
+/// project form. It reads the manifest, compiles each target in order into
+/// `<root>/target/<profile>/`, and stops at the first module that fails, so output order is
+/// deterministic and the error shown is always the first one.
+fn build_command(args: &[String], json: bool) -> DriverResult<i32> {
+    let mut manifest_path: Option<PathBuf> = None;
+    let mut profile = String::from("dev");
+    let mut explicit_profile = false;
+    let mut opt_override: Option<String> = None;
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        match arg {
+            "--manifest-path" => {
+                i += 1;
+                manifest_path = Some(PathBuf::from(args.get(i).ok_or_else(|| {
+                    DriverError::new(
+                        error_codes::Code::MissingOptionValue,
+                        "missing value after `--manifest-path`",
+                    )
+                })?));
+            }
+            "--profile" => {
+                i += 1;
+                profile = args
+                    .get(i)
+                    .ok_or_else(|| {
+                        DriverError::new(
+                            error_codes::Code::MissingOptionValue,
+                            "missing value after `--profile`",
+                        )
+                    })?
+                    .clone();
+                explicit_profile = true;
+            }
+            "-O" | "--opt-level" => {
+                i += 1;
+                let level = args.get(i).ok_or_else(|| {
+                    DriverError::new(
+                        error_codes::Code::MissingOptionValue,
+                        "missing value after `-O` (expected 0, 1, 2, 3 or s)",
+                    )
+                })?;
+                opt_override = Some(opt_flag(level)?);
+            }
+            other if other.starts_with("--manifest-path=") => {
+                manifest_path = Some(PathBuf::from(&other["--manifest-path=".len()..]));
+            }
+            other if other.starts_with("--profile=") => {
+                profile = other["--profile=".len()..].to_string();
+                explicit_profile = true;
+            }
+            // The fused spelling, matching the single-file form: `-O3`.
+            other if other.len() > 2 && other.starts_with("-O") => {
+                opt_override = Some(opt_flag(&other[2..])?);
+            }
+            other if other.starts_with('-') => {
+                return Err(DriverError::new(
+                    error_codes::Code::UnknownOption,
+                    format!("unknown option `{other}` for `build` (try `archx --help`)"),
+                ));
+            }
+            other => {
+                return Err(DriverError::new(
+                    error_codes::Code::UnknownOption,
+                    format!(
+                        "unexpected argument `{other}` — `archx build` reads `archx.toml`; to compile one module, use `archx <file>`"
+                    ),
+                ));
+            }
+        }
+        i += 1;
+    }
+
+    let manifest_path = match manifest_path {
+        Some(path) if path.is_dir() => path.join(manifest::FILE_NAME),
+        Some(path) => path,
+        None => PathBuf::from(manifest::FILE_NAME),
+    };
+    let text = fs::read_to_string(&manifest_path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            let dir = manifest_path
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| ".".to_string());
+            DriverError::new(
+                error_codes::Code::NoManifest,
+                format!(
+                    "no `archx.toml` in `{dir}` — `archx build` compiles a project; to compile one module, use `archx <file>`"
+                ),
+            )
+        } else {
+            DriverError::new(
+                error_codes::Code::UnreadableInput,
+                format!("cannot read `{}`: {error}", manifest_path.display()),
+            )
+        }
+    })?;
+    let root = manifest_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let manifest = manifest::load(&text, &root)
+        .map_err(|diagnostic| source_failure(&text, &manifest_path, &diagnostic, json))?;
+    if explicit_profile && !manifest.profiles.contains_key(&profile) {
+        let known: Vec<&str> = manifest.profiles.keys().map(String::as_str).collect();
+        let known = if known.is_empty() {
+            "none".to_string()
+        } else {
+            known.join(", ")
+        };
+        return Err(DriverError::new(
+            error_codes::Code::UnknownOption,
+            format!("unknown profile `{profile}` (the manifest defines: {known}; `dev` is the default)"),
+        ));
+    }
+    if manifest.targets.is_empty() {
+        return Err(DriverError::new(
+            error_codes::Code::NoTargets,
+            format!(
+                "no targets in `{}`: `[package] targets` is unset and no Archx sources were found under `src/` or the project root",
+                manifest_path.display()
+            ),
+        ));
+    }
+    // Precedence: the command line beats the selected profile, which beats `[package] opt`.
+    let opt_level = opt_override
+        .or_else(|| {
+            manifest
+                .profiles
+                .get(&profile)
+                .and_then(|p| p.opt_level.clone())
+        })
+        .or_else(|| manifest.opt_level.clone())
+        .unwrap_or_else(|| DEFAULT_OPT_LEVEL.to_string());
+    let out_dir = root.join("target").join(&profile);
+    fs::create_dir_all(&out_dir).map_err(|error| {
+        DriverError::new(
+            error_codes::Code::TemporaryFileFailed,
+            format!("cannot create `{}`: {error}", out_dir.display()),
+        )
+    })?;
+    // A single target produces a binary named after the package; with several, each keeps its
+    // source stem, like a Cargo workspace's bins.
+    let multiple = manifest.targets.len() > 1;
+    for target in &manifest.targets {
+        let stem = if multiple {
+            source_stem(target)
+        } else {
+            manifest.name.clone()
+        };
+        let output = exe_in(&out_dir, &stem);
+        let options = CompileOptions {
+            output: Some(output),
+            emit_ir: false,
+            run: false,
+            dialect: None,
+            opt_level: opt_level.clone(),
+            require_dialect: manifest.dialect.map(|d| (d, manifest_path.clone())),
+        };
+        compile_module(target, &options, json)?;
+    }
+    println!(
+        "built `{}` v{} — {} target(s) -> `{}`",
+        manifest.name,
+        manifest.version,
+        manifest.targets.len(),
+        out_dir.display()
     );
     Ok(0)
 }
@@ -551,13 +783,14 @@ fn write_exclusive_temp_ir(ir: &str) -> Result<PathBuf, String> {
     Err("failed to allocate unique temporary `.ll` file".to_string())
 }
 
-fn default_output(input: &Path) -> PathBuf {
+/// The binary name a source file compiles to: its stem with the Archx extension(s) stripped.
+fn source_stem(input: &Path) -> String {
     let file_name = input
         .file_name()
         .map(|name| name.to_string_lossy().to_string())
         .unwrap_or_else(|| "a.out".to_string());
 
-    let stem = VALID_EXTENSIONS
+    VALID_EXTENSIONS
         .iter()
         .find_map(|ext| file_name.strip_suffix(ext))
         .map(|s| s.to_string())
@@ -566,13 +799,24 @@ fn default_output(input: &Path) -> PathBuf {
                 .file_stem()
                 .map(|stem| stem.to_string_lossy().to_string())
                 .unwrap_or_else(|| "a.out".to_string())
-        });
+        })
+}
 
-    let mut output = PathBuf::from(stem);
+fn default_output(input: &Path) -> PathBuf {
+    let mut output = PathBuf::from(source_stem(input));
     if cfg!(windows) {
         output.set_extension("exe");
     }
     output
+}
+
+/// `stem` as an executable path inside `dir` (`stem.exe` on Windows).
+fn exe_in(dir: &Path, stem: &str) -> PathBuf {
+    let mut path = dir.join(stem);
+    if cfg!(windows) {
+        path.set_extension("exe");
+    }
+    path
 }
 
 /// The name recorded in the object as the module's file, so build output does not depend on where the
@@ -768,6 +1012,8 @@ fn print_help() {
     println!("                          run CPython on the same file and compare stdout (see docs/USAGE.md)");
     println!("    migrate --to=native [--output=FILE] <file>");
     println!("                          rewrite a compat module as native-dialect source (see docs/USAGE.md)");
+    println!("    build [--manifest-path <path>] [--profile <name>] [-O <0|1|2|3|s>]");
+    println!("                          compile every target of the project described by `archx.toml`");
     println!("    --emit-ir             print the generated LLVM IR and exit");
     println!("    --run                 compile, then run the resulting program");
     println!("    --dialect <name>      override the module's `# archx: dialect=…` (compat|native)");

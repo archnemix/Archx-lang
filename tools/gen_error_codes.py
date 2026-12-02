@@ -38,7 +38,7 @@ The codes are grouped by area, and the grouping is part of the contract:
 |---|---|
 | `E00xx` | driver (flags, paths, toolchain) |
 | `E01xx` | the dialect directive |
-| `E02xx` | lexing |
+| `E02xx` | lexing; the project manifest (E0205+) |
 | `E03xx` | parsing |
 | `E04xx` | types and calls |
 | `E05xx` | names |

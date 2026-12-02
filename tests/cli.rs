@@ -3292,3 +3292,313 @@ print(sum_all("", ["a", "b"]))
     let stdout = String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n");
     assert_eq!(stdout, "8.5\nab\n", "deopt path must produce identical output");
 }
+
+// ---------------------------------------------------------------------------------------------
+// AX-029: `archx build` + the `archx.toml` project manifest
+// ---------------------------------------------------------------------------------------------
+
+/// Writes a whole project (`archx.toml` plus sources) into a fresh temp directory.
+fn temp_project(name: &str, files: &[(&str, &str)]) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("archx-proj-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    for (rel, text) in files {
+        let path = dir.join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    dir
+}
+
+#[test]
+fn build_compiles_every_manifest_target() {
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax029-multi",
+        &[
+            (
+                "archx.toml",
+                "[package]\nname = \"demo\"\nversion = \"1.0.0\"\ntargets = [\"src/main.archx.lang\", \"src/tool.archx.lang\"]\n",
+            ),
+            ("src/main.archx.lang", "# archx: dialect=compat, version=1\nprint(\"main\")\n"),
+            ("src/tool.archx.lang", "# archx: dialect=compat, version=1\nprint(\"tool\")\n"),
+        ],
+    );
+    let out = Command::new(archx())
+        .arg("build")
+        .arg("--manifest-path")
+        .arg(&dir)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+    assert!(stdout.contains("2 target(s)"), "{stdout}");
+    // Multiple targets are named by stem under target/<profile>/.
+    for (stem, text) in [("main", "main\n"), ("tool", "tool\n")] {
+        let bin = exe_path(&dir.join("target").join("dev"), stem);
+        assert!(bin.is_file(), "missing {}", bin.display());
+        let run = Command::new(&bin).output().unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+            text
+        );
+    }
+}
+
+#[test]
+fn build_discovers_sources_and_names_the_binary_after_the_package() {
+    if !has_clang() {
+        return;
+    }
+    // No `targets` key: the build discovers `src/` recursively.
+    let dir = temp_project(
+        "ax029-discover",
+        &[
+            ("archx.toml", "[package]\nname = \"greeter\"\n"),
+            (
+                "src/app.archx.lang",
+                "# archx: dialect=compat, version=1\nprint(\"hello from build\")\n",
+            ),
+        ],
+    );
+    let out = Command::new(archx())
+        .arg("build")
+        .arg("--manifest-path")
+        .arg(&dir)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // A single target produces a binary named after the package.
+    let bin = exe_path(&dir.join("target").join("dev"), "greeter");
+    assert!(bin.is_file(), "missing {}", bin.display());
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "hello from build\n"
+    );
+}
+
+#[test]
+fn build_without_a_manifest_is_e0008() {
+    let dir = temp_project("ax029-nomanifest", &[("note.txt", "not a project\n")]);
+    let out = Command::new(archx())
+        .arg("build")
+        .arg("--manifest-path")
+        .arg(&dir)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0008"), "{stderr}");
+    assert!(stderr.contains("archx.toml"), "{stderr}");
+}
+
+#[test]
+fn build_reports_a_malformed_manifest_as_e0205() {
+    let dir = temp_project(
+        "ax029-syntax",
+        &[("archx.toml", "[package]\nname = \n")],
+    );
+    let out = Command::new(archx())
+        .arg("build")
+        .arg("--manifest-path")
+        .arg(&dir)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    // Manifest diagnostics render like source diagnostics: code, location, caret.
+    assert!(stderr.contains("error[E0205]"), "{stderr}");
+    assert!(stderr.contains("--> 2:"), "{stderr}");
+
+    // The same failure is one JSON object under --message-format=json.
+    let out = Command::new(archx())
+        .arg("--message-format=json")
+        .arg("build")
+        .arg("--manifest-path")
+        .arg(&dir)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("\"code\":\"E0205\""), "{stderr}");
+    assert!(stderr.contains("\"line\":2"), "{stderr}");
+}
+
+#[test]
+fn build_reports_an_unknown_key_as_e0206() {
+    let dir = temp_project(
+        "ax029-unknown",
+        &[("archx.toml", "[package]\nname = \"x\"\nbogus = 1\n")],
+    );
+    let out = Command::new(archx())
+        .arg("build")
+        .arg("--manifest-path")
+        .arg(&dir)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("error[E0206]"), "{stderr}");
+    assert!(stderr.contains("bogus"), "{stderr}");
+}
+
+#[test]
+fn build_reports_a_wrong_value_type_as_e0207() {
+    let dir = temp_project(
+        "ax029-type",
+        &[("archx.toml", "[package]\nname = \"x\"\nversion = 3\n")],
+    );
+    let out = Command::new(archx())
+        .arg("build")
+        .arg("--manifest-path")
+        .arg(&dir)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("error[E0207]"), "{stderr}");
+    assert!(stderr.contains("version"), "{stderr}");
+}
+
+#[test]
+fn build_defers_dependencies_as_e0208() {
+    let dir = temp_project(
+        "ax029-deps",
+        &[(
+            "archx.toml",
+            "[package]\nname = \"x\"\n\n[dependencies]\nfoo = \"1.0\"\n",
+        )],
+    );
+    let out = Command::new(archx())
+        .arg("build")
+        .arg("--manifest-path")
+        .arg(&dir)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("error[E0208]"), "{stderr}");
+    assert!(stderr.contains("foo"), "{stderr}");
+}
+
+#[test]
+fn build_rejects_a_dialect_mismatch_as_e0102() {
+    // The manifest pins `native`; the module declares `compat` — the build must refuse rather than
+    // pick a contract for the module.
+    let dir = temp_project(
+        "ax029-dialect",
+        &[
+            (
+                "archx.toml",
+                "[package]\nname = \"x\"\ndialect = \"native\"\ntargets = [\"src/m.ax.lang\"]\n",
+            ),
+            (
+                "src/m.ax.lang",
+                "# archx: dialect=compat, version=1\nprint(1)\n",
+            ),
+        ],
+    );
+    let out = Command::new(archx())
+        .arg("build")
+        .arg("--manifest-path")
+        .arg(&dir)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("error[E0102]"), "{stderr}");
+    assert!(stderr.contains("archx.toml"), "{stderr}");
+}
+
+#[test]
+fn build_rejects_a_missing_target_as_e0003() {
+    let dir = temp_project(
+        "ax029-missing",
+        &[(
+            "archx.toml",
+            "[package]\nname = \"x\"\ntargets = [\"src/nope.archx.lang\"]\n",
+        )],
+    );
+    let out = Command::new(archx())
+        .arg("build")
+        .arg("--manifest-path")
+        .arg(&dir)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("error[E0003]"), "{stderr}");
+    assert!(stderr.contains("nope.archx.lang"), "{stderr}");
+}
+
+#[test]
+fn build_uses_the_selected_profile_layout() {
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax029-profile",
+        &[
+            (
+                "archx.toml",
+                "[package]\nname = \"demo\"\ntargets = [\"src/app.archx.lang\"]\n\n[profile.release]\nopt = 3\n",
+            ),
+            (
+                "src/app.archx.lang",
+                "# archx: dialect=compat, version=1\nprint(\"profiled\")\n",
+            ),
+        ],
+    );
+    let out = Command::new(archx())
+        .arg("build")
+        .arg("--manifest-path")
+        .arg(&dir)
+        .arg("--profile")
+        .arg("release")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let bin = exe_path(&dir.join("target").join("release"), "demo");
+    assert!(bin.is_file(), "missing {}", bin.display());
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "profiled\n"
+    );
+    // The default profile builds into target/dev/.
+    assert!(!dir.join("target").join("dev").exists());
+}
+
+#[test]
+fn build_rejects_an_unknown_profile() {
+    let dir = temp_project(
+        "ax029-noprofile",
+        &[("archx.toml", "[package]\nname = \"x\"\n")],
+    );
+    let out = Command::new(archx())
+        .arg("build")
+        .arg("--manifest-path")
+        .arg(&dir)
+        .arg("--profile")
+        .arg("bogus")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0001"), "{stderr}");
+    assert!(stderr.contains("bogus"), "{stderr}");
+}

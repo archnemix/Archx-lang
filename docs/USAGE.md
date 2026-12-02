@@ -316,6 +316,48 @@ Points worth knowing:
 * **`--format=junit --output=report.xml`** writes a JUnit report, which every CI system renders and
   which distinguishes `skipped` from `passed` natively.
 
+### Projects: `archx build` and `archx.toml`
+
+`archx <file>` compiles one module; `archx build` compiles a *project*. It reads `archx.toml` from
+the current directory (or `--manifest-path <dir|file>`) and compiles every target into
+`target/<profile>/`:
+
+```console
+$ archx build
+compiled `src/main.archx.lang` -> `target/dev/hello`
+built `hello` v0.1.0 — 1 target(s) -> `target/dev`
+```
+
+```toml
+[package]
+name = "hello"                        # required; names the binary of a single-target project
+version = "0.1.0"                     # optional (default "0.0.0")
+dialect = "compat"                    # optional: every target must declare this dialect (E0102)
+opt = 2                               # optional: 0, 1, 2, 3 or "s" (default 2)
+targets = ["src/main.archx.lang"]     # optional: default discovers `src/` recursively, then the root
+
+[profile.release]                     # `archx build --profile release` -> target/release/
+opt = 3
+
+[dependencies]                        # recognised but deferred: entries are E0208 until the
+                                      # package-manager work order lands
+```
+
+Rules worth knowing:
+
+* **Targets build in manifest order** (or sorted discovery order) and the build stops at the first
+  module that fails, so the error shown is always the first one.
+* **One target names the package** (`target/dev/hello`); several targets keep their source stems
+  (`target/dev/main`, `target/dev/tool`).
+* **`-O` on the command line beats the profile, which beats `[package] opt`.** Profiles are named
+  (`dev` is the default); asking for one the manifest does not define is an error.
+* **The manifest is a strict TOML subset**: bare keys, strings, integers, booleans, single-line
+  arrays, `[table]` and `[table.name]` headers. Malformed syntax is `E0205` with a caret; an unknown
+  key or table is `E0206`; a wrong value type is `E0207` — unknown keys are never silently ignored,
+  so a typo cannot change your build.
+* **`[package] dialect` is a consistency pin**, not a default: every module still carries its own
+  `# archx: dialect=…` directive, and a module that declares a different dialect fails the build.
+
 ---
 
 ## 3. Program Structure: Pythonic Script Mode & `def main():`
