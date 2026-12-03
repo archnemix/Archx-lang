@@ -4097,7 +4097,7 @@ fn a_generic_template_specializes_in_the_importer() {
     );
     let ir_out = Command::new(archx())
         .arg(dir.join("main.ax.lang"))
-        .arg("--emit-IR")
+        .arg("--emit-ir")
         .output()
         .unwrap();
     assert!(
