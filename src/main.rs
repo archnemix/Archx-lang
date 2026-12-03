@@ -758,12 +758,7 @@ fn compile_module(input: &Path, options: &CompileOptions, json: bool) -> DriverR
     // top-level statements become its `__archx_init_<module>` that the root's `main` runs first,
     // and one link step joins the objects into the binary.
     let module = resolve::dotted_of(input);
-    let ir = if parsed.program.imports.is_empty() {
-        let source = &parsed.source;
-        let program = &parsed.program;
-        codegen::lower_with_source(program, &module, Some(&source_name_for_debug(input)))
-            .map_err(|diagnostic| source_failure(source, input, &diagnostic, json))?
-    } else {
+    if !parsed.program.imports.is_empty() {
         let resolution = resolve::resolve(
             input,
             parsed,
@@ -772,7 +767,13 @@ fn compile_module(input: &Path, options: &CompileOptions, json: bool) -> DriverR
             json,
         )?;
         return compile_module_graph(resolution, input, options, json);
-    };
+    }
+    // Single-file path (the graph branch returned above): the bindings stay by-value so the
+    // rest of this function reads exactly as it always has.
+    let source = parsed.source;
+    let program = parsed.program;
+    let ir = codegen::lower_with_source(&program, &module, Some(&source_name_for_debug(input)))
+        .map_err(|diagnostic| source_failure(&source, input, &diagnostic, json))?;
 
     if options.emit_ir {
         print!("{ir}");
