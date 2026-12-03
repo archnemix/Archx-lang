@@ -521,9 +521,11 @@ fn lower_module(
             _ => None,
         };
         let Some(ty) = inferred else {
+            // The exporter's own compile already rejects a non-literal `pub` const (E0301), so
+            // an importer can only meet one through a stale `.axi`; the message says which.
             return Err(Diagnostic::new(
                 format!(
-                    "imported constant `{}` must be a literal in its defining module",
+                    "E0301: imported constant `{}` must be initialized with a literal in its defining module",
                     c.local_name
                 ),
                 Span::new(1, 1),
