@@ -697,7 +697,7 @@ fn walk_pattern(pattern: &mut Pattern, alias: &Alias, deps: &mut BTreeSet<String
                 walk_pattern(arg, alias, deps);
             }
         }
-        Pattern::Tuple(parts) | Pattern::Or(parts) => {
+        Pattern::Tuple(parts, _) | Pattern::Or(parts, _) => {
             for part in parts {
                 walk_pattern(part, alias, deps);
             }
@@ -1167,7 +1167,7 @@ fn child_exprs(expr: &Expr) -> Vec<&Expr> {
             step,
         } => {
             let mut out = vec![&**target];
-            for part in [start, stop, step].iter().flatten() {
+            for part in [start, stop, step].into_iter().flatten() {
                 out.push(&**part);
             }
             out
@@ -1238,7 +1238,7 @@ fn stmt_exprs(stmt: &Stmt) -> Vec<&Expr> {
                     step,
                 } => {
                     out.push(target);
-                    for part in [start, stop, step].iter().flatten() {
+                    for part in [start, stop, step].into_iter().flatten() {
                         out.push(&**part);
                     }
                 }
@@ -1361,7 +1361,7 @@ fn collect_pattern_binds(pattern: &Pattern, locals: &mut BTreeSet<String>) {
         Pattern::Bind(name, _) => {
             locals.insert(name.clone());
         }
-        Pattern::Tuple(parts) | Pattern::Or(parts) => {
+        Pattern::Tuple(parts, _) | Pattern::Or(parts, _) => {
             for part in parts {
                 collect_pattern_binds(part, locals);
             }
