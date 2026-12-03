@@ -87,6 +87,7 @@ fn resolve_func(f: &Func, enum_names: &HashSet<String>) -> Func {
         name: f.name.clone(),
         type_params: f.type_params.clone(),
         is_pub: f.is_pub,
+        is_script_main: f.is_script_main,
         params: f
             .params
             .iter()

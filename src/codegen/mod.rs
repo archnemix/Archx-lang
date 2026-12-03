@@ -60,7 +60,49 @@ pub fn lower_with_source(
     module: &str,
     source_name: Option<&str>,
 ) -> Result<String> {
-    let mut ir = lower_module(raw_program, module)?;
+    lower_graph_module(raw_program, module, source_name, &[], &[], &[], true)
+}
+
+/// A function another module exports and this module may call (AX-033): the local name the
+/// import bound (`from util import answer as a` binds `a`), the fully mangled symbol of the
+/// *defining* module, and the signature to check the call against.
+pub struct ExternFn {
+    pub local_name: String,
+    pub symbol: String,
+    pub params: Vec<Type>,
+    pub param_names: Vec<String>,
+    pub defaults: Vec<Option<Expr>>,
+    pub ret: Option<Type>,
+}
+
+/// A module constant another module exports (`pub X: int = 3`). Constants lower to SSA
+/// immediates — there is no symbol to link — so the importer folds the literal into its own IR
+/// exactly as if it were declared there (AX-033). Carried alongside `ExternFn` because both are
+/// "what this import binds".
+pub struct ExternConst {
+    pub local_name: String,
+    /// The declared annotation, if any (`None` infers from the literal, like a local const).
+    pub ty: Option<Type>,
+    pub value: Expr,
+}
+
+/// Lowers one module of a resolved import graph (AX-033).
+///
+/// `externs` are the module's imported functions: they join the signature table (so calls
+/// typecheck exactly like local ones) and emit to the defining module's mangled symbol, with a
+/// `declare` in this module's IR. `inits` are the mangled module-init symbols the root's `main`
+/// calls first, in topological order. `is_root` gates the `main` requirement: a dependency
+/// module is a library and need not define one.
+pub fn lower_graph_module(
+    raw_program: &Program,
+    module: &str,
+    source_name: Option<&str>,
+    externs: &[ExternFn],
+    extern_consts: &[ExternConst],
+    inits: &[String],
+    is_root: bool,
+) -> Result<String> {
+    let mut ir = lower_module(raw_program, module, externs, extern_consts, inits, is_root)?;
     if let Some(name) = source_name {
         // Inserted after the header comment so `--emit-ir` output stays readable.
         let header_end = ir
@@ -89,7 +131,14 @@ fn quote_ir_string(text: &str) -> String {
     out
 }
 
-fn lower_module(raw_program: &Program, module: &str) -> Result<String> {
+fn lower_module(
+    raw_program: &Program,
+    module: &str,
+    externs: &[ExternFn],
+    extern_consts: &[ExternConst],
+    inits: &[String],
+    is_root: bool,
+) -> Result<String> {
     let enum_names: HashSet<String> = raw_program.enums.iter().map(|e| e.name.clone()).collect();
     let resolved = resolve_program_types(raw_program, &enum_names);
     // `v0.9.0`: PEP 695 monomorphization + zero-heap closure lifting run as one
@@ -379,7 +428,34 @@ fn lower_module(raw_program: &Program, module: &str) -> Result<String> {
         );
     }
 
-    if !sigs.contains_key("main") {
+    // Imported functions join the signature table under their local bound names, so a call to
+    // one typechecks exactly like a local call (AX-033); the *emission* uses the defining
+    // module's mangled symbol, which `extern_symbols` on the Codegen carries.
+    for e in externs {
+        // The resolver (E0505) already rejects an import that binds a name twice; a local
+        // function of the same name is exactly that collision, so this is unreachable — refuse
+        // loudly rather than silently reroute the local's calls to another module's symbol.
+        if sigs.contains_key(&e.local_name) {
+            return Err(Diagnostic::new(
+                format!(
+                    "internal error: import binding `{}` collides with a local function (the resolver should have reported E0505)",
+                    e.local_name
+                ),
+                Span::new(1, 1),
+            ));
+        }
+        sigs.insert(
+            e.local_name.clone(),
+            FuncSig {
+                params: e.params.clone(),
+                param_names: e.param_names.clone(),
+                defaults: e.defaults.clone(),
+                ret: e.ret.clone(),
+            },
+        );
+    }
+
+    if is_root && !sigs.contains_key("main") {
         return Err(Diagnostic::new("no `main` function found", Span::new(1, 1)));
     }
 
@@ -431,6 +507,29 @@ fn lower_module(raw_program: &Program, module: &str) -> Result<String> {
         };
         // A later literal re-binding wins, matching module execution order.
         const_map.insert(c.name.clone(), (ty, c.value.clone()));
+    }
+    // AX-033: an imported `pub` constant folds in under its local bound name exactly like a
+    // local one — it has no symbol, so the importer materializes the literal itself.
+    for c in extern_consts {
+        let inferred = match (&c.ty, &c.value.kind) {
+            (Some(t), _) => Some(t.clone()),
+            (None, ExprKind::Int(_)) => Some(Type::Int),
+            (None, ExprKind::Float(_)) => Some(Type::Float),
+            (None, ExprKind::Bool(_)) => Some(Type::Bool),
+            (None, ExprKind::Str(_)) => Some(Type::Str),
+            (None, ExprKind::NoneLit) => Some(Type::Void),
+            _ => None,
+        };
+        let Some(ty) = inferred else {
+            return Err(Diagnostic::new(
+                format!(
+                    "imported constant `{}` must be a literal in its defining module",
+                    c.local_name
+                ),
+                Span::new(1, 1),
+            ));
+        };
+        const_map.insert(c.local_name.clone(), (ty, c.value.clone()));
     }
 
     // Module-level `global` bindings: a constant whose value is *assigned* inside a function gains
@@ -502,6 +601,12 @@ fn lower_module(raw_program: &Program, module: &str) -> Result<String> {
     }
 
     let mut cg = Codegen {
+        extern_symbols: externs
+            .iter()
+            .map(|e| (e.local_name.clone(), e.symbol.clone()))
+            .collect(),
+        graph_inits: inits.to_vec(),
+        requires_main: is_root,
         module: module.to_string(),
         dialect: program.dialect.dialect,
         strings: StringTable::new(),
@@ -757,6 +862,22 @@ fn lower_module(raw_program: &Program, module: &str) -> Result<String> {
             out.push_str(&ir_type(&f.ty));
         }
         out.push_str(" }\n");
+    }
+
+    // AX-033: every imported function this module may call is declared here (sorted by symbol
+    // via the BTreeMap, AX-012) and defined in the dependency's own object. The declares sit
+    // after the type declarations so their signatures can name %Archx* types. Unused declares
+    // are legal and free.
+    for (local, symbol) in &cg.extern_symbols {
+        let sig = &cg.sigs[local];
+        let ret_ir = ir_ret_type(sig.ret.as_ref());
+        let params = sig
+            .params
+            .iter()
+            .map(ir_type)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let _ = writeln!(out, "declare fastcc {ret_ir} {symbol}({params})");
     }
     if cg.used_vec_type
         || cg.used_str_type
@@ -1253,6 +1374,13 @@ impl StringTable {
 }
 
 pub(super) struct Codegen {
+    /// Imported functions: local bound name -> the defining module's mangled symbol (AX-033).
+    pub(super) extern_symbols: std::collections::BTreeMap<String, String>,
+    /// Mangled module-init symbols the root's `main` calls before user code, in topological
+    /// order (a dependency's top-level statements are its initialization, like Python imports).
+    pub(super) graph_inits: Vec<String>,
+    /// Only the root module must define `main`; a dependency is a library.
+    pub(super) requires_main: bool,
     /// The dotted module name (`pkg.tools`) every emitted symbol is qualified with (AX-031):
     /// a function's ABI name is stable across rebuilds and unique across modules, which is what
     /// lets separately compiled objects link without colliding.
@@ -1472,14 +1600,18 @@ impl Codegen {
         self.sort_tmp_slot = None;
         self.sort_tmp_bytes = 0;
 
-        let ir_ret = if self.is_main {
+        let ir_ret = if self.is_main && self.requires_main {
             "i32".to_string()
+        } else if self.is_main {
+            "void".to_string() // a dependency's script-`main` is `__archx_init_<module>` (AX-033)
         } else {
             ir_ret_type(func.ret.as_ref())
         };
 
-        self.current_ret = if self.is_main {
+        self.current_ret = if self.is_main && self.requires_main {
             Some(Type::Int)
+        } else if self.is_main {
+            None
         } else {
             match &func.ret {
                 Some(Type::Void) => None,
@@ -1488,8 +1620,12 @@ impl Codegen {
         };
 
         let mut header = String::new();
-        if self.is_main {
+        if self.is_main && self.requires_main {
             let _ = write!(header, "define i32 @main(");
+        } else if self.is_main {
+            // A dependency module's script-`main` is its initialization: the entry point is the
+            // root's `main`, and this body runs from it (AX-033). External so the root can call.
+            let _ = write!(header, "define {} {}(", ir_ret, mangle_init(&self.module));
         } else {
             // AX-031: `pub fn` is the module's interface — external linkage and a stable,
             // module-qualified ABI name. A private function stays `internal`: it cannot be
@@ -1565,14 +1701,24 @@ impl Codegen {
         // in source order, before any user statement (Python's module-execution order).
         if self.is_main {
             self.gen_module_globals_init(&mut body)?;
+            // AX-033: a dependency's top-level statements are its initialization. The root's
+            // `main` runs every imported module's `__archx_init_*` once, dependencies first —
+            // Python's import-execution order.
+            for init in &self.graph_inits {
+                let _ = writeln!(body, "  call fastcc void {init}()");
+            }
         }
 
         self.gen_block(&func.body, &mut body)?;
 
         if !self.terminated {
-            if self.is_main {
+            if self.is_main && self.requires_main {
                 self.emit_func_exit_cleanup(None, &mut body);
                 body.push_str("  ret i32 0\n");
+            } else if self.is_main {
+                // A dependency's script-`main` is `__archx_init_<module>`: `void` returning.
+                self.emit_func_exit_cleanup(None, &mut body);
+                body.push_str("  ret void\n");
             } else if self.current_ret.is_none() {
                 self.emit_func_exit_cleanup(None, &mut body);
                 body.push_str("  ret void\n");
@@ -1750,6 +1896,31 @@ pub(super) fn mangle(module: &str, name: &str) -> String {
 /// A method's ABI name: the same scheme with the struct and method names as the final two
 /// segments (the struct is always second-to-last, which is how `extract_struct_from_mangled`
 /// recovers it).
+/// The mangled symbol of a module's `pub fn` — what the graph driver seeds into an importer's
+/// extern table (AX-033). Wraps the one mangling implementation so driver and codegen can never
+/// disagree about a symbol.
+pub fn mangle_public_fn(module: &str, name: &str) -> String {
+    mangle(module, name)
+}
+
+/// The mangled symbol of a module's init entry point — what the graph driver lists for the
+/// root's `main` to call (AX-033).
+pub fn mangle_init_fn(module: &str) -> String {
+    mangle_init(module)
+}
+
+/// A module-init symbol (`@archx_init_4_util`): the entry point of a script module's
+/// synthesized `main` when the module is a dependency — its top-level statements are its
+/// initialization, called by the root's `main` to run at startup (AX-033).
+pub(super) fn mangle_init(module: &str) -> String {
+    let mut out = String::from("@archx_init");
+    for seg in module.split('.') {
+        let seg = sanitize_symbol(seg);
+        let _ = write!(out, "_{}_{}", seg.len(), seg);
+    }
+    out
+}
+
 pub(super) fn mangle_method(module: &str, struct_name: &str, method_name: &str) -> String {
     let mut out = String::from("@archx_method");
     for seg in module.split('.') {

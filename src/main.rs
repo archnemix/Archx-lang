@@ -403,6 +403,339 @@ struct CompileOptions {
     require_dialect: Option<(dialect::Dialect, PathBuf)>,
 }
 
+/// AX-033: compiles a resolved import graph — one object file per module, one link step.
+///
+/// Each module lowers independently: its own IR, its own object (AX-012 determinism keeps the
+/// bytes stable), cached in `<root dir>/.archx-obj/<dotted>/<opt>/<source-hash>.o` so a recompile
+/// of one target skips unchanged dependencies. The root gets the objects in topological order
+/// and links them with the same clang invocation flags as the single-file path.
+fn compile_module_graph(
+    resolution: resolve::Resolution,
+    input: &Path,
+    options: &CompileOptions,
+    json: bool,
+) -> DriverResult<i32> {
+    let modules = &resolution.order;
+    let Some(root) = modules.last() else {
+        return Err(DriverError::new(
+            error_codes::Code::InternalInvariant,
+            "internal error: empty module graph after a successful resolution",
+        ));
+    };
+
+    // Cross-module `import a.b` and `from a.b import <type or generic>` are diagnosed at the
+    // earliest module that uses them, so a deep failure does not mask a shallow one.
+    for module in modules.iter() {
+        check_cross_module_imports(module, modules, json)?;
+    }
+
+    // The extern table each module compiles against: its imported functions with the *defining*
+    // module's mangled symbol. Computed once per importer; `BTreeMap` iteration keeps any error
+    // deterministic (AX-012).
+    let mut objects: Vec<PathBuf> = Vec::with_capacity(modules.len());
+    for (index, module) in modules.iter().enumerate() {
+        let is_root = index == modules.len() - 1;
+        let mut externs: Vec<codegen::ExternFn> = Vec::new();
+        let mut extern_consts: Vec<codegen::ExternConst> = Vec::new();
+        let mut inits: Vec<String> = Vec::new();
+        if is_root {
+            // The root runs every dependency's module init, dependencies first — Python's
+            // import-execution order. Only a *script* module has one (a library module that is
+            // all definitions synthesizes no init); walk the topological order so a transitive
+            // dependency initializes before the module that imported it.
+            for dep in modules.iter().take(modules.len() - 1) {
+                if dep.program.funcs.iter().any(|f| f.is_script_main) {
+                    inits.push(codegen::mangle_init_fn(&dep.dotted));
+                }
+            }
+        }
+        for (decl_index, decl) in module.program.imports.iter().enumerate() {
+            let Some(&target) = module.import_targets.get(decl_index) else {
+                return Err(DriverError::new(
+                    error_codes::Code::InternalInvariant,
+                    format!(
+                        "internal error: no resolved target for import `{}` in `{}`",
+                        decl.path.join("."),
+                        module.dotted
+                    ),
+                ));
+            };
+            let target_mod = &modules[target];
+            let Some(items) = &decl.names else {
+                continue; // whole-module namespace binding — AX-035 wires `util.f()` calls
+            };
+            for item in items {
+                let local = item.alias.clone().unwrap_or_else(|| item.name.clone());
+                if let Some(c) = target_mod
+                    .program
+                    .consts
+                    .iter()
+                    .find(|c| c.is_pub && c.name == item.name)
+                {
+                    // A constant has no symbol: the importer folds the literal into its own IR.
+                    extern_consts.push(codegen::ExternConst {
+                        local_name: local,
+                        ty: c.ty.clone(),
+                        value: c.value.clone(),
+                    });
+                    continue;
+                }
+                let Some(f) = target_mod
+                    .program
+                    .funcs
+                    .iter()
+                    .find(|f| f.is_pub && f.name == item.name)
+                else {
+                    continue; // anything else was gated above (E0511)
+                };
+                if f.is_script_main {
+                    continue; // the init runs at startup; it is never called directly
+                }
+                externs.push(codegen::ExternFn {
+                    local_name: local,
+                    symbol: codegen::mangle_public_fn(&target_mod.dotted, &f.name),
+                    params: f.params.iter().map(|p| p.ty.clone()).collect(),
+                    param_names: f.params.iter().map(|p| p.name.clone()).collect(),
+                    defaults: f.params.iter().map(|p| p.default.clone()).collect(),
+                    ret: f.ret.clone(),
+                });
+            }
+        }
+
+        let ir = codegen::lower_graph_module(
+            &module.program,
+            &module.dotted,
+            Some(&source_name_for_debug(&module.path)),
+            &externs,
+            &extern_consts,
+            &inits,
+            is_root,
+        )
+        .map_err(|diagnostic| source_failure(&module.source, &module.path, &diagnostic, json))?;
+
+        if options.emit_ir {
+            print!("{ir}");
+            if !is_root {
+                println!();
+            }
+        } else {
+            objects.push(compile_object(module, &ir, options, json)?);
+        }
+    }
+
+    if options.emit_ir {
+        return Ok(0);
+    }
+
+    let output = options
+        .output
+        .clone()
+        .unwrap_or_else(|| default_output(input));
+    if paths_refer_to_same_file(input, &output) {
+        return Err(DriverError::new(
+            error_codes::Code::OutputWouldClobberSource,
+            format!(
+                "refusing to overwrite source file `{}` with `-o`",
+                input.display()
+            ),
+        ))?;
+    }
+    if let Err(()) = link_objects(&objects, &output, options) {
+        return Err(DriverError::new(
+            error_codes::Code::ToolchainFailed,
+            "clang failed to link the module objects",
+        ));
+    }
+
+    write_opt_out_manifest(&root.program, input, &output);
+    run_compiled_output(input, &output, options.run)
+}
+
+/// Rejects the cross-module imports AX-033 cannot lower yet (E0511): types move with
+/// cross-module monomorphization (AX-034); until then a class/enum/template imported across a
+/// module boundary is a precise diagnostic, not a miscompile. Bindings the resolver already
+/// validated (E0504/E0505/E0510) are not re-checked here — only *kind*.
+fn check_cross_module_imports(
+    module: &resolve::ResolvedModule,
+    modules: &[resolve::ResolvedModule],
+    json: bool,
+) -> DriverResult<()> {
+    // Whole-module `import util` binds a namespace; calling through it is AX-035, and this
+    // compile accepts the binding but cannot resolve `util.f(...)` yet — the call sites get the
+    // ordinary "unknown function" diagnostic. `from` imports are the fully supported form.
+    for (decl_index, decl) in module.program.imports.iter().enumerate() {
+        let Some(&target) = module.import_targets.get(decl_index) else {
+            continue; // the resolver reports the real error; never mask it here
+        };
+        let target_mod = &modules[target];
+        let Some(items) = &decl.names else {
+            continue; // whole-module binding — nothing to seed, nothing to gate
+        };
+        for item in items {
+            let is_fn = target_mod
+                .program
+                .funcs
+                .iter()
+                .any(|f| f.is_pub && f.name == item.name);
+            let is_const = target_mod
+                .program
+                .consts
+                .iter()
+                .any(|c| c.is_pub && c.name == item.name);
+            if is_fn || is_const {
+                continue;
+            }
+            let kind = if target_mod
+                .program
+                .structs
+                .iter()
+                .any(|st| st.name == item.name)
+            {
+                "class"
+            } else if target_mod
+                .program
+                .enums
+                .iter()
+                .any(|e| e.name == item.name)
+            {
+                "enum"
+            } else {
+                "definition"
+            };
+            return Err(source_failure(
+                &module.source,
+                &module.path,
+                &diag::Diagnostic::new(
+                    format!(
+                        "E0511: importing {kind} `{}` from module `{}` is not implemented yet — functions and constants cross module boundaries today; types and generics arrive with cross-module monomorphization (AX-034). Until then, keep `{}` module-local or share it through functions (a constructor like `make_point(x, y)` crosses the boundary fine)",
+                        item.name,
+                        target_mod.dotted,
+                        item.name,
+                    ),
+                    item.span,
+                ),
+                json,
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Compiles one module's IR to an object file in the cache — or reuses the cached object when
+/// the source hash + opt level key already has one (AX-012: a rebuild is byte-stable, so a cache
+/// hit is safe). A failed compile never leaves a partial object behind.
+fn compile_object(
+    module: &resolve::ResolvedModule,
+    ir: &str,
+    options: &CompileOptions,
+    json: bool,
+) -> DriverResult<PathBuf> {
+    let _ = json;
+    let cache_dir = module
+        .path
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(".archx-obj")
+        .join(module.dotted.replace('.', "/"))
+        .join(options.opt_level.trim_start_matches('-'));
+    fs::create_dir_all(&cache_dir).map_err(|error| {
+        DriverError::new(
+            error_codes::Code::TemporaryFileFailed,
+            format!(
+                "failed to create the object cache `{}`: {error}",
+                cache_dir.display()
+            ),
+        )
+    })?;
+    let key = format!("{:016x}", interface::fnv1a64(&module.source));
+    let object = cache_dir.join(format!("{key}.o"));
+    if object.is_file() {
+        return Ok(object); // AX-033: an unchanged module reuses its object byte-for-byte.
+    }
+
+    let clang = find_clang().ok_or_else(|| {
+        DriverError::new(
+            error_codes::Code::ToolchainFailed,
+            "no `clang` found. Archx emits LLVM IR and uses clang to compile it.\n\
+             Install clang (for example `apt install clang` or `brew install llvm`) and make sure it is on PATH,\n\
+             or set ARCHX_CC=/path/to/clang.",
+        )
+    })?;
+    let ir_path = write_exclusive_temp_ir(ir)
+        .map_err(|message| DriverError::new(error_codes::Code::TemporaryFileFailed, message))?;
+    let status = Command::new(&clang)
+        .arg(&ir_path)
+        .arg(&options.opt_level)
+        .arg("-ffp-contract=off")
+        .arg("-Wno-override-module")
+        .arg("-c")
+        .arg("-o")
+        .arg(&object)
+        .status();
+    let _ = fs::remove_file(&ir_path);
+    match status {
+        Ok(status) if status.success() => Ok(object),
+        Ok(_) => {
+            let _ = fs::remove_file(&object); // never cache a partial object
+            Err(DriverError::new(
+                error_codes::Code::ToolchainFailed,
+                format!("clang failed to compile module `{}`", module.dotted),
+            ))
+        }
+        Err(error) => Err(DriverError::new(
+            error_codes::Code::ToolchainFailed,
+            format!("failed to run `{}`: {error}", clang.display()),
+        )),
+    }
+}
+
+/// One link step for the graph's objects — the same flags the single-file path passes, with the
+/// objects in topological order (AX-012).
+fn link_objects(objects: &[PathBuf], output: &Path, options: &CompileOptions) -> Result<(), ()> {
+    let clang = find_clang().ok_or(())?;
+    let mut cmd = Command::new(&clang);
+    for object in objects {
+        cmd.arg(object);
+    }
+    cmd.arg(&options.opt_level)
+        .arg("-ffp-contract=off")
+        .arg("-Wno-override-module")
+        .arg("-o")
+        .arg(output);
+    if cfg!(windows) && clang_uses_msvc_target(&clang) {
+        cmd.arg("-llegacy_stdio_definitions");
+    } else if !cfg!(windows) {
+        cmd.arg("-lm");
+    }
+    match cmd.status() {
+        Ok(status) if status.success() => Ok(()),
+        _ => Err(()),
+    }
+}
+
+/// Runs a freshly compiled binary (`--run`), exactly like the single-file path.
+fn run_compiled_output(input: &Path, output: &Path, run: bool) -> DriverResult<i32> {
+    if run {
+        let run_path = if output.parent().map_or(true, |p| p.as_os_str().is_empty()) {
+            PathBuf::from(".").join(output)
+        } else {
+            output.to_path_buf()
+        };
+        let status = Command::new(&run_path)
+            .status()
+            .map_err(|error| {
+                DriverError::new(
+                    error_codes::Code::ToolchainFailed,
+                    format!("failed to run `{}`: {error}", run_path.display()),
+                )
+            })?;
+        return Ok(status.code().unwrap_or(0));
+    }
+    println!("compiled `{}` -> `{}`", input.display(), output.display());
+    Ok(0)
+}
+
 /// Compiles one module — frontend, LLVM IR, clang — exactly as the single-file form always has;
 /// `archx build` is this same pipeline applied per target.
 fn compile_module(input: &Path, options: &CompileOptions, json: bool) -> DriverResult<i32> {
@@ -419,13 +752,18 @@ fn compile_module(input: &Path, options: &CompileOptions, json: bool) -> DriverR
         return Ok(0);
     }
 
-    // AX-030: imports turn one file into a module graph. Resolve it fully here — a missing
-    // module (E0507), an import cycle (E0508), a duplicate or unknown binding (E0505/E0504) is
-    // a diagnostic against the module that caused it. Lowering the graph into one binary is
-    // symbol mangling (AX-031) and separate compilation (AX-033); until then a resolved graph
-    // stops with E0509 rather than silently compiling only the root module.
-    if !parsed.program.imports.is_empty() {
-        let first_import_span = parsed.program.imports[0].span;
+    // AX-030 resolved imports into a module graph; AX-031 mangled every symbol with its module;
+    // AX-033 lowers the graph itself: each module becomes its own object file (AX-012), the
+    // imported functions join the importer's signature table as `declare`s, every dependency's
+    // top-level statements become its `__archx_init_<module>` that the root's `main` runs first,
+    // and one link step joins the objects into the binary.
+    let module = resolve::dotted_of(input);
+    let ir = if parsed.program.imports.is_empty() {
+        let source = &parsed.source;
+        let program = &parsed.program;
+        codegen::lower_with_source(program, &module, Some(&source_name_for_debug(input)))
+            .map_err(|diagnostic| source_failure(source, input, &diagnostic, json))?
+    } else {
         let resolution = resolve::resolve(
             input,
             parsed,
@@ -433,45 +771,8 @@ fn compile_module(input: &Path, options: &CompileOptions, json: bool) -> DriverR
             options.require_dialect.as_ref(),
             json,
         )?;
-        let count = resolution.order.len();
-        let Some(root) = resolution.order.last() else {
-            return Err(DriverError::new(
-                error_codes::Code::InternalInvariant,
-                "internal error: empty module graph after a successful resolution",
-            ));
-        };
-        let names: Vec<&str> = resolution
-            .order
-            .iter()
-            .take(4)
-            .map(|m| m.dotted.as_str())
-            .collect();
-        return Err(source_failure(
-            &root.source,
-            input,
-            &diag::Diagnostic::new(
-                format!(
-                    "E0509: the import graph resolved cleanly ({count} modules: {}), but linking imports into one binary is not implemented yet — that lands with symbol mangling (AX-031) and separate compilation (AX-033); today each module compiles as its own target",
-                    if count <= 4 {
-                        names.join(", ")
-                    } else {
-                        format!("{}, and {} more", names.join(", "), count - 4)
-                    }
-                ),
-                first_import_span,
-            ),
-            json,
-        ));
-    }
-
-    let source = parsed.source;
-    let program = parsed.program;
-
-    // The module's symbols are qualified with its dotted name (AX-031) — the same convention
-    // the resolver uses, so a graph and a lone file agree on what a module is called.
-    let module = resolve::dotted_of(input);
-    let ir = codegen::lower_with_source(&program, &module, Some(&source_name_for_debug(input)))
-        .map_err(|diagnostic| source_failure(&source, input, &diagnostic, json))?;
+        return compile_module_graph(resolution, input, options, json);
+    };
 
     if options.emit_ir {
         print!("{ir}");

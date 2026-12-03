@@ -237,6 +237,7 @@ impl Parser {
                 },
                 // The synthesized script `main` is the C entry point, never an exported symbol.
                 is_pub: false,
+                is_script_main: true,
                 safety: crate::ast::SafetyOptOuts::default(),
                 span: script_span,
             });
@@ -653,6 +654,7 @@ impl Parser {
             abi,
             // A method's reachability is governed by its enclosing type's `pub`, not its own.
             is_pub: false,
+            is_script_main: false,
             safety,
             span,
         })
@@ -925,6 +927,7 @@ impl Parser {
             globals,
             abi,
             is_pub,
+            is_script_main: false,
             safety,
             span,
         })

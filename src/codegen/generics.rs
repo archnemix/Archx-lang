@@ -429,6 +429,7 @@ impl<'a> Monomorphizer<'a> {
             globals: f.globals.clone(),
             abi: f.abi,
             is_pub: f.is_pub,
+            is_script_main: f.is_script_main,
             safety: f.safety.clone(),
             span: f.span,
         })
@@ -927,6 +928,7 @@ impl<'a> Monomorphizer<'a> {
                 },
                 // A lifted closure is a compiler artifact, not a name any module can import.
                 is_pub: false,
+                is_script_main: false,
                 safety: crate::ast::SafetyOptOuts::default(),
                 span: expr.span,
             },
@@ -1382,6 +1384,7 @@ fn subst_func(f: &Func, new_name: &str, subst: &HashMap<String, Type>) -> Func {
         globals: f.globals.clone(),
         abi: f.abi,
         is_pub: f.is_pub,
+        is_script_main: f.is_script_main,
         safety: f.safety.clone(),
         span: f.span,
     }

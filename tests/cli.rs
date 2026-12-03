@@ -3308,6 +3308,26 @@ print(sum_all("", ["a", "b"]))
 // ---------------------------------------------------------------------------------------------
 
 /// Writes a whole project (`archx.toml` plus sources) into a fresh temp directory.
+/// Every file under `dir`, recursively (AX-033 counts the per-module objects this way).
+fn walkdir_files(dir: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    let mut stack: Vec<PathBuf> = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        if let Ok(entries) = fs::read_dir(&d) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else {
+                    out.push(path);
+                }
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
 fn temp_project(name: &str, files: &[(&str, &str)]) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("archx-proj-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
@@ -3616,15 +3636,57 @@ fn build_rejects_an_unknown_profile() {
 // ---------------------------------------------------------------------------
 // AX-030: the module graph and import resolver.
 //
-// Resolution itself is proven by reaching E0509 (the staged linking error): a compile that
-// reports E0509 has already found every module, verified the topological order, and checked
-// every binding. The failure codes (E0507/E0508/E0505/E0504) fire *before* E0509.
+// Resolution itself is proven by a graph that links and runs (AX-033): the failure codes
+// (E0507/E0508/E0505/E0504) fire *before* linking, so a green run means every module was
+// found, ordered, and bound. Cross-module type imports stop with E0511 (AX-034).
 // ---------------------------------------------------------------------------
 
 #[test]
-fn imports_resolve_then_report_the_staged_linker_error() {
+fn an_imported_function_links_and_runs() {
+    // AX-033: `from util import answer` compiles each module to its own object and links them
+    // into one binary; the call crosses the object boundary at runtime.
+    if !has_clang() {
+        return;
+    }
     let dir = temp_project(
-        "ax030-two",
+        "ax033-two",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nfrom util import answer\nprint(answer())\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\npub fn answer():\n    return 42\n",
+            ),
+        ],
+    );
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "42\n"
+    );
+}
+
+#[test]
+fn whole_module_import_binds_but_member_calls_are_not_wired_yet() {
+    // AX-033 wires `from m import f`; `import util` + `util.answer()` (attribute access on a
+    // module binding) is AX-035 — today the call fails as an ordinary unknown callee, a clear
+    // error rather than a miscompile.
+    let dir = temp_project(
+        "ax033-whole",
         &[
             (
                 "main.ax.lang",
@@ -3632,7 +3694,7 @@ fn imports_resolve_then_report_the_staged_linker_error() {
             ),
             (
                 "util.ax.lang",
-                "# archx: dialect=compat, version=1\ndef answer():\n    return 42\n",
+                "# archx: dialect=compat, version=1\npub fn answer():\n    return 42\n",
             ),
         ],
     );
@@ -3641,10 +3703,6 @@ fn imports_resolve_then_report_the_staged_linker_error() {
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(1));
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("E0509"), "{stderr}");
-    assert!(stderr.contains("2 modules"), "{stderr}");
-    assert!(stderr.contains("util"), "{stderr}");
 }
 
 #[test]
@@ -3817,30 +3875,239 @@ fn import_and_from_still_work_as_variable_names() {
 }
 
 #[test]
-fn a_thirty_module_project_resolves() {
-    // The AX-030 acceptance case: a 30-module graph resolves (reaching E0509 proves it —
-    // a missing module, cycle, or bad binding would fail earlier with its own code).
+fn a_thirty_module_project_links_into_one_binary() {
+    // The AX-033 acceptance case: a 30-module graph compiles to one object file per module
+    // under `.archx-obj/` and links them into a single binary that runs.
+    if !has_clang() {
+        return;
+    }
     let mut files: Vec<(String, String)> = Vec::new();
     let mut main = String::from("# archx: dialect=compat, version=1\n");
     for i in 0..30 {
-        main.push_str(&format!("import m{i:02}\n"));
+        main.push_str(&format!("from m{i:02} import value_{i:02}\n"));
         files.push((
             format!("m{i:02}.ax.lang"),
-            format!("# archx: dialect=compat, version=1\nvalue_{i:02}: int = {i}\n"),
+            format!("# archx: dialect=compat, version=1\npub value_{i:02}: int = {i}\n"),
         ));
     }
-    main.push_str("print(0)\n");
+    main.push_str("print(value_00 + value_15 + value_29)\n");
     files.push(("main.ax.lang".to_string(), main));
     let owned: Vec<(&str, &str)> = files.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
-    let dir = temp_project("ax030-thirty", &owned);
+    let dir = temp_project("ax033-thirty", &owned);
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // One object per module, cached under the project's `.archx-obj/`.
+    let mut objects = 0;
+    for entry in walkdir_files(&dir.join(".archx-obj")) {
+        if entry.extension().map(|e| e == "o").unwrap_or(false) {
+            objects += 1;
+        }
+    }
+    assert_eq!(objects, 31, "expected 31 module objects, found {objects}");
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "44\n" // 0 + 15 + 29
+    );
+}
+
+#[test]
+fn module_init_statements_run_once_at_startup() {
+    // AX-033 semantics: a dependency's top-level statements are its initialization — the root's
+    // `main` runs them once, in import order, before its own body (Python's import execution).
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax033-init",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nfrom util import answer\nprint('main')\nprint(answer())\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\nprint('init')\npub fn answer():\n    return 7\n",
+            ),
+        ],
+    );
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "init\nmain\n7\n"
+    );
+}
+
+#[test]
+fn an_aliased_import_calls_the_defining_module_symbol() {
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax033-alias",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nfrom util import answer as a\nprint(a())\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\npub fn answer():\n    return 3\n",
+            ),
+        ],
+    );
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "3\n"
+    );
+}
+
+#[test]
+fn imported_defaults_fill_at_the_call_site() {
+    // `def f(a, b=3)` imported from another module: the default evaluates in the importer.
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax033-defaults",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nfrom util import add\nprint(add(40))\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\npub fn add(a: int, b: int = 2):\n    return a + b\n",
+            ),
+        ],
+    );
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "42\n"
+    );
+}
+
+#[test]
+fn importing_a_type_across_modules_is_e0511() {
+    // Types move with cross-module monomorphization (AX-034); until then the diagnostic names
+    // exactly what cannot cross and what to do instead.
+    let dir = temp_project(
+        "ax033-type",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nfrom util import Point\nprint(1)\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\npub class Point:\n    x: int\n",
+            ),
+        ],
+    );
     let out = Command::new(archx())
         .arg(dir.join("main.ax.lang"))
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("E0509"), "{stderr}");
-    assert!(stderr.contains("31 modules"), "{stderr}");
+    assert!(stderr.contains("E0511"), "{stderr}");
+    assert!(stderr.contains("Point"), "{stderr}");
+    assert!(stderr.contains("AX-034"), "{stderr}");
+}
+
+#[test]
+fn an_unchanged_dependency_reuses_its_cached_object() {
+    // AX-033: the object cache is keyed on the source hash, so editing only the root leaves the
+    // dependency's object byte-identical (the mtime does not move).
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax033-cache",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nfrom util import answer\nprint(answer())\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\npub fn answer():\n    return 1\n",
+            ),
+        ],
+    );
+    let bin = exe_path(&dir, "main");
+    let build = |source: &str| {
+        fs::write(dir.join("main.ax.lang"), source).unwrap();
+        let out = Command::new(archx())
+            .arg(dir.join("main.ax.lang"))
+            .arg("-o")
+            .arg(&bin)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "compile failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    build("# archx: dialect=compat, version=1\nfrom util import answer\nprint(answer())\n");
+    let dep_object = walkdir_files(&dir.join(".archx-obj"))
+        .into_iter()
+        .find(|p| p.extension().map(|e| e == "o").unwrap_or(false) && p.to_string_lossy().contains("util"))
+        .expect("the dependency object must exist");
+    let before = fs::metadata(&dep_object).unwrap().modified().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    build("# archx: dialect=compat, version=1\nfrom util import answer\nprint(answer() + 1)\n");
+    let after = fs::metadata(&dep_object).unwrap().modified().unwrap();
+    assert_eq!(before, after, "an unchanged dependency must not recompile");
 }
 
 #[test]
@@ -3897,9 +4164,12 @@ fn the_private_member_error_is_structured_json() {
 }
 
 #[test]
-fn a_pub_definition_resolves_across_modules() {
-    // With `pub` on the definition the import binds cleanly; resolution succeeding is
-    // observable as the staged-link E0509 (the graph is whole, linking is AX-033).
+fn a_pub_definition_links_across_modules() {
+    // With `pub` on the definition the import binds and links (AX-033): the importer's IR
+    // carries a `declare` for `util`'s mangled symbol and the binary runs it.
+    if !has_clang() {
+        return;
+    }
     let dir = temp_project(
         "ax031-pub",
         &[
@@ -3913,13 +4183,23 @@ fn a_pub_definition_resolves_across_modules() {
             ),
         ],
     );
+    let bin = exe_path(&dir, "main");
     let out = Command::new(archx())
         .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
         .output()
         .unwrap();
-    assert_eq!(out.status.code(), Some(1));
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("E0509"), "{stderr}");
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "42\n"
+    );
 }
 
 #[test]

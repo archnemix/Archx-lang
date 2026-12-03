@@ -493,8 +493,15 @@ impl Codegen {
             arg_vals.push((sig.params[i].clone(), final_val));
         }
 
+        // AX-033: an imported function calls the *defining* module's symbol (declared at the
+        // top of this module's IR); a local one mangles with our own module.
+        let symbol = self
+            .extern_symbols
+            .get(name)
+            .cloned()
+            .unwrap_or_else(|| mangle(&self.module, name));
         if sig.ret.is_none() {
-            let mut call = format!("  call fastcc void {}(", mangle(&self.module, name));
+            let mut call = format!("  call fastcc void {symbol}(");
             for (i, (ty, val)) in arg_vals.iter().enumerate() {
                 if i > 0 {
                     call.push_str(", ");
@@ -508,10 +515,7 @@ impl Codegen {
 
         let reg = self.next_tmp();
         let ret_ir = ir_ret_type(sig.ret.as_ref());
-        let mut call = format!(
-            "  {reg} = call fastcc {ret_ir} {}(",
-            mangle(&self.module, name)
-        );
+        let mut call = format!("  {reg} = call fastcc {ret_ir} {symbol}(");
         for (i, (ty, val)) in arg_vals.iter().enumerate() {
             if i > 0 {
                 call.push_str(", ");

@@ -443,11 +443,14 @@ Two deliberate v1 limits: a parameter default that is not a literal is marked
 `# default is a runtime expression`, and a module's own imports are not recorded — both become
 meaningful when consumers link against these files (AX-033/AX-034).
 
-**Status:** the graph resolves end to end today (you can watch it work: any program with imports
-compiles far enough to report `E0509`). *Linking* the resolved modules into one binary — symbol
-mangling and visibility (AX-031), separate compilation (AX-033) — is the next milestone, so a
-program with imports does not produce an executable yet. Multi-binary projects work today:
-`archx build` compiles each manifest target as its own program.
+**Status:** the graph resolves, links, and runs end to end (AX-033): every module compiles to
+its own object under `.archx-obj/` (keyed on the source hash, so editing one file recompiles only
+that module) and one link step joins them into the binary. A dependency's top-level statements
+are its initialization — the root's `main` runs them once, dependencies first, before its own
+body. Two limits remain by design: importing a `class`, `enum`, or generic *template* across a
+module boundary is E0511 (cross-module monomorphization, AX-034), and whole-module `import util`
+binds the namespace but `util.f()` calls wire up with AX-035 — `from util import f` is the fully
+supported form. Multi-binary projects work too: `archx build` compiles each manifest target.
 
 ---
 

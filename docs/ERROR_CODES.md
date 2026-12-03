@@ -101,6 +101,7 @@ Names (E05xx)
   E0508  import cycle
   E0509  imports are not linked yet
   E0510  module member is not exported
+  E0511  cross-module type import is not implemented yet
 
 Collections (E06xx)
   E0601  index out of range

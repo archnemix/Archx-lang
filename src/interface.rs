@@ -100,8 +100,9 @@ pub(crate) fn render_interface(program: &Program, module: &str) -> String {
 }
 
 /// FNV-1a 64-bit: no dependency, stable across platforms and compiler versions, and more than
-/// enough to distinguish "this interface changed" from "only its timestamp did".
-fn fnv1a64(text: &str) -> u64 {
+/// enough to distinguish "this interface changed" from "only its timestamp did". Also used for
+/// the object-cache keys of separate compilation (AX-033).
+pub(crate) fn fnv1a64(text: &str) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in text.as_bytes() {
         hash ^= u64::from(*byte);

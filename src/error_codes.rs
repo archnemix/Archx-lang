@@ -123,6 +123,8 @@ pub enum Code {
     UnlinkedImports,
     /// `E0510`: an import names a module member that exists but is not exported with `pub`.
     NotExported,
+    /// `E0511`: an import of a type or generic template across modules is not implemented yet.
+    CrossModuleTypeUnsupported,
 
     // ---- E06xx: collections -----------------------------------------------------------------
     /// `E0601`: an index or length is out of the range the operation allows.
@@ -198,6 +200,7 @@ impl Code {
             Code::ImportCycle => "E0508",
             Code::UnlinkedImports => "E0509",
             Code::NotExported => "E0510",
+            Code::CrossModuleTypeUnsupported => "E0511",
             Code::IndexOutOfRange => "E0601",
             Code::UnsupportedCollectionOp => "E0602",
             Code::HeterogeneousLiteral => "E0603",
@@ -254,6 +257,7 @@ impl Code {
             Code::ImportCycle => "import cycle",
             Code::UnlinkedImports => "imports are not linked yet",
             Code::NotExported => "module member is not exported",
+            Code::CrossModuleTypeUnsupported => "cross-module type import is not implemented yet",
             Code::IndexOutOfRange => "index out of range",
             Code::UnsupportedCollectionOp => "unsupported collection operation",
             Code::HeterogeneousLiteral => "mixed element types in a literal",
@@ -449,11 +453,9 @@ impl Code {
                  into a third module both sides can import."
             }
             Code::UnlinkedImports => {
-                "The module graph resolved cleanly — every import was found, visibility checked \
-                 (AX-031), in a deterministic topological order, with no cycles — but lowering a \
-                 multi-module graph into one binary is a later work order (interface files, \
-                 AX-032; separate compilation, AX-033). For now, compile modules as separate \
-                 targets."
+                "Historical: before AX-033 the module graph resolved but could not link into \
+                 one binary. The graph links today; this code is retained because codes are a \
+                 stable contract and a build script may still match on it."
             }
             Code::NotExported => {
                 "Every top-level definition is private to its module unless it is declared with \
@@ -462,6 +464,13 @@ impl Code {
                  name and layout part of the module's stable interface), or import one of the \
                  names the module does export. Inside its own module a private name is fully \
                  usable; the boundary only exists between modules."
+            }
+            Code::CrossModuleTypeUnsupported => {
+                "Functions and constants cross module boundaries today, but importing a `class`, \
+                 `enum`, or generic template does not: laying out a type in the importer and \
+                 specializing generics in the importer arrive with cross-module monomorphization \
+                 (AX-034). Until then, keep types module-local or share them through functions \
+                 (a constructor like `make_point(x, y)` crosses the boundary fine)."
             }
             Code::IndexOutOfRange => {
                 "An index or length is outside what the operation allows. A negative index is checked \
@@ -572,6 +581,7 @@ impl Code {
             Code::ImportCycle,
             Code::UnlinkedImports,
             Code::NotExported,
+            Code::CrossModuleTypeUnsupported,
             Code::IndexOutOfRange,
             Code::UnsupportedCollectionOp,
             Code::HeterogeneousLiteral,

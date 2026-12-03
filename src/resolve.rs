@@ -130,6 +130,10 @@ pub(crate) struct ResolvedModule {
     pub path: PathBuf,
     pub source: String,
     pub program: Program,
+    /// For each import declaration (same index as `program.imports`), the target module's
+    /// position in `Resolution::order` — the graph driver's wiring table for cross-module
+    /// calls (AX-033).
+    pub import_targets: Vec<usize>,
 }
 
 /// A fully resolved import graph.
@@ -162,6 +166,7 @@ pub(crate) fn resolve(
         by_file: BTreeMap::new(),
         nodes: Vec::new(),
         state: Vec::new(),
+        edges: BTreeMap::new(),
     };
     graph.push_node(root_path.to_path_buf(), dotted_of(root_path), root);
 
@@ -173,13 +178,23 @@ pub(crate) fn resolve(
     // The graph is acyclic here (a cycle is an error at discovery time), so a post-order walk
     // from the root is the topological order: dependencies before the modules that import them.
     let order_idx = graph.topological_order();
+    // Node index -> position in the topological order, so import targets survive the reorder.
+    let mut position_of = vec![0usize; graph.nodes.len()];
+    for (position, idx) in order_idx.iter().enumerate() {
+        position_of[*idx] = position;
+    }
     // Take nodes out in topo order without cloning whole programs.
     let mut nodes: Vec<Option<ResolvedModule>> = graph.nodes.into_iter().map(Some).collect();
     let mut order = Vec::with_capacity(order_idx.len());
     for idx in order_idx {
-        let Some(node) = nodes[idx].take() else {
+        let Some(mut node) = nodes[idx].take() else {
             continue; // unreachable in an acyclic post-order, but never panic on a driver path
         };
+        node.import_targets = graph
+            .edges
+            .get(&idx)
+            .map(|targets| targets.iter().map(|t| position_of[*t]).collect())
+            .unwrap_or_default();
         order.push(node);
     }
     Ok(Resolution { order })
@@ -211,6 +226,8 @@ struct Graph<'a> {
     nodes: Vec<ResolvedModule>,
     /// Per node: 0 = unvisited, 1 = on the DFS stack, 2 = fully explored.
     state: Vec<u8>,
+    /// Node index -> per-import-declaration target node index, filled in by `visit`.
+    edges: BTreeMap<usize, Vec<usize>>,
 }
 
 impl Graph<'_> {
@@ -222,6 +239,8 @@ impl Graph<'_> {
             path,
             source: module.source,
             program: module.program,
+            // Filled in once the topological order is known (targets are stored as positions).
+            import_targets: Vec::new(),
         });
         self.state.push(0);
         idx
@@ -321,6 +340,7 @@ impl Graph<'_> {
                 }
             };
             self.check_bindings(idx, target_idx, decl, decl_index)?;
+            self.edges.entry(idx).or_default().push(target_idx);
 
             if self.state[target_idx] == 0 {
                 stack.push((target_idx, decl.span));

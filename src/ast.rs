@@ -168,6 +168,11 @@ pub struct Func {
     /// unreachable from another module. On a method this records the spelling but visibility is
     /// governed by the enclosing `pub class`/`pub struct`.
     pub is_pub: bool,
+    /// True only on the `main` the parser synthesizes from top-level script statements. A
+    /// user-written `def main()` keeps `false` — the distinction matters when a module becomes
+    /// a dependency: script statements are module *initialization* (they run at startup), while
+    /// a function that happens to be named `main` is just a function (AX-033).
+    pub is_script_main: bool,
     /// Explicit safety opt-outs declared by `@archx.*` decorators (AX-022). All `None` means the
     /// full default contract: bounds-checked indexing, negative-index wraparound, trapping
     /// arithmetic.
