@@ -60,7 +60,15 @@ pub fn lower_with_source(
     module: &str,
     source_name: Option<&str>,
 ) -> Result<String> {
-    lower_graph_module(raw_program, module, source_name, &[], &[], &[], true)
+    lower_graph_module(
+        raw_program,
+        module,
+        source_name,
+        &GraphImports {
+            is_root: true,
+            ..GraphImports::default()
+        },
+    )
 }
 
 /// A function another module exports and this module may call (AX-033): the local name the
@@ -86,23 +94,34 @@ pub struct ExternConst {
     pub value: Expr,
 }
 
-/// Lowers one module of a resolved import graph (AX-033).
-///
-/// `externs` are the module's imported functions: they join the signature table (so calls
-/// typecheck exactly like local ones) and emit to the defining module's mangled symbol, with a
-/// `declare` in this module's IR. `inits` are the mangled module-init symbols the root's `main`
-/// calls first, in topological order. `is_root` gates the `main` requirement: a dependency
-/// module is a library and need not define one.
+/// Everything a module needs from its import graph (AX-033/AX-034): the functions it calls by
+/// symbol, the constants it folds, the type/template definitions grafted into its AST (already
+/// renamed and dependency-closed by `src/graft.rs`), the module inits its `main` runs, and
+/// whether it is the root (only the root must define `main`).
+#[derive(Default)]
+pub struct GraphImports {
+    pub externs: Vec<ExternFn>,
+    pub extern_consts: Vec<ExternConst>,
+    pub structs: Vec<crate::ast::StructDef>,
+    pub enums: Vec<crate::ast::EnumDef>,
+    pub funcs: Vec<Func>,
+    pub consts: Vec<crate::ast::GlobalConst>,
+    pub inits: Vec<String>,
+    pub is_root: bool,
+}
+
+/// Lowers one module of a resolved import graph (AX-033/AX-034). `imports` carries everything
+/// the graph gives this module: extern signatures (typechecked exactly like local calls, then
+/// emitted to the defining module's symbol), foldable constants, grafted type/template
+/// definitions (AX-034), the module-init symbols the root's `main` runs first, and whether this
+/// module is the root (a dependency is a library: no `main` required).
 pub fn lower_graph_module(
     raw_program: &Program,
     module: &str,
     source_name: Option<&str>,
-    externs: &[ExternFn],
-    extern_consts: &[ExternConst],
-    inits: &[String],
-    is_root: bool,
+    imports: &GraphImports,
 ) -> Result<String> {
-    let mut ir = lower_module(raw_program, module, externs, extern_consts, inits, is_root)?;
+    let mut ir = lower_module(raw_program, module, imports)?;
     if let Some(name) = source_name {
         // Inserted after the header comment so `--emit-ir` output stays readable.
         let header_end = ir
@@ -131,14 +150,30 @@ fn quote_ir_string(text: &str) -> String {
     out
 }
 
-fn lower_module(
-    raw_program: &Program,
-    module: &str,
-    externs: &[ExternFn],
-    extern_consts: &[ExternConst],
-    inits: &[String],
-    is_root: bool,
-) -> Result<String> {
+fn lower_module(raw_program: &Program, module: &str, imports: &GraphImports) -> Result<String> {
+    let externs = &imports.externs;
+    let extern_consts = &imports.extern_consts;
+    let inits = &imports.inits;
+    let is_root = imports.is_root;
+    // AX-034: grafted definitions (imported types/templates and their private dependencies)
+    // join the program as private members before any analysis runs, so the monomorphizer and
+    // method tables treat them exactly like definitions written in this module.
+    let grafted;
+    let raw_program = if imports.structs.is_empty()
+        && imports.enums.is_empty()
+        && imports.funcs.is_empty()
+        && imports.consts.is_empty()
+    {
+        raw_program
+    } else {
+        let mut p = raw_program.clone();
+        p.structs.extend(imports.structs.iter().cloned());
+        p.enums.extend(imports.enums.iter().cloned());
+        p.funcs.extend(imports.funcs.iter().cloned());
+        p.consts.extend(imports.consts.iter().cloned());
+        grafted = p;
+        &grafted
+    };
     let enum_names: HashSet<String> = raw_program.enums.iter().map(|e| e.name.clone()).collect();
     let resolved = resolve_program_types(raw_program, &enum_names);
     // `v0.9.0`: PEP 695 monomorphization + zero-heap closure lifting run as one
@@ -870,7 +905,11 @@ fn lower_module(
     // via the BTreeMap, AX-012) and defined in the dependency's own object. The declares sit
     // after the type declarations so their signatures can name %Archx* types. Unused declares
     // are legal and free.
+    let mut declared: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
     for (local, symbol) in &cg.extern_symbols {
+        if !declared.insert(symbol.as_str()) {
+            continue; // two local names may alias one defining-module symbol
+        }
         let sig = &cg.sigs[local];
         let ret_ir = ir_ret_type(sig.ret.as_ref());
         let params = sig
@@ -884,7 +923,9 @@ fn lower_module(
     // AX-033: the root's `main` calls each dependency's module init; declare them so the call
     // sites resolve. (A dependency's own init *definition* is its script-`main` body.)
     for init in &cg.graph_inits {
-        let _ = writeln!(out, "declare fastcc void {init}()");
+        if declared.insert(init.as_str()) {
+            let _ = writeln!(out, "declare fastcc void {init}()");
+        }
     }
     if cg.used_vec_type
         || cg.used_str_type

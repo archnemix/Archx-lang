@@ -447,10 +447,15 @@ meaningful when consumers link against these files (AX-033/AX-034).
 its own object under `.archx-obj/` (keyed on the source hash, so editing one file recompiles only
 that module) and one link step joins them into the binary. A dependency's top-level statements
 are its initialization — the root's `main` runs them once, dependencies first, before its own
-body. Two limits remain by design: importing a `class`, `enum`, or generic *template* across a
-module boundary is E0511 (cross-module monomorphization, AX-034), and whole-module `import util`
-binds the namespace but `util.f()` calls wire up with AX-035 — `from util import f` is the fully
-supported form. Multi-binary projects work too: `archx build` compiles each manifest target.
+body. Types and generic templates cross the boundary too (AX-034): the definition is grafted
+into the importing module — with its private dependencies, transitively — and specialized there,
+so `Box[int]` defined in one module and used in another has exactly one specialization (in the
+importer, the only module that uses it). A type named only inside an imported signature (a
+function returning `Point`) is grafted automatically. Two limits remain by design: a grafted
+body's names must be free in the importer — a collision is a precise E0511, never a silent
+rebind — and whole-module `import util` binds the namespace but `util.f()` calls wire up with
+AX-035 (`from util import f` is the fully supported form). Multi-binary projects work too:
+`archx build` compiles each manifest target.
 
 ---
 

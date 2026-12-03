@@ -14,6 +14,7 @@ mod lexer;
 mod manifest;
 mod migrate;
 mod parser;
+mod graft;
 mod interface;
 mod resolve;
 mod token;
@@ -423,20 +424,28 @@ fn compile_module_graph(
         ));
     };
 
-    // Cross-module `import a.b` and `from a.b import <type or generic>` are diagnosed at the
-    // earliest module that uses them, so a deep failure does not mask a shallow one.
+    // AX-034: a module's IR depends on its imports' sources (grafted definitions), so the
+    // object-cache key covers the transitive import closure — editing a dependency recompiles
+    // exactly its dependents, and touching one module still recompiles only its own closure.
+    let mut cache_keys: Vec<String> = Vec::with_capacity(modules.len());
     for module in modules.iter() {
-        check_cross_module_imports(module, modules, json)?;
+        let mut closure: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
+        let mut stack: Vec<usize> = module.import_targets.clone();
+        while let Some(t) = stack.pop() {
+            if closure.insert(t) {
+                stack.extend(modules[t].import_targets.iter().copied());
+            }
+        }
+        let mut material = module.source.clone();
+        for d in closure {
+            material.push_str(&modules[d].source);
+        }
+        cache_keys.push(format!("{:016x}", interface::fnv1a64(&material)));
     }
 
-    // The extern table each module compiles against: its imported functions with the *defining*
-    // module's mangled symbol. Computed once per importer; `BTreeMap` iteration keeps any error
-    // deterministic (AX-012).
     let mut objects: Vec<PathBuf> = Vec::with_capacity(modules.len());
     for (index, module) in modules.iter().enumerate() {
         let is_root = index == modules.len() - 1;
-        let mut externs: Vec<codegen::ExternFn> = Vec::new();
-        let mut extern_consts: Vec<codegen::ExternConst> = Vec::new();
         let mut inits: Vec<String> = Vec::new();
         if is_root {
             // The root runs every dependency's module init, dependencies first — Python's
@@ -449,67 +458,25 @@ fn compile_module_graph(
                 }
             }
         }
-        for (decl_index, decl) in module.program.imports.iter().enumerate() {
-            let Some(&target) = module.import_targets.get(decl_index) else {
-                return Err(DriverError::new(
-                    error_codes::Code::InternalInvariant,
-                    format!(
-                        "internal error: no resolved target for import `{}` in `{}`",
-                        decl.path.join("."),
-                        module.dotted
-                    ),
-                ));
-            };
-            let target_mod = &modules[target];
-            let Some(items) = &decl.names else {
-                continue; // whole-module namespace binding — AX-035 wires `util.f()` calls
-            };
-            for item in items {
-                let local = item.alias.clone().unwrap_or_else(|| item.name.clone());
-                if let Some(c) = target_mod
-                    .program
-                    .consts
-                    .iter()
-                    .find(|c| c.is_pub && c.name == item.name)
-                {
-                    // A constant has no symbol: the importer folds the literal into its own IR.
-                    extern_consts.push(codegen::ExternConst {
-                        local_name: local,
-                        ty: c.ty.clone(),
-                        value: c.value.clone(),
-                    });
-                    continue;
-                }
-                let Some(f) = target_mod
-                    .program
-                    .funcs
-                    .iter()
-                    .find(|f| f.is_pub && f.name == item.name)
-                else {
-                    continue; // anything else was gated above (E0511)
-                };
-                if f.is_script_main {
-                    continue; // the init runs at startup; it is never called directly
-                }
-                externs.push(codegen::ExternFn {
-                    local_name: local,
-                    symbol: codegen::mangle_public_fn(&target_mod.dotted, &f.name),
-                    params: f.params.iter().map(|p| p.ty.clone()).collect(),
-                    param_names: f.params.iter().map(|p| p.name.clone()).collect(),
-                    defaults: f.params.iter().map(|p| p.default.clone()).collect(),
-                    ret: f.ret.clone(),
-                });
-            }
-        }
+        // AX-034: plan everything this import binds — extern calls, foldable constants, and
+        // grafted type/template definitions with their transitive private dependencies.
+        let plan = graft::plan_imports(module, modules, json)?;
+        let imports = codegen::GraphImports {
+            externs: plan.extern_fns,
+            extern_consts: plan.extern_consts,
+            structs: plan.structs,
+            enums: plan.enums,
+            funcs: plan.funcs,
+            consts: plan.consts,
+            inits,
+            is_root,
+        };
 
         let ir = codegen::lower_graph_module(
             &module.program,
             &module.dotted,
             Some(&source_name_for_debug(&module.path)),
-            &externs,
-            &extern_consts,
-            &inits,
-            is_root,
+            &imports,
         )
         .map_err(|diagnostic| source_failure(&module.source, &module.path, &diagnostic, json))?;
 
@@ -519,7 +486,7 @@ fn compile_module_graph(
                 println!();
             }
         } else {
-            objects.push(compile_object(module, &ir, options, json)?);
+            objects.push(compile_object(module, &ir, &cache_keys[index], options)?);
         }
     }
 
@@ -551,86 +518,15 @@ fn compile_module_graph(
     run_compiled_output(input, &output, options.run)
 }
 
-/// Rejects the cross-module imports AX-033 cannot lower yet (E0511): types move with
-/// cross-module monomorphization (AX-034); until then a class/enum/template imported across a
-/// module boundary is a precise diagnostic, not a miscompile. Bindings the resolver already
-/// validated (E0504/E0505/E0510) are not re-checked here — only *kind*.
-fn check_cross_module_imports(
-    module: &resolve::ResolvedModule,
-    modules: &[resolve::ResolvedModule],
-    json: bool,
-) -> DriverResult<()> {
-    // Whole-module `import util` binds a namespace; calling through it is AX-035, and this
-    // compile accepts the binding but cannot resolve `util.f(...)` yet — the call sites get the
-    // ordinary "unknown function" diagnostic. `from` imports are the fully supported form.
-    for (decl_index, decl) in module.program.imports.iter().enumerate() {
-        let Some(&target) = module.import_targets.get(decl_index) else {
-            continue; // the resolver reports the real error; never mask it here
-        };
-        let target_mod = &modules[target];
-        let Some(items) = &decl.names else {
-            continue; // whole-module binding — nothing to seed, nothing to gate
-        };
-        for item in items {
-            let is_fn = target_mod
-                .program
-                .funcs
-                .iter()
-                .any(|f| f.is_pub && f.name == item.name);
-            let is_const = target_mod
-                .program
-                .consts
-                .iter()
-                .any(|c| c.is_pub && c.name == item.name);
-            if is_fn || is_const {
-                continue;
-            }
-            let kind = if target_mod
-                .program
-                .structs
-                .iter()
-                .any(|st| st.name == item.name)
-            {
-                "class"
-            } else if target_mod
-                .program
-                .enums
-                .iter()
-                .any(|e| e.name == item.name)
-            {
-                "enum"
-            } else {
-                "definition"
-            };
-            return Err(source_failure(
-                &module.source,
-                &module.path,
-                &diag::Diagnostic::new(
-                    format!(
-                        "E0511: importing {kind} `{}` from module `{}` is not implemented yet — functions and constants cross module boundaries today; types and generics arrive with cross-module monomorphization (AX-034). Until then, keep `{}` module-local or share it through functions (a constructor like `make_point(x, y)` crosses the boundary fine)",
-                        item.name,
-                        target_mod.dotted,
-                        item.name,
-                    ),
-                    item.span,
-                ),
-                json,
-            ));
-        }
-    }
-    Ok(())
-}
-
 /// Compiles one module's IR to an object file in the cache — or reuses the cached object when
-/// the source hash + opt level key already has one (AX-012: a rebuild is byte-stable, so a cache
-/// hit is safe). A failed compile never leaves a partial object behind.
+/// the key (transitive-closure source hash + opt level) already has one (AX-012: a rebuild is
+/// byte-stable, so a cache hit is safe). A failed compile never leaves a partial object behind.
 fn compile_object(
     module: &resolve::ResolvedModule,
     ir: &str,
+    cache_key: &str,
     options: &CompileOptions,
-    json: bool,
 ) -> DriverResult<PathBuf> {
-    let _ = json;
     let cache_dir = module
         .path
         .parent()
@@ -648,8 +544,7 @@ fn compile_object(
             ),
         )
     })?;
-    let key = format!("{:016x}", interface::fnv1a64(&module.source));
-    let object = cache_dir.join(format!("{key}.o"));
+    let object = cache_dir.join(format!("{cache_key}.o"));
     if object.is_file() {
         return Ok(object); // AX-033: an unchanged module reuses its object byte-for-byte.
     }

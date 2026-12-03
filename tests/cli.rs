@@ -4036,19 +4036,277 @@ fn imported_defaults_fill_at_the_call_site() {
 }
 
 #[test]
-fn importing_a_type_across_modules_is_e0511() {
-    // Types move with cross-module monomorphization (AX-034); until then the diagnostic names
-    // exactly what cannot cross and what to do instead.
+fn importing_a_class_links_and_runs() {
+    // AX-034: a `pub class` grafts into the importer — construction, field access, and method
+    // calls all work, with the methods compiled in the importing module's object.
+    if !has_clang() {
+        return;
+    }
     let dir = temp_project(
-        "ax033-type",
+        "ax034-class",
         &[
             (
                 "main.ax.lang",
-                "# archx: dialect=compat, version=1\nfrom util import Point\nprint(1)\n",
+                "# archx: dialect=compat, version=1\nfrom util import Point\np = Point(3, 4)\nprint(p.x)\nprint(p.total())\n",
             ),
             (
                 "util.ax.lang",
-                "# archx: dialect=compat, version=1\npub class Point:\n    x: int\n",
+                "# archx: dialect=compat, version=1\npub class Point:\n    def __init__(self, x: int, y: int):\n        self.x = x\n        self.y = y\n    def total(self) -> int:\n        return self.x + self.y\n",
+            ),
+        ],
+    );
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "3\n7\n"
+    );
+}
+
+#[test]
+fn a_generic_template_specializes_in_the_importer() {
+    // The AX-034 acceptance case: `Box[T]` defined in module `util`, instantiated as `Box[int]`
+    // in `main` — links and runs, and the specialization is emitted exactly once (in the
+    // importer, the only module that uses it).
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax034-box",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nfrom util import Box\nb = Box[int](41)\nprint(b.get())\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\npub class Box[T]:\n    def __init__(self, value: T):\n        self.value = value\n    def get(self) -> T:\n        return self.value\n",
+            ),
+        ],
+    );
+    let ir_out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("--emit-IR")
+        .output()
+        .unwrap();
+    assert!(
+        ir_out.status.success(),
+        "emit-IR failed: {}",
+        String::from_utf8_lossy(&ir_out.stderr)
+    );
+    let ir = String::from_utf8_lossy(&ir_out.stdout);
+    let specializations = ir.matches("%ArchxStruct_Box__i = type").count();
+    assert_eq!(
+        specializations, 1,
+        "Box[int] must be specialized exactly once across the graph, got {specializations}:\n{ir}"
+    );
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "41\n"
+    );
+}
+
+#[test]
+fn an_imported_generic_function_specializes_per_call_site() {
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax034-genfn",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nfrom util import identity\nprint(identity(7))\nprint(identity(\"ab\"))\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\npub fn identity[T](x: T) -> T:\n    return x\n",
+            ),
+        ],
+    );
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "7\nab\n"
+    );
+}
+
+#[test]
+fn an_imported_enum_constructs_and_matches_in_the_importer() {
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax034-enum",
+        &[
+            (
+                "main.ax.lang",
+                concat!(
+                    "# archx: dialect=native, version=1\n",
+                    "from util import Color\n",
+                    "fn main() -> int:\n",
+                    "    c = Color.Rgb(1, 2, 3)\n",
+                    "    match c:\n",
+                    "        case Color.Rgb(r, g, b):\n",
+                    "            print(r + g + b)\n",
+                    "        case _:\n",
+                    "            print(0)\n",
+                    "    return 0\n",
+                ),
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=native, version=1\npub enum Color:\n    Red\n    Green\n    Rgb(int, int, int)\n",
+            ),
+        ],
+    );
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "6\n"
+    );
+}
+
+#[test]
+fn a_signature_type_is_grafted_without_being_imported_by_name() {
+    // `make_point` returns `Point`; the importer never names the type, yet holding the value
+    // and reading its fields needs the layout — grafted from the signature (AX-034).
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax034-sigtype",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nfrom util import make_point\np = make_point(1, 2)\nprint(p.x + p.y)\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\npub class Point:\n    def __init__(self, x: int, y: int):\n        self.x = x\n        self.y = y\npub fn make_point(x: int, y: int) -> Point:\n    return Point(x, y)\n",
+            ),
+        ],
+    );
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "3\n"
+    );
+}
+
+#[test]
+fn a_templates_private_dependencies_graft_along() {
+    // `dec` is public; its private helper `shrink` must come along or the grafted body would
+    // rebind against the importer's namespace (AX-034).
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax034-transitive",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nfrom util import dec\nprint(dec(43))\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\ndef shrink(x: int) -> int:\n    return x - 1\npub fn dec[T](x: T) -> T:\n    return shrink(x)\n",
+            ),
+        ],
+    );
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "42\n"
+    );
+}
+
+#[test]
+fn a_transitive_name_collision_is_e0511() {
+    // The importer defines its own `shrink`; the imported template's private dependency is also
+    // `shrink`. Grafting under that name would silently rebind, so this is a precise E0511.
+    let dir = temp_project(
+        "ax034-collision",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nfrom util import dec\ndef shrink(x: int) -> int:\n    return x\nprint(dec(1))\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\ndef shrink(x: int) -> int:\n    return x - 1\npub fn dec[T](x: T) -> T:\n    return shrink(x)\n",
             ),
         ],
     );
@@ -4059,8 +4317,47 @@ fn importing_a_type_across_modules_is_e0511() {
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("E0511"), "{stderr}");
-    assert!(stderr.contains("Point"), "{stderr}");
-    assert!(stderr.contains("AX-034"), "{stderr}");
+    assert!(stderr.contains("shrink"), "{stderr}");
+    assert!(stderr.contains("collides"), "{stderr}");
+}
+
+#[test]
+fn an_aliased_class_import_renames_the_graft() {
+    // `from util import Point as P`: the graft is renamed, including `self` types and the
+    // method bodies' references to the class (AX-034).
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax034-alias",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nfrom util import Point as P\np = P(5, 6)\nprint(p.total())\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\npub class Point:\n    def __init__(self, x: int, y: int):\n        self.x = x\n        self.y = y\n    def total(self) -> int:\n        return self.x + self.y\n",
+            ),
+        ],
+    );
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "11\n"
+    );
 }
 
 #[test]

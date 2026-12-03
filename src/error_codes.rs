@@ -123,7 +123,7 @@ pub enum Code {
     UnlinkedImports,
     /// `E0510`: an import names a module member that exists but is not exported with `pub`.
     NotExported,
-    /// `E0511`: an import of a type or generic template across modules is not implemented yet.
+    /// `E0511`: an import (or a dependency of an import) collides with a name in the importer.
     CrossModuleTypeUnsupported,
 
     // ---- E06xx: collections -----------------------------------------------------------------
@@ -257,7 +257,7 @@ impl Code {
             Code::ImportCycle => "import cycle",
             Code::UnlinkedImports => "imports are not linked yet",
             Code::NotExported => "module member is not exported",
-            Code::CrossModuleTypeUnsupported => "cross-module type import is not implemented yet",
+            Code::CrossModuleTypeUnsupported => "cross-module import collides with a local name",
             Code::IndexOutOfRange => "index out of range",
             Code::UnsupportedCollectionOp => "unsupported collection operation",
             Code::HeterogeneousLiteral => "mixed element types in a literal",
@@ -466,11 +466,12 @@ impl Code {
                  usable; the boundary only exists between modules."
             }
             Code::CrossModuleTypeUnsupported => {
-                "Functions and constants cross module boundaries today, but importing a `class`, \
-                 `enum`, or generic template does not: laying out a type in the importer and \
-                 specializing generics in the importer arrive with cross-module monomorphization \
-                 (AX-034). Until then, keep types module-local or share them through functions \
-                 (a constructor like `make_point(x, y)` crosses the boundary fine)."
+                "Types and generic templates cross module boundaries by grafting the definition \
+                 into the importer (AX-034), and a grafted body refers to its defining module's \
+                 items by name — so a name the import needs must be free in the importer. When \
+                 it is not (a local definition or another import already uses it), rename one \
+                 side. Aliased imports of the item itself never collide: the graft is renamed \
+                 with it."
             }
             Code::IndexOutOfRange => {
                 "An index or length is outside what the operation allows. A negative index is checked \
