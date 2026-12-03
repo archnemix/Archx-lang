@@ -879,6 +879,11 @@ fn lower_module(
             .join(", ");
         let _ = writeln!(out, "declare fastcc {ret_ir} {symbol}({params})");
     }
+    // AX-033: the root's `main` calls each dependency's module init; declare them so the call
+    // sites resolve. (A dependency's own init *definition* is its script-`main` body.)
+    for init in &cg.graph_inits {
+        let _ = writeln!(out, "declare fastcc void {init}()");
+    }
     if cg.used_vec_type
         || cg.used_str_type
         || cg.used_dict_type
