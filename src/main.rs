@@ -38,6 +38,68 @@ pub(crate) const VALID_EXTENSIONS: [&str; 4] = [".archx.lang", ".archx.lg", ".ax
 const DEFAULT_OPT_LEVEL: &str = "-O2";
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+/// AX-035: link-time optimisation mode, selected by `--lto=thin|full|off`.
+///
+/// `Off` is the default and the historical behaviour: every module is codegen'd to a finished
+/// object file and the linker is the only stage that sees more than one module. `Thin` and `Full`
+/// instead compile each module to a *bitcode* object (`-flto=…` on the `-c` step) and pass the
+/// same flag to the link, so the linker's LTO pipeline optimises across module boundaries —
+/// cross-module inlining, then internalization of every symbol the entry point does not need
+/// exported (exported Archx symbols are emitted `hidden` in the IR for exactly this pass; see
+/// `codegen::SymbolVisibility`). `Thin` partitions the cross-module work so it parallelises;
+/// `Full` optimises the merged module as one unit (more inlining context, more link time).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum LtoMode {
+    Off,
+    Thin,
+    Full,
+}
+
+impl LtoMode {
+    fn parse(text: &str) -> Option<Self> {
+        match text {
+            "off" => Some(Self::Off),
+            "thin" => Some(Self::Thin),
+            "full" => Some(Self::Full),
+            _ => None,
+        }
+    }
+
+    fn enabled(self) -> bool {
+        self != Self::Off
+    }
+
+    /// The clang flag for both the bitcode compile (`-c`) and the LTO link; clang drives the
+    /// linker's LTO plugin itself. Never called with `Off` (the caller branches first).
+    fn clang_flag(self) -> &'static str {
+        match self {
+            Self::Off => "",
+            Self::Thin => "-flto=thin",
+            Self::Full => "-flto",
+        }
+    }
+
+    /// Object-cache path component (AX-033): an LTO bitcode object and a finished object must
+    /// never share a cache slot, so the mode joins the opt level in the key path.
+    fn cache_suffix(self) -> &'static str {
+        match self {
+            Self::Off => "",
+            Self::Thin => "-lto-thin",
+            Self::Full => "-lto-full",
+        }
+    }
+}
+
+/// Parses a `--lto` mode value (shared by the single-file form and `archx build`).
+fn parse_lto_mode(text: &str) -> DriverResult<LtoMode> {
+    LtoMode::parse(text).ok_or_else(|| {
+        DriverError::new(
+            error_codes::Code::UnknownOption,
+            format!("unknown lto mode `{text}` (expected `thin`, `full` or `off`)"),
+        )
+    })
+}
+
 struct Options {
     input: Option<PathBuf>,
     output: Option<PathBuf>,
@@ -49,6 +111,11 @@ struct Options {
     dialect: Option<dialect::Dialect>,
     /// The `clang` optimisation level. Pinned at `-O2` by default: see `optimisation_level`.
     opt_level: String,
+    /// `--lto=thin|full|off` (AX-035). `off` unless the flag says otherwise.
+    lto: LtoMode,
+    /// `--emit-opt-ir` (AX-035): after an LTO build, also write the post-LTO optimized module as
+    /// textual IR to `<output>.opt.ll`.
+    emit_opt_ir: bool,
 }
 
 /// A failure the driver reports itself (bad flags, I/O, toolchain), as opposed to a source diagnostic.
@@ -243,6 +310,8 @@ fn run(args: &[String], json: bool) -> DriverResult<i32> {
         run: false,
         dialect: None,
         opt_level: DEFAULT_OPT_LEVEL.to_string(),
+        lto: LtoMode::Off,
+        emit_opt_ir: false,
     };
 
     let mut i = 0;
@@ -337,6 +406,20 @@ fn run(args: &[String], json: bool) -> DriverResult<i32> {
             }
             "--emit-ir" => options.emit_ir = true,
             "--emit-interface" => options.emit_interface = true,
+            "--emit-opt-ir" => options.emit_opt_ir = true,
+            "--lto" => {
+                i += 1;
+                if i >= args.len() {
+                    return Err(DriverError::new(
+                        error_codes::Code::MissingOptionValue,
+                        "missing value after `--lto` (expected thin, full or off)",
+                    ));
+                }
+                options.lto = parse_lto_mode(&args[i])?;
+            }
+            other if other.starts_with("--lto=") => {
+                options.lto = parse_lto_mode(&other["--lto=".len()..])?;
+            }
             "--run" => options.run = true,
             "-o" | "--output" => {
                 i += 1;
@@ -378,6 +461,19 @@ fn run(args: &[String], json: bool) -> DriverResult<i32> {
         )
     })?;
 
+    if options.emit_opt_ir && !options.lto.enabled() {
+        return Err(DriverError::new(
+            error_codes::Code::UnknownOption,
+            "--emit-opt-ir requires --lto=thin or --lto=full: the artifact it writes is the post-LTO module",
+        ));
+    }
+    if options.emit_opt_ir && options.emit_ir {
+        return Err(DriverError::new(
+            error_codes::Code::UnknownOption,
+            "--emit-opt-ir cannot be combined with --emit-ir (one prints the pre-optimization IR to stdout, the other writes the post-LTO IR next to the output)",
+        ));
+    }
+
     let compile = CompileOptions {
         output: options.output,
         emit_ir: options.emit_ir,
@@ -386,6 +482,8 @@ fn run(args: &[String], json: bool) -> DriverResult<i32> {
         dialect: options.dialect,
         opt_level: options.opt_level,
         require_dialect: None,
+        lto: options.lto,
+        emit_opt_ir: options.emit_opt_ir,
     };
     compile_module(&input, &compile, json)
 }
@@ -402,6 +500,19 @@ struct CompileOptions {
     /// AX-029: the manifest's `[package] dialect`, when the compile is part of a project build; a
     /// module declaring another dialect is rejected with E0102 naming the manifest.
     require_dialect: Option<(dialect::Dialect, PathBuf)>,
+    /// AX-035: LTO mode (`--lto`) and the post-LTO IR artifact (`--emit-opt-ir`).
+    lto: LtoMode,
+    emit_opt_ir: bool,
+}
+
+/// AX-035: the visibility the module's exported symbols are emitted with — `hidden` exactly when
+/// this build links with LTO, so the linker may internalize them (see `codegen::SymbolVisibility`).
+fn emitted_visibility(options: &CompileOptions) -> codegen::SymbolVisibility {
+    if options.lto.enabled() {
+        codegen::SymbolVisibility::Hidden
+    } else {
+        codegen::SymbolVisibility::Default
+    }
 }
 
 /// AX-033: compiles a resolved import graph — one object file per module, one link step.
@@ -475,6 +586,7 @@ fn compile_module_graph(
             &module.dotted,
             Some(&source_name_for_debug(&module.path)),
             &imports,
+            emitted_visibility(options),
         )
         .map_err(|diagnostic| source_failure(&module.source, &module.path, &diagnostic, json))?;
 
@@ -508,8 +620,20 @@ fn compile_module_graph(
     if let Err(()) = link_objects(&objects, &output, options) {
         return Err(DriverError::new(
             error_codes::Code::ToolchainFailed,
-            "clang failed to link the module objects",
+            link_failure_message(options, "clang failed to link the module objects"),
         ));
+    }
+
+    // AX-035: `--emit-opt-ir` adds the acceptance artifact — the post-LTO merged module as
+    // textual IR — next to the binary.
+    if options.emit_opt_ir {
+        let clang = find_clang().ok_or_else(|| {
+            DriverError::new(
+                error_codes::Code::ToolchainFailed,
+                "no `clang` found for the post-LTO IR step",
+            )
+        })?;
+        write_opt_ll(&clang, &objects, &output, options)?;
     }
 
     write_opt_out_manifest(&root.program, input, &output);
@@ -532,7 +656,13 @@ fn compile_object(
         .unwrap_or_else(|| PathBuf::from("."))
         .join(".archx-obj")
         .join(module.dotted.replace('.', "/"))
-        .join(options.opt_level.trim_start_matches('-'));
+        // AX-035: the LTO mode joins the opt level in the cache path — a bitcode object and a
+        // finished object for the same source must never be mistaken for one another.
+        .join(format!(
+            "{}{}",
+            options.opt_level.trim_start_matches('-'),
+            options.lto.cache_suffix()
+        ));
     fs::create_dir_all(&cache_dir).map_err(|error| {
         DriverError::new(
             error_codes::Code::TemporaryFileFailed,
@@ -557,15 +687,17 @@ fn compile_object(
     })?;
     let ir_path = write_exclusive_temp_ir(ir)
         .map_err(|message| DriverError::new(error_codes::Code::TemporaryFileFailed, message))?;
-    let status = Command::new(&clang)
+    let mut compile = Command::new(&clang);
+    compile
         .arg(&ir_path)
         .arg(&options.opt_level)
         .arg("-ffp-contract=off")
-        .arg("-Wno-override-module")
-        .arg("-c")
-        .arg("-o")
-        .arg(&object)
-        .status();
+        .arg("-Wno-override-module");
+    if options.lto.enabled() {
+        // AX-035: emit a bitcode object so the link step's LTO pipeline can see this module.
+        compile.arg(options.lto.clang_flag());
+    }
+    let status = compile.arg("-c").arg("-o").arg(&object).status();
     let _ = fs::remove_file(&ir_path);
     match status {
         Ok(status) if status.success() => Ok(object),
@@ -584,7 +716,9 @@ fn compile_object(
 }
 
 /// One link step for the graph's objects — the same flags the single-file path passes, with the
-/// objects in topological order (AX-012).
+/// objects in topological order (AX-012). Under `--lto` (AX-035) the objects are bitcode and the
+/// flag goes to the link too: clang then drives the linker through its LTO pipeline. That needs a
+/// bitcode-aware linker — `lld` on ELF and COFF (`-fuse-ld=lld`); Apple's ld64 does LTO natively.
 fn link_objects(objects: &[PathBuf], output: &Path, options: &CompileOptions) -> Result<(), ()> {
     let clang = find_clang().ok_or(())?;
     let mut cmd = Command::new(&clang);
@@ -593,9 +727,14 @@ fn link_objects(objects: &[PathBuf], output: &Path, options: &CompileOptions) ->
     }
     cmd.arg(&options.opt_level)
         .arg("-ffp-contract=off")
-        .arg("-Wno-override-module")
-        .arg("-o")
-        .arg(output);
+        .arg("-Wno-override-module");
+    if options.lto.enabled() {
+        cmd.arg(options.lto.clang_flag());
+        if !cfg!(target_os = "macos") {
+            cmd.arg("-fuse-ld=lld");
+        }
+    }
+    cmd.arg("-o").arg(output);
     if cfg!(windows) && clang_uses_msvc_target(&clang) {
         cmd.arg("-llegacy_stdio_definitions");
     } else if !cfg!(windows) {
@@ -604,6 +743,135 @@ fn link_objects(objects: &[PathBuf], output: &Path, options: &CompileOptions) ->
     match cmd.status() {
         Ok(status) if status.success() => Ok(()),
         _ => Err(()),
+    }
+}
+
+/// The message for a failed link, with the one remedy a missing-LTO-linker failure needs (AX-035).
+fn link_failure_message(options: &CompileOptions, base: &str) -> String {
+    if options.lto.enabled() {
+        format!(
+            "{base} — an LTO link needs a bitcode-aware linker: install `lld` (Linux) or LLVM's `lld-link` (Windows), or build with --lto=off"
+        )
+    } else {
+        base.to_string()
+    }
+}
+
+/// A fresh, almost-certainly-unique temp path with the given extension (the extension matters:
+/// clang decides that a `.bc` input is LLVM bitcode from the name). The counterpart of
+/// `write_exclusive_temp_ir` for files clang *writes* rather than reads.
+fn fresh_temp_path(extension: &str) -> PathBuf {
+    let pid = std::process::id();
+    let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    env::temp_dir().join(format!("archx-{pid}-{seq}.{extension}"))
+}
+
+/// AX-035: compiles one module's IR to a temporary *bitcode* object (the `--lto` single-file
+/// path), returning the object path; the caller deletes it after the link. The graph path's
+/// equivalent is `compile_object`, which caches; a single-file build has nothing to cache against.
+fn compile_ir_to_temp_lto_object(
+    clang: &Path,
+    ir: &str,
+    options: &CompileOptions,
+) -> DriverResult<PathBuf> {
+    let ir_path = write_exclusive_temp_ir(ir)
+        .map_err(|message| DriverError::new(error_codes::Code::TemporaryFileFailed, message))?;
+    let object = fresh_temp_path("o");
+    let status = Command::new(clang)
+        .arg(&ir_path)
+        .arg(&options.opt_level)
+        .arg(options.lto.clang_flag())
+        .arg("-ffp-contract=off")
+        .arg("-Wno-override-module")
+        .arg("-c")
+        .arg("-o")
+        .arg(&object)
+        .status();
+    let _ = fs::remove_file(&ir_path);
+    match status {
+        Ok(status) if status.success() => Ok(object),
+        Ok(_) => {
+            let _ = fs::remove_file(&object);
+            Err(DriverError::new(
+                error_codes::Code::ToolchainFailed,
+                "clang failed to compile generated LLVM IR",
+            ))
+        }
+        Err(error) => Err(DriverError::new(
+            error_codes::Code::ToolchainFailed,
+            format!("failed to run `{}`: {error}", clang.display()),
+        )),
+    }
+}
+
+/// AX-035 acceptance artifact: writes the post-LTO optimized module as textual IR to
+/// `<output>.opt.ll`.
+///
+/// Mechanism: a second link of the same bitcode objects with the linker's "emit the LTO result as
+/// IR instead of a finished binary" switch (`--lto-emit-llvm` on lld/ELF, `/lldemitllvm` on
+/// lld-link/COFF), then `clang -S -emit-llvm` disassembles that bitcode — the same way CI's
+/// `ci/out/*.opt.ll` files are produced. Apple's ld64 has no equivalent switch, so on macOS the
+/// flag fails with an honest toolchain error rather than silently skipping the artifact.
+fn write_opt_ll(
+    clang: &Path,
+    objects: &[PathBuf],
+    output: &Path,
+    options: &CompileOptions,
+) -> DriverResult<()> {
+    if cfg!(target_os = "macos") {
+        return Err(DriverError::new(
+            error_codes::Code::ToolchainFailed,
+            "--emit-opt-ir needs an lld-family linker to emit the post-LTO module; Apple's ld64 \
+             cannot (the --lto build itself works; build on Linux or Windows for the .opt.ll artifact)",
+        ));
+    }
+    let msvc = cfg!(windows) && clang_uses_msvc_target(clang);
+    let emit_flag = if msvc {
+        "-Wl,/lldemitllvm"
+    } else {
+        "-Wl,--lto-emit-llvm"
+    };
+    let bitcode = fresh_temp_path("bc");
+    let mut cmd = Command::new(clang);
+    for object in objects {
+        cmd.arg(object);
+    }
+    cmd.arg(options.lto.clang_flag())
+        .arg("-Wno-override-module")
+        .arg(emit_flag)
+        .arg("-o")
+        .arg(&bitcode);
+    // The macOS early-return above makes this unconditional: the emit-LLVM switch only exists on
+    // lld, so the link must use it (ld.lld on ELF, lld-link on COFF).
+    cmd.arg("-fuse-ld=lld");
+    let linked = cmd.status();
+    if !matches!(linked, Ok(status) if status.success()) {
+        let _ = fs::remove_file(&bitcode);
+        return Err(DriverError::new(
+            error_codes::Code::ToolchainFailed,
+            "the linker refused to emit the post-LTO module (the emit-LLVM switch requires lld; \
+             check that `ld.lld` is installed)",
+        ));
+    }
+    let mut opt_ll = output.to_path_buf();
+    opt_ll.set_extension("opt.ll"); // `app` or `app.exe` -> `app.opt.ll`
+    let disassembled = Command::new(clang)
+        .arg("-S")
+        .arg("-emit-llvm")
+        .arg(&bitcode)
+        .arg("-o")
+        .arg(&opt_ll)
+        .status();
+    let _ = fs::remove_file(&bitcode);
+    match disassembled {
+        Ok(status) if status.success() => {
+            println!("wrote `{}`", opt_ll.display());
+            Ok(())
+        }
+        _ => Err(DriverError::new(
+            error_codes::Code::ToolchainFailed,
+            "clang failed to disassemble the post-LTO bitcode",
+        )),
     }
 }
 
@@ -665,8 +933,13 @@ fn compile_module(input: &Path, options: &CompileOptions, json: bool) -> DriverR
     // rest of this function reads exactly as it always has.
     let source = parsed.source;
     let program = parsed.program;
-    let ir = codegen::lower_with_source(&program, &module, Some(&source_name_for_debug(input)))
-        .map_err(|diagnostic| source_failure(&source, input, &diagnostic, json))?;
+    let ir = codegen::lower_with_source(
+        &program,
+        &module,
+        Some(&source_name_for_debug(input)),
+        emitted_visibility(options),
+    )
+    .map_err(|diagnostic| source_failure(&source, input, &diagnostic, json))?;
 
     if options.emit_ir {
         print!("{ir}");
@@ -696,6 +969,31 @@ fn compile_module(input: &Path, options: &CompileOptions, json: bool) -> DriverR
              or set ARCHX_CC=/path/to/clang.",
         )
     })?;
+
+    if options.lto.enabled() {
+        // AX-035: two steps — a bitcode object, then an LTO link — instead of the single
+        // compile-and-link below. One module still gains the internalize pass and a second
+        // optimization wave; the cross-module win is exercised through `compile_module_graph`.
+        let object = compile_ir_to_temp_lto_object(&clang, &ir, options)?;
+        let linked = link_objects(std::slice::from_ref(&object), &output, options);
+        let opt_ir = if linked.is_ok() && options.emit_opt_ir {
+            Some(write_opt_ll(&clang, std::slice::from_ref(&object), &output, options))
+        } else {
+            None
+        };
+        let _ = fs::remove_file(&object);
+        if linked.is_err() {
+            return Err(DriverError::new(
+                error_codes::Code::ToolchainFailed,
+                link_failure_message(options, "clang failed to link the bitcode object"),
+            ));
+        }
+        if let Some(result) = opt_ir {
+            result?;
+        }
+        write_opt_out_manifest(&program, input, &output);
+        return run_compiled_output(input, &output, options.run);
+    }
 
     let ir_path = write_exclusive_temp_ir(&ir).map_err(|message| {
         DriverError::new(error_codes::Code::TemporaryFileFailed, message)
@@ -780,6 +1078,7 @@ fn build_command(args: &[String], json: bool) -> DriverResult<i32> {
     let mut profile = String::from("dev");
     let mut explicit_profile = false;
     let mut opt_override: Option<String> = None;
+    let mut lto = LtoMode::Off;
     let mut i = 0;
     while i < args.len() {
         let arg = args[i].as_str();
@@ -815,6 +1114,19 @@ fn build_command(args: &[String], json: bool) -> DriverResult<i32> {
                     )
                 })?;
                 opt_override = Some(opt_flag(level)?);
+            }
+            "--lto" => {
+                i += 1;
+                let mode = args.get(i).ok_or_else(|| {
+                    DriverError::new(
+                        error_codes::Code::MissingOptionValue,
+                        "missing value after `--lto` (expected thin, full or off)",
+                    )
+                })?;
+                lto = parse_lto_mode(mode)?;
+            }
+            other if other.starts_with("--lto=") => {
+                lto = parse_lto_mode(&other["--lto=".len()..])?;
             }
             other if other.starts_with("--manifest-path=") => {
                 manifest_path = Some(PathBuf::from(&other["--manifest-path=".len()..]));
@@ -933,6 +1245,8 @@ fn build_command(args: &[String], json: bool) -> DriverResult<i32> {
             dialect: None,
             opt_level: opt_level.clone(),
             require_dialect: manifest.dialect.map(|d| (d, manifest_path.clone())),
+            lto,
+            emit_opt_ir: false,
         };
         compile_module(target, &options, json)?;
         // AX-032: every target also emits its hash-stamped interface file. Separate compilation
@@ -1240,10 +1554,12 @@ fn print_help() {
     println!("                          run CPython on the same file and compare stdout (see docs/USAGE.md)");
     println!("    migrate --to=native [--output=FILE] <file>");
     println!("                          rewrite a compat module as native-dialect source (see docs/USAGE.md)");
-    println!("    build [--manifest-path <path>] [--profile <name>] [-O <0|1|2|3|s>]");
+    println!("    build [--manifest-path <path>] [--profile <name>] [-O <0|1|2|3|s>] [--lto <thin|full|off>]");
     println!("                          compile every target of the project described by `archx.toml`");
     println!("    --emit-ir             print the generated LLVM IR and exit");
     println!("    --emit-interface      print the module's .axi interface file and exit");
+    println!("    --lto <thin|full|off> link-time optimization across modules (default off; needs lld on Linux/Windows)");
+    println!("    --emit-opt-ir         with --lto: also write the post-LTO optimized IR to <output>.opt.ll");
     println!("    --run                 compile, then run the resulting program");
     println!("    --dialect <name>      override the module's `# archx: dialect=…` (compat|native)");
     println!("    -h, --help            show this help");
@@ -1599,5 +1915,39 @@ mod tests {
         assert!(has_valid_archx_extension(Path::new("hello.archx.lang")));
         assert!(!has_valid_archx_extension(Path::new("hello.archx")));
         assert!(!has_valid_archx_extension(Path::new(".archx.lang")));
+    }
+
+    #[test]
+    fn lto_mode_parses_exactly_the_three_modes() {
+        assert_eq!(LtoMode::parse("off"), Some(LtoMode::Off));
+        assert_eq!(LtoMode::parse("thin"), Some(LtoMode::Thin));
+        assert_eq!(LtoMode::parse("full"), Some(LtoMode::Full));
+        for bad in ["", "LTO", "thinn", "0", "on"] {
+            assert_eq!(LtoMode::parse(bad), None, "`{bad}` must be rejected");
+        }
+        assert!(!LtoMode::Off.enabled());
+        assert!(LtoMode::Thin.enabled() && LtoMode::Full.enabled());
+        // The cache component keeps a bitcode object and a finished object apart (AX-033/AX-035).
+        assert_ne!(LtoMode::Thin.cache_suffix(), LtoMode::Off.cache_suffix());
+        assert_ne!(LtoMode::Full.cache_suffix(), LtoMode::Thin.cache_suffix());
+    }
+
+    #[test]
+    fn lto_mode_maps_to_the_clang_flags() {
+        assert_eq!(LtoMode::Thin.clang_flag(), "-flto=thin");
+        assert_eq!(LtoMode::Full.clang_flag(), "-flto");
+        // `Off` never reaches a clang invocation; its flag is empty and `enabled()` guards it.
+        assert!(!LtoMode::Off.enabled());
+    }
+
+    #[test]
+    fn opt_ll_path_replaces_any_executable_extension() {
+        // The artifact is `<output>.opt.ll` — for `app` and for `app.exe` alike (Windows).
+        let mut p = PathBuf::from("app");
+        p.set_extension("opt.ll");
+        assert_eq!(p, PathBuf::from("app.opt.ll"));
+        let mut p = PathBuf::from("dir/app.exe");
+        p.set_extension("opt.ll");
+        assert_eq!(p, PathBuf::from("dir/app.opt.ll"));
     }
 }

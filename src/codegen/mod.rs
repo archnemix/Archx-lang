@@ -43,6 +43,19 @@ pub(super) const MAX_ARRAY_LEN: i64 = 1_i64 << 47;
 pub(super) const MAX_STR_LEN: i64 = i32::MAX as i64;
 pub(super) const MAX_NESTING: usize = 128;
 
+/// AX-035: linkage visibility for a module's *exported* symbols (its `pub fn`s and the module
+/// init the root calls). `Default` is the platform default (exported, interposable). `Hidden`
+/// is the `-fvisibility=hidden` half of the LTO work order — and because clang's own
+/// `-fvisibility` flag never reaches IR input, the compiler that writes the IR must say it.
+/// Hidden symbols still resolve across modules at link time, but the LTO internalize pass may
+/// then make them `internal` and, once every caller is inlined, discard the out-of-line copy
+/// instead of shipping an exported symbol table entry per function.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SymbolVisibility {
+    Default,
+    Hidden,
+}
+
 /// Lowers an Archx program to textual LLVM IR:
 /// - Hardened zero-UB integer & IEEE-754 `double` arithmetic + checked allocations
 /// - Deterministic linear/RAII zero-leak ownership across scopes, temps, & early exits
@@ -59,6 +72,7 @@ pub fn lower_with_source(
     raw_program: &Program,
     module: &str,
     source_name: Option<&str>,
+    visibility: SymbolVisibility,
 ) -> Result<String> {
     lower_graph_module(
         raw_program,
@@ -68,6 +82,7 @@ pub fn lower_with_source(
             is_root: true,
             ..GraphImports::default()
         },
+        visibility,
     )
 }
 
@@ -147,8 +162,9 @@ pub fn lower_graph_module(
     module: &str,
     source_name: Option<&str>,
     imports: &GraphImports,
+    visibility: SymbolVisibility,
 ) -> Result<String> {
-    let mut ir = lower_module(raw_program, module, imports)?;
+    let mut ir = lower_module(raw_program, module, imports, visibility)?;
     if let Some(name) = source_name {
         // Inserted after the header comment so `--emit-ir` output stays readable.
         let header_end = ir
@@ -177,7 +193,12 @@ fn quote_ir_string(text: &str) -> String {
     out
 }
 
-fn lower_module(raw_program: &Program, module: &str, imports: &GraphImports) -> Result<String> {
+fn lower_module(
+    raw_program: &Program,
+    module: &str,
+    imports: &GraphImports,
+    visibility: SymbolVisibility,
+) -> Result<String> {
     let externs = &imports.externs;
     let extern_consts = &imports.extern_consts;
     let inits = &imports.inits;
@@ -690,6 +711,7 @@ fn lower_module(raw_program: &Program, module: &str, imports: &GraphImports) -> 
         requires_main: is_root,
         module: module.to_string(),
         dialect: program.dialect.dialect,
+        visibility,
         strings: StringTable::new(),
         structs: struct_map,
         enums: enum_layouts,
@@ -1468,6 +1490,9 @@ impl StringTable {
 pub(super) struct Codegen {
     /// Imported functions: local bound name -> the defining module's mangled symbol (AX-033).
     pub(super) extern_symbols: std::collections::BTreeMap<String, String>,
+    /// AX-035: what linkage visibility exported symbols are emitted with (`hidden` under `--lto`,
+    /// so the LTO link may internalize and discard them; see `SymbolVisibility`).
+    pub(super) visibility: SymbolVisibility,
     /// Mangled module-init symbols the root's `main` calls before user code, in topological
     /// order (a dependency's top-level statements are its initialization, like Python imports).
     pub(super) graph_inits: Vec<String>,
@@ -1717,15 +1742,21 @@ impl Codegen {
         } else if self.is_main {
             // A dependency module's script-`main` is its initialization: the entry point is the
             // root's `main`, and this body runs from it (AX-033). External so the root can call.
-            let _ = write!(header, "define {} {}(", ir_ret, mangle_init(&self.module));
+            let hidden = match self.visibility {
+                SymbolVisibility::Hidden => "hidden ",
+                SymbolVisibility::Default => "",
+            };
+            let _ = write!(header, "define {hidden}{} {}(", ir_ret, mangle_init(&self.module));
         } else {
             // AX-031: `pub fn` is the module's interface — external linkage and a stable,
             // module-qualified ABI name. A private function stays `internal`: it cannot be
             // referenced from another object, and the linker may discard it outright.
-            let linkage = if func.is_pub {
-                "define fastcc"
-            } else {
-                "define internal fastcc"
+            // AX-035: under `--lto` the exported name is `hidden`, so the LTO link may
+            // internalize the definition once every cross-module caller is inlined.
+            let linkage = match (func.is_pub, self.visibility) {
+                (true, SymbolVisibility::Hidden) => "define hidden fastcc",
+                (true, SymbolVisibility::Default) => "define fastcc",
+                (false, _) => "define internal fastcc",
             };
             let _ = write!(
                 header,

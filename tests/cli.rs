@@ -5252,3 +5252,182 @@ fn augmented_assign_float_promotion_in_a_loop_is_a_clear_error() {
     assert!(stderr.contains("promote"), "{stderr}");
     assert!(stderr.contains("0.0"), "{stderr}");
 }
+
+// ---- AX-035: ThinLTO / full LTO link modes -------------------------------------
+
+/// Two-module native fixture: `util.double` is the cross-module call an LTO link inlines.
+fn lto_fixture(name: &str) -> PathBuf {
+    temp_project(
+        name,
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=native, version=1\nimport util\ndef main():\n    print(util.double(21))\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=native, version=1\npub def double(x: int) -> int:\n    return x * 2\n",
+            ),
+        ],
+    )
+}
+
+#[test]
+fn lto_mode_must_be_thin_full_or_off() {
+    // Rejected at flag parsing, before the toolchain runs (no clang needed for this test).
+    let dir = lto_fixture("ax035-badmode");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("--lto=banana")
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0001"), "{stderr}");
+    assert!(stderr.contains("unknown lto mode `banana`"), "{stderr}");
+}
+
+#[test]
+fn emit_opt_ir_requires_lto() {
+    let dir = lto_fixture("ax035-optir-needs-lto");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("--emit-opt-ir")
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0001"), "{stderr}");
+    assert!(stderr.contains("--lto"), "{stderr}");
+}
+
+#[test]
+fn lto_off_thin_and_full_binaries_agree() {
+    if !has_clang() {
+        return;
+    }
+    // All three modes must produce binaries with identical observable behaviour — LTO is a
+    // whole-program *optimization*, never a semantic change. Sharing one source dir across the
+    // modes also exercises the AX-033 object cache, which keys by opt level *and* LTO mode.
+    let dir = lto_fixture("ax035-modes");
+    let mut outputs = Vec::new();
+    for mode in ["off", "thin", "full"] {
+        let bin = exe_path(&dir, &format!("main-{mode}"));
+        let out = Command::new(archx())
+            .arg(dir.join("main.ax.lang"))
+            .arg(format!("--lto={mode}"))
+            .arg("-o")
+            .arg(&bin)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "--lto={mode}: compile failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let run = Command::new(&bin).output().unwrap();
+        assert!(run.status.success(), "--lto={mode}: the binary failed");
+        outputs.push(String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"));
+    }
+    assert_eq!(outputs, vec!["42\n", "42\n", "42\n"]);
+    // A bitcode object and a finished object for the same source must never share a cache slot:
+    // the mode joins the opt level in the cache path.
+    let cache = dir.join(".archx-obj").join("util");
+    assert!(cache.join("O2").is_dir(), "non-LTO object cache missing");
+    assert!(
+        cache.join("O2-lto-thin").is_dir(),
+        "thin-LTO object cache missing"
+    );
+    assert!(
+        cache.join("O2-lto-full").is_dir(),
+        "full-LTO object cache missing"
+    );
+}
+
+#[test]
+fn lto_opt_ll_proves_cross_module_inlining() {
+    // The post-LTO artifact comes from the linker's emit-LLVM switch (`--lto-emit-llvm` on
+    // ld.lld, `/lldemitllvm` on lld-link), which Apple's ld64 does not implement — the driver
+    // says so honestly there. The inlining *evidence* is asserted on Linux and Windows, the two
+    // lld platforms, with the same platform-capability honesty the leak harness applies to
+    // GNU `--wrap`.
+    if cfg!(target_os = "macos") || !has_clang() {
+        return;
+    }
+    let dir = lto_fixture("ax035-optll");
+    let bin = exe_path(&dir, "main-opt");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("--lto=full")
+        .arg("--emit-opt-ir")
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let mut opt_ll = bin.clone();
+    opt_ll.set_extension("opt.ll");
+    let ir = fs::read_to_string(&opt_ll).unwrap_or_else(|e| panic!("missing {}: {e}", opt_ll.display()));
+    // The acceptance: cross-module inlining is *visible* — the imported callee's symbol is gone
+    // from the post-LTO module (internalized, inlined into `main`, dead-stripped), while the
+    // entry point survives.
+    assert!(
+        !ir.contains("archx_fn_4_util_6_double"),
+        "the imported callee must be inlined away in the post-LTO module: {ir}"
+    );
+    assert!(
+        ir.contains("@main"),
+        "the post-LTO module must keep the entry point: {ir}"
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "42\n"
+    );
+}
+
+#[test]
+fn build_accepts_an_lto_mode_for_every_target() {
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax035-build",
+        &[
+            (
+                "archx.toml",
+                "[package]\nname = \"demo\"\nversion = \"1.0.0\"\ntargets = [\"src/main.ax.lang\"]\n",
+            ),
+            (
+                "src/main.ax.lang",
+                "# archx: dialect=native, version=1\nimport util\ndef main():\n    print(util.double(21))\n",
+            ),
+            (
+                "src/util.ax.lang",
+                "# archx: dialect=native, version=1\npub def double(x: int) -> int:\n    return x * 2\n",
+            ),
+        ],
+    );
+    let out = Command::new(archx())
+        .arg("build")
+        .arg("--manifest-path")
+        .arg(&dir)
+        .arg("--lto=thin")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "build --lto=thin failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let bin = exe_path(&dir.join("target").join("dev"), "demo");
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "42\n"
+    );
+}

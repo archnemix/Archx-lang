@@ -41,6 +41,12 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y clang
           fi
+          # AX-035: an LTO link needs a bitcode-aware linker. clang resolves `-fuse-ld=lld` to
+          # `ld.lld` on PATH, which is its own package on Debian/Ubuntu.
+          if ! command -v ld.lld >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y lld
+          fi
 
       - name: Record toolchain
         run: |
@@ -243,6 +249,13 @@ jobs:
         run: |
           set -o pipefail
           bash ci/perf_gate.sh ./target/release/archx 2>&1 | tee ci/logs/perf_gate.log
+
+      - name: LTO A/B record (AX-035)
+        # Informational, not a gate: records off/thin/full wall-clock for the suites plus the
+        # cross-module micro-benchmark LTO exists for. Lands in ci/out/lto-ab.txt.
+        run: |
+          set -o pipefail
+          bash ci/lto_ab.sh 2>&1 | tee ci/logs/lto_ab.log
 
       - name: Stage Linux CI outputs
         if: always()

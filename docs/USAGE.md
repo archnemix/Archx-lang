@@ -138,6 +138,30 @@ archx migrate --to=native examples/comparison/full_tour.py --output full_tour_na
 archx migrate --to=native my_script.py            # prints to stdout
 ```
 
+### Link-time optimization: `--lto=thin|full|off` (AX-035)
+
+By default (`--lto=off`) every module compiles to a finished object file and the linker is the only
+stage that sees more than one module — calls across modules stay real calls. With `--lto=thin` or
+`--lto=full` each module is emitted as LLVM *bitcode* instead, and the link runs the LTO pipeline
+over the whole program: cross-module inlining, then internalization of every symbol the entry
+point does not need exported (exported Archx symbols are emitted with `hidden` visibility in the
+IR for exactly this pass — clang's own `-fvisibility` never reaches IR input). `thin` partitions
+the cross-module work so it parallelises; `full` optimizes the merged module as one unit.
+
+```sh
+archx src/main.ax.lang --lto=thin -o app
+archx build --lto=full                       # the flag works for `archx build` too
+archx src/main.ax.lang --lto=full --emit-opt-ir   # also writes app.opt.ll — the post-LTO module
+```
+
+`--emit-opt-ir` writes the *post-LTO* optimized IR next to the binary (`app.opt.ll`), which is
+where cross-module inlining is visible — the same `.opt.ll` convention CI uses. It requires an
+lld-family linker (on macOS the `--lto` build itself works, but ld64 cannot emit the post-LTO
+module, so the flag fails with an explicit error there). An LTO link needs a bitcode-aware linker:
+`lld` on Linux, LLVM's `lld-link` on Windows; the compiler installs nothing and says so if the
+link fails. LTO never changes observable behaviour — the test suite runs the same program through
+`off`/`thin`/`full` and asserts identical output.
+
 ### `archx migrate --to=native` (AX-019)
 
 The migrator parses a compat-dialect module (a plain `.py` file works — no directive needed) and

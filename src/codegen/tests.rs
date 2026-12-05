@@ -7,7 +7,7 @@
     /// Lowers without a `source_filename`; the driver passes the real name to `lower_with_source`.
     /// Tests lower as the module `test`, so a function `f` lands at `@archx_fn_4_test_1_f`.
     fn lower(program: &crate::ast::Program) -> Result<String> {
-        lower_with_source(program, "test", None)
+        lower_with_source(program, "test", None, SymbolVisibility::Default)
     }
 
     fn lower_src(src: &str) -> Result<String> {
@@ -40,6 +40,38 @@
     }
 
     #[test]
+    fn lto_hidden_visibility_marks_exported_symbols() {
+        // AX-035: with `SymbolVisibility::Hidden` the `-fvisibility=hidden` equivalent lands in
+        // the IR itself — a `pub fn` links across modules but the LTO internalize pass may
+        // discard its out-of-line copy once callers are inlined. Private and `main` are
+        // untouched.
+        let src = concat!(
+            "pub fn answer() -> int:\n    return 42\n\n",
+            "fn helper() -> int:\n    return 1\n\n",
+            "fn main() -> int:\n    return answer() + helper()\n",
+        );
+        let toks = Lexer::new(src).tokenize().unwrap();
+        let prog = Parser::new(toks, crate::dialect::Dialect::Native)
+            .parse_program()
+            .unwrap();
+        let ir = lower_with_source(&prog, "test", None, SymbolVisibility::Hidden).unwrap();
+        assert!(
+            ir.contains("define hidden fastcc i64 @archx_fn_4_test_6_answer("),
+            "pub fn must be hidden under LTO: {ir}"
+        );
+        assert!(
+            ir.contains("define internal fastcc i64 @archx_fn_4_test_6_helper("),
+            "private fn stays internal: {ir}"
+        );
+        assert!(
+            ir.contains("define i32 @main("),
+            "the entry point keeps default visibility: {ir}"
+        );
+        // The default mode is unchanged (pinned by the AX-031 test above, which asserts the
+        // plain `define fastcc` spelling).
+    }
+
+    #[test]
     fn mangled_names_are_module_qualified_stable_and_unambiguous() {
         use super::{mangle, mangle_method};
         assert_eq!(mangle("util", "answer"), "@archx_fn_4_util_6_answer");
@@ -69,7 +101,7 @@
         let prog = Parser::new(toks, crate::dialect::Dialect::Native)
             .parse_program()
             .unwrap();
-        let ir = lower_with_source(&prog, "pkg.tools", None).unwrap();
+        let ir = lower_with_source(&prog, "pkg.tools", None, SymbolVisibility::Default).unwrap();
         assert!(ir.contains("@archx_fn_3_pkg_5_tools_1_f("), "{ir}");
         // The entry point is the C ABI and is never mangled.
         assert!(ir.contains("define i32 @main("), "{ir}");
@@ -526,13 +558,13 @@ fn source_filename_names_the_module_and_escapes_safely() {
     let src = "func main():\n    print(1)\n";
     let toks = Lexer::new(src).tokenize().unwrap();
     let prog = Parser::new(toks, crate::dialect::Dialect::Native).parse_program().unwrap();
-    let ir = lower_with_source(&prog, "demo", Some("demo.archx.lang")).unwrap();
+    let ir = lower_with_source(&prog, "demo", Some("demo.archx.lang"), SymbolVisibility::Default).unwrap();
     assert!(
         ir.contains("source_filename = \"demo.archx.lang\""),
         "the module should name its source: {ir}"
     );
     // A quote or backslash in a path must not break the IR literal.
-    let escaped = lower_with_source(&prog, "odd", Some("odd\"name\\x.archx.lang")).unwrap();
+    let escaped = lower_with_source(&prog, "odd", Some("odd\"name\\x.archx.lang"), SymbolVisibility::Default).unwrap();
     assert!(escaped.contains(r#"source_filename = "odd\22name\5Cx.archx.lang""#));
     // Omitting the name leaves the module unchanged, so `lower` keeps its old output.
     assert!(!lower(&prog).unwrap().contains("source_filename"));
