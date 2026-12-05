@@ -261,6 +261,28 @@ jobs:
           path: target/release/archx
           if-no-files-found: warn
 
+      - name: Bundle clang (so a network-restricted sandbox can compile the emitted IR)
+        if: success()
+        run: |
+          CLANG=$(which clang)
+          mkdir -p clang-bundle/lib clang-bundle/lib/clang
+          cp "$CLANG" clang-bundle/clang
+          # the shared libraries clang links against (libLLVM/libclang-cpp or static)
+          ldd "$CLANG" | awk '/=> \/.*\// {print $3}' | while read -r lib; do
+            cp -L "$lib" clang-bundle/lib/ 2>/dev/null || true
+          done
+          # the builtin-headers resource dir clang needs even for IR-only compiles
+          RES=$(clang -print-resource-dir)
+          cp -r "$RES"/* clang-bundle/lib/clang/ 2>/dev/null || true
+
+      - name: Stage the clang bundle (verification/artifact)
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: clang-linux
+          path: clang-bundle/**
+          if-no-files-found: warn
+
   cross-platform-test:
     strategy:
       fail-fast: false
@@ -350,6 +372,11 @@ jobs:
             base64 -w 76 /tmp/ci-collected/archx-linux/archx > ci/out/archx-linux.base64
             sha256sum /tmp/ci-collected/archx-linux/archx > ci/out/archx-linux.sha256
             printf 'run=%s\nsha256=' "${GITHUB_RUN_ID}" >> ci/out/archx-linux.sha256
+          fi
+          if [ -d /tmp/ci-collected/clang-linux ] && [ -n "$(ls -A /tmp/ci-collected/clang-linux 2>/dev/null)" ]; then
+            tar -czf /tmp/clang-bundle.tgz -C /tmp/ci-collected/clang-linux .
+            base64 -w 76 /tmp/clang-bundle.tgz > ci/out/clang-linux.base64
+            sha256sum /tmp/clang-bundle.tgz > ci/out/clang-linux.sha256
           fi
 
           # Retain at most the latest 3 version directories (previous 2 + current):
