@@ -1,5 +1,5 @@
 # archx: dialect=native, version=1
 # AX-035 cross-module micro-benchmark: the helper lives in a *separate module*, so without LTO
 # every call is a real cross-object call; with --lto=thin|full the LTO pipeline inlines it.
-pub def score(x: int) -> int:
+pub fn score(x: int) -> int:
     return (x * 3 + 7) % 1000
