@@ -3681,10 +3681,13 @@ fn an_imported_function_links_and_runs() {
 }
 
 #[test]
-fn whole_module_import_binds_but_member_calls_are_not_wired_yet() {
-    // AX-033 wires `from m import f`; `import util` + `util.answer()` (attribute access on a
-    // module binding) is AX-035 — today the call fails as an ordinary unknown callee, a clear
-    // error rather than a miscompile.
+fn whole_module_import_binds_and_member_calls_run() {
+    // `import util` + `util.answer()` desugars through the AX-030/AX-034 planner (AX-030
+    // completed): the pub fn links and runs. (The dedicated AX-030 namespace tests cover the
+    // class/const/alias/E0510/E0504/E0511 corners.)
+    if !has_clang() {
+        return;
+    }
     let dir = temp_project(
         "ax033-whole",
         &[
@@ -3698,11 +3701,23 @@ fn whole_module_import_binds_but_member_calls_are_not_wired_yet() {
             ),
         ],
     );
+    let bin = exe_path(&dir, "main");
     let out = Command::new(archx())
         .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
         .output()
         .unwrap();
-    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "42\n"
+    );
 }
 
 #[test]
@@ -4980,8 +4995,8 @@ fn a_namespace_use_inside_a_grafted_body_is_e0511() {
 
 #[test]
 fn a_shadowed_namespace_name_is_not_rewritten() {
-    // A local named like a namespace shadows it: `util` the loop variable must not desugar —
-    // the member access stays an ordinary field/method lookup on the value (AX-030).
+    // A local named like a namespace shadows it: `util` the value must not desugar — the
+    // variable reference stays an ordinary local (AX-030).
     if !has_clang() {
         return;
     }
@@ -4990,7 +5005,7 @@ fn a_shadowed_namespace_name_is_not_rewritten() {
         &[
             (
                 "main.ax.lang",
-                "# archx: dialect=compat, version=1\nimport util\nutil: int = 0\nprint(util)\n",
+                "# archx: dialect=compat, version=1\nimport util\nfor util in [5]:\n    print(util)\n",
             ),
             (
                 "util.ax.lang",
@@ -5013,6 +5028,6 @@ fn a_shadowed_namespace_name_is_not_rewritten() {
     let run = Command::new(&bin).output().unwrap();
     assert_eq!(
         String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
-        "0\n"
+        "5\n"
     );
 }
