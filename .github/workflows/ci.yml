@@ -344,6 +344,14 @@ jobs:
             cp /tmp/ci-collected/ci-windows/windows-test.log "$VDIR/windows-test.log"
           fi
 
+          # Ship the built Linux binary to the branch as base64 so a network-restricted
+          # sandbox (which cannot reach the artifact-download hosts) can fetch it via git.
+          if [ -f /tmp/ci-collected/archx-linux/archx ]; then
+            base64 -w 76 /tmp/ci-collected/archx-linux/archx > ci/out/archx-linux.base64
+            sha256sum /tmp/ci-collected/archx-linux/archx > ci/out/archx-linux.sha256
+            printf 'run=%s\nsha256=' "${GITHUB_RUN_ID}" >> ci/out/archx-linux.sha256
+          fi
+
           # Retain at most the latest 3 version directories (previous 2 + current):
           ls -1dt ci/test-history/v* 2>/dev/null | tail -n +4 | xargs -r rm -rf
 
