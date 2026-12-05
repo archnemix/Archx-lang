@@ -64,39 +64,46 @@ ifexpr.merge.2:
 define internal fastcc i64 @archx_fn_8_pythonic_13_countdown_sum(i64 %arg.start) {
 entry:
   %var.acc.0 = alloca i64, align 8
-  %for.k.2 = alloca i64, align 8
-  %for.last.k.3 = alloca i64, align 8
+  %for.k.4 = alloca i64, align 8
+  %for.last.k.5 = alloca i64, align 8
   store i64 0, ptr %var.acc.0, align 8
-  %t1 = sub i64 0, 2
-  store i64 %arg.start, ptr %for.k.2, align 8
-  store i64 %arg.start, ptr %for.last.k.3, align 8
-  br label %for.cond.0
-for.cond.0:
-  %t4 = load i64, ptr %for.k.2, align 8
-  %t5 = icmp sgt i64 %t4, 0
-  br i1 %t5, label %for.body.1, label %for.end.3
-for.body.1:
-  store i64 %t4, ptr %for.last.k.3, align 8
-  %t6 = load i64, ptr %var.acc.0, align 8
-  %t7 = load i64, ptr %for.last.k.3, align 8
-  %t8 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t6, i64 %t7)
-  %t9 = extractvalue { i64, i1 } %t8, 0
-  %t10 = extractvalue { i64, i1 } %t8, 1
-  br i1 %t10, label %overflow.add.4, label %overflow.ok.5
-overflow.add.4:
+  %t1 = call { i64, i1 } @llvm.ssub.with.overflow.i64(i64 0, i64 2)
+  %t2 = extractvalue { i64, i1 } %t1, 0
+  %t3 = extractvalue { i64, i1 } %t1, 1
+  br i1 %t3, label %overflow.neg.0, label %overflow.ok.1
+overflow.neg.0:
   call void @archx_int_overflow_fail()
   unreachable
-overflow.ok.5:
-  store i64 %t9, ptr %var.acc.0, align 8
-  br label %for.step.2
-for.step.2:
-  %t11 = load i64, ptr %for.k.2, align 8
-  %t12 = add i64 %t11, %t1
-  store i64 %t12, ptr %for.k.2, align 8
-  br label %for.cond.0
-for.end.3:
-  %t13 = load i64, ptr %var.acc.0, align 8
-  ret i64 %t13
+overflow.ok.1:
+  store i64 %arg.start, ptr %for.k.4, align 8
+  store i64 %arg.start, ptr %for.last.k.5, align 8
+  br label %for.cond.2
+for.cond.2:
+  %t6 = load i64, ptr %for.k.4, align 8
+  %t7 = icmp sgt i64 %t6, 0
+  br i1 %t7, label %for.body.3, label %for.end.5
+for.body.3:
+  store i64 %t6, ptr %for.last.k.5, align 8
+  %t8 = load i64, ptr %var.acc.0, align 8
+  %t9 = load i64, ptr %for.last.k.5, align 8
+  %t10 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t8, i64 %t9)
+  %t11 = extractvalue { i64, i1 } %t10, 0
+  %t12 = extractvalue { i64, i1 } %t10, 1
+  br i1 %t12, label %overflow.add.6, label %overflow.ok.7
+overflow.add.6:
+  call void @archx_int_overflow_fail()
+  unreachable
+overflow.ok.7:
+  store i64 %t11, ptr %var.acc.0, align 8
+  br label %for.step.4
+for.step.4:
+  %t13 = load i64, ptr %for.k.4, align 8
+  %t14 = add i64 %t13, %t2
+  store i64 %t14, ptr %for.k.4, align 8
+  br label %for.cond.2
+for.end.5:
+  %t15 = load i64, ptr %var.acc.0, align 8
+  ret i64 %t15
 }
 
 define i32 @main() {
@@ -333,62 +340,65 @@ fdiv.ok.36:
   %t117 = icmp eq i64 10, -1
   %t118 = and i1 %t116, %t117
   %t119 = select i1 %t118, i64 1, i64 10
+  br i1 %t118, label %fdiv.overflow.37, label %fdiv.noovf.38
+fdiv.overflow.37:
+  call void @archx_int_overflow_fail()
+  unreachable
+fdiv.noovf.38:
   %t120 = sdiv i64 %t114, %t119
-  %t121 = sub i64 0, %t114
-  %t122 = select i1 %t118, i64 %t121, i64 %t120
-  %t123 = srem i64 %t114, %t119
-  %t124 = icmp ne i64 %t123, 0
-  %t125 = xor i64 %t114, 10
-  %t126 = icmp slt i64 %t125, 0
-  %t127 = and i1 %t124, %t126
-  %t128 = zext i1 %t127 to i64
-  %t129 = sub i64 %t122, %t128
-  store i64 %t129, ptr %t113, align 8
+  %t121 = srem i64 %t114, %t119
+  %t122 = icmp ne i64 %t121, 0
+  %t123 = xor i64 %t114, 10
+  %t124 = icmp slt i64 %t123, 0
+  %t125 = and i1 %t122, %t124
+  %t126 = zext i1 %t125 to i64
+  %t127 = sub i64 %t120, %t126
+  store i64 %t127, ptr %t113, align 8
   br label %for.step.33
 for.step.33:
-  %t130 = load i64, ptr %for.i.107, align 8
-  %t131 = add nsw i64 %t130, 100
-  store i64 %t131, ptr %for.i.107, align 8
+  %t128 = load i64, ptr %for.i.107, align 8
+  %t129 = add nsw i64 %t128, 100
+  store i64 %t129, ptr %for.i.107, align 8
   br label %for.cond.31
 for.end.34:
-  %t132 = load %ArchxStruct_Stats, ptr %var.stats.2, align 8
-  %t133 = call fastcc double @archx_method_8_pythonic_5_Stats_4_mean(%ArchxStruct_Stats %t132)
-  %t134 = call fastcc %ArchxStr @archx_str_from_float(double %t133, ptr %func.region)
-  %t135 = call fastcc %ArchxStr @archx_str_concat(%ArchxStr { i64 7953749935738847237, i64 61 }, %ArchxStr %t134, ptr %func.region)
-  %t136 = call fastcc %ArchxStr @archx_str_concat(%ArchxStr %t135, %ArchxStr { i64 8026294334255005708, i64 4426606804062203509 }, ptr %func.region)
-  %t137 = call fastcc i64 @archx_fn_8_pythonic_13_countdown_sum(i64 10)
-  %t138 = call fastcc %ArchxStr @archx_str_from_int(i64 %t137, ptr %func.region)
-  %t139 = call fastcc %ArchxStr @archx_str_concat(%ArchxStr %t136, %ArchxStr %t138, ptr %func.region)
-  %t140 = call fastcc %ArchxStr @archx_str_concat(%ArchxStr %t139, %ArchxStr { i64 8458358423505862665, i64 262801471846 }, ptr %func.region)
-  %t141 = extractvalue %ArchxVec %t106, 2
-  %t142 = getelementptr inbounds i64, ptr %t141, i64 900
-  %t143 = load i64, ptr %t142, align 8
-  %t144 = call fastcc %ArchxStr @archx_str_from_int(i64 %t143, ptr %func.region)
-  %t145 = call fastcc %ArchxStr @archx_str_concat(%ArchxStr %t140, %ArchxStr %t144, ptr %func.region)
-  call fastcc void @archx_str_print(%ArchxStr %t145, i1 true)
-  call fastcc void @archx_str_drop(%ArchxStr %t145)
-  call fastcc void @archx_str_drop(%ArchxStr %t144)
-  call fastcc void @archx_str_drop(%ArchxStr %t140)
-  call fastcc void @archx_str_drop(%ArchxStr %t139)
+  %t130 = load %ArchxStruct_Stats, ptr %var.stats.2, align 8
+  %t131 = call fastcc double @archx_method_8_pythonic_5_Stats_4_mean(%ArchxStruct_Stats %t130)
+  %t132 = call fastcc %ArchxStr @archx_str_from_float(double %t131, ptr %func.region)
+  %t133 = call fastcc %ArchxStr @archx_str_concat(%ArchxStr { i64 7953749935738847237, i64 61 }, %ArchxStr %t132, ptr %func.region)
+  %t134 = call fastcc %ArchxStr @archx_str_concat(%ArchxStr %t133, %ArchxStr { i64 8026294334255005708, i64 4426606804062203509 }, ptr %func.region)
+  %t135 = call fastcc i64 @archx_fn_8_pythonic_13_countdown_sum(i64 10)
+  %t136 = call fastcc %ArchxStr @archx_str_from_int(i64 %t135, ptr %func.region)
+  %t137 = call fastcc %ArchxStr @archx_str_concat(%ArchxStr %t134, %ArchxStr %t136, ptr %func.region)
+  %t138 = call fastcc %ArchxStr @archx_str_concat(%ArchxStr %t137, %ArchxStr { i64 8458358423505862665, i64 262801471846 }, ptr %func.region)
+  %t139 = extractvalue %ArchxVec %t106, 2
+  %t140 = getelementptr inbounds i64, ptr %t139, i64 900
+  %t141 = load i64, ptr %t140, align 8
+  %t142 = call fastcc %ArchxStr @archx_str_from_int(i64 %t141, ptr %func.region)
+  %t143 = call fastcc %ArchxStr @archx_str_concat(%ArchxStr %t138, %ArchxStr %t142, ptr %func.region)
+  call fastcc void @archx_str_print(%ArchxStr %t143, i1 true)
+  call fastcc void @archx_str_drop(%ArchxStr %t143)
+  call fastcc void @archx_str_drop(%ArchxStr %t142)
   call fastcc void @archx_str_drop(%ArchxStr %t138)
+  call fastcc void @archx_str_drop(%ArchxStr %t137)
   call fastcc void @archx_str_drop(%ArchxStr %t136)
-  call fastcc void @archx_str_drop(%ArchxStr %t135)
   call fastcc void @archx_str_drop(%ArchxStr %t134)
+  call fastcc void @archx_str_drop(%ArchxStr %t133)
+  call fastcc void @archx_str_drop(%ArchxStr %t132)
   call fastcc void @archx_region_rewind_root(ptr %func.region)
-  %t146 = load %ArchxVec, ptr %var.words.84, align 8
-  call fastcc void @archx_vec_drop_s(%ArchxVec %t146)
-  %t147 = load %ArchxVec, ptr %var.samples.7, align 8
-  %t148 = extractvalue %ArchxVec %t147, 1
-  %t149 = icmp sgt i64 %t148, 0
-  br i1 %t149, label %drop.vec.free.37, label %drop.vec.done.38
-drop.vec.free.37:
-  %t150 = extractvalue %ArchxVec %t147, 2
-  call void @free(ptr %t150)
-  br label %drop.vec.done.38
-drop.vec.done.38:
-  %t151 = getelementptr inbounds %ArchxRegion, ptr %func.region, i32 0, i32 2
-  %t152 = load ptr, ptr %t151, align 8
-  call fastcc void @archx_region_release_from(ptr %t152)
+  %t144 = load %ArchxVec, ptr %var.words.84, align 8
+  call fastcc void @archx_vec_drop_s(%ArchxVec %t144)
+  %t145 = load %ArchxVec, ptr %var.samples.7, align 8
+  %t146 = extractvalue %ArchxVec %t145, 1
+  %t147 = icmp sgt i64 %t146, 0
+  br i1 %t147, label %drop.vec.free.39, label %drop.vec.done.40
+drop.vec.free.39:
+  %t148 = extractvalue %ArchxVec %t145, 2
+  call void @free(ptr %t148)
+  br label %drop.vec.done.40
+drop.vec.done.40:
+  %t149 = getelementptr inbounds %ArchxRegion, ptr %func.region, i32 0, i32 2
+  %t150 = load ptr, ptr %t149, align 8
+  call fastcc void @archx_region_release_from(ptr %t150)
   ret i32 0
 }
 

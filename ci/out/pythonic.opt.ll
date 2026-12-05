@@ -1135,9 +1135,9 @@ archx_region_alloc.exit:                          ; preds = %fast.i, %fallback.i
   %t113.9 = getelementptr inbounds nuw i8, ptr %common.ret.op.i, i64 7200
   store i64 90, ptr %t113.9, align 8
   %t5.i856 = fdiv double %t7.i.4, 5.000000e+00
-  %t134 = call fastcc { i64, i64 } @archx_str_from_float(double %t5.i856, ptr nonnull %func.region)
-  %newret1284 = extractvalue { i64, i64 } %t134, 0
-  %newret1286 = extractvalue { i64, i64 } %t134, 1
+  %t132 = call fastcc { i64, i64 } @archx_str_from_float(double %t5.i856, ptr nonnull %func.region)
+  %newret1284 = extractvalue { i64, i64 } %t132, 0
+  %newret1286 = extractvalue { i64, i64 } %t132, 1
   call void @llvm.lifetime.start.p0(i64 12, ptr nonnull %btmp.i283)
   %blen.i287 = and i64 %newret1284, 4294967295
   %bz.i289 = icmp eq i64 %blen.i287, 0
@@ -1629,9 +1629,9 @@ archx_str_concat.exit565:                         ; preds = %archx_str_concat.ex
   %common.ret.op.i540 = phi %ArchxStr [ %rs1.i557, %build_sso.i549 ], [ %ls1.i539, %archx_region_alloc.exit.i529 ], [ { i64 8458358423505862665, i64 262801471846 }, %archx_str_concat.exit493 ]
   call void @llvm.lifetime.end.p0(i64 12, ptr nonnull %atmp.i494)
   call void @llvm.lifetime.end.p0(i64 16, ptr nonnull %out_sso.i496)
-  %t143 = load i64, ptr %t113.9, align 8
+  %t141 = load i64, ptr %t113.9, align 8
   call void @llvm.lifetime.start.p0(i64 32, ptr nonnull %buf.i901)
-  %n32.i902 = call i32 (ptr, ptr, ...) @sprintf(ptr nonnull dereferenceable(1) %buf.i901, ptr nonnull dereferenceable(1) @.fmt.i64s, i64 %t143)
+  %n32.i902 = call i32 (ptr, ptr, ...) @sprintf(ptr nonnull dereferenceable(1) %buf.i901, ptr nonnull dereferenceable(1) @.fmt.i64s, i64 %t141)
   %len.i903 = sext i32 %n32.i902 to i64
   call void @llvm.lifetime.start.p0(i64 16, ptr nonnull %sso.i1050)
   %z.i1051 = icmp slt i32 %n32.i902, 1
@@ -2070,26 +2070,26 @@ do.free.i:                                        ; preds = %check.free.i
   br label %archx_vec_drop_s.exit
 
 archx_vec_drop_s.exit:                            ; preds = %check.free.i, %do.free.i
-  %t149 = icmp sgt i64 %var.samples.7.sroa.9.1, 0
-  br i1 %t149, label %drop.vec.free.37, label %drop.vec.done.38
+  %t147 = icmp sgt i64 %var.samples.7.sroa.9.1, 0
+  br i1 %t147, label %drop.vec.free.39, label %drop.vec.done.40
 
-drop.vec.free.37:                                 ; preds = %archx_vec_drop_s.exit
+drop.vec.free.39:                                 ; preds = %archx_vec_drop_s.exit
   call void @free(ptr %var.samples.7.sroa.18.1)
-  br label %drop.vec.done.38
+  br label %drop.vec.done.40
 
-drop.vec.done.38:                                 ; preds = %drop.vec.free.37, %archx_vec_drop_s.exit
-  %t152 = load ptr, ptr %.fca.2.gep, align 8
-  %empty.i982 = icmp eq ptr %t152, null
+drop.vec.done.40:                                 ; preds = %drop.vec.free.39, %archx_vec_drop_s.exit
+  %t150 = load ptr, ptr %.fca.2.gep, align 8
+  %empty.i982 = icmp eq ptr %t150, null
   br i1 %empty.i982, label %archx_region_release_from.exit, label %loop.i983
 
-loop.i983:                                        ; preds = %drop.vec.done.38, %loop.i983
-  %cur.i984 = phi ptr [ %next.i985, %loop.i983 ], [ %t152, %drop.vec.done.38 ]
+loop.i983:                                        ; preds = %drop.vec.done.40, %loop.i983
+  %cur.i984 = phi ptr [ %next.i985, %loop.i983 ], [ %t150, %drop.vec.done.40 ]
   %next.i985 = load ptr, ptr %cur.i984, align 8
   call void @free(ptr nonnull %cur.i984)
   %more.not.i = icmp eq ptr %next.i985, null
   br i1 %more.not.i, label %archx_region_release_from.exit, label %loop.i983
 
-archx_region_release_from.exit:                   ; preds = %loop.i983, %drop.vec.done.38
+archx_region_release_from.exit:                   ; preds = %loop.i983, %drop.vec.done.40
   ret i32 0
 }
 
