@@ -808,10 +808,10 @@ fn compile_ir_to_temp_lto_object(
 /// `<output>.opt.ll`.
 ///
 /// Mechanism: a second link of the same bitcode objects with the linker's "emit the LTO result as
-/// IR instead of a finished binary" switch (`--lto-emit-llvm` on lld/ELF, `/lldemitllvm` on
-/// lld-link/COFF), then `clang -S -emit-llvm` disassembles that bitcode — the same way CI's
-/// `ci/out/*.opt.ll` files are produced. Apple's ld64 has no equivalent switch, so on macOS the
-/// flag fails with an honest toolchain error rather than silently skipping the artifact.
+/// IR instead of a finished binary" switch (`--lto-emit-llvm`, accepted in the GNU spelling by
+/// both ld.lld and lld-link), then `clang -S -emit-llvm` disassembles that bitcode — the same way
+/// CI's `ci/out/*.opt.ll` files are produced. Apple's ld64 has no equivalent switch, so on macOS
+/// the flag fails with an honest toolchain error rather than silently skipping the artifact.
 fn write_opt_ll(
     clang: &Path,
     objects: &[PathBuf],
@@ -825,12 +825,6 @@ fn write_opt_ll(
              cannot (the --lto build itself works; build on Linux or Windows for the .opt.ll artifact)",
         ));
     }
-    let msvc = cfg!(windows) && clang_uses_msvc_target(clang);
-    let emit_flag = if msvc {
-        "-Wl,/lldemitllvm"
-    } else {
-        "-Wl,--lto-emit-llvm"
-    };
     let bitcode = fresh_temp_path("bc");
     let mut cmd = Command::new(clang);
     for object in objects {
@@ -838,7 +832,7 @@ fn write_opt_ll(
     }
     cmd.arg(options.lto.clang_flag())
         .arg("-Wno-override-module")
-        .arg(emit_flag)
+        .arg("-Wl,--lto-emit-llvm")
         .arg("-o")
         .arg(&bitcode);
     // The macOS early-return above makes this unconditional: the emit-LLVM switch only exists on
