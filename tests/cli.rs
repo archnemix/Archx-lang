@@ -5266,7 +5266,7 @@ fn lto_fixture(name: &str) -> PathBuf {
             ),
             (
                 "util.ax.lang",
-                "# archx: dialect=native, version=1\npub def double(x: int) -> int:\n    return x * 2\n",
+                "# archx: dialect=native, version=1\npub fn double(x: int) -> int:\n    return x * 2\n",
             ),
         ],
     )
@@ -5408,7 +5408,7 @@ fn build_accepts_an_lto_mode_for_every_target() {
             ),
             (
                 "src/util.ax.lang",
-                "# archx: dialect=native, version=1\npub def double(x: int) -> int:\n    return x * 2\n",
+                "# archx: dialect=native, version=1\npub fn double(x: int) -> int:\n    return x * 2\n",
             ),
         ],
     );
