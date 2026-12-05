@@ -99,6 +99,7 @@ pub struct ExternConst {
 /// renamed and dependency-closed by `src/graft.rs`), the module inits its `main` runs, and
 /// whether it is the root (only the root must define `main`).
 #[derive(Default)]
+#[derive(Default)]
 pub struct GraphImports {
     pub externs: Vec<ExternFn>,
     pub extern_consts: Vec<ExternConst>,
@@ -108,6 +109,13 @@ pub struct GraphImports {
     pub consts: Vec<crate::ast::GlobalConst>,
     pub inits: Vec<String>,
     pub is_root: bool,
+}
+
+impl GraphImports {
+    /// An empty import surface (a module with no imports at all).
+    pub fn empty() -> Self {
+        Self::default()
+    }
 }
 
 /// Lowers one module of a resolved import graph (AX-033/AX-034). `imports` carries everything

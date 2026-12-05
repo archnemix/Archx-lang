@@ -25,8 +25,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ast::{
-    AssignTarget, CompClause, EnumDef, Expr, ExprKind, FStrPart, Func, GlobalConst, MatchCase,
-    Param, Pattern, Stmt, StmtKind, StructDef, Type,
+    AssignTarget, CompClause, EnumDef, Expr, ExprKind, FStrPart, Func, GlobalConst, ImportDecl,
+    ImportName, MatchCase, Param, Pattern, Program, Stmt, StmtKind, StructDef, Type,
 };
 use crate::codegen::{mangle_public_fn, ExternConst, ExternFn};
 use crate::diag::{Diagnostic, Span};
@@ -66,6 +66,173 @@ impl<'a> Item<'a> {
             Item::Const(c) => c.name.clone(),
         }
     }
+}
+
+/// The module as codegen will see it: its own program with namespace member accesses resolved
+/// (`import util` + `util.answer()` becomes a call to a bound name), grafted definitions
+/// appended, and the extern tables for the AX-033 declare path.
+pub(crate) struct Prepared {
+    pub program: Program,
+    pub extern_fns: Vec<ExternFn>,
+    pub extern_consts: Vec<ExternConst>,
+}
+
+/// Plans and applies one module's imports (AX-033/AX-034 + whole-module namespaces).
+///
+/// Whole-module member access is planned by *desugaring*: `util.answer()` rewrites to a call of
+/// the bound name `util__answer`, and a synthetic `from util import answer as util__answer`
+/// flows through the ordinary planner — so extern seeding, grafting, aliasing and the E0511
+/// collision rules all apply uniformly. Only single-segment imports (`import util`) get member
+/// access; `import a.b` binds `a` as a name whose submodule member access is not rewritten yet.
+pub(crate) fn prepare(
+    module: &ResolvedModule,
+    modules: &[ResolvedModule],
+    json: bool,
+) -> Result<Prepared, DriverError> {
+    let bindings = ns_bindings(module);
+    let mut program = module.program.clone();
+    let mut import_targets = module.import_targets.clone();
+
+    if !bindings.is_empty() {
+        // Rewrite every member access through a namespace, in the module's own functions and
+        // methods, and collect the members used: `(namespace, member)` -> first use span.
+        let mut members: BTreeMap<(String, String), Span> = BTreeMap::new();
+        for f in &mut program.funcs {
+            let mut sink = BTreeSet::new();
+            let mut mode = NsMode::Rewrite {
+                bindings: &bindings,
+                members: &mut members,
+            };
+            walk_func(f, &BTreeMap::new(), &mut sink, &mut mode);
+        }
+        for sdef in &mut program.structs {
+            for m in &mut sdef.methods {
+                let mut sink = BTreeSet::new();
+                let mut mode = NsMode::Rewrite {
+                    bindings: &bindings,
+                    members: &mut members,
+                };
+                walk_func(m, &BTreeMap::new(), &mut sink, &mut mode);
+            }
+        }
+        // Validate each used member against the target's exports, then add one synthetic
+        // `from <ns> import <member> as <ns>__<member>` per namespace.
+        let mut by_ns: BTreeMap<String, Vec<(String, Span)>> = BTreeMap::new();
+        for ((ns, member), span) in members {
+            by_ns.entry(ns).or_default().push((member, span));
+        }
+        for (ns, used) in by_ns {
+            let (target, decl_span, path) = bindings[&ns].clone();
+            let mut names: Vec<ImportName> = Vec::new();
+            for (member, span) in used {
+                check_namespace_member(module, modules, target, &ns, &member, span, json)?;
+                names.push(ImportName {
+                    alias: Some(format!("{ns}__{member}")),
+                    name: member,
+                    span,
+                });
+            }
+            let _ = decl_span;
+            program.imports.push(ImportDecl {
+                path,
+                alias: None,
+                names: Some(names),
+                span: decl_span,
+            });
+            import_targets.push(target);
+        }
+    }
+
+    let planned_module = ResolvedModule {
+        dotted: module.dotted.clone(),
+        path: module.path.clone(),
+        source: module.source.clone(),
+        program,
+        import_targets,
+    };
+    let plan = plan_imports(&planned_module, modules, json)?;
+    let mut program = planned_module.program;
+    program.structs.extend(plan.structs);
+    program.enums.extend(plan.enums);
+    program.funcs.extend(plan.funcs);
+    program.consts.extend(plan.consts);
+    Ok(Prepared {
+        program,
+        extern_fns: plan.extern_fns,
+        extern_consts: plan.extern_consts,
+    })
+}
+
+/// The whole-module namespace bindings of a module: `import util` -> `("util", target, span)`.
+/// Multi-segment imports (`import a.b`) bind their top segment in Python, but member access
+/// through that chain is not rewritten in v1 — only single-segment bindings participate.
+fn ns_bindings(module: &ResolvedModule) -> BTreeMap<String, (usize, Span, Vec<String>)> {
+    let mut out = BTreeMap::new();
+    for (decl_index, decl) in module.program.imports.iter().enumerate() {
+        if decl.names.is_some() || decl.path.len() != 1 {
+            continue;
+        }
+        let local = decl.alias.clone().unwrap_or_else(|| decl.path[0].clone());
+        if let Some(&target) = module.import_targets.get(decl_index) {
+            out.insert(local, (target, decl.span, decl.path.clone()));
+        }
+    }
+    out
+}
+
+/// `import util` + `util.answer()` must mean a *pub* member of `util`: a private one is E0510
+/// (same contract as the explicit `from` form), a missing one is E0504.
+fn check_namespace_member(
+    module: &ResolvedModule,
+    modules: &[ResolvedModule],
+    target: usize,
+    ns: &str,
+    member: &str,
+    span: Span,
+    json: bool,
+) -> Result<(), DriverError> {
+    let tmod = &modules[target];
+    let tprog = &tmod.program;
+    let is_pub_fn = tprog.funcs.iter().any(|f| f.is_pub && f.name == member);
+    let is_pub_struct = tprog.structs.iter().any(|s| s.is_pub && s.name == member);
+    let is_pub_enum = tprog.enums.iter().any(|e| e.is_pub && e.name == member);
+    let is_pub_const = tprog.consts.iter().any(|c| c.is_pub && c.name == member);
+    if is_pub_fn || is_pub_struct || is_pub_enum || is_pub_const {
+        return Ok(());
+    }
+    let defined_span = tprog
+        .funcs
+        .iter()
+        .find(|f| f.name == member)
+        .map(|f| f.span)
+        .or_else(|| tprog.structs.iter().find(|s| s.name == member).map(|s| s.span))
+        .or_else(|| tprog.enums.iter().find(|e| e.name == member).map(|e| e.span))
+        .or_else(|| tprog.consts.iter().find(|c| c.name == member).map(|c| c.span));
+    if let Some(def_span) = defined_span {
+        return Err(source_failure(
+            &module.source,
+            &module.path,
+            &Diagnostic::new(
+                format!(
+                    "E0510: module `{ns}` defines `{member}` but does not export it — add `pub` to the definition at {}:{}:{}",
+                    tmod.path.display(),
+                    def_span.line,
+                    def_span.col
+                ),
+                span,
+            ),
+            json,
+        ));
+    }
+    Err(source_failure(
+        &module.source,
+        &module.path,
+        &Diagnostic::new(
+            format!("E0504: module `{ns}` has no top-level definition `{member}` to import"),
+            span,
+        ),
+        json,
+    ))
 }
 
 /// Plans the imports of one module against the whole resolved graph.
@@ -193,16 +360,30 @@ impl<'a> Planner<'a> {
                         self.claim(local.clone(), owner, &orig, item.span)?;
                         let alias = self.alias_map_for(owner);
                         let mut g = f.clone();
-                        g.name = local;
+                        g.name = local.clone();
                         g.is_pub = false; // grafts never re-export from the importer's object
                         let mut deps = BTreeSet::new();
-                        walk_func(&mut g, &alias, &mut deps);
+                        let mut ns_names = BTreeSet::new();
+                        let mut blocked = BTreeSet::new();
+                        let mut mode = self.detect_ns(owner, &mut ns_names, &mut blocked);
+                        walk_func(&mut g, &alias, &mut deps, &mut mode);
+                        drop(mode);
+                        if let Some(ns) = blocked.iter().next() {
+                            return Err(self.ns_in_graft(&local, ns, owner, item.span));
+                        }
                         self.plan.funcs.push(g);
                         self.enqueue(owner, deps, item.span);
                     }
                     Item::Struct(s) => {
                         self.claim(local.clone(), owner, &orig, item.span)?;
-                        let (g, deps) = self.graft_struct(owner, s, &local);
+                        let mut ns_names = BTreeSet::new();
+                        let mut blocked = BTreeSet::new();
+                        let mut mode = self.detect_ns(owner, &mut ns_names, &mut blocked);
+                        let (g, deps) = self.graft_struct(owner, s, &local, &mut mode);
+                        drop(mode);
+                        if let Some(ns) = blocked.iter().next() {
+                            return Err(self.ns_in_graft(&local, ns, owner, item.span));
+                        }
                         self.plan.structs.push(g);
                         self.enqueue(owner, deps, item.span);
                     }
@@ -315,13 +496,27 @@ impl<'a> Planner<'a> {
                     let mut g = f.clone();
                     g.is_pub = false;
                     let mut deps = BTreeSet::new();
-                    walk_func(&mut g, &alias, &mut deps);
+                    let mut ns_names = BTreeSet::new();
+                    let mut blocked = BTreeSet::new();
+                    let mut mode = self.detect_ns(owner, &mut ns_names, &mut blocked);
+                    walk_func(&mut g, &alias, &mut deps, &mut mode);
+                    drop(mode);
+                    if let Some(ns) = blocked.iter().next() {
+                        return Err(self.ns_in_graft(&written, ns, owner, span));
+                    }
                     self.claim(written.clone(), owner, &orig, span)?;
                     self.plan.funcs.push(g);
                     self.enqueue(owner, deps, span);
                 }
                 Item::Struct(s) => {
-                    let (g, deps) = self.graft_struct(owner, s, &written);
+                    let mut ns_names = BTreeSet::new();
+                    let mut blocked = BTreeSet::new();
+                    let mut mode = self.detect_ns(owner, &mut ns_names, &mut blocked);
+                    let (g, deps) = self.graft_struct(owner, s, &written, &mut mode);
+                    drop(mode);
+                    if let Some(ns) = blocked.iter().next() {
+                        return Err(self.ns_in_graft(&written, ns, owner, span));
+                    }
                     self.claim(written.clone(), owner, &orig, span)?;
                     self.plan.structs.push(g);
                     self.enqueue(owner, deps, span);
@@ -338,7 +533,14 @@ impl<'a> Planner<'a> {
                     let mut g = c.clone();
                     g.is_pub = false;
                     let mut deps = BTreeSet::new();
-                    walk_expr(&mut g.value, &alias, &mut deps, &BTreeSet::new());
+                    let mut ns_names = BTreeSet::new();
+                    let mut blocked = BTreeSet::new();
+                    let mut mode = self.detect_ns(owner, &mut ns_names, &mut blocked);
+                    walk_expr(&mut g.value, &alias, &mut deps, &BTreeSet::new(), &mut mode);
+                    drop(mode);
+                    if let Some(ns) = blocked.iter().next() {
+                        return Err(self.ns_in_graft(&written, ns, owner, span));
+                    }
                     self.claim(written.clone(), owner, &orig, span)?;
                     self.plan.consts.push(g);
                     self.enqueue(owner, deps, span);
@@ -358,6 +560,7 @@ impl<'a> Planner<'a> {
         owner: usize,
         s: &StructDef,
         local: &str,
+        ns: &mut NsMode,
     ) -> (StructDef, BTreeSet<String>) {
         let mut alias = self.alias_map_for(owner);
         if local != s.name {
@@ -371,7 +574,7 @@ impl<'a> Planner<'a> {
             walk_type(&mut field.ty, &alias, &mut deps);
         }
         for method in &mut g.methods {
-            walk_func(method, &alias, &mut deps);
+            walk_func(method, &alias, &mut deps, ns);
         }
         (g, deps)
     }
@@ -425,6 +628,21 @@ impl<'a> Planner<'a> {
         None
     }
 
+    /// A Detect-mode namespace context for grafts out of `owner`: any use of the owner's own
+    /// whole-module import namespaces inside a grafted body is collected in `blocked`.
+    fn detect_ns<'m>(
+        &self,
+        owner: usize,
+        names: &'m mut BTreeSet<String>,
+        blocked: &'m mut BTreeSet<String>,
+    ) -> NsMode<'m> {
+        *names = ns_binding_names(&self.modules[owner]);
+        NsMode::Detect {
+            bindings: names,
+            blocked,
+        }
+    }
+
     /// The rewrite map for bodies defined in `definer`: names the importer bound under an alias
     /// (`from a import f as g` rewrites `f` to `g` inside anything grafted out of `a`).
     fn alias_map_for(&self, definer: usize) -> BTreeMap<String, String> {
@@ -463,6 +681,25 @@ impl<'a> Planner<'a> {
         Ok(())
     }
 
+    /// A grafted definition used its own module's whole-module namespace (`import c` in the
+    /// definer; the body calls `c.f()`): the namespace does not exist in the importer, and
+    /// silently dropping the qualifier would be a miscompile — E0511 with the fix.
+    fn ns_in_graft(&self, item: &str, ns: &str, owner: usize, span: Span) -> DriverError {
+        source_failure(
+            &self.module.source,
+            &self.module.path,
+            &Diagnostic::new(
+                format!(
+                    "E0511: `{item}` from module `{}` uses `{ns}.…` — a whole-module namespace of its own module; namespaces are not re-exported, so in `{}` write `from {ns} import …` instead",
+                    self.modules[owner].dotted,
+                    self.modules[owner].dotted
+                ),
+                span,
+            ),
+            self.json,
+        )
+    }
+
     fn collision(&self, name: &str, owner: usize, why: &str, span: Span) -> DriverError {
         source_failure(
             &self.module.source,
@@ -486,12 +723,54 @@ impl<'a> Planner<'a> {
 
 type Alias = BTreeMap<String, String>;
 
-fn walk_func(f: &mut Func, alias: &Alias, deps: &mut BTreeSet<String>) {
+/// How the walker treats a whole-module namespace name (`import util` binds `util`).
+enum NsMode<'m> {
+    /// Grafting a body out of its defining module: a use of that module's own namespace is
+    /// recorded in `blocked` (namespaces are not re-exported — the planner errors with E0511).
+    Detect {
+        bindings: &'m BTreeSet<String>,
+        blocked: &'m mut BTreeSet<String>,
+    },
+    /// Rewriting the importer's own program: `util.answer(...)` becomes a call of the bound
+    /// name `util__answer`, recorded in `members` so the planner can bind it.
+    Rewrite {
+        bindings: &'m BTreeMap<String, (usize, Span, Vec<String>)>,
+        members: &'m mut BTreeMap<(String, String), Span>,
+    },
+}
+
+/// `target` names a namespace member access base when it is a bare, non-local variable that a
+/// whole-module import bound.
+fn ns_member_of(
+    target: &Expr,
+    locals: &BTreeSet<String>,
+    bindings: &BTreeMap<String, (usize, Span, Vec<String>)>,
+) -> Option<String> {
+    if let ExprKind::Var(name) = &target.kind {
+        if !locals.contains(name.as_str()) && bindings.contains_key(name) {
+            return Some(name.clone());
+        }
+    }
+    None
+}
+
+/// The names a module binds as whole-module namespaces (for Detect mode while grafting).
+fn ns_binding_names(module: &ResolvedModule) -> BTreeSet<String> {
+    module
+        .program
+        .imports
+        .iter()
+        .filter(|decl| decl.names.is_none())
+        .map(|decl| decl.alias.clone().unwrap_or_else(|| decl.path[0].clone()))
+        .collect()
+}
+
+fn walk_func(f: &mut Func, alias: &Alias, deps: &mut BTreeSet<String>, ns: &mut NsMode) {
     let locals = collect_locals(f);
     for param in &mut f.params {
         walk_type(&mut param.ty, alias, deps);
         if let Some(d) = &mut param.default {
-            walk_expr(d, alias, deps, &locals);
+            walk_expr(d, alias, deps, &locals, ns);
         }
     }
     if let Some(ret) = &mut f.ret {
@@ -503,7 +782,7 @@ fn walk_func(f: &mut Func, alias: &Alias, deps: &mut BTreeSet<String>) {
         }
         deps.insert(name.clone());
     }
-    walk_stmts(&mut f.body, alias, deps, &locals);
+    walk_stmts(&mut f.body, alias, deps, &locals, ns);
 }
 
 fn walk_stmts(
@@ -511,9 +790,10 @@ fn walk_stmts(
     alias: &Alias,
     deps: &mut BTreeSet<String>,
     locals: &BTreeSet<String>,
+    ns: &mut NsMode,
 ) {
     for stmt in stmts {
-        walk_stmt(stmt, alias, deps, locals);
+        walk_stmt(stmt, alias, deps, locals, ns);
     }
 }
 
@@ -522,33 +802,34 @@ fn walk_stmt(
     alias: &Alias,
     deps: &mut BTreeSet<String>,
     locals: &BTreeSet<String>,
+    ns: &mut NsMode,
 ) {
     match &mut stmt.kind {
         StmtKind::Let { ty, value, .. } => {
             if let Some(ty) = ty {
                 walk_type(ty, alias, deps);
             }
-            walk_expr(value, alias, deps, locals);
+            walk_expr(value, alias, deps, locals, ns);
         }
         StmtKind::Assign { target, value, .. } => {
-            walk_target(target, alias, deps, locals);
-            walk_expr(value, alias, deps, locals);
+            walk_target(target, alias, deps, locals, ns);
+            walk_expr(value, alias, deps, locals, ns);
         }
         StmtKind::Return(value) => {
             if let Some(value) = value {
-                walk_expr(value, alias, deps, locals);
+                walk_expr(value, alias, deps, locals, ns);
             }
         }
-        StmtKind::Expr(e) => walk_expr(e, alias, deps, locals),
+        StmtKind::Expr(e) => walk_expr(e, alias, deps, locals, ns),
         StmtKind::If {
             cond,
             then_body,
             else_body,
         } => {
-            walk_expr(cond, alias, deps, locals);
-            walk_stmts(then_body, alias, deps, locals);
+            walk_expr(cond, alias, deps, locals, ns);
+            walk_stmts(then_body, alias, deps, locals, ns);
             if let Some(body) = else_body {
-                walk_stmts(body, alias, deps, locals);
+                walk_stmts(body, alias, deps, locals, ns);
             }
         }
         StmtKind::While {
@@ -556,10 +837,10 @@ fn walk_stmt(
             body,
             else_body,
         } => {
-            walk_expr(cond, alias, deps, locals);
-            walk_stmts(body, alias, deps, locals);
+            walk_expr(cond, alias, deps, locals, ns);
+            walk_stmts(body, alias, deps, locals, ns);
             if let Some(body) = else_body {
-                walk_stmts(body, alias, deps, locals);
+                walk_stmts(body, alias, deps, locals, ns);
             }
         }
         StmtKind::For {
@@ -570,14 +851,14 @@ fn walk_stmt(
             else_body,
             ..
         } => {
-            walk_expr(start, alias, deps, locals);
-            walk_expr(end, alias, deps, locals);
+            walk_expr(start, alias, deps, locals, ns);
+            walk_expr(end, alias, deps, locals, ns);
             if let Some(step) = step {
-                walk_expr(step, alias, deps, locals);
+                walk_expr(step, alias, deps, locals, ns);
             }
-            walk_stmts(body, alias, deps, locals);
+            walk_stmts(body, alias, deps, locals, ns);
             if let Some(body) = else_body {
-                walk_stmts(body, alias, deps, locals);
+                walk_stmts(body, alias, deps, locals, ns);
             }
         }
         StmtKind::ForEach {
@@ -586,38 +867,38 @@ fn walk_stmt(
             else_body,
             ..
         } => {
-            walk_expr(iter, alias, deps, locals);
-            walk_stmts(body, alias, deps, locals);
+            walk_expr(iter, alias, deps, locals, ns);
+            walk_stmts(body, alias, deps, locals, ns);
             if let Some(body) = else_body {
-                walk_stmts(body, alias, deps, locals);
+                walk_stmts(body, alias, deps, locals, ns);
             }
         }
         StmtKind::ForEnumerate {
             iter, start, body, ..
         } => {
-            walk_expr(iter, alias, deps, locals);
+            walk_expr(iter, alias, deps, locals, ns);
             if let Some(start) = start {
-                walk_expr(start, alias, deps, locals);
+                walk_expr(start, alias, deps, locals, ns);
             }
-            walk_stmts(body, alias, deps, locals);
+            walk_stmts(body, alias, deps, locals, ns);
         }
         StmtKind::ForDictItems { dict, body, .. } => {
-            walk_expr(dict, alias, deps, locals);
-            walk_stmts(body, alias, deps, locals);
+            walk_expr(dict, alias, deps, locals, ns);
+            walk_stmts(body, alias, deps, locals, ns);
         }
         StmtKind::ForZip { iters, body, .. } => {
             for iter in iters {
-                walk_expr(iter, alias, deps, locals);
+                walk_expr(iter, alias, deps, locals, ns);
             }
-            walk_stmts(body, alias, deps, locals);
+            walk_stmts(body, alias, deps, locals, ns);
         }
         StmtKind::ForTupleUnpack { iter, body, .. } => {
-            walk_expr(iter, alias, deps, locals);
-            walk_stmts(body, alias, deps, locals);
+            walk_expr(iter, alias, deps, locals, ns);
+            walk_stmts(body, alias, deps, locals, ns);
         }
-        StmtKind::TupleAssign { value, .. } => walk_expr(value, alias, deps, locals),
+        StmtKind::TupleAssign { value, .. } => walk_expr(value, alias, deps, locals, ns),
         StmtKind::Match { subject, cases } => {
-            walk_expr(subject, alias, deps, locals);
+            walk_expr(subject, alias, deps, locals, ns);
             for MatchCase {
                 pattern,
                 guard,
@@ -627,22 +908,22 @@ fn walk_stmt(
             {
                 walk_pattern(pattern, alias, deps);
                 if let Some(guard) = guard {
-                    walk_expr(guard, alias, deps, locals);
+                    walk_expr(guard, alias, deps, locals, ns);
                 }
-                walk_stmts(body, alias, deps, locals);
+                walk_stmts(body, alias, deps, locals, ns);
             }
         }
-        StmtKind::Region { body } => walk_stmts(body, alias, deps, locals),
+        StmtKind::Region { body } => walk_stmts(body, alias, deps, locals, ns),
         StmtKind::Assert { cond, msg } => {
-            walk_expr(cond, alias, deps, locals);
+            walk_expr(cond, alias, deps, locals, ns);
             if let Some(msg) = msg {
-                walk_expr(msg, alias, deps, locals);
+                walk_expr(msg, alias, deps, locals, ns);
             }
         }
         StmtKind::Del { .. } => {}
         StmtKind::DelIndex { target, index } => {
-            walk_expr(target, alias, deps, locals);
-            walk_expr(index, alias, deps, locals);
+            walk_expr(target, alias, deps, locals, ns);
+            walk_expr(index, alias, deps, locals, ns);
         }
         // `global NAME` is exactly a module-constant reference: rewrite and record it.
         StmtKind::Global { names } => {
@@ -662,23 +943,24 @@ fn walk_target(
     alias: &Alias,
     deps: &mut BTreeSet<String>,
     locals: &BTreeSet<String>,
+    ns: &mut NsMode,
 ) {
     match target {
         AssignTarget::Var(_) => {}
         AssignTarget::Index { target, index } => {
-            walk_expr(target, alias, deps, locals);
-            walk_expr(index, alias, deps, locals);
+            walk_expr(target, alias, deps, locals, ns);
+            walk_expr(index, alias, deps, locals, ns);
         }
-        AssignTarget::Field { target, .. } => walk_expr(target, alias, deps, locals),
+        AssignTarget::Field { target, .. } => walk_expr(target, alias, deps, locals, ns),
         AssignTarget::Slice {
             target,
             start,
             stop,
             step,
         } => {
-            walk_expr(target, alias, deps, locals);
+            walk_expr(target, alias, deps, locals, ns);
             for part in [start, stop, step].into_iter().flatten() {
-                walk_expr(part, alias, deps, locals);
+                walk_expr(part, alias, deps, locals, ns);
             }
         }
     }
@@ -713,6 +995,7 @@ fn walk_access_target(
     alias: &Alias,
     deps: &mut BTreeSet<String>,
     locals: &BTreeSet<String>,
+    ns: &mut NsMode,
 ) {
     if let ExprKind::Var(name) = &mut target.kind {
         if !locals.contains(name.as_str()) {
@@ -722,7 +1005,7 @@ fn walk_access_target(
             deps.insert(name.clone());
         }
     }
-    walk_expr(target, alias, deps, locals);
+    walk_expr(target, alias, deps, locals, ns);
 }
 
 fn walk_expr(
@@ -730,7 +1013,62 @@ fn walk_expr(
     alias: &Alias,
     deps: &mut BTreeSet<String>,
     locals: &BTreeSet<String>,
+    ns: &mut NsMode,
 ) {
+    // Whole-module namespace handling, before the structural walk: in Rewrite mode a member
+    // access becomes the bound `ns__member` name; in Detect mode any use of the defining
+    // module's own namespace is recorded so the planner can reject it precisely (E0511).
+    match ns {
+        NsMode::Rewrite { bindings, members } => {
+            let call_swap = match &expr.kind {
+                ExprKind::MethodCall { target, method, .. }
+                | ExprKind::MethodCallKw { target, method, .. } => ns_member_of(target, locals, bindings)
+                    .map(|ns_name| (ns_name, method.clone(), expr.span)),
+                _ => None,
+            };
+            if let Some((ns_name, member, span)) = call_swap {
+                members.insert((ns_name.clone(), member.clone()), span);
+                let new_name = format!("{ns_name}__{member}");
+                let old = std::mem::replace(&mut expr.kind, ExprKind::NoneLit);
+                expr.kind = match old {
+                    ExprKind::MethodCall { args, .. } => ExprKind::Call {
+                        name: new_name,
+                        args,
+                    },
+                    ExprKind::MethodCallKw {
+                        pos_args, kw_args, ..
+                    } => ExprKind::CallKw {
+                        name: new_name,
+                        pos_args,
+                        kw_args,
+                    },
+                    _ => ExprKind::NoneLit, // unreachable: the match above just saw these kinds
+                };
+            } else if let ExprKind::Field { target, field } = &expr.kind {
+                if let Some(ns_name) = ns_member_of(target, locals, bindings) {
+                    members.insert((ns_name.clone(), field.clone()), expr.span);
+                    expr.kind = ExprKind::Var(format!("{ns_name}__{field}"));
+                }
+            }
+        }
+        NsMode::Detect { bindings, blocked } => {
+            let hit = match &expr.kind {
+                ExprKind::Var(name) => Some(name.clone()),
+                ExprKind::Field { target, .. }
+                | ExprKind::MethodCall { target, .. }
+                | ExprKind::MethodCallKw { target, .. } => match &target.kind {
+                    ExprKind::Var(name) => Some(name.clone()),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some(name) = hit {
+                if !locals.contains(name.as_str()) && bindings.contains(&name) {
+                    blocked.insert(name);
+                }
+            }
+        }
+    }
     match &mut expr.kind {
         ExprKind::Int(_)
         | ExprKind::BigInt(_)
@@ -742,8 +1080,8 @@ fn walk_expr(
             for part in parts {
                 match part {
                     FStrPart::Lit(_) => {}
-                    FStrPart::Expr(e) => walk_expr(e, alias, deps, locals),
-                    FStrPart::Spec { expr, .. } => walk_expr(expr, alias, deps, locals),
+                    FStrPart::Expr(e) => walk_expr(e, alias, deps, locals, ns),
+                    FStrPart::Spec { expr, .. } => walk_expr(expr, alias, deps, locals, ns),
                 }
             }
         }
@@ -759,48 +1097,48 @@ fn walk_expr(
         }
         ExprKind::ArrayLit(items) | ExprKind::SetLit(items) | ExprKind::TupleLit(items) => {
             for item in items {
-                walk_expr(item, alias, deps, locals);
+                walk_expr(item, alias, deps, locals, ns);
             }
         }
         ExprKind::ArrayRepeat { value, count } => {
-            walk_expr(value, alias, deps, locals);
-            walk_expr(count, alias, deps, locals);
+            walk_expr(value, alias, deps, locals, ns);
+            walk_expr(count, alias, deps, locals, ns);
         }
         ExprKind::DictLit(pairs) => {
             for (k, v) in pairs {
-                walk_expr(k, alias, deps, locals);
-                walk_expr(v, alias, deps, locals);
+                walk_expr(k, alias, deps, locals, ns);
+                walk_expr(v, alias, deps, locals, ns);
             }
         }
         ExprKind::ListComp { elt, clauses }
         | ExprKind::SetComp { elt, clauses }
         | ExprKind::GenExpr { elt, clauses } => {
-            walk_expr(elt, alias, deps, locals);
-            walk_clauses(clauses, alias, deps, locals);
+            walk_expr(elt, alias, deps, locals, ns);
+            walk_clauses(clauses, alias, deps, locals, ns);
         }
         ExprKind::DictComp { key, val, clauses } => {
-            walk_expr(key, alias, deps, locals);
-            walk_expr(val, alias, deps, locals);
-            walk_clauses(clauses, alias, deps, locals);
+            walk_expr(key, alias, deps, locals, ns);
+            walk_expr(val, alias, deps, locals, ns);
+            walk_clauses(clauses, alias, deps, locals, ns);
         }
         ExprKind::Lambda { params, body } => {
             for param in params {
                 walk_type(&mut param.ty, alias, deps);
                 if let Some(d) = &mut param.default {
-                    walk_expr(d, alias, deps, locals);
+                    walk_expr(d, alias, deps, locals, ns);
                 }
             }
-            walk_expr(body, alias, deps, locals);
+            walk_expr(body, alias, deps, locals, ns);
         }
         ExprKind::CompareChain(parts) => {
             for (operand, _) in parts {
-                walk_expr(operand, alias, deps, locals);
+                walk_expr(operand, alias, deps, locals, ns);
             }
         }
-        ExprKind::PercentFormat { args, .. } => walk_expr(args, alias, deps, locals),
+        ExprKind::PercentFormat { args, .. } => walk_expr(args, alias, deps, locals, ns),
         ExprKind::Index { target, index } => {
-            walk_expr(target, alias, deps, locals);
-            walk_expr(index, alias, deps, locals);
+            walk_expr(target, alias, deps, locals, ns);
+            walk_expr(index, alias, deps, locals, ns);
         }
         ExprKind::Slice {
             target,
@@ -808,18 +1146,18 @@ fn walk_expr(
             stop,
             step,
         } => {
-            walk_expr(target, alias, deps, locals);
+            walk_expr(target, alias, deps, locals, ns);
             for part in [start, stop, step].into_iter().flatten() {
-                walk_expr(part, alias, deps, locals);
+                walk_expr(part, alias, deps, locals, ns);
             }
         }
         ExprKind::Field { target, .. } => {
-            walk_access_target(target, alias, deps, locals);
+            walk_access_target(target, alias, deps, locals, ns);
         }
         ExprKind::MethodCall { target, args, .. } => {
-            walk_access_target(target, alias, deps, locals);
+            walk_access_target(target, alias, deps, locals, ns);
             for arg in args {
-                walk_expr(arg, alias, deps, locals);
+                walk_expr(arg, alias, deps, locals, ns);
             }
         }
         ExprKind::MethodCallKw {
@@ -828,12 +1166,12 @@ fn walk_expr(
             kw_args,
             ..
         } => {
-            walk_access_target(target, alias, deps, locals);
+            walk_access_target(target, alias, deps, locals, ns);
             for arg in pos_args {
-                walk_expr(arg, alias, deps, locals);
+                walk_expr(arg, alias, deps, locals, ns);
             }
             for (_, arg, _) in kw_args {
-                walk_expr(arg, alias, deps, locals);
+                walk_expr(arg, alias, deps, locals, ns);
             }
         }
         ExprKind::Call { name, args } => {
@@ -842,7 +1180,7 @@ fn walk_expr(
             }
             deps.insert(name.clone());
             for arg in args {
-                walk_expr(arg, alias, deps, locals);
+                walk_expr(arg, alias, deps, locals, ns);
             }
         }
         ExprKind::CallKw {
@@ -855,10 +1193,10 @@ fn walk_expr(
             }
             deps.insert(name.clone());
             for arg in pos_args {
-                walk_expr(arg, alias, deps, locals);
+                walk_expr(arg, alias, deps, locals, ns);
             }
             for (_, arg, _) in kw_args {
-                walk_expr(arg, alias, deps, locals);
+                walk_expr(arg, alias, deps, locals, ns);
             }
         }
         ExprKind::CallGeneric {
@@ -875,16 +1213,16 @@ fn walk_expr(
                 walk_type(ty, alias, deps);
             }
             for arg in pos_args {
-                walk_expr(arg, alias, deps, locals);
+                walk_expr(arg, alias, deps, locals, ns);
             }
             for (_, arg, _) in kw_args {
-                walk_expr(arg, alias, deps, locals);
+                walk_expr(arg, alias, deps, locals, ns);
             }
         }
         ExprKind::CallExpr { callee, args } => {
-            walk_expr(callee, alias, deps, locals);
+            walk_expr(callee, alias, deps, locals, ns);
             for arg in args {
-                walk_expr(arg, alias, deps, locals);
+                walk_expr(arg, alias, deps, locals, ns);
             }
         }
         ExprKind::IfExpr {
@@ -892,15 +1230,15 @@ fn walk_expr(
             cond,
             else_expr,
         } => {
-            walk_expr(then_expr, alias, deps, locals);
-            walk_expr(cond, alias, deps, locals);
-            walk_expr(else_expr, alias, deps, locals);
+            walk_expr(then_expr, alias, deps, locals, ns);
+            walk_expr(cond, alias, deps, locals, ns);
+            walk_expr(else_expr, alias, deps, locals, ns);
         }
         ExprKind::Binary { lhs, rhs, .. } => {
-            walk_expr(lhs, alias, deps, locals);
-            walk_expr(rhs, alias, deps, locals);
+            walk_expr(lhs, alias, deps, locals, ns);
+            walk_expr(rhs, alias, deps, locals, ns);
         }
-        ExprKind::Unary { expr, .. } => walk_expr(expr, alias, deps, locals),
+        ExprKind::Unary { expr, .. } => walk_expr(expr, alias, deps, locals, ns),
     }
 }
 
@@ -909,11 +1247,12 @@ fn walk_clauses(
     alias: &Alias,
     deps: &mut BTreeSet<String>,
     locals: &BTreeSet<String>,
+    ns: &mut NsMode,
 ) {
     for clause in clauses {
-        walk_expr(&mut clause.iter, alias, deps, locals);
+        walk_expr(&mut clause.iter, alias, deps, locals, ns);
         for cond in &mut clause.conds {
-            walk_expr(cond, alias, deps, locals);
+            walk_expr(cond, alias, deps, locals, ns);
         }
     }
 }

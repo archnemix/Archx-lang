@@ -4775,3 +4775,244 @@ fn build_writes_an_axi_next_to_each_target() {
     assert!(axi.contains("pub fn answer() -> int"), "{axi}");
     assert!(dir.join("target").join("dev").join("main.axi").is_file());
 }
+
+#[test]
+fn a_whole_module_namespace_call_runs() {
+    // `import util` + `util.answer()` desugars to the bound name `util__answer`, planned by the
+    // ordinary AX-033/AX-034 machinery: the pub fn links and runs (AX-030 namespace access).
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax030-namespace",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nimport util\nprint(util.answer())\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\npub fn answer() -> int:\n    return 42\n",
+            ),
+        ],
+    );
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "42\n"
+    );
+}
+
+#[test]
+fn a_namespace_member_can_reach_a_class_and_a_constant() {
+    // Namespace member access is not call-only: `util.Point(2, 3)` grafts the class and
+    // `util.SCALE` folds the pub constant (AX-030/AX-034 through the same desugar).
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax030-namespace-members",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nimport util\np = util.Point(2, 3)\nprint(p.total() * util.SCALE)\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\npub SCALE: int = 10\npub class Point:\n    def __init__(self, x: int, y: int):\n        self.x = x\n        self.y = y\n    def total(self) -> int:\n        return self.x + self.y\n",
+            ),
+        ],
+    );
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "50\n"
+    );
+}
+
+#[test]
+fn a_namespace_alias_renames_the_bound_name() {
+    // `import util as u` binds `u`; member access through it desugars the same way (AX-030).
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax030-namespace-alias",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nimport util as u\nprint(u.answer())\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\npub fn answer() -> int:\n    return 7\n",
+            ),
+        ],
+    );
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "7\n"
+    );
+}
+
+#[test]
+fn a_private_namespace_member_is_e0510() {
+    // `util.secret()` where util defines but does not export `secret`: same contract as the
+    // explicit `from util import secret` — a precise E0510 (AX-030).
+    let dir = temp_project(
+        "ax030-namespace-private",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nimport util\nprint(util.secret())\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\nfn secret() -> int:\n    return 1\n",
+            ),
+        ],
+    );
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0510"), "{stderr}");
+    assert!(stderr.contains("secret"), "{stderr}");
+}
+
+#[test]
+fn a_missing_namespace_member_is_e0504() {
+    // `util.nope()` where util has no such top-level definition: a precise E0504 (AX-030).
+    let dir = temp_project(
+        "ax030-namespace-missing",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nimport util\nprint(util.nope())\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\npub fn answer() -> int:\n    return 42\n",
+            ),
+        ],
+    );
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0504"), "{stderr}");
+    assert!(stderr.contains("nope"), "{stderr}");
+}
+
+#[test]
+fn a_namespace_use_inside_a_grafted_body_is_e0511() {
+    // `util` itself imports `extra` and its template body calls `extra.pick()`. Grafting that
+    // template into `main` cannot bring `extra`'s namespace along (namespaces are not
+    // re-exported), so this is a precise E0511 naming the fix.
+    let dir = temp_project(
+        "ax030-namespace-in-graft",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nfrom util import dec\nprint(dec(1))\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\nimport extra\npub fn dec[T](x: T) -> T:\n    return extra.pick(x)\n",
+            ),
+            (
+                "extra.ax.lang",
+                "# archx: dialect=compat, version=1\npub fn pick(x: int) -> int:\n    return x\n",
+            ),
+        ],
+    );
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0511"), "{stderr}");
+    assert!(stderr.contains("namespace"), "{stderr}");
+    assert!(stderr.contains("extra"), "{stderr}");
+}
+
+#[test]
+fn a_shadowed_namespace_name_is_not_rewritten() {
+    // A local named like a namespace shadows it: `util` the loop variable must not desugar —
+    // the member access stays an ordinary field/method lookup on the value (AX-030).
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax030-namespace-shadow",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nimport util\nutil: int = 0\nprint(util)\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\npub fn answer() -> int:\n    return 42\n",
+            ),
+        ],
+    );
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "0\n"
+    );
+}

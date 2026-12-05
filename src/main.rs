@@ -458,22 +458,20 @@ fn compile_module_graph(
                 }
             }
         }
-        // AX-034: plan everything this import binds — extern calls, foldable constants, and
-        // grafted type/template definitions with their transitive private dependencies.
-        let plan = graft::plan_imports(module, modules, json)?;
+        // AX-034 (+ whole-module namespaces): rewrite `ns.member` accesses, then plan
+        // everything this import binds — extern calls, foldable constants, and grafted
+        // type/template definitions with their transitive private dependencies.
+        let prepared = graft::prepare(module, modules, json)?;
         let imports = codegen::GraphImports {
-            externs: plan.extern_fns,
-            extern_consts: plan.extern_consts,
-            structs: plan.structs,
-            enums: plan.enums,
-            funcs: plan.funcs,
-            consts: plan.consts,
+            externs: prepared.extern_fns,
+            extern_consts: prepared.extern_consts,
             inits,
             is_root,
+            ..codegen::GraphImports::empty()
         };
 
         let ir = codegen::lower_graph_module(
-            &module.program,
+            &prepared.program,
             &module.dotted,
             Some(&source_name_for_debug(&module.path)),
             &imports,
