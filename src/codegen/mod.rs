@@ -99,7 +99,6 @@ pub struct ExternConst {
 /// renamed and dependency-closed by `src/graft.rs`), the module inits its `main` runs, and
 /// whether it is the root (only the root must define `main`).
 #[derive(Default)]
-#[derive(Default)]
 pub struct GraphImports {
     pub externs: Vec<ExternFn>,
     pub extern_consts: Vec<ExternConst>,
