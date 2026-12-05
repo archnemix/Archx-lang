@@ -1235,8 +1235,15 @@ impl Codegen {
                             is_param: false,
                             region_depth: self.region_stack.len(),
                         };
-                        if let Some(scope) = self.scopes.last_mut() {
-                            scope.vars.insert(name.clone(), replaced);
+                        // Promote in the scope that *defines* the variable, not the innermost
+                        // (loop/branch body) scope: otherwise the widened slot is popped with the
+                        // body and code after the loop reads the stale `int` slot — a silent
+                        // wrong answer (`s = 0; for x in [1.5]: s += x; print(s)` printed `0`).
+                        for scope in self.scopes.iter_mut().rev() {
+                            if scope.vars.contains_key(name) {
+                                scope.vars.insert(name.clone(), replaced);
+                                break;
+                            }
                         }
                         return Ok(());
                     }

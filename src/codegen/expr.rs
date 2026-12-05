@@ -866,8 +866,27 @@ impl Codegen {
                                 expr.span,
                             ));
                         }
+                        // `-x` overflows for exactly one input: `x = i64::MIN`. Route through
+                        // `ssub.with.overflow(0, x)` so it traps like every other overflow
+                        // instead of silently wrapping to `i64::MIN` again.
+                        self.used_int_overflow_fail = true;
+                        let pair = self.next_tmp();
+                        let _ = writeln!(
+                            out,
+                            "  {pair} = call {{ i64, i1 }} @llvm.ssub.with.overflow.i64(i64 0, i64 {val})"
+                        );
                         let reg = self.next_tmp();
-                        let _ = writeln!(out, "  {reg} = sub i64 0, {val}");
+                        let _ = writeln!(out, "  {reg} = extractvalue {{ i64, i1 }} {pair}, 0");
+                        let ovf = self.next_tmp();
+                        let _ = writeln!(out, "  {ovf} = extractvalue {{ i64, i1 }} {pair}, 1");
+                        let bad_lbl = self.fresh_label("overflow.neg");
+                        let ok_lbl = self.fresh_label("overflow.ok");
+                        self.emit_cond_br(&ovf, &bad_lbl, &ok_lbl, out);
+                        self.start_block(&bad_lbl, out);
+                        let _ = writeln!(out, "  call void @archx_int_overflow_fail()");
+                        let _ = writeln!(out, "  unreachable");
+                        self.terminated = true;
+                        self.start_block(&ok_lbl, out);
                         Ok((Type::Int, reg))
                     }
                     UnOp::BitNot => {
@@ -1490,6 +1509,26 @@ impl Codegen {
                 Ok((Type::Str, res))
             }
 
+            // AX-027: `[2**100] + [2]` — the int side widens element-wise into the tagged
+            // bigint form, so a grown-int list concatenates with a machine-int list.
+            BinOp::Add
+                if matches!(&lhs_ty, Type::Array(e) if **e == Type::BigInt)
+                    && matches!(&rhs_ty, Type::Array(e) if **e == Type::Int) =>
+            {
+                let widened = self.emit_list_int_to_bigint(&rhs_val, out);
+                let res = self.emit_list_concat(&Type::BigInt, &lhs_val, &widened, out);
+                Ok((Type::Array(Box::new(Type::BigInt)), res))
+            }
+
+            BinOp::Add
+                if matches!(&lhs_ty, Type::Array(e) if **e == Type::Int)
+                    && matches!(&rhs_ty, Type::Array(e) if **e == Type::BigInt) =>
+            {
+                let widened = self.emit_list_int_to_bigint(&lhs_val, out);
+                let res = self.emit_list_concat(&Type::BigInt, &widened, &rhs_val, out);
+                Ok((Type::Array(Box::new(Type::BigInt)), res))
+            }
+
             BinOp::Add if lhs_ty.is_array() && lhs_ty == rhs_ty => {
                 let Type::Array(elem_ty) = lhs_ty else {
                     unreachable!()
@@ -1911,6 +1950,57 @@ impl Codegen {
         ))
     }
 
+    /// Widens a `list[int]` to `list[bigint]`, packing each machine int into the tagged small
+    /// form — for `[bigint] + [int]` concatenation (CPython has one `int` type).
+    pub(super) fn emit_list_int_to_bigint(&mut self, vec_val: &str, out: &mut String) -> String {
+        self.used_bigint = true;
+        self.used_vec_type = true;
+        self.mark_runtime_type(&Type::BigInt);
+        let len = self.next_tmp();
+        let _ = writeln!(out, "  {len} = extractvalue %ArchxVec {vec_val}, 0");
+        let src = self.next_tmp();
+        let _ = writeln!(out, "  {src} = extractvalue %ArchxVec {vec_val}, 2");
+        let bytes = self.next_tmp();
+        let _ = writeln!(out, "  {bytes} = mul i64 {len}, 16");
+        let dst = self.emit_checked_malloc(&bytes, out);
+        let i_slot = self.next_slot("widen.i");
+        let _ = writeln!(self.allocas, "  {i_slot} = alloca i64, align 8");
+        let _ = writeln!(out, "  store i64 0, ptr {i_slot}, align 8");
+        let cond = self.fresh_label("widen.cond");
+        let body = self.fresh_label("widen.body");
+        let done = self.fresh_label("widen.done");
+        self.emit_br(&cond, out);
+        self.start_block(&cond, out);
+        let i0 = self.next_tmp();
+        let _ = writeln!(out, "  {i0} = load i64, ptr {i_slot}, align 8");
+        let more = self.next_tmp();
+        let _ = writeln!(out, "  {more} = icmp slt i64 {i0}, {len}");
+        self.emit_cond_br(&more, &body, &done, out);
+        self.start_block(&body, out);
+        let sp = self.next_tmp();
+        let _ = writeln!(out, "  {sp} = getelementptr inbounds i64, ptr {src}, i64 {i0}");
+        let v = self.next_tmp();
+        let _ = writeln!(out, "  {v} = load i64, ptr {sp}, align 8");
+        let packed = self.emit_bigint_pack_i64(&v, out);
+        let dp = self.next_tmp();
+        let _ = writeln!(out, "  {dp} = getelementptr inbounds %ArchxBig, ptr {dst}, i64 {i0}");
+        let _ = writeln!(out, "  store %ArchxBig {packed}, ptr {dp}, align 8");
+        let i1 = self.next_tmp();
+        let _ = writeln!(out, "  {i1} = add i64 {i0}, 1");
+        let _ = writeln!(out, "  store i64 {i1}, ptr {i_slot}, align 8");
+        self.emit_br(&cond, out);
+        self.start_block(&done, out);
+        let vec = self.build_vec_val(&len, &len, &dst, out);
+        // The widened copy is an intermediate: the statement teardown frees it after the concat.
+        self.stmt_temps.push(TempDrop {
+            val: vec.clone(),
+            ty: Type::Array(Box::new(Type::BigInt)),
+        });
+        vec
+    }
+
+    /// `base ** exp` for a non-negative `exp`, or `None` when the exact result does not fit in an
+    /// `i64`. Wrapping here would let constant folding disagree with the trapping runtime.
     pub(super) fn emit_list_concat(
         &mut self,
         elem_ty: &Type,
@@ -2191,6 +2281,28 @@ impl Codegen {
     ) -> String {
         match op {
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {
+                if op == BinOp::Mod && self.dialect == crate::dialect::Dialect::Compat {
+                    // CPython's float `%` is floor-mod (`-7.0 % 3.0 == 2.0`): correct `frem`
+                    // by adding the divisor back when the signs differ and the remainder is
+                    // non-zero. (Native keeps plain IEEE `frem` — the documented divergence.)
+                    let r0 = self.next_tmp();
+                    let _ = writeln!(out, "  {r0} = frem double {lhs_val}, {rhs_val}");
+                    let nz = self.next_tmp();
+                    let _ = writeln!(out, "  {nz} = fcmp one double {r0}, 0.0");
+                    let rsign = self.next_tmp();
+                    let _ = writeln!(out, "  {rsign} = fcmp olt double {r0}, 0.0");
+                    let bsign = self.next_tmp();
+                    let _ = writeln!(out, "  {bsign} = fcmp olt double {rhs_val}, 0.0");
+                    let differ = self.next_tmp();
+                    let _ = writeln!(out, "  {differ} = xor i1 {rsign}, {bsign}");
+                    let need = self.next_tmp();
+                    let _ = writeln!(out, "  {need} = and i1 {nz}, {differ}");
+                    let adj = self.next_tmp();
+                    let _ = writeln!(out, "  {adj} = select i1 {need}, double {rhs_val}, double 0.0");
+                    let res = self.next_tmp();
+                    let _ = writeln!(out, "  {res} = fadd double {r0}, {adj}");
+                    return res;
+                }
                 let instr = match op {
                     BinOp::Add => "fadd",
                     BinOp::Sub => "fsub",
@@ -2291,8 +2403,15 @@ impl Codegen {
         let _ = writeln!(out, "  {big} = or i1 {lhs_big}, {rhs_big}");
         let res = self.next_tmp();
         let _ = writeln!(out, "  {res} = select i1 {big}, double {slow}, double {plain}");
-        // i64::MIN / -1 lands here with safe_rhs = 1, so `slow` already reads 2^63.
-        res
+        // i64::MIN / -1 takes the fold above with safe_rhs = 1, where every path reads -2^63;
+        // the true quotient is exactly +2^63 (representable as a double), so select it last.
+        // 0x43E0000000000000 is the exact double bit pattern of 2^63.
+        let fixed = self.next_tmp();
+        let _ = writeln!(
+            out,
+            "  {fixed} = select i1 {ovf}, double 0x43E0000000000000, double {res}"
+        );
+        fixed
     }
 
     /// True when an already-emitted integer operand is a negative literal (so its SSA name is
@@ -2653,7 +2772,10 @@ impl Codegen {
                 // `int / int` is true division and produces a `float`; folding it to an
                 // integer here would silently truncate (`7 / 2` -> `3`).
                 BinOp::Div => None,
-                BinOp::FloorDiv if b != 0 => {
+                // `i64::MIN // -1` is 2^63, which no i64 holds: the runtime traps it as an
+                // overflow, so folding it here (to the wrapped `MIN`) would disagree. Leave it
+                // unfolded and let the trap fire.
+                BinOp::FloorDiv if b != 0 && !(a == i64::MIN && b == -1) => {
                     let q = a.wrapping_div(b);
                     let r = a.wrapping_rem(b);
                     Some(if r != 0 && (a ^ b) < 0 {
@@ -2823,12 +2945,20 @@ impl Codegen {
             let _ = writeln!(out, "  {ovf} = and i1 {is_min}, {is_neg1}");
             let safe_rhs = self.next_tmp();
             let _ = writeln!(out, "  {safe_rhs} = select i1 {ovf}, i64 1, i64 {rhs_val}");
+            // `i64::MIN // -1` is exactly 2^63, which no i64 can hold: under the trapping-int
+            // contract that is an overflow, not a wrap (the old `0 - MIN` fold wrapped to MIN).
+            let ovf_lbl = self.fresh_label("fdiv.overflow");
+            let noovf_lbl = self.fresh_label("fdiv.noovf");
+            self.emit_cond_br(&ovf, &ovf_lbl, &noovf_lbl, out);
+            self.start_block(&ovf_lbl, out);
+            self.used_int_overflow_fail = true;
+            let _ = writeln!(out, "  call void @archx_int_overflow_fail()");
+            let _ = writeln!(out, "  unreachable");
+            self.terminated = true;
+            self.start_block(&noovf_lbl, out);
             let raw_q = self.next_tmp();
             let _ = writeln!(out, "  {raw_q} = sdiv i64 {lhs_val}, {safe_rhs}");
-            let neg_lhs = self.next_tmp();
-            let _ = writeln!(out, "  {neg_lhs} = sub i64 0, {lhs_val}");
-            let q = self.next_tmp();
-            let _ = writeln!(out, "  {q} = select i1 {ovf}, i64 {neg_lhs}, i64 {raw_q}");
+            let q = raw_q;
             let rem = self.next_tmp();
             let _ = writeln!(out, "  {rem} = srem i64 {lhs_val}, {safe_rhs}");
             let has_rem = self.next_tmp();

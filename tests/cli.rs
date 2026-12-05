@@ -5031,3 +5031,177 @@ fn a_shadowed_namespace_name_is_not_rewritten() {
         "5\n"
     );
 }
+
+#[test]
+fn a_mistyped_module_constant_is_e0402_not_invalid_ir() {
+    // Review finding: `X: int = "s"` at module scope trusted the annotation unchecked and emitted
+    // invalid LLVM IR (caught only by clang) — or silently compiled when unused. It must be a
+    // proper E0402 at Archx's own typecheck, in both dialects.
+    for dialect in ["native", "compat"] {
+        let dir = temp_project(
+            &format!("review-const-{dialect}"),
+            &[(
+                "main.archx.lang",
+                &format!(
+                    "# archx: dialect={dialect}, version=1\nX: int = \"s\"\nprint(X)\n"
+                ),
+            )],
+        );
+        let out = Command::new(archx())
+            .arg(dir.join("main.archx.lang"))
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("E0402"), "{dialect}: {stderr}");
+    }
+}
+
+#[test]
+fn a_mistyped_module_constant_is_rejected_even_when_unused() {
+    // The hole was silent when the constant was never read: no diagnostic at all.
+    let dir = temp_project(
+        "review-const-unused",
+        &[(
+            "main.archx.lang",
+            "# archx: dialect=compat, version=1\nX: int = \"s\"\ny: int = 1\nprint(y)\n",
+        )],
+    );
+    let out = Command::new(archx())
+        .arg(dir.join("main.archx.lang"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0402"), "{stderr}");
+}
+
+#[test]
+fn int_min_division_edges_trap_or_match_python() {
+    // Review finding: `i64::MIN // -1` silently returned the wrapped (negative) value, and
+    // `i64::MIN / -1` printed -9.2e18 instead of +2^63. `//` overflows (2^63 is not an i64) so
+    // it must trap; `/` is true division and 2^63 is exactly representable as a double.
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "review-min-div",
+        &[(
+            "main.ax.lang",
+            "# archx: dialect=native, version=1\ndef main():\n    x: int = -9223372036854775807 - 1\n    print(x / -1)\n",
+        )],
+    );
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "9.223372036854776e+18\n"
+    );
+
+    let dir2 = temp_project(
+        "review-min-floordiv",
+        &[(
+            "main.ax.lang",
+            "# archx: dialect=native, version=1\ndef main():\n    x: int = -9223372036854775807 - 1\n    y: int = 0 - 1\n    print(x // y)\n",
+        )],
+    );
+    let bin2 = exe_path(&dir2, "main");
+    let out2 = Command::new(archx())
+        .arg(dir2.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin2)
+        .output()
+        .unwrap();
+    assert!(
+        out2.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out2.stderr)
+    );
+    let run2 = Command::new(&bin2).output().unwrap();
+    assert_eq!(run2.status.code(), Some(101));
+    assert!(
+        String::from_utf8_lossy(&run2.stdout).contains("integer overflow"),
+        "MIN // -1 must trap as overflow, got {:?}",
+        String::from_utf8_lossy(&run2.stdout)
+    );
+}
+
+#[test]
+fn negating_int_min_traps_instead_of_wrapping() {
+    // Review finding: `-x` on `i64::MIN` silently wrapped to `i64::MIN` (`sub i64 0, MIN`).
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "review-neg-min",
+        &[(
+            "main.ax.lang",
+            "# archx: dialect=native, version=1\ndef main():\n    x: int = -9223372036854775807 - 1\n    print(0 - x)\n",
+        )],
+    );
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(run.status.code(), Some(101));
+    assert!(
+        String::from_utf8_lossy(&run.stdout).contains("integer overflow"),
+        "negating i64::MIN must trap, got {:?}",
+        String::from_utf8_lossy(&run.stdout)
+    );
+}
+
+#[test]
+fn augmented_assign_float_promotion_survives_the_loop_scope() {
+    // Review finding: `s = 0; for x in [1.5, 2.5]: s += x; print(s)` printed `0` — the int->float
+    // promotion replaced the binding in the loop body's scope, so the widened slot was popped
+    // with the body and the stale int slot read back. The promotion must land in the defining
+    // scope. (Conformance probe 110 pins the output against CPython.)
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "review-augassign",
+        &[(
+            "main.archx.lang",
+            "# archx: dialect=compat, version=1\ns = 0\nfor x in [1.5, 2.5]:\n    s += x\nprint(s)\n",
+        )],
+    );
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.archx.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "4.0\n"
+    );
+}

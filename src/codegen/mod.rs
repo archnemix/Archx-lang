@@ -117,6 +117,26 @@ impl GraphImports {
     }
 }
 
+/// The type a literal expression has when it stands alone (`Int(3)` -> `int`), or `None` for a
+/// non-literal initializer (checked on the normal expression path instead).
+fn literal_type(kind: &ExprKind) -> Option<Type> {
+    match kind {
+        ExprKind::Int(_) => Some(Type::Int),
+        ExprKind::Float(_) => Some(Type::Float),
+        ExprKind::Bool(_) => Some(Type::Bool),
+        ExprKind::Str(_) => Some(Type::Str),
+        ExprKind::NoneLit => Some(Type::Void),
+        _ => None,
+    }
+}
+
+/// Whether a `const X: T = <literal of type L>` is well-typed. Exact matches pass; `float` also
+/// accepts an `int` literal (Pythonic widening, same rule the expression checker uses), and the
+/// compat bigint literal is an `int` literal that happens to be big.
+fn annotation_accepts_literal(declared: &Type, literal: &Type) -> bool {
+    declared == literal || (*declared == Type::Float && *literal == Type::Int)
+}
+
 /// Lowers one module of a resolved import graph (AX-033/AX-034). `imports` carries everything
 /// the graph gives this module: extern signatures (typechecked exactly like local calls, then
 /// emitted to the defining module's symbol), foldable constants, grafted type/template
@@ -529,6 +549,23 @@ fn lower_module(raw_program: &Program, module: &str, imports: &GraphImports) -> 
 
     let mut const_map: HashMap<String, (Type, Expr)> = HashMap::new();
     for c in &program.consts {
+        // The annotation is checked against the literal: `X: int = "s"` must be a type error,
+        // not trusted and folded into an int slot (that emitted invalid IR — a soundness hole).
+        if let (Some(t), lit_ty) = (&c.ty, literal_type(&c.value.kind)) {
+            if let Some(lt) = lit_ty {
+                if !annotation_accepts_literal(t, &lt) {
+                    return Err(Diagnostic::new(
+                        format!(
+                            "E0402: type mismatch: `const {}` is declared `{}` but initialized with `{}`",
+                            c.name,
+                            t.name(),
+                            lt.name()
+                        ),
+                        c.span,
+                    ));
+                }
+            }
+        }
         let inferred = match (&c.ty, &c.value.kind) {
             (Some(t), _) => Some(t.clone()),
             (None, ExprKind::Int(_)) => Some(Type::Int),
