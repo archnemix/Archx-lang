@@ -1236,9 +1236,30 @@ impl Codegen {
                             region_depth: self.region_stack.len(),
                         };
                         // Promote in the scope that *defines* the variable, not the innermost
-                        // (loop/branch body) scope: otherwise the widened slot is popped with the
-                        // body and code after the loop reads the stale `int` slot — a silent
-                        // wrong answer (`s = 0; for x in [1.5]: s += x; print(s)` printed `0`).
+                        // (branch body) scope: otherwise the widened slot is popped with the
+                        // body and later code reads the stale `int` slot — a silent wrong
+                        // answer (`s = 0; if …: s += 1.5; print(s)` printed `0`).
+                        //
+                        // Inside a loop body the promotion cannot be represented at all: the
+                        // body is emitted once, so every iteration would re-read the old int
+                        // slot and re-promote `0 + x` — printing the LAST element, not the
+                        // sum. That used to be a silent wrong answer (`0`, then `2.5`); it is
+                        // now a compile error naming the explicit fix.
+                        if !self.loop_stack.is_empty() {
+                            let defined_in_innermost = self
+                                .scopes
+                                .last()
+                                .map(|scope| scope.vars.contains_key(name))
+                                .unwrap_or(false);
+                            if !defined_in_innermost {
+                                return Err(Diagnostic::new(
+                                    format!(
+                                        "E0402: `+=` with a `float` right-hand side would promote `{name}` from `int` to `float` inside a loop, but `{name}` was bound before the loop; bind it as `float` instead (`{name} = 0.0`)"
+                                    ),
+                                    value.span,
+                                ));
+                            }
+                        }
                         for scope in self.scopes.iter_mut().rev() {
                             if scope.vars.contains_key(name) {
                                 scope.vars.insert(name.clone(), replaced);

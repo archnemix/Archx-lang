@@ -574,23 +574,48 @@ fn safe_division_panics_on_zero_and_handles_int_min_neg_one() {
         return;
     }
 
-    // 1. i64::MIN / -1 and i64::MIN % -1 must NOT trap with SIGFPE:
+    // 1. i64::MIN % -1 is 0 and must NOT trap with SIGFPE; i64::MIN // -1 is exactly 2^63,
+    // which no i64 holds, so under the trapping-int contract it panics with "integer overflow"
+    // (a clean exit 101 — still never a SIGFPE, and never the old silent wrap to i64::MIN).
     let out = build_and_run(
-        "int_min_div",
+        "int_min_mod",
         "\
-func safe_ops(a: int, b: int) -> int:
-    let q = a // b
-    let r = a % b
-    if q == a and r == 0:
-        return 99
-    return 0
+func rem_only(a: int, b: int) -> int:
+    return a % b
 
 func main():
     let min_val = -9223372036854775807 - 1
-    print(safe_ops(min_val, -1))
+    print(rem_only(min_val, -1))
 ",
     );
-    assert_eq!(out, "99\n");
+    assert_eq!(out, "0\n");
+
+    let dir_min = std::env::temp_dir().join(format!("archx-minfd-{}", std::process::id()));
+    fs::create_dir_all(&dir_min).unwrap();
+    let src_min = dir_min.join("minfd.archx.lang");
+    fs::write(
+        &src_min,
+        with_native_directive("func main():\n    let min_val = -9223372036854775807 - 1\n    let neg = 0 - 1\n    print(min_val // neg)\n"),
+    )
+    .unwrap();
+    let exe_min = exe_path(&dir_min, "minfd");
+    assert!(
+        Command::new(archx())
+            .arg(&src_min)
+            .arg("-o")
+            .arg(&exe_min)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let run_min = Command::new(&exe_min).output().unwrap();
+    assert_eq!(run_min.status.code(), Some(101));
+    assert!(
+        String::from_utf8_lossy(&run_min.stdout).contains("integer overflow"),
+        "i64::MIN // -1 must trap as overflow, got {:?}",
+        String::from_utf8_lossy(&run_min.stdout)
+    );
 
     // 2. Runtime division by zero must cleanly exit 101 with diagnostic:
     let dir = std::env::temp_dir().join(format!("archx-divz-{}", std::process::id()));
@@ -5172,19 +5197,18 @@ fn negating_int_min_traps_instead_of_wrapping() {
 }
 
 #[test]
-fn augmented_assign_float_promotion_survives_the_loop_scope() {
-    // Review finding: `s = 0; for x in [1.5, 2.5]: s += x; print(s)` printed `0` — the int->float
-    // promotion replaced the binding in the loop body's scope, so the widened slot was popped
-    // with the body and the stale int slot read back. The promotion must land in the defining
-    // scope. (Conformance probe 110 pins the output against CPython.)
+fn augmented_assign_float_promotion_lands_in_the_defining_scope() {
+    // Review finding: the int->float promotion on `+=` replaced the binding in the innermost
+    // scope, so after an `if` body the stale int slot read back (`0` instead of `1.5`). The
+    // promotion must land in the defining scope. (Conformance probe 110 pins this too.)
     if !has_clang() {
         return;
     }
     let dir = temp_project(
-        "review-augassign",
+        "review-augassign-if",
         &[(
             "main.archx.lang",
-            "# archx: dialect=compat, version=1\ns = 0\nfor x in [1.5, 2.5]:\n    s += x\nprint(s)\n",
+            "# archx: dialect=compat, version=1\nt = 1\nif True:\n    t += 0.5\nprint(t)\n",
         )],
     );
     let bin = exe_path(&dir, "main");
@@ -5202,6 +5226,29 @@ fn augmented_assign_float_promotion_survives_the_loop_scope() {
     let run = Command::new(&bin).output().unwrap();
     assert_eq!(
         String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
-        "4.0\n"
+        "1.5\n"
     );
+}
+
+#[test]
+fn augmented_assign_float_promotion_in_a_loop_is_a_clear_error() {
+    // The same promotion inside a loop body cannot be represented (the body is emitted once, so
+    // every iteration would re-read the stale int slot and print the last element, not the sum —
+    // the silent-`0`/`2.5` bug found in review). It is now a compile error naming the fix.
+    let dir = temp_project(
+        "review-augassign-loop",
+        &[(
+            "main.archx.lang",
+            "# archx: dialect=compat, version=1\ns = 0\nfor x in [1.5, 2.5]:\n    s += x\nprint(s)\n",
+        )],
+    );
+    let out = Command::new(archx())
+        .arg(dir.join("main.archx.lang"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0402"), "{stderr}");
+    assert!(stderr.contains("promote"), "{stderr}");
+    assert!(stderr.contains("0.0"), "{stderr}");
 }

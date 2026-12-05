@@ -2,9 +2,9 @@
 
 # Known limitations
 
-Every claim here is measured, not remembered. `tests/conformance/` holds 119 programs that are simultaneously legal Python and legal Archx; each is executed by `python3` and compiled by `archx`, and stdout is compared byte for byte (`cargo test --test conformance`).
+Every claim here is measured, not remembered. `tests/conformance/` holds 120 programs that are simultaneously legal Python and legal Archx; each is executed by `python3` and compiled by `archx`, and stdout is compared byte for byte (`cargo test --test conformance`).
 
-37 of those 119 programs are known **not** to reproduce CPython yet. Each one is marked `# conformance: xfail <reason>` in its own source file, and this document is generated from those markers.
+38 of those 120 programs are known **not** to reproduce CPython yet. Each one is marked `# conformance: xfail <reason>` in its own source file, and this document is generated from those markers.
 
 A gap is removed from this list only by making the probe pass, which turns it into an *unexpected pass* and fails CI until the marker is deleted. A new gap cannot be added by editing this file: it needs a probe and a reason.
 
@@ -41,6 +41,7 @@ These constructs are rejected at compile time. Rejection is a documented limitat
 | `mod` | `095-mod_datetime` | import is not implemented |
 | `num` | `035-num_bases` | `int(x, base)` is not implemented |
 | `num` | `040-num_bool_is_int` | `bool` is not a subtype of `int` (`True + 1` is rejected) |
+| `num` | `113-num_augassign_loop_int_promotion` | `+=` with a float right-hand side on an int bound before the loop is a compile error (E0402): the promotion cannot be applied per-iteration, so Archx rejects it and asks for an explicit float binding (`s = 0.0`) |
 | `pass` | `009-pass_and_truthiness` | `if` requires `bool`; Python truthiness (`if 0:`, `bool([])`) is not implemented |
 | `set` | `076-set_ops` | `sorted()` accepts only lists, not sets |
 | `sorted` | `079-sorted_key` | `key=` accepts only a `lambda`, not a named function such as `len` |
