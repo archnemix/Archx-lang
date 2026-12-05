@@ -155,12 +155,13 @@ archx src/main.ax.lang --lto=full --emit-opt-ir   # also writes app.opt.ll — t
 ```
 
 `--emit-opt-ir` writes the *post-LTO* optimized IR next to the binary (`app.opt.ll`), which is
-where cross-module inlining is visible — the same `.opt.ll` convention CI uses. It requires an
-lld-family linker (on macOS the `--lto` build itself works, but ld64 cannot emit the post-LTO
-module, so the flag fails with an explicit error there). An LTO link needs a bitcode-aware linker:
-`lld` on Linux, LLVM's `lld-link` on Windows; the compiler installs nothing and says so if the
-link fails. LTO never changes observable behaviour — the test suite runs the same program through
-`off`/`thin`/`full` and asserts identical output.
+where cross-module inlining is visible — the same `.opt.ll` convention CI uses. It needs
+`ld.lld`'s `--lto-emit-llvm` switch, so it is a **Linux artifact**: on macOS (ld64) and Windows
+(lld-link ignores the switch) the driver fails with an explicit error rather than silently
+skipping the artifact, while the `--lto` build itself works on all three platforms. An LTO link
+needs a bitcode-aware linker: `lld` on Linux, LLVM's `lld-link` on Windows; the compiler installs
+nothing and says so if the link fails. LTO never changes observable behaviour — the test suite
+runs the same program through `off`/`thin`/`full` and asserts identical output.
 
 ### `archx migrate --to=native` (AX-019)
 

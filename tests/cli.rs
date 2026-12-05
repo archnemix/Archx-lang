@@ -5346,12 +5346,12 @@ fn lto_off_thin_and_full_binaries_agree() {
 
 #[test]
 fn lto_opt_ll_proves_cross_module_inlining() {
-    // The post-LTO artifact comes from the linker's emit-LLVM switch (`--lto-emit-llvm` on
-    // ld.lld, `/lldemitllvm` on lld-link), which Apple's ld64 does not implement — the driver
-    // says so honestly there. The inlining *evidence* is asserted on Linux and Windows, the two
-    // lld platforms, with the same platform-capability honesty the leak harness applies to
-    // GNU `--wrap`.
-    if cfg!(target_os = "macos") || !has_clang() {
+    // The post-LTO artifact comes from ld.lld's `--lto-emit-llvm`, which only the ELF driver
+    // implements: Apple's ld64 has no equivalent and lld-link ignores the switch (verified in CI —
+    // it warns and links a normal PE). The driver fails both with an explicit error, so the
+    // inlining *evidence* is asserted on Linux — the same platform-capability honesty the leak
+    // harness applies to GNU `--wrap`.
+    if !cfg!(target_os = "linux") || !has_clang() {
         return;
     }
     let dir = lto_fixture("ax035-optll");
@@ -5387,6 +5387,36 @@ fn lto_opt_ll_proves_cross_module_inlining() {
     assert_eq!(
         String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
         "42\n"
+    );
+}
+
+#[test]
+fn emit_opt_ir_fails_explicitly_without_lld() {
+    // Only ld.lld (ELF) implements `--lto-emit-llvm`; on ld64 and lld-link the driver must fail
+    // with a clear error rather than silently skipping the artifact. This test pins that honesty
+    // on the platforms where the artifact is unsupported.
+    if cfg!(target_os = "linux") || !has_clang() {
+        return;
+    }
+    let dir = lto_fixture("ax035-optir-unsupported");
+    let bin = exe_path(&dir, "main-opt");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("--lto=thin")
+        .arg("--emit-opt-ir")
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "--emit-opt-ir must fail without ld.lld");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0007"), "{stderr}");
+    assert!(stderr.contains("--lto-emit-llvm"), "{stderr}");
+    let mut opt_ll = bin.clone();
+    opt_ll.set_extension("opt.ll");
+    assert!(
+        !opt_ll.exists(),
+        "a failed --emit-opt-ir must not leave an artifact behind"
     );
 }
 

@@ -807,22 +807,27 @@ fn compile_ir_to_temp_lto_object(
 /// AX-035 acceptance artifact: writes the post-LTO optimized module as textual IR to
 /// `<output>.opt.ll`.
 ///
-/// Mechanism: a second link of the same bitcode objects with the linker's "emit the LTO result as
-/// IR instead of a finished binary" switch (`--lto-emit-llvm`, accepted in the GNU spelling by
-/// both ld.lld and lld-link), then `clang -S -emit-llvm` disassembles that bitcode — the same way
-/// CI's `ci/out/*.opt.ll` files are produced. Apple's ld64 has no equivalent switch, so on macOS
-/// the flag fails with an honest toolchain error rather than silently skipping the artifact.
+/// Mechanism: a second link of the same bitcode objects with lld's "emit the LTO result as IR
+/// instead of a finished binary" switch (`--lto-emit-llvm`), then `clang -S -emit-llvm`
+/// disassembles that bitcode — the same way CI's `ci/out/*.opt.ll` files are produced.
+///
+/// Platform honesty: only ld.lld (ELF) implements the switch — Apple's ld64 has no equivalent,
+/// and lld-link *ignores* `--lto-emit-llvm` (verified on the CI runner: it warns "ignoring
+/// unknown argument" and links a normal PE, which the disassembler then rightly rejects). On
+/// both the flag fails with an explicit toolchain error instead of silently skipping the
+/// artifact; the `--lto` build itself works on all three OSes.
 fn write_opt_ll(
     clang: &Path,
     objects: &[PathBuf],
     output: &Path,
     options: &CompileOptions,
 ) -> DriverResult<()> {
-    if cfg!(target_os = "macos") {
+    if cfg!(target_os = "macos") || cfg!(windows) {
         return Err(DriverError::new(
             error_codes::Code::ToolchainFailed,
-            "--emit-opt-ir needs an lld-family linker to emit the post-LTO module; Apple's ld64 \
-             cannot (the --lto build itself works; build on Linux or Windows for the .opt.ll artifact)",
+            "--emit-opt-ir needs ld.lld to emit the post-LTO module (`--lto-emit-llvm`); Apple's \
+             ld64 has no equivalent and lld-link ignores the switch. The --lto build itself works \
+             here — build with --emit-opt-ir on Linux for the .opt.ll artifact",
         ));
     }
     let bitcode = fresh_temp_path("bc");
