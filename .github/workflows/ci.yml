@@ -253,6 +253,14 @@ jobs:
             ci/logs/**
             ci/out/**
 
+      - name: Stage the release binary (verification/artifact)
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: archx-linux
+          path: target/release/archx
+          if-no-files-found: warn
+
   cross-platform-test:
     strategy:
       fail-fast: false
