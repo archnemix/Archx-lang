@@ -5485,7 +5485,7 @@ fn sys_fixture(name: &str, main_body: &str) -> PathBuf {
 
 /// Compiles the single-module `main.ax.lang` in `dir` to `stem` and runs it with `args`,
 /// returning (exit code, stdout). Skips the caller (returns None) when no clang is available.
-fn build_and_run(dir: &Path, stem: &str, args: &[&str]) -> Option<(i32, String)> {
+fn build_and_run_args(dir: &Path, stem: &str, args: &[&str]) -> Option<(i32, String)> {
     if !has_clang() {
         return None;
     }
@@ -5516,7 +5516,7 @@ fn sys_argv_matches_the_c_contract() {
         "ax037-argv",
         "def main():\n    let a = argv()\n    print(argc())\n    print(a)\n    print(prog())\n    print(arg(1, \"?\"), arg(2, \"?\"), arg(3, \"none\"))\n",
     );
-    let Some((code, out)) = build_and_run(&dir, "argv", &["--one", "two"]) else {
+    let Some((code, out)) = build_and_run_args(&dir, "argv", &["--one", "two"]) else {
         return;
     };
     assert_eq!(code, 0);
@@ -5541,7 +5541,7 @@ fn sys_env_roundtrip_and_presence() {
         "ax037-env",
         "def main():\n    print(hasenv(\"ARCHX_AX037_VAR\"))\n    print(setenv(\"ARCHX_AX037_VAR\", \"hello\"))\n    print(getenv(\"ARCHX_AX037_VAR\"))\n    print(hasenv(\"ARCHX_AX037_VAR\"))\n    print(unsetenv(\"ARCHX_AX037_VAR\"))\n    print(hasenv(\"ARCHX_AX037_VAR\"))\n    print(getenv(\"ARCHX_AX037_MISSING\"))\n",
     );
-    let Some((code, out)) = build_and_run(&dir, "env", &[]) else {
+    let Some((code, out)) = build_and_run_args(&dir, "env", &[]) else {
         return;
     };
     assert_eq!(code, 0);
@@ -5564,7 +5564,7 @@ fn sys_exit_code_is_honored() {
         "ax037-exit",
         "def main():\n    print(\"before\")\n    exit(7)\n    print(\"after\")\n",
     );
-    let Some((code, out)) = build_and_run(&dir, "exit", &[]) else {
+    let Some((code, out)) = build_and_run_args(&dir, "exit", &[]) else {
         return;
     };
     assert_eq!(code, 7, "exit code was {code}");
@@ -5579,7 +5579,7 @@ fn sys_platform_is_a_known_value() {
         "ax037-platform",
         "def main():\n    print(platform())\n    print(is_linux() or is_macos() or is_windows())\n",
     );
-    let Some((code, out)) = build_and_run(&dir, "platform", &[]) else {
+    let Some((code, out)) = build_and_run_args(&dir, "platform", &[]) else {
         return;
     };
     assert_eq!(code, 0);
@@ -5605,7 +5605,7 @@ fn sys_args_parsing_flags_opts_and_positionals() {
         "ax037-args",
         "def main():\n    print(flag(\"verbose\"))\n    print(flag(\"missing\"))\n    print(opt(\"name\", \"default\"))\n    print(opt(\"absent\", \"fallback\"))\n    print(positional())\n    print(positionals())\n",
     );
-    let Some((code, out)) = build_and_run(
+    let Some((code, out)) = build_and_run_args(
         &dir,
         "args",
         &["--verbose", "--name=archx", "first", "second"],
