@@ -32,11 +32,18 @@ different things: `1 << 64` is `0` under native and `18446744073709551616` under
 compiler refuses to guess (`E0100`), and `--dialect` can override a directive that is present but
 never substitute for one that is missing.
 
+Archx is **not Python and does not replace it**. The two dialects are two points on one design:
+`compat` keeps **Pythonic syntax and readability** — the familiar spelling, indexing and `repr`
+that make code a pleasure to read and write, and that let a module *check* its stdout against
+CPython as a conformance gate. `native` keeps the same readable surface but **focuses solely on
+speed**: trapping machine-word arithmetic and systems semantics, no CPython-compatibility burden.
+You pick per module; neither is "the Python one".
+
 | | `dialect=compat` | `dialect=native` |
 |---|---|---|
 | Promise | byte-identical stdout to CPython 3.12+ | documented Archx semantics |
 | `int` | arbitrary precision — `int ** int` and large literals grow (narrowing to a machine word traps) | trapping `i64` |
-| Intended for | porting Python unchanged, verifying against CPython | new programs, systems work, performance |
+| Optimised for | Pythonic syntax & readability (stdout can be verified against CPython) | speed above all (systems work, new programs) |
 
 Both contracts are *safe* in the same sense: neither wraps silently, both bounds-check, both are
 leak-free under ASan/LSan. What differs is observable behaviour — spelling, indexing units, and how a

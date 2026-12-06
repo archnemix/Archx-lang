@@ -32,8 +32,8 @@ impl Codegen {
 
         // Process state: the argv vector and its length, captured once at startup.
         out.push_str(
-            r#"@__archx_sys_argc = global i64 0
-@__archx_sys_argv = global ptr null
+            r#"@__archx_sys_argc_cell = global i64 0
+@__archx_sys_argv_cell = global ptr null
 
 "#,
         );
@@ -43,14 +43,14 @@ impl Codegen {
         out.push_str(
             r#"define fastcc void @__archx_sys_init(i64 %argc, ptr %argv) {
 entry:
-  store i64 %argc, ptr @__archx_sys_argc, align 8
-  store ptr %argv, ptr @__archx_sys_argv, align 8
+  store i64 %argc, ptr @__archx_sys_argc_cell, align 8
+  store ptr %argv, ptr @__archx_sys_argv_cell, align 8
   ret void
 }
 
 define fastcc i64 @__archx_sys_argc() {
 entry:
-  %n = load i64, ptr @__archx_sys_argc, align 8
+  %n = load i64, ptr @__archx_sys_argc_cell, align 8
   ret i64 %n
 }
 
@@ -61,7 +61,7 @@ entry:
         out.push_str(
             r#"define fastcc %ArchxStr @__archx_sys_arg_str(i64 %i) {
 entry:
-  %base = load ptr, ptr @__archx_sys_argv, align 8
+  %base = load ptr, ptr @__archx_sys_argv_cell, align 8
   %slot = getelementptr inbounds ptr, ptr %base, i64 %i
   %raw = load ptr, ptr %slot, align 8
   %len = call i64 @strlen(ptr %raw)
@@ -78,8 +78,8 @@ entry:
         out.push_str(
             r#"define fastcc %ArchxVec @__archx_sys_argv_list() {
 entry:
-  %n = load i64, ptr @__archx_sys_argc, align 8
-  %base = load ptr, ptr @__archx_sys_argv, align 8
+  %n = load i64, ptr @__archx_sys_argc_cell, align 8
+  %base = load ptr, ptr @__archx_sys_argv_cell, align 8
   br label %loop
 loop:
   %i = phi i64 [ 0, %entry ], [ %inext, %store ]

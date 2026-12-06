@@ -297,8 +297,10 @@ Points worth knowing:
 
 ### Checking a module against CPython (`archx check --against-python`)
 
-Because an Archx module is also a Python file — line 1 is the dialect directive, which Python reads as
-a comment — the compiler can answer the only question that really matters about a compat module:
+A compat module keeps **Pythonic syntax and readability** — and because line 1 is the dialect
+directive, which Python reads as a comment, CPython can run the same source too. That is what lets
+the compiler answer the only question that really matters about a compat module (Archx is not Python
+and does not aim to replace it; the CPython run is a *conformance gate*, nothing more):
 
 ```console
 $ archx check --against-python demo.archx.lang
