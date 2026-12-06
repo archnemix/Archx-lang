@@ -995,6 +995,13 @@ fn lower_module(
         if !declared.insert(symbol.as_str()) {
             continue; // two local names may alias one defining-module symbol
         }
+        // AX-037: the `__archx_sys_*` intrinsics are *defined* in this module's own runtime
+        // (`emit_sys_runtime`), not in another object. A `declare` here would collide with that
+        // `define` — LLVM forbids declare+define of one function in one module — so the std.sys
+        // module skips the declare and lets the forward reference resolve to the definition.
+        if module == "std.sys" && symbol.starts_with("@__archx_sys_") {
+            continue;
+        }
         let sig = &cg.sigs[local];
         let ret_ir = ir_ret_type(sig.ret.as_ref());
         let params = sig
