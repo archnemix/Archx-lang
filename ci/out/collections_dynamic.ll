@@ -279,7 +279,7 @@ foritems.end.17:
   ret i64 %t73
 }
 
-define i32 @main() {
+define i32 @main(i32 %argc, ptr %argv) {
 entry:
   %var.words.12 = alloca %ArchxVec, align 8
   %setctor.i.35 = alloca i64, align 8

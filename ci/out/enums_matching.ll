@@ -306,7 +306,7 @@ match.end.0:
   unreachable
 }
 
-define i32 @main() {
+define i32 @main(i32 %argc, ptr %argv) {
 entry:
   %func.region = alloca %ArchxRegion, align 8
   %var.a.23 = alloca i64, align 8

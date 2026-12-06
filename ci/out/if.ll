@@ -30,7 +30,7 @@ if.merge.2:
   unreachable
 }
 
-define i32 @main() {
+define i32 @main(i32 %argc, ptr %argv) {
 entry:
   %bool.result.16 = alloca i1, align 1
   %t0 = icmp sgt i64 7, 5

@@ -355,7 +355,7 @@ if.merge.2:
   unreachable
 }
 
-define i32 @main() {
+define i32 @main(i32 %argc, ptr %argv) {
 entry:
   %print.idx.19 = alloca i64, align 8
   %var.stack.34 = alloca %ArchxVec, align 8

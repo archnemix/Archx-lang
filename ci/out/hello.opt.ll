@@ -8,7 +8,7 @@ target triple = "x86_64-pc-linux-gnu"
 @.str.1 = private unnamed_addr constant [23 x i8] c"single quotes work too\00", align 4
 
 ; Function Attrs: nofree nounwind
-define noundef i32 @main() local_unnamed_addr #0 {
+define noundef i32 @main(i32 %argc, ptr readnone captures(none) %argv) local_unnamed_addr #0 {
 entry:
   %puts = tail call i32 @puts(ptr nonnull dereferenceable(1) @.str.0)
   %puts1 = tail call i32 @puts(ptr nonnull dereferenceable(1) @.str.1)

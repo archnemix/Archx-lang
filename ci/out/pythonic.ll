@@ -106,7 +106,7 @@ for.end.5:
   ret i64 %t15
 }
 
-define i32 @main() {
+define i32 @main(i32 %argc, ptr %argv) {
 entry:
   %func.region = alloca %ArchxRegion, align 8
   %var.stats.2 = alloca %ArchxStruct_Stats, align 8

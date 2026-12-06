@@ -53,7 +53,7 @@ for.end.5:
   ret i64 %t15
 }
 
-define i32 @main() {
+define i32 @main(i32 %argc, ptr %argv) {
 entry:
   %var.n.2 = alloca i64, align 8
   %var.factorial.3 = alloca i64, align 8

@@ -6,7 +6,7 @@ target triple = "x86_64-pc-linux-gnu"
 @.fmt.int = private unnamed_addr constant [6 x i8] c"%lld\0A\00", align 1
 
 ; Function Attrs: nofree nounwind
-define noundef i32 @main() local_unnamed_addr #0 {
+define noundef i32 @main(i32 %argc, ptr readnone captures(none) %argv) local_unnamed_addr #0 {
 for.step.23.9.9:
   %t1 = tail call i32 (ptr, ...) @printf(ptr nonnull dereferenceable(1) @.fmt.int, i64 55)
   %t16 = tail call i32 (ptr, ...) @printf(ptr nonnull dereferenceable(1) @.fmt.int, i64 120)

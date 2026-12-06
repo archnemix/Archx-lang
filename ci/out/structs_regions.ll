@@ -373,7 +373,7 @@ if.merge.13:
   ret %ArchxStr { i64 7310026593965965323, i64 28548142444602209 }
 }
 
-define i32 @main() {
+define i32 @main(i32 %argc, ptr %argv) {
 entry:
   %t0 = call fastcc i64 @archx_fn_15_structs_regions_7_advance(i64 32, i64 5)
   %t1 = call i32 (ptr, ...) @printf(ptr @.fmt.int, i64 %t0)

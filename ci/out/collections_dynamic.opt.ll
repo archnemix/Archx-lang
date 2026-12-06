@@ -666,7 +666,7 @@ archx_str_drop.exit44:                            ; preds = %archx_str_concat.ex
 }
 
 ; Function Attrs: nounwind
-define noundef i32 @main() local_unnamed_addr #0 {
+define noundef i32 @main(i32 %argc, ptr readnone captures(none) %argv) local_unnamed_addr #0 {
 entry:
   %tmp.i802 = alloca [12 x i8], align 4
   %tmp.i733 = alloca [12 x i8], align 4

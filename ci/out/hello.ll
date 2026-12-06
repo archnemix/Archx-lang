@@ -10,7 +10,7 @@ source_filename = "hello.archx.lang"
 @.str.0 = private unnamed_addr constant [14 x i8] c"Hello, Archx!\00", align 4
 @.str.1 = private unnamed_addr constant [23 x i8] c"single quotes work too\00", align 4
 
-define i32 @main() {
+define i32 @main(i32 %argc, ptr %argv) {
 entry:
   %t0 = call i32 (ptr, ...) @printf(ptr @.fmt.str, ptr @.str.0)
   %t1 = call i32 (ptr, ...) @printf(ptr @.fmt.str, ptr @.str.1)

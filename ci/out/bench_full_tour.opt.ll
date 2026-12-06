@@ -20,7 +20,7 @@ target triple = "x86_64-pc-linux-gnu"
 @str.4 = private unnamed_addr constant [57 x i8] c"archx runtime panic: KeyError: key not found in dict/set\00", align 1
 
 ; Function Attrs: nounwind
-define noundef i32 @main() local_unnamed_addr #0 {
+define noundef i32 @main(i32 %argc, ptr readnone captures(none) %argv) local_unnamed_addr #0 {
 entry:
   %tmp.i1784 = alloca [12 x i8], align 4
   %sso.i.i1754 = alloca [16 x i8], align 8

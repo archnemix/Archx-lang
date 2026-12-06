@@ -21,7 +21,7 @@ overflow.ok.1:
   ret i64 %t1
 }
 
-define i32 @main() {
+define i32 @main(i32 %argc, ptr %argv) {
 entry:
   %t0 = call fastcc i64 @archx_fn_9_functions_3_add(i64 40, i64 2)
   %t1 = call i32 (ptr, ...) @printf(ptr @.fmt.int, i64 %t0)
