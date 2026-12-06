@@ -104,7 +104,7 @@ impl Codegen {
         // returns a `list[str]`, so it needs the slice constructor, the vector/string types, and
         // the allocation + OOM infrastructure regardless of which source-level builtins appear in
         // `stdlib/sys.archx.lang`.
-        if self.module == "std.sys" {
+        if self.module == "std.sys" || self.module == "std.fs" {
             self.used_str_from_slice = true;
             self.used_malloc = true;
             self.used_realloc = true;

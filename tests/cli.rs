@@ -5628,3 +5628,158 @@ fn sys_args_parsing_flags_opts_and_positionals() {
         lines[5]
     );
 }
+
+// ============================================================================
+// AX-038: `std.fs` — whole-file and handle I/O, exists/remove, cwd, list_dir,
+// path helpers, and the errno-based error model (the AX-064 foundation).
+// ============================================================================
+
+/// A native module that imports the bundled `std.fs`. Like the sys fixture, the tests use the
+/// `from ... import ...` form because multi-segment namespaces aren't rewritten for member
+/// access in v1.
+fn fs_fixture(name: &str, main_body: &str) -> PathBuf {
+    temp_project(
+        name,
+        &[(
+            "main.ax.lang",
+            &with_native_directive(&format!(
+                "from std.fs import read_text, write_text, append_text, exists, remove, open_read, open_write, open_append, close, read, write, flush, cwd, list_dir, join, basename, dirname, ext, stem, errno, strerror\n{main_body}"
+            )),
+        )],
+    )
+}
+
+#[test]
+fn fs_write_then_read_text_roundtrips() {
+    // AX-038 acceptance: `write_text` then `read_text` returns exactly the bytes written (the
+    // binary-mode contract — no newline translation), and `exists`/`remove` agree with reality.
+    let dir = fs_fixture(
+        "ax038-roundtrip",
+        "def main():\n    let p = \"ax038_rt.txt\"\n    print(write_text(p, \"line one\\nline two\\n\"))\n    print(read_text(p))\n    print(exists(p))\n    print(remove(p))\n    print(exists(p))\n",
+    );
+    let Some((code, out)) = build_and_run_args(&dir, "fs_rt", &[]) else {
+        return;
+    };
+    assert_eq!(code, 0);
+    let norm = out.replace("\r\n", "\n");
+    // write_text ok (true), the round-tripped text, exists true, remove true, then exists false.
+    assert!(
+        norm.starts_with("true\n") || norm.starts_with("True\n"),
+        "write_text ok: {norm:?}"
+    );
+    assert!(
+        norm.contains("line one\nline two\n"),
+        "round-tripped text: {norm:?}"
+    );
+    assert!(
+        norm.trim_end().ends_with("true\nfalse")
+            || norm.trim_end().ends_with("True\nFalse")
+            || norm.trim_end().ends_with("true\r\nfalse")
+            || norm.trim_end().ends_with("True\r\nFalse"),
+        "remove true then exists false: {norm:?}"
+    );
+}
+
+#[test]
+fn fs_append_text_appends() {
+    let dir = fs_fixture(
+        "ax038-append",
+        "def main():\n    let p = \"ax038_app.txt\"\n    write_text(p, \"a\")\n    print(append_text(p, \"b\"))\n    print(read_text(p))\n    remove(p)\n",
+    );
+    let Some((code, out)) = build_and_run_args(&dir, "fs_app", &[]) else {
+        return;
+    };
+    assert_eq!(code, 0);
+    let lines: Vec<&str> = out.lines().collect();
+    assert!(
+        lines[0] == "true" || lines[0] == "True",
+        "append ok: {out}"
+    );
+    assert_eq!(lines[1], "ab", "appended contents: {out}");
+}
+
+#[test]
+fn fs_read_missing_sets_errno_and_strerror_names_it() {
+    // The error model (AX-064 foundation): reading a missing file yields the empty string and
+    // sets errno; strerror renders it. We assert the *contract* (empty + nonzero errno + a
+    // non-empty message), not a specific errno value, so the test is platform-agnostic.
+    let dir = fs_fixture(
+        "ax038-errno",
+        "def main():\n    let body = read_text(\"definitely_missing_ax038.txt\")\n    print(len(body))\n    let e = errno()\n    print(e != 0)\n    print(len(strerror(e)) > 0)\n",
+    );
+    let Some((code, out)) = build_and_run_args(&dir, "fs_errno", &[]) else {
+        return;
+    };
+    assert_eq!(code, 0);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines[0], "0", "missing file reads as empty: {out}");
+    let truthy = |s: &str| s == "true" || s == "True";
+    assert!(truthy(lines[1]), "errno nonzero after failure: {out}");
+    assert!(truthy(lines[2]), "strerror non-empty: {out}");
+}
+
+#[test]
+fn fs_handle_write_and_read_back() {
+    // Streaming handle I/O: open_write, write in two chunks, flush+close, then open_read and
+    // read it back in pieces. Exercises the opaque-int handle contract (0 = failure sentinel).
+    let dir = fs_fixture(
+        "ax038-handle",
+        "def main():\n    let p = \"ax038_h.txt\"\n    let w = open_write(p)\n    print(w != 0)\n    print(write(w, \"abc\"))\n    print(write(w, \"def\"))\n    print(flush(w))\n    print(close(w))\n    let r = open_read(p)\n    print(read(r, 100))\n    print(close(r))\n    remove(p)\n",
+    );
+    let Some((code, out)) = build_and_run_args(&dir, "fs_handle", &[]) else {
+        return;
+    };
+    assert_eq!(code, 0);
+    let norm = out.replace("\r\n", "\n");
+    let lines: Vec<&str> = norm.lines().collect();
+    let truthy = |s: &str| s == "true" || s == "True";
+    assert!(truthy(lines[0]), "open_write handle nonzero: {norm}");
+    assert_eq!(lines[1], "3", "write 3 bytes: {norm}");
+    assert_eq!(lines[2], "3", "write 3 bytes: {norm}");
+    assert!(truthy(lines[3]), "flush ok: {norm}");
+    assert!(truthy(lines[4]), "close ok: {norm}");
+    assert_eq!(lines[5], "abcdef", "read back: {norm}");
+    assert!(truthy(lines[6]), "close read: {norm}");
+}
+
+#[test]
+fn fs_cwd_is_nonempty_and_list_dir_finds_a_written_file() {
+    // cwd() is a real absolute path; list_dir() on "." after writing a marker file must contain
+    // it (POSIX). On Windows list_dir is a documented empty stub, so that part is skipped there.
+    let dir = fs_fixture(
+        "ax038-cwd",
+        "def main():\n    print(len(cwd()) > 0)\n    let marker = \"ax038_marker_xyz.txt\"\n    write_text(marker, \"x\")\n    let names = list_dir(\".\")\n    let found = 0\n    for n in names:\n        if n == marker:\n            found = found + 1\n    print(found)\n    remove(marker)\n",
+    );
+    let Some((code, out)) = build_and_run_args(&dir, "fs_cwd", &[]) else {
+        return;
+    };
+    assert_eq!(code, 0);
+    let lines: Vec<&str> = out.lines().collect();
+    let truthy = |s: &str| s == "true" || s == "True";
+    assert!(truthy(lines[0]), "cwd nonempty: {out}");
+    if cfg!(windows) {
+        // list_dir is a stub on Windows (no dirent in MSVC CRT): the marker is never found.
+        assert_eq!(lines[1], "0", "windows stub: {out}");
+    } else {
+        assert_eq!(lines[1], "1", "marker found in list_dir: {out}");
+    }
+}
+
+#[test]
+fn fs_path_helpers_match_expected() {
+    // Pure-string path helpers; deterministic on every OS (they treat both `/` and `\\` as
+    // separators). These pin the byte-code comparison logic.
+    let dir = fs_fixture(
+        "ax038-path",
+        "def main():\n    print(join(\"a\", \"b.txt\"))\n    print(join(\"a/\", \"b\"))\n    print(basename(\"/x/y/z.txt\"))\n    print(dirname(\"/x/y/z.txt\"))\n    print(ext(\"archive.tar.gz\"))\n    print(stem(\"notes.md\"))\n    print(dirname(\"leaf\"))\n",
+    );
+    let Some((code, out)) = build_and_run_args(&dir, "fs_path", &[]) else {
+        return;
+    };
+    assert_eq!(code, 0);
+    assert_eq!(
+        out.replace("\r\n", "\n"),
+        "a/b.txt\na/b\nz.txt\n/x/y\n.gz\nnotes\n.\n",
+        "path helpers: {out}"
+    );
+}

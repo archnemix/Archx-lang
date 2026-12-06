@@ -794,5 +794,9 @@ entry:
         if self.module == "std.sys" {
             self.emit_sys_runtime(out);
         }
+        // AX-038 (`std.fs`): the file-I/O runtime (`__archx_fs_*`), same module-gated pattern.
+        if self.module == "std.fs" {
+            self.emit_fs_runtime(out);
+        }
     }
 }

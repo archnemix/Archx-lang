@@ -22,6 +22,7 @@ mod runtime_unicode;
 mod unicode_case;
 mod runtime_py;
 mod runtime_sys;
+mod runtime_fs;
 mod stmt;
 mod tuples_enums;
 mod zip_loops;
@@ -752,6 +753,10 @@ fn lower_module(
     if module == "std.sys" {
         inject_sys_intrinsics(&mut sigs, &mut extern_symbol_seed);
     }
+    // AX-038 (`std.fs`): same mechanism for the file-I/O intrinsics (`__archx_fs_*`).
+    if module == "std.fs" {
+        inject_fs_intrinsics(&mut sigs, &mut extern_symbol_seed);
+    }
 
     let mut cg = Codegen {
         extern_symbols: extern_symbol_seed,
@@ -1029,7 +1034,11 @@ fn lower_module(
         // (`emit_sys_runtime`), not in another object. A `declare` here would collide with that
         // `define` — LLVM forbids declare+define of one function in one module — so the std.sys
         // module skips the declare and lets the forward reference resolve to the definition.
+        // AX-038: the same holds for the `__archx_fs_*` intrinsics in the `std.fs` module.
         if module == "std.sys" && symbol.starts_with("@__archx_sys_") {
+            continue;
+        }
+        if module == "std.fs" && symbol.starts_with("@__archx_fs_") {
             continue;
         }
         let sig = &cg.sigs[local];
@@ -2135,6 +2144,48 @@ fn inject_sys_intrinsics(
         ("__archx_sys_exit", vec![Int], None),
         ("__archx_sys_abort", vec![], None),
         ("__archx_sys_platform", vec![], Some(Str)),
+    ];
+    for (name, params, ret) in table {
+        let param_names = (0..params.len()).map(|i| format!("a{i}")).collect();
+        sigs.insert(
+            name.to_string(),
+            FuncSig {
+                params: params.clone(),
+                param_names,
+                defaults: vec![None; params.len()],
+                ret: ret.clone(),
+            },
+        );
+        extern_symbols.insert(name.to_string(), format!("@{name}"));
+    }
+}
+
+/// AX-038: the `__archx_fs_*` intrinsics that back `stdlib/fs.archx.lang`, injected exactly like
+/// the `std.sys` ones. The whole surface is `int` / `bool` / `str` / `list[str]` (Archx has no
+/// raw-pointer type); `FILE*` handles cross the boundary as opaque `int`s (0 = failed) and the
+/// failure reason is read back through `__archx_fs_errno` (the AX-064 interim error model — see
+/// the `runtime_fs.rs` module doc). When AX-048 lands the wrappers grow a `Result` shape on top of
+/// these unchanged intrinsics.
+fn inject_fs_intrinsics(
+    sigs: &mut HashMap<String, FuncSig>,
+    extern_symbols: &mut std::collections::BTreeMap<String, String>,
+) {
+    use Type::*;
+    let list_str = || Array(Box::new(Str));
+    let table: &[(&str, Vec<Type>, Option<Type>)] = &[
+        ("__archx_fs_errno", vec![], Some(Int)),
+        ("__archx_fs_strerror", vec![Int], Some(Str)),
+        ("__archx_fs_open", vec![Str, Int], Some(Int)),
+        ("__archx_fs_close", vec![Int], Some(Int)),
+        ("__archx_fs_flush", vec![Int], Some(Int)),
+        ("__archx_fs_write", vec![Int, Str], Some(Int)),
+        ("__archx_fs_read", vec![Int, Int], Some(Str)),
+        ("__archx_fs_read_all", vec![Str], Some(Str)),
+        ("__archx_fs_write_all", vec![Str, Str, Bool], Some(Int)),
+        ("__archx_fs_exists", vec![Str], Some(Bool)),
+        ("__archx_fs_remove", vec![Str], Some(Int)),
+        ("__archx_fs_getcwd", vec![], Some(Str)),
+        ("__archx_fs_list_dir", vec![Str], Some(list_str())),
     ];
     for (name, params, ret) in table {
         let param_names = (0..params.len()).map(|i| format!("a{i}")).collect();

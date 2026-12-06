@@ -1,0 +1,261 @@
+# archx: dialect=native, version=1
+#
+# std.fs — file system: whole-file and handle-based I/O, existence and
+# removal, the working directory, directory listing, and path helpers
+# (AX-038).
+#
+# The module ships inside the compiler and is resolved through the bundled
+# stdlib fallback in module resolution: `import std.fs` works from any project
+# without copying files. The functions are ordinary Archx source; the C
+# `FILE*` handles and libc byte movers are provided by the compiler-emitted
+# `__archx_fs_*` intrinsics, whose definitions appear only in this module's
+# object. Archx has no raw-pointer type, so every intrinsic that crosses the C
+# boundary is exposed here in terms of `int` / `str` / `bool` / `list[str]`
+# only; the pointer manipulation lives in the compiler-emitted IR.
+#
+# ## Error model (AX-064 foundation)
+#
+# Native dialect has no `Result[T, E]` yet (AX-048), so a fallible operation
+# returns a sentinel — `false`, `-1`, `0`, or `""` — and the *reason* is read
+# back with `errno()` / `strerror(errno())`. This is the same contract
+# `std.sys` uses for `getenv`/`setenv`, and it is forward-compatible: when
+# `Result` lands, these wrappers grow an `Err(...)` shape on top of the
+# unchanged intrinsics, so code written against the sentinel + errno model
+# keeps compiling.
+#
+# All byte I/O is binary (`fopen` modes carry `b`), so the bytes a program
+# writes are exactly the bytes on disk on every OS — there is no text-mode
+# newline translation to surprise a byte-for-byte comparison.
+
+# ---------------------------------------------------------------------------
+# Intrinsics (defined by the compiler in this module's emitted IR). They are
+# injected into this module's signature table by the compiler
+# (`inject_fs_intrinsics`), so they need no source declaration here — Archx
+# has no bodyless `def`. They are not part of the public API:
+#   __archx_fs_errno() -> int
+#   __archx_fs_strerror(code: int) -> str
+#   __archx_fs_open(path: str, mode: int) -> int
+#   __archx_fs_close(handle: int) -> int
+#   __archx_fs_flush(handle: int) -> int
+#   __archx_fs_write(handle: int, data: str) -> int
+#   __archx_fs_read(handle: int, max: int) -> str
+#   __archx_fs_read_all(path: str) -> str
+#   __archx_fs_write_all(path: str, data: str, append: bool) -> int
+#   __archx_fs_exists(path: str) -> bool
+#   __archx_fs_remove(path: str) -> int
+#   __archx_fs_getcwd() -> str
+#   __archx_fs_list_dir(path: str) -> list[str]
+
+# Mode tags for `__archx_fs_open` (the wrapper maps a name to a tag; binary
+# mode is always set so bytes are identical cross-platform).
+fn __archx_fs_MODE_READ() -> int:
+    return 0
+
+
+fn __archx_fs_MODE_WRITE() -> int:
+    return 1
+
+
+fn __archx_fs_MODE_APPEND() -> int:
+    return 2
+
+
+# ---------------------------------------------------------------------------
+# Errors.
+
+pub fn errno() -> int:
+    """The error number from the most recent failed `std.fs` operation (the
+    host's `errno`, refreshed by every call that can fail). `0` means the last
+    operation did not report an error."""
+    return __archx_fs_errno()
+
+
+pub fn strerror(code: int) -> str:
+    """The human-readable message for an error number (C `strerror`), e.g.
+    `strerror(errno())` after a failed `open`."""
+    return __archx_fs_strerror(code)
+
+
+# ---------------------------------------------------------------------------
+# Existence and removal.
+
+pub fn exists(path: str) -> bool:
+    """Whether `path` exists and can be opened for reading."""
+    return __archx_fs_exists(path)
+
+
+pub fn remove(path: str) -> bool:
+    """Delete the file at `path`; returns whether the host removed it.
+    (`errno()` names the failure — e.g. `ENOENT` when there was no such
+    file.)"""
+    return __archx_fs_remove(path) == 0
+
+
+# ---------------------------------------------------------------------------
+# Whole-file I/O. These are the common case: one call moves the whole file.
+
+pub fn read_text(path: str) -> str:
+    """The entire contents of the file at `path`, or the empty string when it
+    cannot be read (a missing file yields `""`; use `exists()` to tell that
+    apart from a genuinely empty file, and `errno()` for the reason)."""
+    return __archx_fs_read_all(path)
+
+
+pub fn write_text(path: str, data: str) -> bool:
+    """Write `data` to the file at `path`, truncating any existing contents;
+    returns whether the whole payload was written."""
+    let n = __archx_fs_write_all(path, data, false)
+    return n == len(data)
+
+
+pub fn append_text(path: str, data: str) -> bool:
+    """Append `data` to the file at `path` (creating it if needed); returns
+    whether the whole payload was written."""
+    let n = __archx_fs_write_all(path, data, true)
+    return n == len(data)
+
+
+# ---------------------------------------------------------------------------
+# Handle-based I/O for streaming or partial access. A handle is an opaque
+# `int` (the `FILE*` cast to an integer); `0` is never a valid handle — it is
+# the failure sentinel, with the reason in `errno()`.
+
+pub fn open_read(path: str) -> int:
+    """Open `path` for reading; returns a handle, or `0` on failure."""
+    return __archx_fs_open(path, __archx_fs_MODE_READ())
+
+
+pub fn open_write(path: str) -> int:
+    """Open `path` for writing, truncating it; returns a handle, or `0`."""
+    return __archx_fs_open(path, __archx_fs_MODE_WRITE())
+
+
+pub fn open_append(path: str) -> int:
+    """Open `path` for appending (creating it if needed); returns a handle,
+    or `0`."""
+    return __archx_fs_open(path, __archx_fs_MODE_APPEND())
+
+
+pub fn close(handle: int) -> bool:
+    """Close a handle from `open_*`; returns whether the host closed it."""
+    return __archx_fs_close(handle) == 0
+
+
+pub fn write(handle: int, data: str) -> int:
+    """Write `data` to an open handle; returns the number of bytes written,
+    or `-1` on error. Passing the invalid handle `0` returns `-1`."""
+    return __archx_fs_write(handle, data)
+
+
+pub fn read(handle: int, max: int) -> str:
+    """Read up to `max` bytes from an open handle. The empty string means
+    end-of-file (or an invalid handle)."""
+    return __archx_fs_read(handle, max)
+
+
+pub fn flush(handle: int) -> bool:
+    """Flush buffered writes on an open handle to the OS."""
+    return __archx_fs_flush(handle) == 0
+
+
+# ---------------------------------------------------------------------------
+# Working directory and directory listing.
+
+pub fn cwd() -> str:
+    """The current working directory, or the empty string when it cannot be
+    determined."""
+    return __archx_fs_getcwd()
+
+
+pub fn list_dir(path: str) -> list[str]:
+    """The names in the directory at `path`, excluding `.` and `..`. An
+    unreadable or missing directory yields an empty list. (v1 limitation:
+    on Windows this returns an empty list — the MSVC CRT has no `dirent`, and
+    the `_findfirst`/`_findnext` port is follow-up work.)"""
+    return __archx_fs_list_dir(path)
+
+
+# ---------------------------------------------------------------------------
+# Path helpers. These are pure string operations; `/` is the canonical
+# separator, and on Windows a `\` is treated as a separator too.
+
+pub fn join(base: str, name: str) -> str:
+    """Join two path segments with one separator, tolerating a separator at
+    the junction on either side. (`/` is 47, `\\` is 92 as a byte code.)"""
+    if len(base) == 0:
+        return name
+    if len(name) == 0:
+        return base
+    let last = ord(base[len(base) - 1])
+    if last == 47 or last == 92:
+        return base + name
+    return base + "/" + name
+
+
+pub fn basename(path: str) -> str:
+    """The final component of `path` (everything after the last separator).
+    Trailing separators are ignored, so `basename("/a/b/")` is `b`."""
+    let end = len(path)
+    # Trim trailing separators (47 = '/', 92 = '\\').
+    while end > 0 and (ord(path[end - 1]) == 47 or ord(path[end - 1]) == 92):
+        end = end - 1
+    # Find the start of the last component.
+    let start = end
+    while start > 0 and ord(path[start - 1]) != 47 and ord(path[start - 1]) != 92:
+        start = start - 1
+    return path[start:end]
+
+
+pub fn dirname(path: str) -> str:
+    """The directory part of `path` (everything before the final component,
+    without the trailing separator). `"."` when there is no separator."""
+    let end = len(path)
+    while end > 0 and (ord(path[end - 1]) == 47 or ord(path[end - 1]) == 92):
+        end = end - 1
+    let start = end
+    while start > 0 and ord(path[start - 1]) != 47 and ord(path[start - 1]) != 92:
+        start = start - 1
+    if start == 0:
+        # No separator before the final component: a relative name -> ".",
+        # unless the path was nothing but separators (a bare root) -> "/".
+        if len(path) > 0 and ord(path[0]) == 47:
+            return "/"
+        return "."
+    # The component starts right after a separator at `start - 1`. A component
+    # at index 1 means the path was rooted (`/b.txt`), so keep the root.
+    if start == 1:
+        return path[0:1]
+    # Otherwise drop the separator and any run of separators before it.
+    let cut = start - 1
+    while cut > 1 and (ord(path[cut - 1]) == 47 or ord(path[cut - 1]) == 92):
+        cut = cut - 1
+    return path[0:cut]
+
+
+pub fn ext(path: str) -> str:
+    """The extension of `path`, including the dot (`"tar.gz"` -> `".gz"`), or
+    the empty string when the final component has no dot. A leading dot in the
+    final component (`".gitignore"`) is not an extension. (`.` is 46.)"""
+    let base = basename(path)
+    let i = len(base)
+    while i > 0:
+        i = i - 1
+        if ord(base[i]) == 46:
+            if i == 0:
+                return ""
+            return base[i:]
+    return ""
+
+
+pub fn stem(path: str) -> str:
+    """The final component of `path` with its extension removed
+    (`"/a/b.txt"` -> `"b"`)."""
+    let base = basename(path)
+    let i = len(base)
+    while i > 0:
+        i = i - 1
+        if ord(base[i]) == 46:
+            if i == 0:
+                return base
+            return base[0:i]
+    return base
