@@ -131,31 +131,36 @@ done:
 "#,
         );
 
-        // Destructure a packed ArchxStr into (data ptr, len). Short strings are materialised into
-        // a 12-byte alloca (the copy escapes only into the immediately-following libc call, whose
-        // contract is not to retain the pointer), long strings expose their heap data pointer.
+        // Destructure a packed ArchxStr into (data ptr, len). The pointer escapes into the
+        // immediately-following libc call, so it must outlive this function's frame: a stack
+        // `alloca` is invalid the moment `str_parts` returns (at `-O1` and above the optimiser
+        // is entitled to — and does — treat the returned pointer as dead, which read back as
+        // zero-length garbage). The short-string copy therefore goes to a tiny heap scratch
+        // block; long strings already expose their heap data pointer.
         out.push_str(
             r#"define fastcc { ptr, i64 } @__archx_sys_str_parts(%ArchxStr %s) {
 entry:
-  %tmp = alloca [12 x i8], align 4
   %w0 = extractvalue %ArchxStr %s, 0
   %w1 = extractvalue %ArchxStr %s, 1
   %len = and i64 %w0, 4294967295
   %short = icmp ule i64 %len, 12
   br i1 %short, label %mat_s, label %mat_l
 mat_s:
-  %p4 = lshr i64 %w0, 32
-  %p32 = trunc i64 %p4 to i32
-  store i32 %p32, ptr %tmp, align 4
-  %t4 = getelementptr inbounds i8, ptr %tmp, i64 4
-  store i64 %w1, ptr %t4, align 4
+  ; Copy both SSO words into a heap block and point at the inline data (offset 4). The block is
+  ; intentionally not freed: it lives only until the next libc call, and `getenv`/`setenv` are
+  ; not hot loops — correctness here is worth more than reclaiming 16 bytes per lookup.
+  %tmp = call noalias ptr @malloc(i64 16)
+  store i64 %w0, ptr %tmp, align 8
+  %t8 = getelementptr inbounds i8, ptr %tmp, i64 8
+  store i64 %w1, ptr %t8, align 8
+  %data4 = getelementptr inbounds i8, ptr %tmp, i64 4
   br label %done
 mat_l:
   %raw = and i64 %w1, -4
   %lp = inttoptr i64 %raw to ptr
   br label %done
 done:
-  %data = phi ptr [ %tmp, %mat_s ], [ %lp, %mat_l ]
+  %data = phi ptr [ %data4, %mat_s ], [ %lp, %mat_l ]
   %r0 = insertvalue { ptr, i64 } undef, ptr %data, 0
   %r1 = insertvalue { ptr, i64 } %r0, i64 %len, 1
   ret { ptr, i64 } %r1
@@ -189,8 +194,9 @@ have:
   %s = call fastcc %ArchxStr @archx_str_from_slice(ptr %v, i64 %vlen, ptr null)
   ret %ArchxStr %s
 empty:
-  %e = call fastcc %ArchxStr @archx_str_from_slice(ptr %buf, i64 0, ptr null)
-  ret %ArchxStr %e
+  ; The empty string, directly: `%ArchxStr zeroinitializer` is exactly what
+  ; `str_from_slice(_, 0, _)` returns, but without reading the uninitialized `%buf`.
+  ret %ArchxStr zeroinitializer
 }
 
 define fastcc i64 @__archx_sys_env_has(%ArchxStr %name) {

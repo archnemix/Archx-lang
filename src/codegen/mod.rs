@@ -539,7 +539,14 @@ fn lower_module(
                 params: e.params.clone(),
                 param_names: e.param_names.clone(),
                 defaults: e.defaults.clone(),
-                ret: e.ret.clone(),
+                // `-> void` is the absence of a value: normalize to `None` exactly as the local
+                // `fn`/method tables do above, so the call emitter takes the void path (no result
+                // name on a `call void`). The graft plan carries `Some(Void)` verbatim, so an
+                // imported `-> void` function would otherwise emit `%t = call void ...`.
+                ret: match &e.ret {
+                    Some(Type::Void) | None => None,
+                    other => other.clone(),
+                },
             },
         );
         // AX-037: an imported signature's types are emitted into this module's `declare` lines
