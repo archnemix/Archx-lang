@@ -27,8 +27,15 @@ impl Codegen {
         // "invalid redefinition" error from clang.
         out.push_str("declare i64 @strlen(ptr nocapture) nounwind readonly\n");
         out.push_str("declare ptr @getenv(ptr nocapture) nounwind\n");
-        out.push_str("declare i32 @setenv(ptr nocapture, ptr nocapture, i32) nounwind\n");
-        out.push_str("declare i32 @unsetenv(ptr nocapture) nounwind\n");
+        // `setenv`/`unsetenv` are POSIX; the MSVC/MinGW CRT has neither, so on Windows the
+        // runtime routes through `_putenv_s` (set) and `_putenv("NAME=")` (unset) instead.
+        if cfg!(windows) {
+            out.push_str("declare i32 @_putenv_s(ptr nocapture, ptr nocapture) nounwind\n");
+            out.push_str("declare i32 @_putenv(ptr nocapture) nounwind\n");
+        } else {
+            out.push_str("declare i32 @setenv(ptr nocapture, ptr nocapture, i32) nounwind\n");
+            out.push_str("declare i32 @unsetenv(ptr nocapture) nounwind\n");
+        }
 
         // Process state: the argv vector and its length, captured once at startup.
         out.push_str(
@@ -222,10 +229,69 @@ no:
 "#,
         );
 
-        // set/unset. Both names and values are copied into NUL-terminated scratch buffers.
-        // `%overwrite` is passed straight through to libc `setenv`.
-        out.push_str(
-            r#"define fastcc i64 @__archx_sys_env_set(%ArchxStr %name, %ArchxStr %value, i1 %overwrite) {
+        // set/unset. Both names and values are copied into NUL-terminated scratch buffers. On
+        // POSIX, `setenv`/`unsetenv` carry an explicit overwrite flag and a distinct unset; on
+        // Windows the CRT only offers `_putenv_s` (set) and `_putenv("NAME=")` (remove), so the
+        // overwrite flag is dropped (the wrapper always passes `true`) and unset builds the
+        // `NAME=` form by appending `=\0` to the name buffer.
+        if cfg!(windows) {
+            out.push_str(
+                r#"define fastcc i64 @__archx_sys_env_set(%ArchxStr %name, %ArchxStr %value, i1 %overwrite) {
+entry:
+  %nbuf = alloca [4096 x i8], align 1
+  %vbuf = alloca [8192 x i8], align 1
+  %nparts = call fastcc { ptr, i64 } @__archx_sys_str_parts(%ArchxStr %name)
+  %np = extractvalue { ptr, i64 } %nparts, 0
+  %nl = extractvalue { ptr, i64 } %nparts, 1
+  %vparts = call fastcc { ptr, i64 } @__archx_sys_str_parts(%ArchxStr %value)
+  %vp = extractvalue { ptr, i64 } %vparts, 0
+  %vl = extractvalue { ptr, i64 } %vparts, 1
+  %nok = icmp ult i64 %nl, 4096
+  %vok = icmp ult i64 %vl, 8192
+  %ok = and i1 %nok, %vok
+  br i1 %ok, label %copy, label %fail
+copy:
+  call void @llvm.memcpy.p0.p0.i64(ptr %nbuf, ptr %np, i64 %nl, i1 false)
+  %nnul = getelementptr inbounds i8, ptr %nbuf, i64 %nl
+  store i8 0, ptr %nnul, align 1
+  call void @llvm.memcpy.p0.p0.i64(ptr %vbuf, ptr %vp, i64 %vl, i1 false)
+  %vnul = getelementptr inbounds i8, ptr %vbuf, i64 %vl
+  store i8 0, ptr %vnul, align 1
+  %rc = call i32 @_putenv_s(ptr %nbuf, ptr %vbuf)
+  %rc64 = sext i32 %rc to i64
+  ret i64 %rc64
+fail:
+  ret i64 -1
+}
+
+define fastcc i64 @__archx_sys_env_unset(%ArchxStr %name) {
+entry:
+  %nbuf = alloca [4097 x i8], align 1
+  %nparts = call fastcc { ptr, i64 } @__archx_sys_str_parts(%ArchxStr %name)
+  %np = extractvalue { ptr, i64 } %nparts, 0
+  %nl = extractvalue { ptr, i64 } %nparts, 1
+  %nok = icmp ult i64 %nl, 4096
+  br i1 %nok, label %copy, label %fail
+copy:
+  call void @llvm.memcpy.p0.p0.i64(ptr %nbuf, ptr %np, i64 %nl, i1 false)
+  ; `_putenv("NAME=")` removes `NAME` on Windows: append `=\0`.
+  %eq = getelementptr inbounds i8, ptr %nbuf, i64 %nl
+  store i8 61, ptr %eq, align 1
+  %nnul = getelementptr inbounds i8, ptr %nbuf, i64 %nl
+  %nnul1 = getelementptr inbounds i8, ptr %nnul, i64 1
+  store i8 0, ptr %nnul1, align 1
+  %rc = call i32 @_putenv(ptr %nbuf)
+  %rc64 = sext i32 %rc to i64
+  ret i64 %rc64
+fail:
+  ret i64 -1
+}
+
+"#,
+            );
+        } else {
+            out.push_str(
+                r#"define fastcc i64 @__archx_sys_env_set(%ArchxStr %name, %ArchxStr %value, i1 %overwrite) {
 entry:
   %nbuf = alloca [4096 x i8], align 1
   %vbuf = alloca [8192 x i8], align 1
@@ -274,7 +340,8 @@ fail:
 }
 
 "#,
-        );
+            );
+        }
 
         // Process exit. `exit` runs atexit handlers and flushes stdio; `abort` does not. The abort
         // code is 134 (128 + SIGABRT) so a shell sees the conventional signal-derived status.
