@@ -1,6 +1,6 @@
 == AX-021 native no-regression perf gate ==
-candidate:  6b6db6a (/home/runner/work/Archx-lang/Archx-lang/target/release/archx)
-baseline:   a350f7f (rebuilt from source, same machine)
+candidate:  a00578f (/home/runner/work/Archx-lang/Archx-lang/target/release/archx)
+baseline:   abe4482 (rebuilt from source, same machine)
 threshold:  >1% regression on any native program fails
 runs:       best of 25 interleaved A/B pairs per program
 
@@ -8,14 +8,14 @@ runs:       best of 25 interleaved A/B pairs per program
 
 == A/B timings (best-of-25, ms; delta is new vs old) ==
 program                  dialect       old       new    delta   verdict
-arrays                   native     57.2ms     57.7ms    0.90%   
-composite                native     15.6ms     15.6ms    0.09%   
-dict_bench               native     33.7ms     33.7ms    0.13%   
-dict_dynamic             native     43.0ms     43.4ms    0.75%   
-nbody_float              native     41.4ms     39.4ms   -4.78%   
-primes                   native     94.9ms     95.3ms    0.41%   
-full_tour_speed          native     13.6ms     13.9ms    1.93%   REGRESSION > 1% (confirmed 1.96% on re-run)
-pipelines                compat      8.5ms      8.9ms    4.48%   
-full_tour_pythonic       compat     13.8ms     14.3ms    3.15%   
+arrays                   native     81.7ms     81.7ms   -0.03%   
+composite                native     24.0ms     23.8ms   -0.56%   
+dict_bench               native     49.4ms     49.3ms   -0.09%   
+dict_dynamic             native     70.2ms     70.4ms    0.26%   
+nbody_float              native     62.5ms     62.4ms   -0.09%   
+primes                   native    131.4ms    131.4ms   -0.05%   
+full_tour_speed          native     19.3ms     19.3ms   -0.20%   
+pipelines                compat     10.5ms     10.4ms   -0.70%   
+full_tour_pythonic       compat     19.9ms     19.9ms    0.00%   
 
-perf gate: FAILED — a native-dialect benchmark regressed by more than 1% (AX-021)
+perf gate: PASS — no native-dialect regression beyond 1% (AX-021)
