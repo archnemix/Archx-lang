@@ -542,6 +542,29 @@ fn lower_module(
                 ret: e.ret.clone(),
             },
         );
+        // AX-037: an imported signature's types are emitted into this module's `declare` lines
+        // (the AX-033 extern-declare loop names `%ArchxStr`/`%ArchxVec`/... for them), so they
+        // count as *used* here even when the caller never materializes the value in a way that
+        // would otherwise flip the flag. Without this, `from std.sys import getenv` followed by
+        // only scalar use emits `declare fastcc %ArchxStr ...` with no `%ArchxStr = type`.
+        for p in &e.params {
+            mark_type_usage(
+                p,
+                &mut any_sig_uses_vec,
+                &mut any_sig_uses_str,
+                &mut any_sig_uses_dict,
+                &mut any_sig_uses_any,
+            );
+        }
+        if let Some(ret) = &e.ret {
+            mark_type_usage(
+                ret,
+                &mut any_sig_uses_vec,
+                &mut any_sig_uses_str,
+                &mut any_sig_uses_dict,
+                &mut any_sig_uses_any,
+            );
+        }
     }
 
     if is_root && !sigs.contains_key("main") {
