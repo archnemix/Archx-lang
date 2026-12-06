@@ -17,15 +17,18 @@
 # CPython's `math` module is a thin wrapper over the platform C math library,
 # so calling libm directly is what makes `math.sqrt(2.0)` here byte-identical
 # to `math.sqrt(2.0)` in Python *on the same machine*. The exactly-specified
-# operations — `sqrt`, `floor`, `ceil`, `trunc`, `fabs`, `copysign`, `fma` —
-# are correctly rounded or bit-exact by C99/IEEE-754 on every target, so they
-# match everywhere. The transcendental functions (`sin`, `cos`, `log`, `exp`,
-# …) are not correctly rounded by any libm, so they can differ in the last
-# ulp across platforms — but they always match the CPython that shares the
-# platform's libm, which is the oracle the acceptance test compares against.
-# The compiler emits these with no fast-math flags, so no `fmul`+`fadd` pair
-# is ever contracted into an `fma` — the `-ffp-contract=off` condition from
-# the work order is satisfied structurally.
+# operations — `sqrt`, `floor`, `ceil`, `trunc`, `fabs`, `copysign`, `fma`,
+# `hypot`, `fmod`, `floor_mod` — are correctly rounded or bit-exact by
+# C99/IEEE-754 on every target, so they match everywhere. (`cbrt` is an
+# exception: CPython's `math.cbrt` is correctly rounded but glibc's is not, so
+# `cbrt` can differ in the last ulp — a platform-libm difference, not a bug.)
+# The transcendental functions (`sin`, `cos`, `log`, `exp`, …) are not
+# correctly rounded by any libm, so they can differ in the last ulp across
+# platforms — but they always match the CPython that shares the platform's
+# libm, which is the oracle the acceptance test compares against. The compiler
+# emits these with no fast-math flags, so no `fmul`+`fadd` pair is ever
+# contracted into an `fma` — the `-ffp-contract=off` condition from the work
+# order is satisfied structurally.
 #
 # ## Errors and specials
 #

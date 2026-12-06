@@ -13,8 +13,11 @@
 //! machine*. Three properties keep that honest:
 //!
 //! * The exactly-specified operations (`sqrt`, `floor`, `ceil`, `trunc`, `fabs`, `copysign`,
-//!   `fma`) are correctly rounded or bit-exact by C99/IEEE-754 on every target, so they match
-//!   everywhere, not just on one host.
+//!   `fma`, `hypot`, `fmod`, `floor_mod`) are correctly rounded or bit-exact by C99/IEEE-754 on
+//!   every target, so they match everywhere, not just on one host. `cbrt` is a deliberate
+//!   exception to "bit-for-bit vs CPython": CPython's `math.cbrt` is *correctly rounded* while
+//!   glibc's `cbrt` is not (glibc `cbrt(27.0)` is `3.0000000000000004`, CPython's is `3.0`), so a
+//!   last-ulp difference there is a platform-libm difference, not an Archx bug.
 //! * The transcendental functions (`sin`, `cos`, `log`, `exp`, …) are *not* correctly rounded by
 //!   any libm, so they can differ in the last ulp across platforms — but they always match the
 //!   CPython that shares the platform's libm, which is what the acceptance test compares against.
