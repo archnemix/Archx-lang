@@ -798,5 +798,9 @@ entry:
         if self.module == "std.fs" {
             self.emit_fs_runtime(out);
         }
+        // AX-039 (`std.math`): the libm runtime (`__archx_math_*`), same module-gated pattern.
+        if self.module == "std.math" {
+            self.emit_math_runtime(out);
+        }
     }
 }

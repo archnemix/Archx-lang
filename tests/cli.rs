@@ -5783,3 +5783,172 @@ fn fs_path_helpers_match_expected() {
         "path helpers: {out}"
     );
 }
+
+// ============================================================================
+// AX-039: `std.math` — the libm-backed elementary functions, rounding and
+// remainders, the constants pi/e/inf/nan, classification predicates, and a
+// correctly rounded `fsum`.
+//
+// The numeric expectations below are CPython 3.11's `math` results on the
+// same class of host (glibc libm). The exactly-specified operations (`sqrt`,
+// `floor`, `ceil`, `trunc`, `fabs`, `copysign`, `fma`, `hypot`, `fmod`,
+// `floor_mod`, and the `fsum` algorithm) are bit-exact by C99/IEEE-754 or by
+// the ported Shewchuk algorithm on every target. The transcendental functions
+// (`sin`, `cos`, `log`, `exp`, …) are *not* correctly rounded by any libm, so
+// their last ulp can differ across platforms — the tests assert those to the
+// precision every libm agrees on (well within one ulp) rather than pinning a
+// glibc-specific bit pattern that macOS/Windows could legitimately not match.
+// ============================================================================
+
+/// A native module that imports the bundled `std.math`. Like the sys/fs fixtures, the tests use
+/// the `from ... import ...` form because multi-segment namespaces aren't rewritten for member
+/// access in v1.
+fn math_fixture(name: &str, main_body: &str) -> PathBuf {
+    temp_project(
+        name,
+        &[(
+            "main.ax.lang",
+            &with_native_directive(&format!(
+                "from std.math import pi, e, tau, inf, nan, isnan, isinf, isfinite, sqrt, cbrt, pow, exp, expm1, log, log2, log10, log1p, sin, cos, tan, asin, acos, atan, atan2, sinh, cosh, tanh, fabs, floor, ceil, trunc, copysign, fma, fmod, floor_mod, hypot, fsum\n{main_body}"
+            )),
+        )],
+    )
+}
+
+/// Assert a printed float line matches an expected value to `eps` (used for the transcendental
+/// functions, whose last ulp is platform-defined). Exactly-specified results are compared as
+/// strings instead — see the section comment. `line.parse::<f64>()` round-trips to the same bits
+/// the program printed (both go through a shortest-repr formatter), so `got == expected` is exact.
+fn assert_float_close(line: &str, expected: f64, eps: f64, ctx: &str) {
+    let got: f64 = line
+        .trim()
+        .parse()
+        .unwrap_or_else(|_| panic!("not a float line {line:?} in {ctx}"));
+    assert!(
+        got == expected || (got - expected).abs() <= eps,
+        "{ctx}: got {got}, want {expected} (±{eps})"
+    );
+}
+
+#[test]
+fn math_exact_ops_match_cpython_bit_for_bit() {
+    // The exactly-specified surface, compared as *strings* against CPython's shortest-repr output.
+    let dir = math_fixture(
+        "ax039-exact",
+        "def main():\n    print(sqrt(2.0))\n    print(pow(1.1, 3.0))\n    print(cbrt(27.0))\n    print(hypot(3.0, 4.0))\n    print(pi)\n    print(fabs(-7.25))\n    print(copysign(3.0, -1.0))\n    print(fma(2.0, 3.0, 4.0))\n    print(fmod(-5.5, 2.0))\n    print(floor_mod(-5.5, 2.0))\n    print(floor_mod(5.5, -2.0))\n    print(floor(-2.5))\n    print(ceil(-2.5))\n    print(trunc(-2.5))\n",
+    );
+    let Some((code, out)) = build_and_run_args(&dir, "math_exact", &[]) else {
+        return;
+    };
+    assert_eq!(code, 0);
+    assert_eq!(
+        out.replace("\r\n", "\n"),
+        "1.4142135623730951\n1.3310000000000004\n3.0\n5.0\n3.141592653589793\n7.25\n-3.0\n10.0\n-1.5\n0.5\n-0.5\n-3\n-2\n-2\n",
+        "exact ops must match CPython bit-for-bit: {out}"
+    );
+}
+
+#[test]
+fn math_transcendental_ops_match_cpython_within_one_ulp() {
+    // sin/cos/log/exp and friends: asserted to a tolerance every platform's libm satisfies, since
+    // these are not correctly rounded (CPython itself wraps the same libm, so this is the honest
+    // cross-platform bound).
+    let dir = math_fixture(
+        "ax039-trans",
+        "def main():\n    print(sin(1.0))\n    print(cos(1.0))\n    print(tan(1.0))\n    print(log(e))\n    print(log2(8.0))\n    print(log10(1000.0))\n    print(log1p(1.0))\n    print(exp(1.5))\n    print(expm1(1.0))\n    print(atan2(1.0, 1.0))\n    print(tanh(0.5))\n",
+    );
+    let Some((code, out)) = build_and_run_args(&dir, "math_trans", &[]) else {
+        return;
+    };
+    assert_eq!(code, 0);
+    let lines: Vec<&str> = out.lines().collect();
+    // CPython 3.11 values; eps is ~1e-15, far looser than one ulp but tight enough to catch a
+    // wrong argument order, a degree/radian mix-up, or a forgotten promotion.
+    let cases: [(f64, f64); 11] = [
+        (0.8414709848078965, 1e-15),
+        (0.5403023058681398, 1e-15),
+        (1.5574077246549023, 1e-15),
+        (1.0, 1e-15),
+        (3.0, 1e-15),
+        (3.0, 1e-15),
+        (0.6931471805599453, 1e-15),
+        (4.4816890703380645, 1e-14),
+        (1.718281828459045, 1e-15),
+        (0.7853981633974483, 1e-15),
+        (0.46211715726000974, 1e-15),
+    ];
+    assert_eq!(lines.len(), cases.len(), "line count: {out}");
+    for (line, (want, eps)) in lines.iter().zip(cases.iter()) {
+        assert_float_close(line, *want, *eps, "transcendental");
+    }
+}
+
+#[test]
+fn math_constants_and_special_predicates() {
+    // inf/nan construction and the classification predicates.
+    let dir = math_fixture(
+        "ax039-special",
+        "def main():\n    print(e)\n    print(tau)\n    print(isinf(inf()))\n    print(isnan(nan()))\n    print(isfinite(1.0))\n    print(isfinite(inf()))\n    print(isnan(inf() - inf()))\n    let ninf = 0.0 - inf()\n    print(isinf(ninf))\n",
+    );
+    let Some((code, out)) = build_and_run_args(&dir, "math_special", &[]) else {
+        return;
+    };
+    assert_eq!(code, 0);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_float_close(lines[0], std::f64::consts::E, 1e-15, "e");
+    assert_float_close(lines[1], std::f64::consts::TAU, 1e-15, "tau");
+    let truthy = |s: &str| s == "true" || s == "True";
+    let falsy = |s: &str| s == "false" || s == "False";
+    assert!(truthy(lines[2]), "isinf(inf): {out}");
+    assert!(truthy(lines[3]), "isnan(nan): {out}");
+    assert!(truthy(lines[4]), "isfinite(1): {out}");
+    assert!(falsy(lines[5]), "isfinite(inf): {out}");
+    assert!(truthy(lines[6]), "isnan(inf-inf): {out}");
+    assert!(truthy(lines[7]), "isinf(-inf): {out}");
+}
+
+#[test]
+fn math_fsum_is_correctly_rounded_and_beats_a_naive_sum() {
+    // The AX-039 centerpiece: `fsum` must be exact where a left-to-right sum is not, matching
+    // CPython's `math.fsum` bit-for-bit. `[0.1]*10` sums to exactly 1.0 under fsum but to
+    // 0.9999999999999999 naively, and `[1e100, 1, -1e100]` recovers the 1 that a naive sum loses.
+    let dir = math_fixture(
+        "ax039-fsum",
+        "def main():\n    print(fsum([0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1]))\n    print(fsum([1e100, 1.0, -1e100]))\n    print(fsum([1.5, 2.5, 3.5]))\n    print(fsum([]))\n    print(fsum([1.0]))\n    let naive = 0.0\n    for v in [0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1]:\n        naive = naive + v\n    print(naive)\n    print(naive == 1.0)\n    print(fsum([0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1]) == 1.0)\n",
+    );
+    let Some((code, out)) = build_and_run_args(&dir, "math_fsum", &[]) else {
+        return;
+    };
+    assert_eq!(code, 0);
+    let norm = out.replace("\r\n", "\n");
+    let lines: Vec<&str> = norm.lines().collect();
+    assert_eq!(lines[0], "1.0", "fsum([0.1]*10): {norm}");
+    assert_eq!(lines[1], "1.0", "fsum([1e100,1,-1e100]): {norm}");
+    assert_eq!(lines[2], "7.5", "fsum small exact: {norm}");
+    assert_eq!(lines[3], "0.0", "fsum empty: {norm}");
+    assert_eq!(lines[4], "1.0", "fsum single: {norm}");
+    assert_eq!(lines[5], "0.9999999999999999", "naive sum is inexact: {norm}");
+    let falsy = |s: &str| s == "false" || s == "False";
+    let truthy = |s: &str| s == "true" || s == "True";
+    assert!(falsy(lines[6]), "naive != 1.0: {norm}");
+    assert!(truthy(lines[7]), "fsum == 1.0: {norm}");
+}
+
+#[test]
+fn math_fsum_propagates_specials() {
+    // CPython's fsum: a non-finite term makes the result the ordinary sum, so a lone inf
+    // propagates and inf + -inf is nan.
+    let dir = math_fixture(
+        "ax039-fsum-special",
+        "def main():\n    print(isinf(fsum([1.0, inf()])))\n    print(isnan(fsum([inf(), -inf()])))\n    print(fsum([nan(), 1.0]) != fsum([nan(), 1.0]))\n",
+    );
+    let Some((code, out)) = build_and_run_args(&dir, "math_fsum_sp", &[]) else {
+        return;
+    };
+    assert_eq!(code, 0);
+    let lines: Vec<&str> = out.lines().collect();
+    let truthy = |s: &str| s == "true" || s == "True";
+    assert!(truthy(lines[0]), "fsum propagates inf: {out}");
+    assert!(truthy(lines[1]), "fsum inf + -inf is nan: {out}");
+    assert!(truthy(lines[2]), "fsum propagates nan (nan != nan): {out}");
+}

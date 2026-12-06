@@ -435,7 +435,10 @@ bad:
     /// exists / remove.
     fn emit_fs_exists_remove(&self, out: &mut String) {
         out.push_str(
-            r#"define fastcc i64 @__archx_fs_exists(%ArchxStr %path) {
+            // AX-039 hygiene: the injected signature declares this `bool` (i1), so the definition
+            // returns i1 too — returning i64 happened to work by ABI luck (0/1 in the low bits)
+            // but the define/declare types must agree.
+            r#"define fastcc i1 @__archx_fs_exists(%ArchxStr %path) {
 entry:
   %h = call fastcc i64 @__archx_fs_open(%ArchxStr %path, i64 0)
   %isnull = icmp eq i64 %h, 0
@@ -443,9 +446,9 @@ entry:
 yes:
   %f = inttoptr i64 %h to ptr
   %c = call i32 @fclose(ptr %f)
-  ret i64 1
+  ret i1 true
 no:
-  ret i64 0
+  ret i1 false
 }
 
 define fastcc i64 @__archx_fs_remove(%ArchxStr %path) {

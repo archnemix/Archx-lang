@@ -216,13 +216,15 @@ pub(crate) fn dotted_of(path: &Path) -> String {
     name.to_string()
 }
 
-/// AX-037/AX-038: the bundled standard library, embedded in the compiler binary. Keyed by dotted
-/// module path; `std.sys` is the process-environment module (`argv`, `exit`, `getenv`,
-/// `platform`), `std.fs` the file-I/O module (`read_text`, `write_text`, `exists`, `list_dir`).
+/// AX-037/AX-038/AX-039: the bundled standard library, embedded in the compiler binary. Keyed by
+/// dotted module path; `std.sys` is the process-environment module (`argv`, `exit`, `getenv`,
+/// `platform`), `std.fs` the file-I/O module (`read_text`, `write_text`, `exists`, `list_dir`),
+/// `std.math` the floating-point math module (`sqrt`, `pow`, `sin`, `fsum`, `pi`, `inf`, `nan`).
 /// Adding a module here makes `import std.<name>` resolve from any project.
 const BUNDLED_STDLIB: &[(&str, &str)] = &[
     ("std.sys", include_str!("../stdlib/sys.archx.lang")),
     ("std.fs", include_str!("../stdlib/fs.archx.lang")),
+    ("std.math", include_str!("../stdlib/math.archx.lang")),
 ];
 
 /// Materialises a bundled stdlib module to the compiler's cache directory and returns its path,
@@ -299,7 +301,7 @@ impl Graph<'_> {
                     &node.path,
                     &Diagnostic::new(
                         format!(
-                            "E0507: module `{}` not found (looked for `{}` next to `{}` and in the project root `{}`; the bundled standard library provides `std.sys` and `std.fs`)",
+                            "E0507: module `{}` not found (looked for `{}` next to `{}` and in the project root `{}`; the bundled standard library provides `std.sys`, `std.fs`, and `std.math`)",
                             decl.path.join("."),
                             decl.path.join("/"),
                             node.path

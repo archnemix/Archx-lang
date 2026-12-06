@@ -23,6 +23,7 @@ mod unicode_case;
 mod runtime_py;
 mod runtime_sys;
 mod runtime_fs;
+mod runtime_math;
 mod stmt;
 mod tuples_enums;
 mod zip_loops;
@@ -757,6 +758,10 @@ fn lower_module(
     if module == "std.fs" {
         inject_fs_intrinsics(&mut sigs, &mut extern_symbol_seed);
     }
+    // AX-039 (`std.math`): same mechanism for the libm intrinsics (`__archx_math_*`).
+    if module == "std.math" {
+        inject_math_intrinsics(&mut sigs, &mut extern_symbol_seed);
+    }
 
     let mut cg = Codegen {
         extern_symbols: extern_symbol_seed,
@@ -1039,6 +1044,10 @@ fn lower_module(
             continue;
         }
         if module == "std.fs" && symbol.starts_with("@__archx_fs_") {
+            continue;
+        }
+        // AX-039: the same holds for the `__archx_math_*` intrinsics in the `std.math` module.
+        if module == "std.math" && symbol.starts_with("@__archx_math_") {
             continue;
         }
         let sig = &cg.sigs[local];
@@ -2199,6 +2208,56 @@ fn inject_fs_intrinsics(
             },
         );
         extern_symbols.insert(name.to_string(), format!("@{name}"));
+    }
+}
+
+/// AX-039: the `__archx_math_*` intrinsics that back `stdlib/math.archx.lang`, injected exactly
+/// like the `std.sys`/`std.fs` ones. The surface is pure `float` in / `float` out, plus three
+/// `bool` classification predicates — Archx has no `extern "C"` declaration yet (AX-044), so the
+/// libm calls are emitted by `runtime_math.rs` as one typed passthrough each. Calling the
+/// platform libm directly is what makes the results byte-identical to CPython's `math` module,
+/// which wraps the same libm (see the `runtime_math.rs` module doc). Return types match the
+/// injected signatures exactly (`double` for the functions, `i1` for the predicates) — see the
+/// `std.fs` note in `runtime_fs.rs` for why declare/define types must agree.
+fn inject_math_intrinsics(
+    sigs: &mut HashMap<String, FuncSig>,
+    extern_symbols: &mut std::collections::BTreeMap<String, String>,
+) {
+    use Type::*;
+    let unary = [
+        "cbrt", "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "log",
+        "log2", "log10", "log1p", "exp", "expm1", "sqrt", "floor", "ceil", "trunc", "fabs",
+    ];
+    let binary = ["pow", "fmod", "atan2", "hypot", "copysign"];
+    let mut table: Vec<(&str, Vec<Type>, Option<Type>)> = Vec::new();
+    for f in unary {
+        table.push((f, vec![Float], Some(Float)));
+    }
+    for f in binary {
+        table.push((f, vec![Float, Float], Some(Float)));
+    }
+    // Zero-arg and ternary functions plus the classification predicates.
+    table.push(("fma", vec![Float, Float, Float], Some(Float)));
+    table.push(("inf", vec![], Some(Float)));
+    table.push(("nan", vec![], Some(Float)));
+    table.push(("isnan", vec![Float], Some(Bool)));
+    table.push(("isinf", vec![Float], Some(Bool)));
+    table.push(("isfinite", vec![Float], Some(Bool)));
+
+    for (name, params, ret) in table {
+        let name = format!("__archx_math_{name}");
+        let arity = params.len();
+        let param_names = (0..arity).map(|i| format!("a{i}")).collect();
+        sigs.insert(
+            name.clone(),
+            FuncSig {
+                params,
+                param_names,
+                defaults: vec![None; arity],
+                ret,
+            },
+        );
+        extern_symbols.insert(name.clone(), format!("@{name}"));
     }
 }
 
