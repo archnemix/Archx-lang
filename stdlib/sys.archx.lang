@@ -1,0 +1,197 @@
+# archx: dialect=native, version=1
+#
+# std.sys — process environment: command-line arguments, environment
+# variables, platform identification, and process exit (AX-037).
+#
+# The module ships inside the compiler and is resolved through the bundled
+# stdlib fallback in module resolution: `import std.sys` works from any
+# project without copying files. The functions are ordinary Archx source; the
+# process-boundary state (the C `argc`/`argv` pair and libc) is provided by
+# the compiler-emitted `__archx_sys_*` intrinsics, whose definitions appear
+# only in this module's object. The root program's generated C `main` calls
+# `@__archx_sys_init(argc, argv)` first — before module inits and user code —
+# so `sys.argv()` reflects the real command line no matter which function
+# runs first.
+#
+# Archx has no raw-pointer type, so every intrinsic that crosses the C
+# boundary is exposed here in terms of `int` / `str` / `bool` / `list[str]`
+# only; the pointer manipulation lives in the compiler-emitted IR.
+
+# ---------------------------------------------------------------------------
+# Intrinsics (defined by the compiler in this module's emitted IR). They are
+# injected into this module's signature table by the compiler
+# (`inject_sys_intrinsics`), so they need no source declaration here — Archx
+# has no bodyless `def`. They are not part of the public API:
+#   __archx_sys_argc() -> int
+#   __archx_sys_argv_list() -> list[str]
+#   __archx_sys_arg_str(i: int) -> str
+#   __archx_sys_env_get(name: str) -> str
+#   __archx_sys_env_has(name: str) -> bool
+#   __archx_sys_env_set(name: str, value: str, overwrite: bool) -> int
+#   __archx_sys_env_unset(name: str) -> int
+#   __archx_sys_exit(code: int) -> void
+#   __archx_sys_abort() -> void
+#   __archx_sys_platform() -> str
+
+# ---------------------------------------------------------------------------
+# Command-line arguments.
+
+pub fn argc() -> int:
+    """The number of command-line arguments, including the program name at
+    index 0 (C's `argc`)."""
+    return __archx_sys_argc()
+
+
+pub fn argv() -> list[str]:
+    """The command line as a fresh list: `argv()[0]` is the program name,
+    user arguments start at index 1."""
+    return __archx_sys_argv_list()
+
+
+pub fn prog() -> str:
+    """The program name (`argv()[0]`), or the empty string when the host
+    passed no arguments at all."""
+    if __archx_sys_argc() < 1:
+        return ""
+    return __archx_sys_arg_str(0)
+
+
+# ---------------------------------------------------------------------------
+# Process exit.
+
+pub fn exit(code: int) -> void:
+    """Terminate the process with `code` (C's `exit`: stdio is flushed and
+    `atexit` handlers run)."""
+    __archx_sys_exit(code)
+
+
+pub fn abort() -> void:
+    """Terminate the process immediately with the conventional abort code 134
+    (128 + SIGABRT); no cleanup runs."""
+    __archx_sys_abort()
+
+
+# ---------------------------------------------------------------------------
+# Environment variables.
+
+pub fn getenv(name: str) -> str:
+    """The value of the environment variable `name`, or the empty string when
+    it is not set."""
+    return __archx_sys_env_get(name)
+
+
+pub fn hasenv(name: str) -> bool:
+    """Whether the environment variable `name` is set (distinguishes "unset"
+    from "set to the empty string", which `getenv` cannot)."""
+    return __archx_sys_env_has(name)
+
+
+pub fn setenv(name: str, value: str) -> bool:
+    """Set (overwriting) the environment variable `name` to `value`; returns
+    whether the host accepted the change."""
+    return __archx_sys_env_set(name, value, true) == 0
+
+
+pub fn unsetenv(name: str) -> bool:
+    """Remove the environment variable `name`; returns whether the host
+    accepted the change. Removing a variable that is not set still counts as
+    success, matching POSIX `unsetenv`."""
+    return __archx_sys_env_unset(name) == 0
+
+
+# ---------------------------------------------------------------------------
+# Platform identification. The value is baked in at compile time: a program
+# compiled on Linux reports "linux" wherever the binary runs.
+
+pub fn platform() -> str:
+    """The target platform: "linux", "windows", "macos", or "unknown"."""
+    return __archx_sys_platform()
+
+
+pub fn is_windows() -> bool:
+    return __archx_sys_platform() == "windows"
+
+
+pub fn is_linux() -> bool:
+    return __archx_sys_platform() == "linux"
+
+
+pub fn is_macos() -> bool:
+    return __archx_sys_platform() == "macos"
+
+
+# ---------------------------------------------------------------------------
+# Args parsing: a tiny convention-based layer over `argv()` with no
+# registration step. Flags are `-name` / `--name`; `--name=value` carries a
+# value inline, and the arguments after the first `--` are all positional.
+
+pub fn flag(name: str) -> bool:
+    """Whether `-name` or `--name` appears anywhere on the command line."""
+    let short = "-" + name
+    let long = "--" + name
+    for a in argv():
+        if a == short or a == long:
+            return true
+    return false
+
+
+pub fn opt(name: str, default: str) -> str:
+    """The value of `--name=value`, or `default` when no such argument was
+    passed (later occurrences win)."""
+    let long = "--" + name + "="
+    let result = default
+    for a in argv():
+        if a.startswith(long):
+            result = a[len(long):]
+    return result
+
+
+pub fn arg(index: int, default: str) -> str:
+    """The command-line argument at `index` (`argv()[index]`), or `default`
+    when fewer arguments were passed."""
+    let args = argv()
+    if index >= 0 and index < len(args):
+        return args[index]
+    return default
+
+
+pub fn positional() -> str:
+    """The first argument that is not a flag, or the empty string. An
+    argument equal to `-` counts as a positional (the conventional stdin
+    marker), and `--` ends flag parsing: everything after it is positional."""
+    let args = argv()
+    let seen_ddash = false
+    for i in 1..len(args):
+        let a = args[i]
+        if not seen_ddash and a == "--":
+            seen_ddash = true
+        elif __archx_is_positional(a, seen_ddash):
+            return a
+    return ""
+
+
+pub fn positionals() -> list[str]:
+    """All non-flag arguments, in order (`--` ends flag parsing and is not
+    itself included)."""
+    let result: list[str] = []
+    let args = argv()
+    let seen_ddash = false
+    for i in 1..len(args):
+        let a = args[i]
+        if not seen_ddash and a == "--":
+            seen_ddash = true
+        elif __archx_is_positional(a, seen_ddash):
+            push(result, a)
+    return result
+
+
+def __archx_is_positional(a: str, seen_ddash: bool) -> bool:
+    """Whether `a` is a positional argument: anything after `--`, a lone `-`,
+    or a non-empty argument not starting with `-`."""
+    if seen_ddash:
+        return true
+    if a == "-":
+        return true
+    if len(a) == 0:
+        return false
+    return not a.startswith("-")

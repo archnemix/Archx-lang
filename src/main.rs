@@ -573,11 +573,15 @@ fn compile_module_graph(
         // everything this import binds — extern calls, foldable constants, and grafted
         // type/template definitions with their transitive private dependencies.
         let prepared = graft::prepare(module, modules, json)?;
+        // AX-037: `std.sys` is linked in iff it appears in the resolved graph (the root imports
+        // it, directly or transitively). Only then does the root's `main` seed it with argv.
+        let uses_sys = is_root && modules.iter().any(|m| m.dotted == "std.sys");
         let imports = codegen::GraphImports {
             externs: prepared.extern_fns,
             extern_consts: prepared.extern_consts,
             inits,
             is_root,
+            uses_sys,
             ..codegen::GraphImports::empty()
         };
 

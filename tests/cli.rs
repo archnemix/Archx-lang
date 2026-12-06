@@ -207,7 +207,7 @@ fn emit_ir_works() {
     );
 
     let ir = String::from_utf8_lossy(&output.stdout);
-    assert!(ir.contains("define i32 @main()"));
+    assert!(ir.contains("define i32 @main(i32 %argc, ptr %argv)"));
     assert!(ir.contains("@printf"));
 }
 
@@ -5459,5 +5459,172 @@ fn build_accepts_an_lto_mode_for_every_target() {
     assert_eq!(
         String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
         "42\n"
+    );
+}
+
+// ============================================================================
+// AX-037: `std.sys` — argv, exit, getenv/setenv, platform, args parsing.
+// ============================================================================
+
+/// A native module that imports the bundled `std.sys` and prints what it saw, so the acceptance
+/// test can compare argv against the C contract (`argv()[0]` is the program, then the user args).
+fn sys_fixture(name: &str, main_body: &str) -> PathBuf {
+    // `import std.sys` binds the `std` segment, but multi-segment namespaces are not rewritten
+    // for member access in v1 (see `ns_bindings`), so the tests use the `from ... import ...`
+    // form, which *does* resolve a dotted path's bindings.
+    temp_project(
+        name,
+        &[(
+            "main.ax.lang",
+            &with_native_directive(&format!(
+                "from std.sys import argc, argv, prog, arg, getenv, hasenv, setenv, unsetenv, exit, platform, is_linux, is_macos, is_windows, flag, opt, positional, positionals\n{main_body}"
+            )),
+        )],
+    )
+}
+
+/// Compiles the single-module `main.ax.lang` in `dir` to `stem` and runs it with `args`,
+/// returning (exit code, stdout). Skips the caller (returns None) when no clang is available.
+fn build_and_run(dir: &Path, stem: &str, args: &[&str]) -> Option<(i32, String)> {
+    if !has_clang() {
+        return None;
+    }
+    let bin = exe_path(dir, stem);
+    let build = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = Command::new(&bin).args(args).output().unwrap();
+    Some((
+        run.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+    ))
+}
+
+#[test]
+fn sys_argv_matches_the_c_contract() {
+    // AX-037 acceptance: `archx run app.ax --one two` must see the same argv as a C program —
+    // the program name at index 0, then the user arguments verbatim.
+    let dir = sys_fixture(
+        "ax037-argv",
+        "def main():\n    let a = argv()\n    print(argc())\n    print(a)\n    print(prog())\n    print(arg(1, \"?\"), arg(2, \"?\"), arg(3, \"none\"))\n",
+    );
+    let Some((code, out)) = build_and_run(&dir, "argv", &["--one", "two"]) else {
+        return;
+    };
+    assert_eq!(code, 0);
+    let lines: Vec<&str> = out.lines().collect();
+    // argc = program + 2 user args.
+    assert_eq!(lines[0], "3", "stdout was: {out}");
+    // argv list: [prog, --one, two] (the program path is platform-specific; check the tail).
+    assert!(
+        lines[1].ends_with(", '--one', 'two']") || lines[1].ends_with(", --one, two]"),
+        "argv line was: {}",
+        lines[1]
+    );
+    // prog() is argv[0] and must be non-empty.
+    assert!(!lines[2].is_empty(), "prog() was empty: {out}");
+    // arg(1)/arg(2) are the user args; arg(3) falls back to its default.
+    assert_eq!(lines[3], "--one two none", "stdout was: {out}");
+}
+
+#[test]
+fn sys_env_roundtrip_and_presence() {
+    let dir = sys_fixture(
+        "ax037-env",
+        "def main():\n    print(hasenv(\"ARCHX_AX037_VAR\"))\n    print(setenv(\"ARCHX_AX037_VAR\", \"hello\"))\n    print(getenv(\"ARCHX_AX037_VAR\"))\n    print(hasenv(\"ARCHX_AX037_VAR\"))\n    print(unsetenv(\"ARCHX_AX037_VAR\"))\n    print(hasenv(\"ARCHX_AX037_VAR\"))\n    print(getenv(\"ARCHX_AX037_MISSING\"))\n",
+    );
+    let Some((code, out)) = build_and_run(&dir, "env", &[]) else {
+        return;
+    };
+    assert_eq!(code, 0);
+    let lines: Vec<&str> = out.lines().collect();
+    // Native dialect prints booleans as true/false.
+    let t = if lines[0] == "False" { "False" } else { "false" };
+    let f = if t == "False" { "True" } else { "true" };
+    assert_eq!(lines[0], t, "hasenv before set: {out}");
+    assert_eq!(lines[1], f, "setenv ok: {out}");
+    assert_eq!(lines[2], "hello", "getenv after set: {out}");
+    assert_eq!(lines[3], f, "hasenv after set: {out}");
+    assert_eq!(lines[4], f, "unsetenv ok: {out}");
+    assert_eq!(lines[5], t, "hasenv after unset: {out}");
+    assert_eq!(lines[6], "", "getenv missing is empty: {out}");
+}
+
+#[test]
+fn sys_exit_code_is_honored() {
+    let dir = sys_fixture(
+        "ax037-exit",
+        "def main():\n    print(\"before\")\n    exit(7)\n    print(\"after\")\n",
+    );
+    let Some((code, out)) = build_and_run(&dir, "exit", &[]) else {
+        return;
+    };
+    assert_eq!(code, 7, "exit code was {code}");
+    // `exit` flushes stdio (it is C `exit`), so the line before it is still printed; the line
+    // after is unreachable.
+    assert_eq!(out, "before\n");
+}
+
+#[test]
+fn sys_platform_is_a_known_value() {
+    let dir = sys_fixture(
+        "ax037-platform",
+        "def main():\n    print(platform())\n    print(is_linux() or is_macos() or is_windows())\n",
+    );
+    let Some((code, out)) = build_and_run(&dir, "platform", &[]) else {
+        return;
+    };
+    assert_eq!(code, 0);
+    let lines: Vec<&str> = out.lines().collect();
+    let expected = if cfg!(target_os = "windows") {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else {
+        "linux"
+    };
+    assert_eq!(lines[0], expected, "platform: {out}");
+    // Exactly one is_* is true, so the disjunction is true regardless of dialect bool spelling.
+    assert!(
+        lines[1] == "true" || lines[1] == "True",
+        "is_* disjunction: {out}"
+    );
+}
+
+#[test]
+fn sys_args_parsing_flags_opts_and_positionals() {
+    let dir = sys_fixture(
+        "ax037-args",
+        "def main():\n    print(flag(\"verbose\"))\n    print(flag(\"missing\"))\n    print(opt(\"name\", \"default\"))\n    print(opt(\"absent\", \"fallback\"))\n    print(positional())\n    print(positionals())\n",
+    );
+    let Some((code, out)) = build_and_run(
+        &dir,
+        "args",
+        &["--verbose", "--name=archx", "first", "second"],
+    ) else {
+        return;
+    };
+    assert_eq!(code, 0);
+    let lines: Vec<&str> = out.lines().collect();
+    let truthy = |s: &str| s == "true" || s == "True";
+    let falsy = |s: &str| s == "false" || s == "False";
+    assert!(truthy(lines[0]), "flag verbose: {out}");
+    assert!(falsy(lines[1]), "flag missing: {out}");
+    assert_eq!(lines[2], "archx", "opt name: {out}");
+    assert_eq!(lines[3], "fallback", "opt absent: {out}");
+    assert_eq!(lines[4], "first", "positional: {out}");
+    // positionals(): both non-flag args, in order.
+    assert!(
+        lines[5].contains("first") && lines[5].contains("second"),
+        "positionals: {}",
+        lines[5]
     );
 }

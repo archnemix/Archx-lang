@@ -110,7 +110,7 @@
     #[test]
     fn lowers_hello_world_to_llvm_ir() {
         let ir = lower_src("func main():\n    print(\"Hello, Archx!\")\n").unwrap();
-        assert!(ir.contains("define i32 @main()"));
+        assert!(ir.contains("define i32 @main(i32 %argc, ptr %argv)"));
         assert!(ir.contains("Hello, Archx!"));
         assert!(ir.contains("call i32 (ptr, ...) @printf"));
     }
@@ -392,7 +392,7 @@ const RUNTIME_CORPUS: [(&str, &str); 9] = [
         for (name, src) in RUNTIME_CORPUS {
             let ir = lower_src(src).unwrap_or_else(|e| panic!("`{name}` must lower to IR: {e}"));
             assert!(
-                ir.contains("define i32 @main()"),
+                ir.contains("define i32 @main(i32 %argc, ptr %argv)"),
                 "`{name}` must produce a main entry point:\n{ir}"
             );
             assert!(

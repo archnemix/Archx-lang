@@ -216,6 +216,44 @@ pub(crate) fn dotted_of(path: &Path) -> String {
     name.to_string()
 }
 
+/// AX-037: the bundled standard library, embedded in the compiler binary. Keyed by dotted module
+/// path; `std.sys` is the process-environment module (`argv`, `exit`, `getenv`, `platform`).
+/// Adding a module here makes `import std.<name>` resolve from any project.
+const BUNDLED_STDLIB: &[(&str, &str)] = &[(
+    "std.sys",
+    include_str!("../stdlib/sys.archx.lang"),
+)];
+
+/// Materialises a bundled stdlib module to the compiler's cache directory and returns its path,
+/// so the rest of the (file-path-keyed) resolver can load it like any on-disk module. Returns
+/// `None` when `path` names no bundled module. The write happens once per compiler version; a
+/// cached copy with the right bytes is reused.
+fn bundled_stdlib_file(path: &[String]) -> Option<PathBuf> {
+    let dotted = path.join(".");
+    let source = BUNDLED_STDLIB
+        .iter()
+        .find(|(name, _)| *name == dotted)
+        .map(|(_, src)| *src)?;
+    let dir = std::env::temp_dir()
+        .join("archx-stdlib")
+        .join(env!("CARGO_PKG_VERSION"));
+    if std::fs::create_dir_all(&dir).is_err() {
+        return None;
+    }
+    let file = dir.join(format!("{}.archx.lang", dotted.replace('.', "/")));
+    if let Some(parent) = file.parent() {
+        if std::fs::create_dir_all(parent).is_err() {
+            return None;
+        }
+    }
+    // Rewrite only when the bytes differ, so a warm cache keeps a stable path and mtime.
+    let current = std::fs::read(&file).unwrap_or_default();
+    if current != source.as_bytes() && std::fs::write(&file, source).is_err() {
+        return None;
+    }
+    Some(file)
+}
+
 struct Graph<'a> {
     root_dir: PathBuf,
     dialect_override: Option<Dialect>,
@@ -260,7 +298,7 @@ impl Graph<'_> {
                     &node.path,
                     &Diagnostic::new(
                         format!(
-                            "E0507: module `{}` not found (looked for `{}` next to `{}` and in the project root `{}`)",
+                            "E0507: module `{}` not found (looked for `{}` next to `{}` and in the project root `{}`; the bundled standard library provides only `std.sys`)",
                             decl.path.join("."),
                             decl.path.join("/"),
                             node.path
@@ -354,6 +392,11 @@ impl Graph<'_> {
 
     /// The file for dotted path `a.b`, importer directory first, then the root directory;
     /// `<base>/a/b.<ext>` before `<base>/a/b/__init__.<ext>`. First existing candidate wins.
+    ///
+    /// AX-037: a `std.*` path that no on-disk candidate satisfies falls back to the compiler's
+    /// bundled standard library (embedded via `include_str!`, materialised to a cache directory).
+    /// A real `std/` next to the importer or in the project root therefore *shadows* the bundled
+    /// module — the search order is unchanged, the bundled copy is only the last resort.
     fn find_module_file(&self, importer: usize, path: &[String]) -> Option<PathBuf> {
         let rel: PathBuf = path.iter().map(|s| s.as_str()).collect();
         let importer_dir = self.nodes[importer]
@@ -382,7 +425,7 @@ impl Graph<'_> {
                 }
             }
         }
-        None
+        bundled_stdlib_file(path)
     }
 
     /// The names one import introduces into the importing module, and their consistency: a

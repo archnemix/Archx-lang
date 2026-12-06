@@ -123,6 +123,10 @@ pub struct GraphImports {
     pub consts: Vec<crate::ast::GlobalConst>,
     pub inits: Vec<String>,
     pub is_root: bool,
+    /// AX-037: whether `std.sys` is linked into this program. Only then does the root's `main`
+    /// emit the `@__archx_sys_init(argc, argv)` call — the symbol is defined in the `std.sys`
+    /// object, so emitting the call without linking that object would fail the link.
+    pub uses_sys: bool,
 }
 
 impl GraphImports {
@@ -203,6 +207,7 @@ fn lower_module(
     let extern_consts = &imports.extern_consts;
     let inits = &imports.inits;
     let is_root = imports.is_root;
+    let uses_sys = imports.uses_sys;
     // AX-034: grafted definitions (imported types/templates and their private dependencies)
     // join the program as private members before any analysis runs, so the monomorphizer and
     // method tables treat them exactly like definitions written in this module.
@@ -702,13 +707,26 @@ fn lower_module(
         }
     }
 
+    let mut extern_symbol_seed: std::collections::BTreeMap<String, String> = externs
+        .iter()
+        .map(|e| (e.local_name.clone(), e.symbol.clone()))
+        .collect();
+
+    // AX-037 (`std.sys`): the stdlib module's wrappers call compiler-emitted intrinsics
+    // (`__archx_sys_*`) that have no Archx source body — the process boundary cannot be expressed
+    // in the language (there is no raw-pointer type). Inject their signatures and identity symbols
+    // here, in the module that *is* `std.sys`, so the wrappers typecheck and emit like any other
+    // extern call while the definitions come from `emit_sys_runtime`. Symbols are unmangled
+    // (`@__archx_sys_*`, not `@archx_fn_3_sys_...`) so the runtime IR and the call sites agree.
+    if module == "std.sys" {
+        inject_sys_intrinsics(&mut sigs, &mut extern_symbol_seed);
+    }
+
     let mut cg = Codegen {
-        extern_symbols: externs
-            .iter()
-            .map(|e| (e.local_name.clone(), e.symbol.clone()))
-            .collect(),
+        extern_symbols: extern_symbol_seed,
         graph_inits: inits.to_vec(),
         requires_main: is_root,
+        uses_sys,
         module: module.to_string(),
         dialect: program.dialect.dialect,
         visibility,
@@ -992,6 +1010,12 @@ fn lower_module(
         if declared.insert(init.as_str()) {
             let _ = writeln!(out, "declare fastcc void {init}()");
         }
+    }
+    // AX-037: the root's `main` also seeds `std.sys` with `argc`/`argv`; the definition lives in
+    // the `std.sys` object's compiler-emitted runtime, so the declare is emitted only when that
+    // module is linked in.
+    if is_root && cg.uses_sys {
+        out.push_str("declare fastcc void @__archx_sys_init(i64, ptr)\n");
     }
     if cg.used_vec_type
         || cg.used_str_type
@@ -1496,6 +1520,8 @@ pub(super) struct Codegen {
     /// Mangled module-init symbols the root's `main` calls before user code, in topological
     /// order (a dependency's top-level statements are its initialization, like Python imports).
     pub(super) graph_inits: Vec<String>,
+    /// AX-037: whether `std.sys` is linked in — gates the `@__archx_sys_init` call + declare.
+    pub(super) uses_sys: bool,
     /// Only the root module must define `main`; a dependency is a library.
     pub(super) requires_main: bool,
     /// The dotted module name (`pkg.tools`) every emitted symbol is qualified with (AX-031):
@@ -1737,8 +1763,12 @@ impl Codegen {
         };
 
         let mut header = String::new();
-        if self.is_main && self.requires_main {
-            let _ = write!(header, "define i32 @main(");
+        // AX-037: the root's C `main` takes `argc`/`argv` so `std.sys` can be initialised with the
+        // real command line before any user code runs. The signature is complete here (the user
+        // `main` never declares parameters), so the params loop and trailing `) {` are skipped.
+        let main_takes_argv = self.is_main && self.requires_main;
+        if main_takes_argv {
+            let _ = write!(header, "define i32 @main(i32 %argc, ptr %argv) {{");
         } else if self.is_main {
             // A dependency module's script-`main` is its initialization: the entry point is the
             // root's `main`, and this body runs from it (AX-033). External so the root can call.
@@ -1764,13 +1794,15 @@ impl Codegen {
                 mangle(&self.module, &func.name)
             );
         }
-        for (i, param) in func.params.iter().enumerate() {
-            if i > 0 {
-                header.push_str(", ");
+        if !main_takes_argv {
+            for (i, param) in func.params.iter().enumerate() {
+                if i > 0 {
+                    header.push_str(", ");
+                }
+                let _ = write!(header, "{} %arg.{}", ir_type(&param.ty), param.name);
             }
-            let _ = write!(header, "{} %arg.{}", ir_type(&param.ty), param.name);
+            header.push_str(") {");
         }
-        header.push_str(") {");
 
         let mut body = String::new();
         if stmts_use_region(&func.body) {
@@ -1823,6 +1855,15 @@ impl Codegen {
         // `main` is the module entry point, so module-level `global` assignments run here first,
         // in source order, before any user statement (Python's module-execution order).
         if self.is_main {
+            // AX-037: hand the real command line to `std.sys` before anything else. The symbol is
+            // defined only in the `std.sys` object's runtime, so the call is emitted only when the
+            // program actually links that module (see `uses_sys`); the matching `declare` is seeded
+            // alongside the dependency-init declares.
+            if self.requires_main && self.uses_sys {
+                body.push_str(
+                    "  %argc64 = sext i32 %argc to i64\n  call fastcc void @__archx_sys_init(i64 %argc64, ptr %argv)\n",
+                );
+            }
             self.gen_module_globals_init(&mut body)?;
             // AX-033: a dependency's top-level statements are its initialization. The root's
             // `main` runs every imported module's `__archx_init_*` once, dependencies first —
@@ -2030,6 +2071,46 @@ pub fn mangle_public_fn(module: &str, name: &str) -> String {
 /// root's `main` to call (AX-033).
 pub fn mangle_init_fn(module: &str) -> String {
     mangle_init(module)
+}
+
+/// AX-037: the `__archx_sys_*` intrinsics that back `stdlib/sys.archx.lang`, injected into the
+/// `std.sys` module's signature table and extern-symbol map so its source wrappers typecheck and
+/// emit exactly like cross-module calls. The definitions are compiler-emitted (`emit_sys_runtime`)
+/// under the same unmangled `@__archx_sys_*` names. Archx has no raw-pointer type, so the whole
+/// surface is expressed in `int` / `bool` / `str` / `list[str]`; the pointer work stays in IR.
+fn inject_sys_intrinsics(
+    sigs: &mut HashMap<String, FuncSig>,
+    extern_symbols: &mut std::collections::BTreeMap<String, String>,
+) {
+    use Type::*;
+    let list_str = || Array(Box::new(Str));
+    // (name, params, ret). `None` ret lowers to `void`. Parameter names are unused (no defaults,
+    // no keyword calls into intrinsics), so a single conventional name per slot is enough.
+    let table: &[(&str, Vec<Type>, Option<Type>)] = &[
+        ("__archx_sys_argc", vec![], Some(Int)),
+        ("__archx_sys_argv_list", vec![], Some(list_str())),
+        ("__archx_sys_arg_str", vec![Int], Some(Str)),
+        ("__archx_sys_env_get", vec![Str], Some(Str)),
+        ("__archx_sys_env_has", vec![Str], Some(Bool)),
+        ("__archx_sys_env_set", vec![Str, Str, Bool], Some(Int)),
+        ("__archx_sys_env_unset", vec![Str], Some(Int)),
+        ("__archx_sys_exit", vec![Int], None),
+        ("__archx_sys_abort", vec![], None),
+        ("__archx_sys_platform", vec![], Some(Str)),
+    ];
+    for (name, params, ret) in table {
+        let param_names = (0..params.len()).map(|i| format!("a{i}")).collect();
+        sigs.insert(
+            name.to_string(),
+            FuncSig {
+                params: params.clone(),
+                param_names,
+                defaults: vec![None; params.len()],
+                ret: ret.clone(),
+            },
+        );
+        extern_symbols.insert(name.to_string(), format!("@{name}"));
+    }
 }
 
 /// A module-init symbol (`@archx_init_4_util`): the entry point of a script module's

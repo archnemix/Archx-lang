@@ -100,6 +100,19 @@ impl Codegen {
         if self.used_print_float {
             self.used_print_inline = true;
         }
+        // AX-037 (`std.sys`): the sys runtime builds ArchxStr values from raw argv/env bytes and
+        // returns a `list[str]`, so it needs the slice constructor, the vector/string types, and
+        // the allocation + OOM infrastructure regardless of which source-level builtins appear in
+        // `stdlib/sys.archx.lang`.
+        if self.module == "std.sys" {
+            self.used_str_from_slice = true;
+            self.used_malloc = true;
+            self.used_realloc = true;
+            self.used_memcpy = true;
+            self.used_oom_fail = true;
+            self.used_str_type = true;
+            self.used_vec_type = true;
+        }
     }
 
     pub(super) fn emit_pythonic_runtime_helpers(&self, out: &mut String) {
