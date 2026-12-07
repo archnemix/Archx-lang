@@ -1,2 +1,12 @@
 == verifying emitted IR for every example, benchmark and runtime corpus ==
-verified 29 modules, 0 failures
+FAIL (verify) examples/stdlib_tour_native.archx.lang
+    /tmp/tmp.TWNKCbOOpu/stdlib_tour_native.ll:1668:1: error: expected top-level entity
+     1668 | source_filename = "math.archx.lang"
+          | ^
+    1 error generated.
+FAIL (verify) examples/stdlib_tour_pythonic.archx.lang
+    /tmp/tmp.TWNKCbOOpu/stdlib_tour_pythonic.ll:1668:1: error: expected top-level entity
+     1668 | source_filename = "math.archx.lang"
+          | ^
+    1 error generated.
+verified 29 modules, 1 failures
