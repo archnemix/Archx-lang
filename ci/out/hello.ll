@@ -14,7 +14,8 @@ define i32 @main(i32 %argc, ptr %argv) {
 entry:
   %t0 = call i32 (ptr, ...) @printf(ptr @.fmt.str, ptr @.str.0)
   %t1 = call i32 (ptr, ...) @printf(ptr @.fmt.str, ptr @.str.1)
-  %t2 = call i32 (ptr, ...) @printf(ptr @.fmt.int, i64 42)
+  %t2 = mul nsw i64 6, 7
+  %t3 = call i32 (ptr, ...) @printf(ptr @.fmt.int, i64 %t2)
   ret i32 0
 }
 

@@ -12,7 +12,7 @@ define noundef i32 @main(i32 %argc, ptr readnone captures(none) %argv) local_unn
 entry:
   %puts = tail call i32 @puts(ptr nonnull dereferenceable(1) @.str.0)
   %puts1 = tail call i32 @puts(ptr nonnull dereferenceable(1) @.str.1)
-  %t2 = tail call i32 (ptr, ...) @printf(ptr nonnull dereferenceable(1) @.fmt.int, i64 42)
+  %t3 = tail call i32 (ptr, ...) @printf(ptr nonnull dereferenceable(1) @.fmt.int, i64 42)
   ret i32 0
 }
 

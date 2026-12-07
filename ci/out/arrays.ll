@@ -361,8 +361,8 @@ entry:
   %var.stack.34 = alloca %ArchxVec, align 8
   %for.i.35 = alloca i64, align 8
   %for.last.i.36 = alloca i64, align 8
-  %print.idx.98 = alloca i64, align 8
-  %var.grade.137 = alloca %ArchxStr, align 8
+  %print.idx.96 = alloca i64, align 8
+  %var.grade.135 = alloca %ArchxStr, align 8
   %t0 = call noalias align 16 ptr @malloc(i64 32)
   %t1 = icmp eq ptr %t0, null
   br i1 %t1, label %alloc.oom.1, label %alloc.ok.0
@@ -434,219 +434,212 @@ for.cond.9:
 for.body.10:
   store i64 %t37, ptr %for.last.i.36, align 8
   %t39 = load i64, ptr %for.last.i.36, align 8
-  %t40 = call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t39, i64 10)
-  %t41 = extractvalue { i64, i1 } %t40, 0
-  %t42 = extractvalue { i64, i1 } %t40, 1
-  br i1 %t42, label %overflow.mul.13, label %overflow.ok.14
-overflow.mul.13:
-  call void @archx_int_overflow_fail()
-  unreachable
-overflow.ok.14:
-  %t43 = load %ArchxVec, ptr %var.stack.34, align 8
-  %t44 = extractvalue %ArchxVec %t43, 0
-  %t45 = extractvalue %ArchxVec %t43, 1
-  %t46 = extractvalue %ArchxVec %t43, 2
-  %t47 = icmp slt i64 %t45, 0
-  %t48 = sub nsw i64 0, %t45
-  %t49 = select i1 %t47, i64 %t48, i64 %t45
-  %t50 = icmp sge i64 %t44, %t49
-  br i1 %t50, label %push.grow.15, label %push.store.16
-push.grow.15:
-  %t51 = icmp sge i64 %t44, 140737488355328
-  br i1 %t51, label %push.oom.17, label %push.calc.18
-push.oom.17:
+  %t40 = mul nsw i64 %t39, 10
+  %t41 = load %ArchxVec, ptr %var.stack.34, align 8
+  %t42 = extractvalue %ArchxVec %t41, 0
+  %t43 = extractvalue %ArchxVec %t41, 1
+  %t44 = extractvalue %ArchxVec %t41, 2
+  %t45 = icmp slt i64 %t43, 0
+  %t46 = sub nsw i64 0, %t43
+  %t47 = select i1 %t45, i64 %t46, i64 %t43
+  %t48 = icmp sge i64 %t42, %t47
+  br i1 %t48, label %push.grow.13, label %push.store.14
+push.grow.13:
+  %t49 = icmp sge i64 %t42, 140737488355328
+  br i1 %t49, label %push.oom.15, label %push.calc.16
+push.oom.15:
   call void @archx_oom_fail()
   unreachable
-push.calc.18:
-  %t52 = icmp eq i64 %t49, 0
-  %t53 = shl i64 %t49, 1
-  %t54 = select i1 %t52, i64 4, i64 %t53
-  %t55 = icmp sgt i64 %t54, 140737488355328
-  %t56 = select i1 %t55, i64 140737488355328, i64 %t54
-  %t57 = call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t56, i64 8)
-  %t58 = extractvalue { i64, i1 } %t57, 0
-  %t59 = extractvalue { i64, i1 } %t57, 1
-  br i1 %t59, label %mul.oom.19, label %mul.ok.20
-mul.oom.19:
+push.calc.16:
+  %t50 = icmp eq i64 %t47, 0
+  %t51 = shl i64 %t47, 1
+  %t52 = select i1 %t50, i64 4, i64 %t51
+  %t53 = icmp sgt i64 %t52, 140737488355328
+  %t54 = select i1 %t53, i64 140737488355328, i64 %t52
+  %t55 = call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t54, i64 8)
+  %t56 = extractvalue { i64, i1 } %t55, 0
+  %t57 = extractvalue { i64, i1 } %t55, 1
+  br i1 %t57, label %mul.oom.17, label %mul.ok.18
+mul.oom.17:
   call void @archx_oom_fail()
   unreachable
-mul.ok.20:
-  %t60 = icmp eq i64 %t58, 0
-  %t61 = select i1 %t60, i64 1, i64 %t58
-  br i1 %t47, label %push.grow.from_reg.21, label %push.grow.from_heap.22
-push.grow.from_reg.21:
-  %t62 = call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t44, i64 8)
-  %t63 = extractvalue { i64, i1 } %t62, 0
-  %t64 = extractvalue { i64, i1 } %t62, 1
-  br i1 %t64, label %mul.oom.23, label %mul.ok.24
-mul.oom.23:
+mul.ok.18:
+  %t58 = icmp eq i64 %t56, 0
+  %t59 = select i1 %t58, i64 1, i64 %t56
+  br i1 %t45, label %push.grow.from_reg.19, label %push.grow.from_heap.20
+push.grow.from_reg.19:
+  %t60 = call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t42, i64 8)
+  %t61 = extractvalue { i64, i1 } %t60, 0
+  %t62 = extractvalue { i64, i1 } %t60, 1
+  br i1 %t62, label %mul.oom.21, label %mul.ok.22
+mul.oom.21:
   call void @archx_oom_fail()
   unreachable
-mul.ok.24:
-  %t65 = icmp eq i64 %t63, 0
-  %t66 = select i1 %t65, i64 1, i64 %t63
-  %t67 = call noalias align 16 ptr @malloc(i64 %t61)
-  %t68 = icmp eq ptr %t67, null
-  br i1 %t68, label %alloc.oom.26, label %alloc.ok.25
-alloc.oom.26:
+mul.ok.22:
+  %t63 = icmp eq i64 %t61, 0
+  %t64 = select i1 %t63, i64 1, i64 %t61
+  %t65 = call noalias align 16 ptr @malloc(i64 %t59)
+  %t66 = icmp eq ptr %t65, null
+  br i1 %t66, label %alloc.oom.24, label %alloc.ok.23
+alloc.oom.24:
   call void @archx_oom_fail()
   unreachable
-alloc.ok.25:
-  %t69 = icmp sgt i64 %t66, 0
-  br i1 %t69, label %push.reg.copy.27, label %push.reg.copied.28
-push.reg.copy.27:
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %t67, ptr align 8 %t46, i64 %t66, i1 false)
-  br label %push.reg.copied.28
-push.reg.copied.28:
-  %t70 = insertvalue %ArchxVec poison, i64 %t44, 0
-  %t71 = insertvalue %ArchxVec %t70, i64 %t56, 1
-  %t72 = insertvalue %ArchxVec %t71, ptr %t67, 2
-  store %ArchxVec %t72, ptr %var.stack.34, align 8
-  br label %push.store.16
-push.grow.from_heap.22:
-  %t73 = call align 16 ptr @realloc(ptr %t46, i64 %t61)
-  %t74 = icmp eq ptr %t73, null
-  br i1 %t74, label %realloc.oom.30, label %realloc.ok.29
-realloc.oom.30:
+alloc.ok.23:
+  %t67 = icmp sgt i64 %t64, 0
+  br i1 %t67, label %push.reg.copy.25, label %push.reg.copied.26
+push.reg.copy.25:
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %t65, ptr align 8 %t44, i64 %t64, i1 false)
+  br label %push.reg.copied.26
+push.reg.copied.26:
+  %t68 = insertvalue %ArchxVec poison, i64 %t42, 0
+  %t69 = insertvalue %ArchxVec %t68, i64 %t54, 1
+  %t70 = insertvalue %ArchxVec %t69, ptr %t65, 2
+  store %ArchxVec %t70, ptr %var.stack.34, align 8
+  br label %push.store.14
+push.grow.from_heap.20:
+  %t71 = call align 16 ptr @realloc(ptr %t44, i64 %t59)
+  %t72 = icmp eq ptr %t71, null
+  br i1 %t72, label %realloc.oom.28, label %realloc.ok.27
+realloc.oom.28:
   call void @archx_oom_fail()
   unreachable
-realloc.ok.29:
-  %t75 = insertvalue %ArchxVec poison, i64 %t44, 0
-  %t76 = insertvalue %ArchxVec %t75, i64 %t56, 1
-  %t77 = insertvalue %ArchxVec %t76, ptr %t73, 2
-  store %ArchxVec %t77, ptr %var.stack.34, align 8
-  br label %push.store.16
-push.store.16:
-  %t78 = load %ArchxVec, ptr %var.stack.34, align 8
-  %t79 = extractvalue %ArchxVec %t78, 2
-  %t80 = getelementptr inbounds i64, ptr %t79, i64 %t44
-  store i64 %t41, ptr %t80, align 8
-  %t81 = add nsw i64 %t44, 1
-  %t82 = insertvalue %ArchxVec %t78, i64 %t81, 0
-  store %ArchxVec %t82, ptr %var.stack.34, align 8
+realloc.ok.27:
+  %t73 = insertvalue %ArchxVec poison, i64 %t42, 0
+  %t74 = insertvalue %ArchxVec %t73, i64 %t54, 1
+  %t75 = insertvalue %ArchxVec %t74, ptr %t71, 2
+  store %ArchxVec %t75, ptr %var.stack.34, align 8
+  br label %push.store.14
+push.store.14:
+  %t76 = load %ArchxVec, ptr %var.stack.34, align 8
+  %t77 = extractvalue %ArchxVec %t76, 2
+  %t78 = getelementptr inbounds i64, ptr %t77, i64 %t42
+  store i64 %t40, ptr %t78, align 8
+  %t79 = add nsw i64 %t42, 1
+  %t80 = insertvalue %ArchxVec %t76, i64 %t79, 0
+  store %ArchxVec %t80, ptr %var.stack.34, align 8
   br label %for.step.11
 for.step.11:
-  %t83 = load i64, ptr %for.i.35, align 8
-  %t84 = add nsw i64 %t83, 1
-  store i64 %t84, ptr %for.i.35, align 8
+  %t81 = load i64, ptr %for.i.35, align 8
+  %t82 = add nsw i64 %t81, 1
+  store i64 %t82, ptr %for.i.35, align 8
   br label %for.cond.9
 for.end.12:
-  %t85 = load %ArchxVec, ptr %var.stack.34, align 8
-  %t86 = extractvalue %ArchxVec %t85, 0
-  %t87 = icmp sle i64 %t86, 0
-  br i1 %t87, label %pop.empty.32, label %pop.ok.31
-pop.empty.32:
+  %t83 = load %ArchxVec, ptr %var.stack.34, align 8
+  %t84 = extractvalue %ArchxVec %t83, 0
+  %t85 = icmp sle i64 %t84, 0
+  br i1 %t85, label %pop.empty.30, label %pop.ok.29
+pop.empty.30:
   call void @archx_pop_empty_fail()
   unreachable
-pop.ok.31:
-  %t88 = sub nsw i64 %t86, 1
-  %t89 = extractvalue %ArchxVec %t85, 2
-  %t90 = getelementptr inbounds i64, ptr %t89, i64 %t88
-  %t91 = load i64, ptr %t90, align 8
-  %t92 = insertvalue %ArchxVec %t85, i64 %t88, 0
-  store %ArchxVec %t92, ptr %var.stack.34, align 8
-  %t93 = call i32 (ptr, ...) @printf(ptr @.fmt.int, i64 %t91)
-  %t94 = load %ArchxVec, ptr %var.stack.34, align 8
-  %t95 = call i32 (ptr, ...) @printf(ptr @.fmt.lbrack)
-  %t96 = extractvalue %ArchxVec %t94, 0
-  %t97 = extractvalue %ArchxVec %t94, 2
-  store i64 0, ptr %print.idx.98, align 8
-  br label %print.cond.33
-print.cond.33:
-  %t99 = load i64, ptr %print.idx.98, align 8
-  %t100 = icmp slt i64 %t99, %t96
-  br i1 %t100, label %print.body.34, label %print.end.37
-print.body.34:
-  %t101 = icmp sgt i64 %t99, 0
-  br i1 %t101, label %print.sep.35, label %print.elem.36
-print.sep.35:
-  %t102 = call i32 (ptr, ...) @printf(ptr @.fmt.sep)
-  br label %print.elem.36
-print.elem.36:
-  %t103 = getelementptr inbounds i64, ptr %t97, i64 %t99
-  %t104 = load i64, ptr %t103, align 8
-  %t105 = call i32 (ptr, ...) @printf(ptr @.fmt.int.elem, i64 %t104)
-  %t106 = add nsw i64 %t99, 1
-  store i64 %t106, ptr %print.idx.98, align 8
-  br label %print.cond.33
-print.end.37:
-  %t107 = call i32 (ptr, ...) @printf(ptr @.fmt.rbrack)
-  %t108 = call noalias align 16 ptr @malloc(i64 32)
-  %t109 = icmp eq ptr %t108, null
-  br i1 %t109, label %alloc.oom.39, label %alloc.ok.38
+pop.ok.29:
+  %t86 = sub nsw i64 %t84, 1
+  %t87 = extractvalue %ArchxVec %t83, 2
+  %t88 = getelementptr inbounds i64, ptr %t87, i64 %t86
+  %t89 = load i64, ptr %t88, align 8
+  %t90 = insertvalue %ArchxVec %t83, i64 %t86, 0
+  store %ArchxVec %t90, ptr %var.stack.34, align 8
+  %t91 = call i32 (ptr, ...) @printf(ptr @.fmt.int, i64 %t89)
+  %t92 = load %ArchxVec, ptr %var.stack.34, align 8
+  %t93 = call i32 (ptr, ...) @printf(ptr @.fmt.lbrack)
+  %t94 = extractvalue %ArchxVec %t92, 0
+  %t95 = extractvalue %ArchxVec %t92, 2
+  store i64 0, ptr %print.idx.96, align 8
+  br label %print.cond.31
+print.cond.31:
+  %t97 = load i64, ptr %print.idx.96, align 8
+  %t98 = icmp slt i64 %t97, %t94
+  br i1 %t98, label %print.body.32, label %print.end.35
+print.body.32:
+  %t99 = icmp sgt i64 %t97, 0
+  br i1 %t99, label %print.sep.33, label %print.elem.34
+print.sep.33:
+  %t100 = call i32 (ptr, ...) @printf(ptr @.fmt.sep)
+  br label %print.elem.34
+print.elem.34:
+  %t101 = getelementptr inbounds i64, ptr %t95, i64 %t97
+  %t102 = load i64, ptr %t101, align 8
+  %t103 = call i32 (ptr, ...) @printf(ptr @.fmt.int.elem, i64 %t102)
+  %t104 = add nsw i64 %t97, 1
+  store i64 %t104, ptr %print.idx.96, align 8
+  br label %print.cond.31
+print.end.35:
+  %t105 = call i32 (ptr, ...) @printf(ptr @.fmt.rbrack)
+  %t106 = call noalias align 16 ptr @malloc(i64 32)
+  %t107 = icmp eq ptr %t106, null
+  br i1 %t107, label %alloc.oom.37, label %alloc.ok.36
+alloc.oom.37:
+  call void @archx_oom_fail()
+  unreachable
+alloc.ok.36:
+  %t108 = getelementptr inbounds i64, ptr %t106, i64 0
+  store i64 1, ptr %t108, align 8
+  %t109 = getelementptr inbounds i64, ptr %t106, i64 1
+  store i64 2, ptr %t109, align 8
+  %t110 = getelementptr inbounds i64, ptr %t106, i64 2
+  store i64 3, ptr %t110, align 8
+  %t111 = getelementptr inbounds i64, ptr %t106, i64 3
+  store i64 4, ptr %t111, align 8
+  %t112 = insertvalue %ArchxVec poison, i64 4, 0
+  %t113 = insertvalue %ArchxVec %t112, i64 4, 1
+  %t114 = insertvalue %ArchxVec %t113, ptr %t106, 2
+  %t115 = call noalias align 16 ptr @malloc(i64 32)
+  %t116 = icmp eq ptr %t115, null
+  br i1 %t116, label %alloc.oom.39, label %alloc.ok.38
 alloc.oom.39:
   call void @archx_oom_fail()
   unreachable
 alloc.ok.38:
-  %t110 = getelementptr inbounds i64, ptr %t108, i64 0
-  store i64 1, ptr %t110, align 8
-  %t111 = getelementptr inbounds i64, ptr %t108, i64 1
-  store i64 2, ptr %t111, align 8
-  %t112 = getelementptr inbounds i64, ptr %t108, i64 2
-  store i64 3, ptr %t112, align 8
-  %t113 = getelementptr inbounds i64, ptr %t108, i64 3
-  store i64 4, ptr %t113, align 8
-  %t114 = insertvalue %ArchxVec poison, i64 4, 0
-  %t115 = insertvalue %ArchxVec %t114, i64 4, 1
-  %t116 = insertvalue %ArchxVec %t115, ptr %t108, 2
-  %t117 = call noalias align 16 ptr @malloc(i64 32)
-  %t118 = icmp eq ptr %t117, null
-  br i1 %t118, label %alloc.oom.41, label %alloc.ok.40
-alloc.oom.41:
-  call void @archx_oom_fail()
-  unreachable
-alloc.ok.40:
-  %t119 = getelementptr inbounds i64, ptr %t117, i64 0
-  store i64 10, ptr %t119, align 8
-  %t120 = getelementptr inbounds i64, ptr %t117, i64 1
-  store i64 20, ptr %t120, align 8
-  %t121 = getelementptr inbounds i64, ptr %t117, i64 2
-  store i64 30, ptr %t121, align 8
-  %t122 = getelementptr inbounds i64, ptr %t117, i64 3
-  store i64 40, ptr %t122, align 8
-  %t123 = insertvalue %ArchxVec poison, i64 4, 0
-  %t124 = insertvalue %ArchxVec %t123, i64 4, 1
-  %t125 = insertvalue %ArchxVec %t124, ptr %t117, 2
-  %t126 = call fastcc i64 @archx_fn_6_arrays_3_dot(%ArchxVec %t116, %ArchxVec %t125)
-  %t127 = call i32 (ptr, ...) @printf(ptr @.fmt.int, i64 %t126)
-  %t128 = extractvalue %ArchxVec %t125, 1
-  %t129 = icmp sgt i64 %t128, 0
-  br i1 %t129, label %drop.vec.free.42, label %drop.vec.done.43
+  %t117 = getelementptr inbounds i64, ptr %t115, i64 0
+  store i64 10, ptr %t117, align 8
+  %t118 = getelementptr inbounds i64, ptr %t115, i64 1
+  store i64 20, ptr %t118, align 8
+  %t119 = getelementptr inbounds i64, ptr %t115, i64 2
+  store i64 30, ptr %t119, align 8
+  %t120 = getelementptr inbounds i64, ptr %t115, i64 3
+  store i64 40, ptr %t120, align 8
+  %t121 = insertvalue %ArchxVec poison, i64 4, 0
+  %t122 = insertvalue %ArchxVec %t121, i64 4, 1
+  %t123 = insertvalue %ArchxVec %t122, ptr %t115, 2
+  %t124 = call fastcc i64 @archx_fn_6_arrays_3_dot(%ArchxVec %t114, %ArchxVec %t123)
+  %t125 = call i32 (ptr, ...) @printf(ptr @.fmt.int, i64 %t124)
+  %t126 = extractvalue %ArchxVec %t123, 1
+  %t127 = icmp sgt i64 %t126, 0
+  br i1 %t127, label %drop.vec.free.40, label %drop.vec.done.41
+drop.vec.free.40:
+  %t128 = extractvalue %ArchxVec %t123, 2
+  call void @free(ptr %t128)
+  br label %drop.vec.done.41
+drop.vec.done.41:
+  %t129 = extractvalue %ArchxVec %t114, 1
+  %t130 = icmp sgt i64 %t129, 0
+  br i1 %t130, label %drop.vec.free.42, label %drop.vec.done.43
 drop.vec.free.42:
-  %t130 = extractvalue %ArchxVec %t125, 2
-  call void @free(ptr %t130)
+  %t131 = extractvalue %ArchxVec %t114, 2
+  call void @free(ptr %t131)
   br label %drop.vec.done.43
 drop.vec.done.43:
-  %t131 = extractvalue %ArchxVec %t116, 1
-  %t132 = icmp sgt i64 %t131, 0
-  br i1 %t132, label %drop.vec.free.44, label %drop.vec.done.45
+  %t132 = call fastcc i64 @archx_fn_6_arrays_11_sieve_count(i64 100)
+  %t133 = call i32 (ptr, ...) @printf(ptr @.fmt.int, i64 %t132)
+  %t134 = call fastcc %ArchxStr @archx_fn_6_arrays_8_classify(i64 85)
+  store %ArchxStr %t134, ptr %var.grade.135, align 8
+  %t136 = load %ArchxStr, ptr %var.grade.135, align 8
+  call fastcc void @archx_str_print(%ArchxStr %t136, i1 true)
+  %t137 = load %ArchxStr, ptr %var.grade.135, align 8
+  %t138 = call fastcc i1 @archx_str_eq(%ArchxStr %t137, %ArchxStr { i64 283467841537, i64 0 })
+  %t139 = select i1 %t138, ptr @.str.true, ptr @.str.false
+  %t140 = call i32 (ptr, ...) @printf(ptr @.fmt.str, ptr %t139)
+  %t141 = call i32 (ptr, ...) @printf(ptr @.fmt.int, i64 5)
+  %t142 = load %ArchxStr, ptr %var.grade.135, align 8
+  call fastcc void @archx_str_drop(%ArchxStr %t142)
+  %t143 = load %ArchxVec, ptr %var.stack.34, align 8
+  %t144 = extractvalue %ArchxVec %t143, 1
+  %t145 = icmp sgt i64 %t144, 0
+  br i1 %t145, label %drop.vec.free.44, label %drop.vec.done.45
 drop.vec.free.44:
-  %t133 = extractvalue %ArchxVec %t116, 2
-  call void @free(ptr %t133)
+  %t146 = extractvalue %ArchxVec %t143, 2
+  call void @free(ptr %t146)
   br label %drop.vec.done.45
 drop.vec.done.45:
-  %t134 = call fastcc i64 @archx_fn_6_arrays_11_sieve_count(i64 100)
-  %t135 = call i32 (ptr, ...) @printf(ptr @.fmt.int, i64 %t134)
-  %t136 = call fastcc %ArchxStr @archx_fn_6_arrays_8_classify(i64 85)
-  store %ArchxStr %t136, ptr %var.grade.137, align 8
-  %t138 = load %ArchxStr, ptr %var.grade.137, align 8
-  call fastcc void @archx_str_print(%ArchxStr %t138, i1 true)
-  %t139 = load %ArchxStr, ptr %var.grade.137, align 8
-  %t140 = call fastcc i1 @archx_str_eq(%ArchxStr %t139, %ArchxStr { i64 283467841537, i64 0 })
-  %t141 = select i1 %t140, ptr @.str.true, ptr @.str.false
-  %t142 = call i32 (ptr, ...) @printf(ptr @.fmt.str, ptr %t141)
-  %t143 = call i32 (ptr, ...) @printf(ptr @.fmt.int, i64 5)
-  %t144 = load %ArchxStr, ptr %var.grade.137, align 8
-  call fastcc void @archx_str_drop(%ArchxStr %t144)
-  %t145 = load %ArchxVec, ptr %var.stack.34, align 8
-  %t146 = extractvalue %ArchxVec %t145, 1
-  %t147 = icmp sgt i64 %t146, 0
-  br i1 %t147, label %drop.vec.free.46, label %drop.vec.done.47
-drop.vec.free.46:
-  %t148 = extractvalue %ArchxVec %t145, 2
-  call void @free(ptr %t148)
-  br label %drop.vec.done.47
-drop.vec.done.47:
   call void @free(ptr %t9)
   ret i32 0
 }

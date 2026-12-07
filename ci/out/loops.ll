@@ -154,47 +154,40 @@ for.body.22:
   store i64 %t36, ptr %for.last.j.35, align 8
   %t38 = load i64, ptr %for.last.i.31, align 8
   %t39 = load i64, ptr %for.last.j.35, align 8
-  %t40 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t38, i64 %t39)
-  %t41 = extractvalue { i64, i1 } %t40, 0
-  %t42 = extractvalue { i64, i1 } %t40, 1
-  br i1 %t42, label %overflow.add.25, label %overflow.ok.26
-overflow.add.25:
+  %t40 = add nsw i64 %t38, %t39
+  %t41 = icmp eq i64 %t40, 9
+  br i1 %t41, label %if.then.25, label %if.else.26
+if.then.25:
+  %t42 = load i64, ptr %var.pairs.29, align 8
+  %t43 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t42, i64 1)
+  %t44 = extractvalue { i64, i1 } %t43, 0
+  %t45 = extractvalue { i64, i1 } %t43, 1
+  br i1 %t45, label %overflow.add.28, label %overflow.ok.29
+overflow.add.28:
   call void @archx_int_overflow_fail()
   unreachable
-overflow.ok.26:
-  %t43 = icmp eq i64 %t41, 9
-  br i1 %t43, label %if.then.27, label %if.else.28
-if.then.27:
-  %t44 = load i64, ptr %var.pairs.29, align 8
-  %t45 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t44, i64 1)
-  %t46 = extractvalue { i64, i1 } %t45, 0
-  %t47 = extractvalue { i64, i1 } %t45, 1
-  br i1 %t47, label %overflow.add.30, label %overflow.ok.31
-overflow.add.30:
-  call void @archx_int_overflow_fail()
-  unreachable
-overflow.ok.31:
-  store i64 %t46, ptr %var.pairs.29, align 8
-  br label %if.merge.29
-if.else.28:
-  br label %if.merge.29
-if.merge.29:
+overflow.ok.29:
+  store i64 %t44, ptr %var.pairs.29, align 8
+  br label %if.merge.27
+if.else.26:
+  br label %if.merge.27
+if.merge.27:
   br label %for.step.23
 for.step.23:
-  %t48 = load i64, ptr %for.j.34, align 8
-  %t49 = add nsw i64 %t48, 1
-  store i64 %t49, ptr %for.j.34, align 8
+  %t46 = load i64, ptr %for.j.34, align 8
+  %t47 = add nsw i64 %t46, 1
+  store i64 %t47, ptr %for.j.34, align 8
   br label %for.cond.21
 for.end.24:
   br label %for.step.19
 for.step.19:
-  %t50 = load i64, ptr %for.i.30, align 8
-  %t51 = add nsw i64 %t50, 1
-  store i64 %t51, ptr %for.i.30, align 8
+  %t48 = load i64, ptr %for.i.30, align 8
+  %t49 = add nsw i64 %t48, 1
+  store i64 %t49, ptr %for.i.30, align 8
   br label %for.cond.17
 for.end.20:
-  %t52 = load i64, ptr %var.pairs.29, align 8
-  %t53 = call i32 (ptr, ...) @printf(ptr @.fmt.int, i64 %t52)
+  %t50 = load i64, ptr %var.pairs.29, align 8
+  %t51 = call i32 (ptr, ...) @printf(ptr @.fmt.int, i64 %t50)
   ret i32 0
 }
 

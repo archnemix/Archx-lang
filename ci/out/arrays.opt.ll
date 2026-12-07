@@ -14,7 +14,7 @@ target triple = "x86_64-pc-linux-gnu"
 
 ; Function Attrs: nounwind
 define noundef i32 @main(i32 %argc, ptr readnone captures(none) %argv) local_unnamed_addr #0 {
-push.grow.from_heap.22.peel:
+push.grow.from_heap.20.peel:
   %tmp.i = alloca [12 x i8], align 4
   %putchar = tail call i32 @putchar(i32 91)
   %t26 = tail call i32 (ptr, ...) @printf(ptr nonnull dereferenceable(1) @.fmt.int.elem, i64 10)
@@ -27,36 +27,36 @@ push.grow.from_heap.22.peel:
   %puts = tail call i32 @puts(ptr nonnull dereferenceable(1) @str.1)
   %t29 = tail call i32 (ptr, ...) @printf(ptr nonnull dereferenceable(1) @.fmt.int, i64 4)
   %malloc = tail call dereferenceable_or_null(32) ptr @malloc(i64 32)
-  %t74.peel = icmp eq ptr %malloc, null
-  br i1 %t74.peel, label %realloc.oom.30, label %for.body.10.peel.next
+  %t72.peel = icmp eq ptr %malloc, null
+  br i1 %t72.peel, label %realloc.oom.28, label %for.body.10.peel.next
 
-for.body.10.peel.next:                            ; preds = %push.grow.from_heap.22.peel
+for.body.10.peel.next:                            ; preds = %push.grow.from_heap.20.peel
   store i64 10, ptr %malloc, align 8
-  %t80 = getelementptr inbounds nuw i8, ptr %malloc, i64 8
-  store i64 20, ptr %t80, align 8
-  %t80.1 = getelementptr inbounds nuw i8, ptr %malloc, i64 16
-  store i64 30, ptr %t80.1, align 8
-  %t80.2 = getelementptr inbounds nuw i8, ptr %malloc, i64 24
-  store i64 40, ptr %t80.2, align 8
-  %t93 = tail call i32 (ptr, ...) @printf(ptr nonnull dereferenceable(1) @.fmt.int, i64 40)
+  %t78 = getelementptr inbounds nuw i8, ptr %malloc, i64 8
+  store i64 20, ptr %t78, align 8
+  %t78.1 = getelementptr inbounds nuw i8, ptr %malloc, i64 16
+  store i64 30, ptr %t78.1, align 8
+  %t78.2 = getelementptr inbounds nuw i8, ptr %malloc, i64 24
+  store i64 40, ptr %t78.2, align 8
+  %t91 = tail call i32 (ptr, ...) @printf(ptr nonnull dereferenceable(1) @.fmt.int, i64 40)
   %putchar14 = tail call i32 @putchar(i32 91)
-  %t104.pre = load i64, ptr %malloc, align 8
-  %t105 = tail call i32 (ptr, ...) @printf(ptr nonnull dereferenceable(1) @.fmt.int.elem, i64 %t104.pre)
-  %t102.1 = tail call i32 (ptr, ...) @printf(ptr nonnull dereferenceable(1) @.fmt.sep)
-  %t103.1 = getelementptr inbounds nuw i8, ptr %malloc, i64 8
-  %t104.1 = load i64, ptr %t103.1, align 8
-  %t105.1 = tail call i32 (ptr, ...) @printf(ptr nonnull dereferenceable(1) @.fmt.int.elem, i64 %t104.1)
-  %t102.2 = tail call i32 (ptr, ...) @printf(ptr nonnull dereferenceable(1) @.fmt.sep)
-  %t103.2 = getelementptr inbounds nuw i8, ptr %malloc, i64 16
-  %t104.2 = load i64, ptr %t103.2, align 8
-  %t105.2 = tail call i32 (ptr, ...) @printf(ptr nonnull dereferenceable(1) @.fmt.int.elem, i64 %t104.2)
+  %t102.pre = load i64, ptr %malloc, align 8
+  %t103 = tail call i32 (ptr, ...) @printf(ptr nonnull dereferenceable(1) @.fmt.int.elem, i64 %t102.pre)
+  %t100.1 = tail call i32 (ptr, ...) @printf(ptr nonnull dereferenceable(1) @.fmt.sep)
+  %t101.1 = getelementptr inbounds nuw i8, ptr %malloc, i64 8
+  %t102.1 = load i64, ptr %t101.1, align 8
+  %t103.1 = tail call i32 (ptr, ...) @printf(ptr nonnull dereferenceable(1) @.fmt.int.elem, i64 %t102.1)
+  %t100.2 = tail call i32 (ptr, ...) @printf(ptr nonnull dereferenceable(1) @.fmt.sep)
+  %t101.2 = getelementptr inbounds nuw i8, ptr %malloc, i64 16
+  %t102.2 = load i64, ptr %t101.2, align 8
+  %t103.2 = tail call i32 (ptr, ...) @printf(ptr nonnull dereferenceable(1) @.fmt.int.elem, i64 %t102.2)
   %puts15 = tail call i32 @puts(ptr nonnull dereferenceable(1) @str.1)
-  %t127 = tail call i32 (ptr, ...) @printf(ptr nonnull dereferenceable(1) @.fmt.int, i64 300)
+  %t125 = tail call i32 (ptr, ...) @printf(ptr nonnull dereferenceable(1) @.fmt.int, i64 300)
   %t3.i = tail call noalias align 16 dereferenceable_or_null(100) ptr @malloc(i64 100)
   %t4.i = icmp eq ptr %t3.i, null
   br i1 %t4.i, label %alloc.oom.3.i, label %for.body.34.preheader.i
 
-realloc.oom.30:                                   ; preds = %push.grow.from_heap.22.peel
+realloc.oom.28:                                   ; preds = %push.grow.from_heap.20.peel
   tail call fastcc void @archx_oom_fail()
   unreachable
 
@@ -177,7 +177,7 @@ for.step.35.i.1:                                  ; preds = %overflow.ok.41.i.1,
 
 archx_fn_6_arrays_11_sieve_count.exit:            ; preds = %for.step.35.i.1
   tail call void @free(ptr nonnull %t3.i)
-  %t135 = tail call i32 (ptr, ...) @printf(ptr nonnull dereferenceable(1) @.fmt.int, i64 %var.count.76.1.i.1)
+  %t133 = tail call i32 (ptr, ...) @printf(ptr nonnull dereferenceable(1) @.fmt.int, i64 %var.count.76.1.i.1)
   call void @llvm.lifetime.start.p0(i64 12, ptr nonnull %tmp.i)
   store i32 66, ptr %tmp.i, align 4
   %tmp4.i = getelementptr inbounds nuw i8, ptr %tmp.i, i64 4
@@ -185,7 +185,7 @@ archx_fn_6_arrays_11_sieve_count.exit:            ; preds = %for.step.35.i.1
   %np.i = call i32 (ptr, ...) @printf(ptr nonnull dereferenceable(1) @.fmt.pstr.nl, i32 1, ptr nonnull %tmp.i)
   call void @llvm.lifetime.end.p0(i64 12, ptr nonnull %tmp.i)
   %puts16 = call i32 @puts(ptr nonnull dereferenceable(1) @.str.true)
-  %t143 = call i32 (ptr, ...) @printf(ptr nonnull dereferenceable(1) @.fmt.int, i64 5)
+  %t141 = call i32 (ptr, ...) @printf(ptr nonnull dereferenceable(1) @.fmt.int, i64 5)
   call void @free(ptr %malloc)
   ret i32 0
 }
