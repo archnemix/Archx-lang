@@ -5959,6 +5959,135 @@ fn math_fsum_propagates_specials() {
     assert!(truthy(lines[2]), "fsum propagates nan (nan != nan): {out}");
 }
 
+// ============================================================================
+// Bare stdlib names: the bundled modules answer to their Python-style names —
+// `from math import sqrt` is the same module as `from std.math import sqrt`.
+// A local file with the same name still shadows the bundled copy (the bundled
+// fallback is last in the search order). Star imports stay rejected by design.
+// ============================================================================
+
+#[test]
+fn bare_math_import_resolves_to_the_bundled_stdlib() {
+    // The headline case: `from math import sqrt` with no `std.` prefix, native dialect.
+    let dir = temp_project(
+        "bare-math",
+        &[(
+            "main.ax.lang",
+            "# archx: dialect=native, version=1\nfrom math import sqrt, pi, fsum\nfn main() -> int:\n    print(sqrt(2.0))\n    print(pi)\n    print(fsum([0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1]))\n    return 0\n",
+        )],
+    );
+    let Some((code, out)) = build_and_run_args(&dir, "bare_math", &[]) else {
+        return;
+    };
+    assert_eq!(code, 0);
+    assert_eq!(
+        out.replace("\r\n", "\n"),
+        "1.4142135623730951\n3.141592653589793\n1.0\n",
+        "bare `from math import ...` must run the bundled std.math"
+    );
+}
+
+#[test]
+fn bare_sys_and_fs_imports_resolve_to_the_bundled_stdlib() {
+    let dir = temp_project(
+        "bare-sys-fs",
+        &[(
+            "main.ax.lang",
+            "# archx: dialect=native, version=1\nfrom sys import platform\nfrom fs import write_text, read_text, exists, remove\nfn main() -> int:\n    print(len(platform()) > 0)\n    let p = \"bare_sysfs.txt\"\n    print(write_text(p, \"bare\"))\n    print(read_text(p))\n    print(exists(p))\n    remove(p)\n    return 0\n",
+        )],
+    );
+    let Some((code, out)) = build_and_run_args(&dir, "bare_sysfs", &[]) else {
+        return;
+    };
+    assert_eq!(code, 0);
+    assert_eq!(
+        out.replace("\r\n", "\n"),
+        "true\ntrue\nbare\ntrue\n",
+        "bare `from sys/fs import ...` must run the bundled modules: {out}"
+    );
+}
+
+#[test]
+fn bare_whole_module_import_supports_member_access() {
+    // `import math` + `math.sqrt(2.0)` — the namespace desugar targets the canonical module.
+    let dir = temp_project(
+        "bare-math-ns",
+        &[(
+            "main.ax.lang",
+            "# archx: dialect=native, version=1\nimport math\nfn main() -> int:\n    print(math.sqrt(9.0))\n    print(math.floor(-2.5))\n    return 0\n",
+        )],
+    );
+    let Some((code, out)) = build_and_run_args(&dir, "bare_math_ns", &[]) else {
+        return;
+    };
+    assert_eq!(code, 0);
+    assert_eq!(out.replace("\r\n", "\n"), "3.0\n-3\n", "{out}");
+}
+
+#[test]
+fn a_local_module_named_math_shadows_the_bundled_one() {
+    // The bundled fallback is last in the search order: a real `math.archx.lang` next to the
+    // importer wins, so bare names can never hijack a project's own module.
+    let dir = temp_project(
+        "bare-math-shadow",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=native, version=1\nfrom math import sqrt\nfn main() -> int:\n    print(sqrt(2.0))\n    return 0\n",
+            ),
+            (
+                "math.ax.lang",
+                "# archx: dialect=native, version=1\npub fn sqrt(x: float) -> float:\n    return 999.0\n",
+            ),
+        ],
+    );
+    let Some((code, out)) = build_and_run_args(&dir, "bare_shadow", &[]) else {
+        return;
+    };
+    assert_eq!(code, 0);
+    assert_eq!(out.replace("\r\n", "\n"), "999.0\n", "local math must shadow: {out}");
+}
+
+#[test]
+fn bare_and_prefixed_spellings_share_one_module() {
+    // `from math import sqrt` and `from std.math import pi` in one program: both resolve to the
+    // same bundled module (one graph node, one object — the intrinsics link exactly once).
+    let dir = temp_project(
+        "bare-math-mixed",
+        &[(
+            "main.ax.lang",
+            "# archx: dialect=native, version=1\nfrom math import sqrt\nfrom std.math import pi\nfn main() -> int:\n    print(sqrt(16.0))\n    print(pi)\n    return 0\n",
+        )],
+    );
+    let Some((code, out)) = build_and_run_args(&dir, "bare_mixed", &[]) else {
+        return;
+    };
+    assert_eq!(code, 0);
+    assert_eq!(out.replace("\r\n", "\n"), "4.0\n3.141592653589793\n", "{out}");
+}
+
+#[test]
+fn bare_math_import_works_from_the_pythonic_dialect() {
+    // The bare names are dialect-agnostic: a compat module imports the native-written stdlib
+    // (shared value ABI) exactly as with the `std.`-prefixed spelling.
+    let dir = temp_project(
+        "bare-math-compat",
+        &[(
+            "main.ax.lang",
+            "# archx: dialect=compat, version=1\nfrom math import sqrt, fsum\nfrom sys import platform\n\ndef main():\n    print(sqrt(2.25))\n    print(fsum([0.1] * 10))\n    print(len(platform()) > 0)\n\nif __name__ == \"__main__\":\n    main()\n",
+        )],
+    );
+    let Some((code, out)) = build_and_run_args(&dir, "bare_compat", &[]) else {
+        return;
+    };
+    assert_eq!(code, 0);
+    assert_eq!(
+        out.replace("\r\n", "\n"),
+        "1.5\n1.0\nTrue\n",
+        "compat bare imports: {out}"
+    );
+}
+
 /// Regression (found by the stdlib-tour examples): `--emit-ir` on a multi-module graph used to
 /// concatenate every module's IR into one stdout stream — which is *not* a valid LLVM module (the
 /// second module's `source_filename`, `!llvm.module.flags`, metadata numbers, type definitions and

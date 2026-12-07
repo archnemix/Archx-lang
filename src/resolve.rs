@@ -227,15 +227,49 @@ const BUNDLED_STDLIB: &[(&str, &str)] = &[
     ("std.math", include_str!("../stdlib/math.archx.lang")),
 ];
 
+/// The Python-style bare names the bundled modules also answer to: `from math import sqrt` is the
+/// same module as `from std.math import sqrt`. Bare names exist so code written against Python's
+/// module names ports unchanged; a real on-disk `math.archx.lang` still shadows the bundled copy
+/// because the bundled fallback runs last in `find_module_file`.
+///
+/// Returns the *canonical* dotted name (`math` -> `std.math`), which becomes the module's
+/// identity: the compiler emits the bundled module exactly once under that name no matter which
+/// spelling imported it, so the `std.<name>`-gated runtime emission and the symbol mangling never
+/// depend on the import spelling.
+pub(crate) fn bundled_stdlib_canonical(path: &[String]) -> Option<&'static str> {
+    let dotted = path.join(".");
+    for (name, _) in BUNDLED_STDLIB {
+        if *name == dotted {
+            return Some(name);
+        }
+    }
+    // Bare alias: `math` for `std.math`, etc. Only a single-segment path aliases — `a.math` is a
+    // user's own package member, never the stdlib.
+    if path.len() == 1 {
+        for (name, _) in BUNDLED_STDLIB {
+            if let Some(short) = name.strip_prefix("std.") {
+                if short == dotted {
+                    return Some(name);
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Materialises a bundled stdlib module to the compiler's cache directory and returns its path,
 /// so the rest of the (file-path-keyed) resolver can load it like any on-disk module. Returns
-/// `None` when `path` names no bundled module. The write happens once per compiler version; a
-/// cached copy with the right bytes is reused.
+/// `None` when `path` names no bundled module (neither `std.math` nor its bare alias `math`). The
+/// write happens once per compiler version; a cached copy with the right bytes is reused.
+///
+/// The file is materialised under the *canonical* name (`std/math.archx.lang`) even when the
+/// import wrote the bare alias (`from math import sqrt`), so both spellings share one on-disk
+/// identity — and therefore one node in the graph, one object in the cache, one set of symbols.
 fn bundled_stdlib_file(path: &[String]) -> Option<PathBuf> {
-    let dotted = path.join(".");
+    let canonical = bundled_stdlib_canonical(path)?;
     let source = BUNDLED_STDLIB
         .iter()
-        .find(|(name, _)| *name == dotted)
+        .find(|(name, _)| *name == canonical)
         .map(|(_, src)| *src)?;
     let dir = std::env::temp_dir()
         .join("archx-stdlib")
@@ -243,7 +277,7 @@ fn bundled_stdlib_file(path: &[String]) -> Option<PathBuf> {
     if std::fs::create_dir_all(&dir).is_err() {
         return None;
     }
-    let file = dir.join(format!("{}.archx.lang", dotted.replace('.', "/")));
+    let file = dir.join(format!("{}.archx.lang", canonical.replace('.', "/")));
     if let Some(parent) = file.parent() {
         if std::fs::create_dir_all(parent).is_err() {
             return None;
@@ -294,14 +328,14 @@ impl Graph<'_> {
         // Clone the import list so the walk can mutate `self` while iterating.
         let imports: Vec<ImportDecl> = self.nodes[idx].program.imports.clone();
         for (decl_index, decl) in imports.iter().enumerate() {
-            let Some(file) = self.find_module_file(idx, &decl.path) else {
+            let Some((file, bundled_name)) = self.find_module_file(idx, &decl.path) else {
                 let node = &self.nodes[idx];
                 return Err(source_failure(
                     &node.source,
                     &node.path,
                     &Diagnostic::new(
                         format!(
-                            "E0507: module `{}` not found (looked for `{}` next to `{}` and in the project root `{}`; the bundled standard library provides `std.sys`, `std.fs`, and `std.math`)",
+                            "E0507: module `{}` not found (looked for `{}` next to `{}` and in the project root `{}`; the bundled standard library provides `math`, `fs`, and `sys` — also spelled `std.math`, `std.fs`, `std.sys`)",
                             decl.path.join("."),
                             decl.path.join("/"),
                             node.path
@@ -376,7 +410,14 @@ impl Graph<'_> {
                         self.require_dialect,
                         self.json,
                     )?;
-                    let dotted = decl.path.join(".");
+                    // A bundled-stdlib import names its module canonically (`std.math`) even when
+                    // written with the bare alias (`math`), so the module's symbols, its object
+                    // cache key, and the `std.<name>`-gated runtime emission never depend on the
+                    // import spelling.
+                    let dotted = match bundled_name {
+                        Some(canonical) => canonical.to_string(),
+                        None => decl.path.join("."),
+                    };
                     self.push_node(file.clone(), dotted, parsed)
                 }
             };
@@ -400,7 +441,11 @@ impl Graph<'_> {
     /// bundled standard library (embedded via `include_str!`, materialised to a cache directory).
     /// A real `std/` next to the importer or in the project root therefore *shadows* the bundled
     /// module — the search order is unchanged, the bundled copy is only the last resort.
-    fn find_module_file(&self, importer: usize, path: &[String]) -> Option<PathBuf> {
+    ///
+    /// Returns the file plus the canonical dotted name when the bundled fallback answered (e.g.
+    /// `Some("std.math")` for both `std.math` and the bare alias `math`), so the caller can name
+    /// the module canonically; `None` for the name means an ordinary on-disk module.
+    fn find_module_file(&self, importer: usize, path: &[String]) -> Option<(PathBuf, Option<&'static str>)> {
         let rel: PathBuf = path.iter().map(|s| s.as_str()).collect();
         let importer_dir = self.nodes[importer]
             .path
@@ -418,17 +463,22 @@ impl Graph<'_> {
                 // appends: `a/b` + `.archx.lang` -> `a/b.archx.lang`.
                 let candidate = dir.with_extension(ext.trim_start_matches('.'));
                 if candidate.is_file() {
-                    return Some(candidate);
+                    return Some((candidate, None));
                 }
             }
             for ext in VALID_EXTENSIONS {
                 let candidate = dir.join(format!("__init__{ext}"));
                 if candidate.is_file() {
-                    return Some(candidate);
+                    return Some((candidate, None));
                 }
             }
         }
-        bundled_stdlib_file(path)
+        bundled_stdlib_file(path).map(|file| {
+            (
+                file,
+                Some(bundled_stdlib_canonical(path).expect("bundled file implies canonical name")),
+            )
+        })
     }
 
     /// The names one import introduces into the importing module, and their consistency: a
@@ -565,7 +615,7 @@ impl Graph<'_> {
                 .iter()
                 .filter_map(|decl| {
                     self.find_module_file(idx, &decl.path)
-                        .and_then(|file| self.by_file.get(&file).copied())
+                        .and_then(|(file, _)| self.by_file.get(&file).copied())
                 })
                 .collect();
             children.sort_by(|a, b| self.nodes[*a].dotted.cmp(&self.nodes[*b].dotted));
