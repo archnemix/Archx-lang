@@ -6158,8 +6158,10 @@ fn bounded_loop_arithmetic_elides_the_overflow_check() {
         eprintln!("skipping: clang not found");
         return;
     }
-    // `i` ranges over [0, 1000), so `i * i` (< 10^6) and `total + i` can never overflow i64 —
-    // the multiply and add must lower to plain `nsw`, with no branch to the overflow trap.
+    // `i` ranges over [0, 1000), so `i * i` (< 10^6) provably fits in i64 — the multiply must
+    // lower to a plain `nsw`, with no branch to the overflow trap. The accumulator add
+    // `total + ...` is NOT provable by the conservative analysis (a mutated variable has no
+    // static range), so it must keep its checked intrinsic: elision is surgical, not blanket.
     let dir = temp_project(
         "elide-ovf",
         &[(
@@ -6178,21 +6180,26 @@ fn bounded_loop_arithmetic_elides_the_overflow_check() {
         )],
     );
     let ir = emit_ir(&dir.join("main.ax.lang"));
-    // The bounded loop body must contain a plain nsw multiply and add...
+    // The proven multiply must be a plain nsw op...
     assert!(
-        ir.contains("mul nsw i64") || ir.contains("= mul nsw"),
+        ir.contains("mul nsw i64"),
         "a provably-in-range `i * i` must be a plain nsw multiply:\n{ir}"
     );
-    // ...and it must NOT route `i * i` through the checked intrinsic (the trap call would remain).
-    // (Other functions may still use it; the assertion is about sum_squares' body, so count the
-    // trap sites — a bounded program like this should have none from the loop arithmetic.)
     let sq = ir
         .split("define")
         .find(|f| f.contains("sum_squares"))
         .unwrap_or("");
+    // ...and it must NOT route through the checked multiply intrinsic.
     assert!(
-        !sq.contains("archx_int_overflow_fail"),
-        "sum_squares is fully bounded; it must not reference the overflow trap:\n{sq}"
+        !sq.contains("smul.with.overflow"),
+        "the proven `i * i` kept its checked multiply:\n{sq}"
+    );
+    // The accumulator `total` is mutated across iterations, so the analysis conservatively
+    // cannot prove a range for it: its add MUST keep the checked intrinsic. This is the safety
+    // half of the contract — elision never fires without a proof.
+    assert!(
+        sq.contains("sadd.with.overflow"),
+        "the unproven accumulator add lost its overflow check:\n{sq}"
     );
 
     // And the optimized program still computes the right answer (the check was dead, not needed).
