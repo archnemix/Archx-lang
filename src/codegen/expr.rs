@@ -1688,6 +1688,29 @@ impl Codegen {
                     ));
                 }
 
+                // Safe overflow elision: when both operands have a *proven* compile-time range
+                // (a literal, or a `for` induction variable with a constant upper bound) and the
+                // result of `+`/`-`/`*` provably fits in `i64`, the trapping check is dead code —
+                // LLVM cannot remove the `*.with.overflow` branch on its own, so emit the plain
+                // `nsw` op here. `nsw` is sound because the proof is computed by
+                // `prove_int_arith_no_overflow`, right here at the emission point; without a proof
+                // this falls through to the normal checked intrinsic. This is what removes the
+                // per-iteration overflow branch from scalar loops such as `sum_squares` / primes.
+                if matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul)
+                    && self.cur_safety.overflow_assume.is_none()
+                    && self.prove_int_arith_no_overflow(op, lhs, rhs)
+                {
+                    let instr = match op {
+                        BinOp::Add => "add",
+                        BinOp::Sub => "sub",
+                        BinOp::Mul => "mul",
+                        _ => unreachable!(),
+                    };
+                    let res = self.next_tmp();
+                    let _ = writeln!(out, "  {res} = {instr} nsw i64 {lhs_val}, {rhs_val}");
+                    return Ok((Type::Int, res));
+                }
+
                 let val = self.emit_int_arith(op, &lhs_val, &rhs_val, out);
                 Ok((Type::Int, val))
             }

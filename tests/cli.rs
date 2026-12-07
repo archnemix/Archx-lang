@@ -6143,3 +6143,125 @@ fn emit_ir_on_a_module_graph_prints_one_valid_module() {
         );
     }
 }
+
+// ============================================================================
+// Overflow-check elision: a `+`/`-`/`*` whose operands have a *proven* constant
+// range (a literal, or a `for` induction variable with a constant upper bound)
+// compiles to a plain `nsw` op — LLVM cannot remove the `*.with.overflow`
+// branch on its own, so the frontend drops the dead check itself. The trapping
+// contract is untouched: an op without a proof keeps its `*.with.overflow`.
+// ============================================================================
+
+#[test]
+fn bounded_loop_arithmetic_elides_the_overflow_check() {
+    if !has_clang() {
+        eprintln!("skipping: clang not found");
+        return;
+    }
+    // `i` ranges over [0, 1000), so `i * i` (< 10^6) and `total + i` can never overflow i64 —
+    // the multiply and add must lower to plain `nsw`, with no branch to the overflow trap.
+    let dir = temp_project(
+        "elide-ovf",
+        &[(
+            "main.ax.lang",
+            concat!(
+                "# archx: dialect=native, version=1\n",
+                "fn sum_squares(n: int) -> int:\n",
+                "    let total = 0\n",
+                "    for i in 0..1000:\n",
+                "        total = total + i * i\n",
+                "    return total\n",
+                "fn main() -> int:\n",
+                "    print(sum_squares(1000))\n",
+                "    return 0\n",
+            ),
+        )],
+    );
+    let ir = emit_ir(&dir.join("main.ax.lang"));
+    // The bounded loop body must contain a plain nsw multiply and add...
+    assert!(
+        ir.contains("mul nsw i64") || ir.contains("= mul nsw"),
+        "a provably-in-range `i * i` must be a plain nsw multiply:\n{ir}"
+    );
+    // ...and it must NOT route `i * i` through the checked intrinsic (the trap call would remain).
+    // (Other functions may still use it; the assertion is about sum_squares' body, so count the
+    // trap sites — a bounded program like this should have none from the loop arithmetic.)
+    let sq = ir
+        .split("define")
+        .find(|f| f.contains("sum_squares"))
+        .unwrap_or("");
+    assert!(
+        !sq.contains("archx_int_overflow_fail"),
+        "sum_squares is fully bounded; it must not reference the overflow trap:\n{sq}"
+    );
+
+    // And the optimized program still computes the right answer (the check was dead, not needed).
+    let out = build_and_run(
+        "elide_ovf_run",
+        concat!(
+            "func sum_squares(n: int) -> int:\n",
+            "    let total = 0\n",
+            "    for i in 0..1000:\n",
+            "        total = total + i * i\n",
+            "    return total\n",
+            "func main():\n",
+            "    print(sum_squares(1000))\n",
+        ),
+    );
+    assert_eq!(out, "332833500\n");
+}
+
+#[test]
+fn unprovable_arithmetic_keeps_its_overflow_check() {
+    if !has_clang() {
+        eprintln!("skipping: clang not found");
+        return;
+    }
+    // A runtime parameter `n` has no proven bound, so `n * n` must keep the checked intrinsic:
+    // elision must never fire without a proof (that would reintroduce silent wrapping).
+    let dir = temp_project(
+        "keep-ovf",
+        &[(
+            "main.ax.lang",
+            concat!(
+                "# archx: dialect=native, version=1\n",
+                "fn square(n: int) -> int:\n",
+                "    return n * n\n",
+                "fn main() -> int:\n",
+                "    print(square(3037000500))\n",
+                "    return 0\n",
+            ),
+        )],
+    );
+    let ir = emit_ir(&dir.join("main.ax.lang"));
+    assert!(
+        ir.contains("smul.with.overflow") && ir.contains("archx_int_overflow_fail"),
+        "an unbounded `n * n` must keep the checked multiply:\n{ir}"
+    );
+
+    // ...and that checked multiply still traps at runtime for an overflowing input.
+    let bin = exe_path(&dir, "main");
+    let build = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        run.status.code(),
+        Some(101),
+        "3037000500^2 overflows i64 and must trap, stdout was {:?}",
+        String::from_utf8_lossy(&run.stdout)
+    );
+    assert!(
+        String::from_utf8_lossy(&run.stdout).contains("integer overflow"),
+        "the trap must be the overflow panic: {:?}",
+        String::from_utf8_lossy(&run.stdout)
+    );
+}

@@ -532,6 +532,89 @@ impl Codegen {
         false
     }
 
+    /// A *conservative* compile-time range `[lo, hi]` for an integer expression, used only to
+    /// prove a `+` / `-` / `*` cannot overflow so the trapping check can be dropped in favour of a
+    /// plain `nsw` op. Returns `None` unless the range is provably tight — the safe default is
+    /// always to keep the trap.
+    ///
+    /// Two sources are trusted:
+    ///   * a literal/constant-foldable expression, via `eval_const_int` (exact);
+    ///   * a `for` induction variable whose upper bound `derive_for_bound` already proved. Such a
+    ///     variable ranges over `[start, end)` with `start >= 0` and step 1, so `0 <= i < end`.
+    ///     Only a *constant* end yields a usable numeric range here.
+    ///
+    /// Anything else — a mutated variable, a `Var`/`LenOf` bound whose value is not a compile-time
+    /// constant, a call result — returns `None`, and the caller emits the normal checked intrinsic.
+    /// This never widens a range; an unknown is `None`, never a guess.
+    pub(super) fn proven_int_range(&self, expr: &Expr) -> Option<(i64, i64)> {
+        // Exact constant: the range is the point `[v, v]`.
+        if let Some(v) = eval_const_int(expr) {
+            return Some((v, v));
+        }
+        // An induction variable with a proven constant upper bound is in `[0, end)`.
+        if let ExprKind::Var(name) = &expr.kind {
+            for bound in self.loop_bounds.iter().rev() {
+                if bound.var != *name {
+                    continue;
+                }
+                if let UpperBound::Const(end) = bound.upper {
+                    // `derive_for_bound` guarantees a non-negative start and step 1, so the
+                    // variable never reaches `end` and never dips below 0. An empty range
+                    // (`end <= 0`) still satisfies `0 <= i < end` vacuously per iteration, but
+                    // the loop body only runs when `end > start >= 0`, so clamp to a sane window.
+                    if end > 0 {
+                        return Some((0, end - 1));
+                    }
+                    return Some((0, 0));
+                }
+                // A `Var`/`LenOf` bound is not a compile-time constant — stop at the innermost
+                // (most recent) binding for this variable rather than scanning past it.
+                return None;
+            }
+        }
+        None
+    }
+
+    /// True when `lhs (op) rhs` is *provably* free of signed-`i64` overflow, computed from the
+    /// conservative ranges of both operands. Only `Add`/`Sub`/`Mul` are considered (the ops the
+    /// trapping path covers); anything without a proven range on both sides is `false`.
+    pub(super) fn prove_int_arith_no_overflow(&self, op: BinOp, lhs: &Expr, rhs: &Expr) -> bool {
+        let (llo, lhi) = match self.proven_int_range(lhs) {
+            Some(r) => r,
+            None => return false,
+        };
+        let (rlo, rhi) = match self.proven_int_range(rhs) {
+            Some(r) => r,
+            None => return false,
+        };
+        // Compute the four extreme corner results with checked arithmetic. If any corner itself
+        // overflows i64, the range is too wide to prove safety — conservatively keep the trap by
+        // returning false. If every corner fits, the true result (which lies between the min and
+        // max corner) also fits, so the op cannot overflow.
+        let corners: [Option<i64>; 4] = match op {
+            BinOp::Add => [
+                llo.checked_add(rlo),
+                llo.checked_add(rhi),
+                lhi.checked_add(rlo),
+                lhi.checked_add(rhi),
+            ],
+            BinOp::Sub => [
+                llo.checked_sub(rlo),
+                llo.checked_sub(rhi),
+                lhi.checked_sub(rlo),
+                lhi.checked_sub(rhi),
+            ],
+            BinOp::Mul => [
+                llo.checked_mul(rlo),
+                llo.checked_mul(rhi),
+                lhi.checked_mul(rlo),
+                lhi.checked_mul(rhi),
+            ],
+            _ => return false,
+        };
+        corners.iter().all(|c| c.is_some())
+    }
+
     pub(super) fn infer_known_array_len(&self, expr: &Expr) -> Option<KnownLen> {
         match &expr.kind {
             ExprKind::ArrayLit(elems) => Some(KnownLen::Const(elems.len() as i64)),
