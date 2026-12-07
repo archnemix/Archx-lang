@@ -595,9 +595,15 @@ fn compile_module_graph(
         .map_err(|diagnostic| source_failure(&module.source, &module.path, &diagnostic, json))?;
 
         if options.emit_ir {
-            print!("{ir}");
-            if !is_root {
-                println!();
+            // One .ll stream must be ONE valid LLVM module. Concatenating every graph module's
+            // IR textually is not (the second module's `source_filename`, `!llvm.module.flags`,
+            // metadata numbers, type definitions, and `declare`s collide with the first's —
+            // clang rejects it with "expected top-level entity" at the second module's header).
+            // So `--emit-ir` prints the root module: self-contained valid IR in which every
+            // import appears as the extern `declare` the linker will resolve. (Single-module
+            // programs are unaffected — the root is the only module either way.)
+            if is_root {
+                print!("{ir}");
             }
         } else {
             objects.push(compile_object(module, &ir, &cache_keys[index], options)?);
@@ -1559,7 +1565,8 @@ fn print_help() {
     println!("                          rewrite a compat module as native-dialect source (see docs/USAGE.md)");
     println!("    build [--manifest-path <path>] [--profile <name>] [-O <0|1|2|3|s>] [--lto <thin|full|off>]");
     println!("                          compile every target of the project described by `archx.toml`");
-    println!("    --emit-ir             print the generated LLVM IR and exit");
+    println!("    --emit-ir             print the generated LLVM IR of the named module and exit");
+    println!("                          (its imports appear as extern declarations — always one valid module)");
     println!("    --emit-interface      print the module's .axi interface file and exit");
     println!("    --lto <thin|full|off> link-time optimization across modules (default off; needs lld on Linux/Windows)");
     println!("    --emit-opt-ir         with --lto: also write the post-LTO optimized IR to <output>.opt.ll");

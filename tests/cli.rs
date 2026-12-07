@@ -5958,3 +5958,59 @@ fn math_fsum_propagates_specials() {
     assert!(truthy(lines[1]), "fsum inf + -inf is nan: {out}");
     assert!(truthy(lines[2]), "fsum propagates nan (nan != nan): {out}");
 }
+
+/// Regression (found by the stdlib-tour examples): `--emit-ir` on a multi-module graph used to
+/// concatenate every module's IR into one stdout stream — which is *not* a valid LLVM module (the
+/// second module's `source_filename`, `!llvm.module.flags`, metadata numbers, type definitions and
+/// `declare`s collide with the first's; clang rejects it with "expected top-level entity"). It now
+/// prints the root module only, with imports as extern `declare`s — always one valid module.
+#[test]
+fn emit_ir_on_a_module_graph_prints_one_valid_module() {
+    let dir = temp_project(
+        "emit-ir-graph",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=native, version=1\nfrom util import answer\nfn main() -> int:\n    print(answer())\n    return 0\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=native, version=1\npub fn answer() -> int:\n    return 42\n",
+            ),
+        ],
+    );
+    let ir = emit_ir(&dir.join("main.ax.lang"));
+    // Exactly one module's worth of module-level entities (the concatenation bug would repeat
+    // them once per module in the graph):
+    assert_eq!(ir.matches("source_filename =").count(), 1, "{ir}");
+    assert_eq!(ir.matches("!llvm.module.flags =").count(), 1, "{ir}");
+    assert!(ir.contains("define i32 @main("), "root main must be present: {ir}");
+    // The import is an extern declaration, not a concatenated second module definition:
+    assert!(
+        ir.contains("declare") && ir.contains("@archx_fn_4_util_6_answer"),
+        "the import must appear as an extern declare: {ir}"
+    );
+    assert!(
+        !ir.contains("define fastcc i64 @archx_fn_4_util_6_answer("),
+        "the dependency's body must not be concatenated into the stream: {ir}"
+    );
+    // And the stream is genuinely valid IR where a real LLVM frontend is available (the AX-009
+    // CI gate covers every example this way on Linux; Windows keeps the textual assertions).
+    if has_clang() && !cfg!(windows) {
+        let ll = dir.join("graph_check.ll");
+        fs::write(&ll, &ir).unwrap();
+        let check = Command::new("clang")
+            .arg("-Wno-override-module")
+            .arg("-c")
+            .arg(&ll)
+            .arg("-o")
+            .arg("/dev/null")
+            .output()
+            .unwrap();
+        assert!(
+            check.status.success(),
+            "the emitted module must parse and verify cleanly: {}",
+            String::from_utf8_lossy(&check.stderr)
+        );
+    }
+}
