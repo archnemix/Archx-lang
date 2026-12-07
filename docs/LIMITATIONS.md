@@ -4,7 +4,7 @@
 
 Every claim here is measured, not remembered. `tests/conformance/` holds 120 programs that are simultaneously legal Python and legal Archx; each is executed by `python3` and compiled by `archx`, and stdout is compared byte for byte (`cargo test --test conformance`).
 
-38 of those 120 programs are known **not** to reproduce CPython yet. Each one is marked `# conformance: xfail <reason>` in its own source file, and this document is generated from those markers.
+36 of those 120 programs are known **not** to reproduce CPython yet. Each one is marked `# conformance: xfail <reason>` in its own source file, and this document is generated from those markers.
 
 A gap is removed from this list only by making the probe pass, which turns it into an *unexpected pass* and fails CI until the marker is deleted. A new gap cannot be added by editing this file: it needs a probe and a reason.
 
@@ -32,8 +32,6 @@ These constructs are rejected at compile time. Rejection is a documented limitat
 | `list` | `066-list_index_count` | internal error: `list.index`/`list.count` reject a list that has no storage slot |
 | `misc` | `102-misc_type` | `type(x)` prints the Archx type name (`int`), not CPython's `<class 'int'>` |
 | `misc` | `105-misc_idiom_wordcount` | `sorted()` accepts only lists, not a dict's keys |
-| `mod` | `088-mod_import_math` | import is not implemented |
-| `mod` | `089-mod_from_import` | import is not implemented |
 | `mod` | `090-mod_sys_argv` | import is not implemented |
 | `mod` | `091-mod_open_file` | file I/O is not implemented |
 | `mod` | `093-mod_os_path` | import is not implemented |
