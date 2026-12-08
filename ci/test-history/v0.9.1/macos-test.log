@@ -7,10 +7,10 @@ Thread model: posix
 InstalledDir: /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin
 --- warning gate ---
 [1m[92m   Compiling[0m archx v0.9.1 (/Users/runner/work/Archx-lang/Archx-lang)
-[1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 17.56s
+[1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 16.92s
 --- cargo test ---
 [1m[92m   Compiling[0m archx v0.9.1 (/Users/runner/work/Archx-lang/Archx-lang)
-[1m[92m    Finished[0m `test` profile [unoptimized + debuginfo] target(s) in 11.02s
+[1m[92m    Finished[0m `test` profile [unoptimized + debuginfo] target(s) in 12.79s
 [1m[92m     Running[0m unittests src/main.rs (target/debug/build/archx/bb9b4715633e7868/out/archx-bb9b4715633e7868)
 
 running 108 tests
@@ -26,50 +26,50 @@ test codegen::tests::lowers_hello_world_to_llvm_ir ... ok
 test codegen::tests::lowers_recursion_and_arithmetic_with_fastcc ... ok
 test codegen::tests::lto_hidden_visibility_marks_exported_symbols ... ok
 test codegen::tests::mangled_names_are_module_qualified_stable_and_unambiguous ... ok
-test codegen::tests::emitted_runtime_helpers_are_all_referenced ... FAILED
 test codegen::tests::monomorphized_definitions_have_canonical_order ... ok
 test codegen::tests::non_exhaustive_enum_match_and_oob_tuple_index_are_rejected ... ok
 test codegen::tests::overflow_assume_never_emits_nsw ... ok
 test codegen::tests::pub_fn_gets_external_linkage_and_a_module_qualified_name ... ok
 test codegen::tests::pythonic_float_soa_range_methods_and_io_lower_cleanly ... ok
+test codegen::tests::emitted_runtime_helpers_are_all_referenced ... FAILED
 test codegen::tests::region_rejects_escape_to_outer_variable ... ok
-test codegen::tests::source_filename_names_the_module_and_escapes_safely ... ok
 test codegen::tests::every_runtime_feature_lowers_to_ir ... ok
+test codegen::tests::source_filename_names_the_module_and_escapes_safely ... ok
+test codegen::tests::safety_opt_outs_remove_the_checks_in_that_function_only ... ok
 test codegen::tests::the_module_name_qualifies_every_emitted_symbol ... ok
-test codegen::tests::sso_strings_and_soa_structs_lower_cleanly ... ok
 test diagnose::tests::every_rule_names_a_real_code ... ok
 test diagnose::tests::representative_messages_get_their_area ... ok
 test diagnose::tests::rules_are_ordered_specific_before_general ... ok
-test codegen::tests::tuples_optionals_enums_and_match_compile_without_any_overhead ... ok
 test diagnose::tests::unclassified_messages_stay_unclassified ... ok
-test codegen::tests::safety_opt_outs_remove_the_checks_in_that_function_only ... ok
-test dialect::tests::field_order_and_spacing_do_not_matter ... ok
+test codegen::tests::sso_strings_and_soa_structs_lower_cleanly ... ok
 test dialect::tests::a_second_directive_is_rejected ... ok
+test dialect::tests::field_order_and_spacing_do_not_matter ... ok
+test dialect::tests::malformed_directives_are_errors ... ok
 test dialect::tests::ordinary_comments_are_not_directives ... ok
 test dialect::tests::parses_both_dialects ... ok
-test dialect::tests::malformed_directives_are_errors ... ok
 test dialect::tests::the_fix_it_is_only_offered_when_it_is_provably_right ... ok
 test dialect_rules::tests::a_row_that_claims_to_diverge_actually_does ... ok
-test dialect_rules::tests::every_rule_is_decided_for_both_dialects ... ok
 test dialect_rules::tests::all_lists_every_rule_exactly_once ... ok
-test dialect_rules::tests::the_safety_relevant_rules_never_permit_wrapping_in_compat ... ok
+test dialect_rules::tests::every_rule_is_decided_for_both_dialects ... ok
 test dialect_rules::tests::the_matrix_is_complete_and_enforcement_flags_are_honest ... ok
+test dialect_rules::tests::the_safety_relevant_rules_never_permit_wrapping_in_compat ... ok
 test error_codes::tests::codes_are_unique_and_well_formed ... ok
 test error_codes::tests::codes_round_trip_through_parse ... ok
+test codegen::tests::tuples_optionals_enums_and_match_compile_without_any_overhead ... ok
+test error_codes::tests::every_code_has_an_explain_entry ... ok
 test error_codes::tests::error_codes_doc_matches_the_registry ... ok
 test error_codes::tests::explain_wraps_long_lines ... ok
-test error_codes::tests::every_code_has_an_explain_entry ... ok
-test explain_perf::tests::a_clean_program_produces_no_notes ... ok
 test explain_perf::tests::min_tier_filters_by_cost_and_notes_are_deterministic ... ok
-test explain_perf::tests::no_fix_ever_trades_a_safety_check_for_speed ... ok
+test explain_perf::tests::a_clean_program_produces_no_notes ... ok
 test interface::tests::editing_a_body_does_not_change_the_interface ... ok
-test explain_perf::tests::the_four_named_constructs_each_get_a_specific_actionable_note ... ok
 test interface::tests::editing_a_signature_changes_the_hash ... ok
-test interface::tests::literals_render_as_source_spelling ... ok
+test explain_perf::tests::no_fix_ever_trades_a_safety_check_for_speed ... ok
 test interface::tests::generic_templates_and_layouts_serialize_as_written ... ok
+test interface::tests::literals_render_as_source_spelling ... ok
 test interface::tests::only_pub_definitions_appear ... ok
 test lexer::tests::array_elif_and_compound_assign_tokens ... ok
 test interface::tests::rendering_is_deterministic ... ok
+test explain_perf::tests::the_four_named_constructs_each_get_a_specific_actionable_note ... ok
 test lexer::tests::comments_and_blank_lines_are_ignored ... ok
 test lexer::tests::comparison_and_boolean_tokens ... ok
 test lexer::tests::equality_operators ... ok
@@ -86,55 +86,145 @@ test parser::tests::ast_nodes_carry_their_origin_tag ... ok
 test parser::tests::def_and_fn_are_both_accepted_and_the_dialect_sets_the_abi ... ok
 test parser::tests::fn_is_a_keyword_and_rejects_expression_position ... ok
 test parser::tests::empty_proof_is_rejected ... ok
-test parser::tests::compat_rejects_safety_opt_outs ... ok
-test parser::tests::fn_keyword_defines_a_function_in_both_dialects ... ok
 test parser::tests::methods_accept_decorators_too ... ok
-test parser::tests::parses_booleans_and_comparisons ... ok
-test parser::tests::parses_arrays_indexing_and_compound_assign ... ok
-test parser::tests::parses_elif_chain ... ok
+test parser::tests::fn_keyword_defines_a_function_in_both_dialects ... ok
 test parser::tests::opt_out_without_unsafe_marker_is_e0803 ... ok
+test parser::tests::parses_arrays_indexing_and_compound_assign ... ok
+test parser::tests::parses_booleans_and_comparisons ... ok
 test parser::tests::parses_enums_tuples_optionals_match_and_init_class ... ok
+test parser::tests::parses_elif_chain ... ok
 test parser::tests::parses_for_and_break_continue ... ok
 test parser::tests::parses_functions_with_params ... ok
-test parser::tests::parses_let_and_arithmetic ... ok
+test parser::tests::compat_rejects_safety_opt_outs ... ok
 test parser::tests::parses_if_else ... ok
 test parser::tests::parses_main_and_print ... ok
-test parser::tests::parses_safety_opt_out_decorators ... ok
+test parser::tests::parses_let_and_arithmetic ... ok
 test parser::tests::parses_pythonic_def_class_range_enumerate_fstring_and_script ... ok
-test parser::tests::pub_fn_parses_as_a_native_function ... ok
 test parser::tests::parses_while_and_assignment ... ok
-test parser::tests::pub_without_fn_is_an_identifier_not_a_modifier ... ok
-test parser::tests::rejects_deeply_nested_unary_without_stack_overflow ... ok
-test parser::tests::rejects_invalid_assignment_target ... ok
+test parser::tests::parses_safety_opt_out_decorators ... ok
 test parser::tests::parses_structs_regions_step_and_foreach ... ok
+test parser::tests::rejects_deeply_nested_unary_without_stack_overflow ... ok
+test parser::tests::pub_fn_parses_as_a_native_function ... ok
 test parser::tests::rejects_missing_colon ... ok
+test parser::tests::rejects_invalid_assignment_target ... ok
+test parser::tests::pub_without_fn_is_an_identifier_not_a_modifier ... ok
 test parser::tests::unknown_and_malformed_decorators_are_syntax_errors ... ok
 test resolve::tests::duplicate_import_binding_is_e0505 ... ok
-test resolve::tests::from_import_of_unknown_member_is_e0504 ... ok
 test resolve::tests::from_import_of_private_member_is_e0510_with_the_fix ... ok
 test resolve::tests::missing_module_is_e0507 ... ok
+test resolve::tests::from_import_of_unknown_member_is_e0504 ... ok
 test resolve::tests::import_cycle_reports_the_full_chain ... ok
-test resolve::tests::packages_resolve_through_init_and_aliases_bind ... ok
-test resolve::tests::pub_definitions_are_importable ... ok
 test resolve::tests::private_structs_enums_and_consts_are_not_exported_either ... ok
+test resolve::tests::pub_definitions_are_importable ... ok
 test tests::default_output_strips_archx_extensions ... ok
 test tests::lto_mode_maps_to_the_clang_flags ... ok
 test tests::lto_mode_parses_exactly_the_three_modes ... ok
 test tests::opt_ll_path_replaces_any_executable_extension ... ok
+test resolve::tests::packages_resolve_through_init_and_aliases_bind ... ok
 test resolve::tests::topological_order_is_deterministic_and_dependencies_first ... ok
 
 failures:
 
 ---- codegen::tests::emitted_runtime_helpers_are_all_referenced stdout ----
 
-thread 'codegen::tests::emitted_runtime_helpers_are_all_referenced' (8626) panicked at src/codegen/tests.rs:45:13:
-dead runtime define @archx_str_endswith: emitted but never called (the define line is the only occurrence)
+thread 'codegen::tests::emitted_runtime_helpers_are_all_referenced' (8459) panicked at src/codegen/tests.rs:83:9:
+pow was used but its helper is missing:
+; Archx LLVM IR module
+; archx.dialect=native version=1 source=directive
+
+@.fmt.str = private unnamed_addr constant [4 x i8] c"%s\0A\00", align 1
+@.fmt.int = private unnamed_addr constant [6 x i8] c"%lld\0A\00", align 1
+@.str.true = private unnamed_addr constant [5 x i8] c"true\00", align 1
+@.str.false = private unnamed_addr constant [6 x i8] c"false\00", align 1
+@.fmt.str.repr = private unnamed_addr constant [3 x i8] c"%s\00", align 1
+
+define i32 @main(i32 %argc, ptr %argv) {
+entry:
+  %pow.acc.1 = alloca i64, align 8
+  %pow.base.2 = alloca i64, align 8
+  %pow.exp.3 = alloca i64, align 8
+  %t0 = icmp slt i64 100, 0
+  br i1 %t0, label %pow.neg.0, label %pow.pre.1
+pow.neg.0:
+  call void @archx_neg_exp_fail()
+  unreachable
+pow.pre.1:
+  store i64 1, ptr %pow.acc.1, align 8
+  store i64 2, ptr %pow.base.2, align 8
+  store i64 100, ptr %pow.exp.3, align 8
+  br label %pow.cond.2
+pow.cond.2:
+  %t4 = load i64, ptr %pow.exp.3, align 8
+  %t5 = icmp sgt i64 %t4, 0
+  br i1 %t5, label %pow.body.3, label %pow.done.4
+pow.body.3:
+  %t6 = load i64, ptr %pow.base.2, align 8
+  %t7 = load i64, ptr %pow.acc.1, align 8
+  %t8 = and i64 %t4, 1
+  %t9 = icmp ne i64 %t8, 0
+  %t10 = call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t7, i64 %t6)
+  %t11 = extractvalue { i64, i1 } %t10, 0
+  %t12 = extractvalue { i64, i1 } %t10, 1
+  %t13 = call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t6, i64 %t6)
+  %t14 = extractvalue { i64, i1 } %t13, 0
+  %t15 = extractvalue { i64, i1 } %t13, 1
+  %t16 = select i1 %t9, i64 %t11, i64 %t7
+  store i64 %t16, ptr %pow.acc.1, align 8
+  store i64 %t14, ptr %pow.base.2, align 8
+  %t17 = lshr i64 %t4, 1
+  %t18 = icmp ne i64 %t17, 0
+  %t19 = and i1 %t9, %t12
+  %t20 = and i1 %t18, %t15
+  %t21 = or i1 %t19, %t20
+  br i1 %t21, label %pow.overflow.5, label %pow.step.6
+pow.overflow.5:
+  call void @archx_int_overflow_fail()
+  unreachable
+pow.step.6:
+  store i64 %t17, ptr %pow.exp.3, align 8
+  br label %pow.cond.2
+pow.done.4:
+  %t22 = load i64, ptr %pow.acc.1, align 8
+  %t23 = call i32 (ptr, ...) @printf(ptr @.fmt.int, i64 %t22)
+  ret i32 0
+}
+
+@.err.overflow = private unnamed_addr constant [39 x i8] c"archx runtime panic: integer overflow\0A\00", align 1
+
+define private void @archx_int_overflow_fail() cold noreturn nounwind {
+entry:
+  %c = call i32 (ptr, ...) @printf(ptr @.err.overflow)
+  call void @exit(i32 101)
+  unreachable
+}
+
+declare i32 @printf(ptr nocapture readonly, ...)
+declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64) nounwind readnone speculatable
+declare { i64, i1 } @llvm.sadd.with.overflow.i64(i64, i64) nounwind readnone speculatable
+declare { i64, i1 } @llvm.ssub.with.overflow.i64(i64, i64) nounwind readnone speculatable
+declare void @exit(i32) cold noreturn nounwind
+@.err.negexp = private unnamed_addr constant [83 x i8] c"archx runtime panic: negative exponent in integer `**` (convert to `float` first)\0A\00", align 1
+
+define private void @archx_neg_exp_fail() cold noreturn nounwind {
+entry:
+  %c = call i32 (ptr, ...) @printf(ptr @.err.negexp)
+  call void @exit(i32 101)
+  unreachable
+}
+
+
+!llvm.module.flags = !{!0, !1, !2, !3}
+!0 = !{i32 1, !"archx.dialect", !"native"}
+!1 = !{i32 1, !"archx.directive_version", !"1"}
+!2 = !{i32 1, !"archx.wrapping", !"false"}
+!3 = !{i32 1, !"archx.safety_optouts", !"none"}
+
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
 
 failures:
     codegen::tests::emitted_runtime_helpers_are_all_referenced
 
-test result: FAILED. 107 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: FAILED. 107 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
 
 [1m[91merror[0m: test failed, to rerun pass `--bin archx`
