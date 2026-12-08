@@ -772,7 +772,10 @@ entry:
                 out.push_str("declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64) nounwind readnone speculatable\n");
             }
         }
-        if self.used_str_eq || self.used_str_cmp {
+        // memcmp backs every byte-wise string compare/search helper — gate the declare on all of
+        // them (previously `str_find`/`startswith`/`endswith` got it only via a str_eq forcing
+        // that also dragged in the str_eq *define*, dead).
+        if self.used_str_eq || self.used_str_cmp || self.used_str_find || self.used_str_starts_ends {
             out.push_str("declare i32 @memcmp(ptr nocapture, ptr nocapture, i64) nounwind readonly\n");
         }
         if self.used_str_print {

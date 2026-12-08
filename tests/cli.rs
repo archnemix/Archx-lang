@@ -6272,3 +6272,56 @@ fn unprovable_arithmetic_keeps_its_overflow_check() {
         String::from_utf8_lossy(&run.stdout)
     );
 }
+
+/// Regression pin for a hidden declare coupling: the `str_find` / `str_startswith` /
+/// `str_endswith` bodies all call `@memcmp`, but its declare used to arrive only via a
+/// `used_str_eq` forcing that also dragged in the (dead) `str_eq` define. Now the declare is
+/// gated on the helpers that actually use it — and a search-only program must still verify.
+#[test]
+fn str_search_helpers_declare_memcmp_without_str_eq() {
+    if !has_clang() {
+        eprintln!("skipping: clang not found");
+        return;
+    }
+    let dir = temp_project(
+        "memcmp-declare",
+        &[(
+            "main.ax.lang",
+            concat!(
+                "# archx: dialect=native, version=1\n",
+                "fn main() -> int:\n",
+                "    let s = \"hello world\"\n",
+                "    print(s.find(\"o\"), s.startswith(\"he\"))\n",
+                "    return 0\n",
+            ),
+        )],
+    );
+    let ir = emit_ir(&dir.join("main.ax.lang"));
+    assert!(ir.contains("@archx_str_find("), "find helper missing:\n{ir}");
+    assert!(
+        ir.contains("declare i32 @memcmp("),
+        "the memcmp declare must be gated on the search helpers too:\n{ir}"
+    );
+    assert!(
+        !ir.contains("define private fastcc i1 @archx_str_eq("),
+        "str_eq must not be dragged in by find/starts_ends:\n{ir}"
+    );
+    // And the module verifies under a real LLVM frontend (the failure mode this pins).
+    if !cfg!(windows) {
+        let ll = dir.join("memcmp_declare.ll");
+        fs::write(&ll, &ir).unwrap();
+        let check = Command::new("clang")
+            .arg("-Wno-override-module")
+            .arg("-c")
+            .arg(&ll)
+            .arg("-o")
+            .arg("/dev/null")
+            .output()
+            .unwrap();
+        assert!(
+            check.status.success(),
+            "the emitted module must parse and verify cleanly: {}",
+            String::from_utf8_lossy(&check.stderr)
+        );
+    }
+}
