@@ -7,8 +7,10 @@ use super::*;
 
 impl Codegen {
     pub(super) fn needs_str_from_slice(&self) -> bool {
+        // NOTE: `used_bigint` is deliberately NOT in this list — bigint's string needs arrive
+        // through the referenced-implies-flag derivations (`archx_bigint_to_str` calls
+        // `str_from_int`/`str_from_slice`), so a compare-only bigint program emits neither.
         self.used_str_from_slice
-            || self.used_bigint
             || self.used_str_from_int
             || self.used_str_from_float
             || self.used_input
@@ -1020,7 +1022,10 @@ done:
         }
 
         if self.used_str_starts_ends {
-            out.push_str(
+            // Per-helper (AX-020): a program calling only `startswith` must not drag in
+            // `endswith` (or vice versa) — emit by reference, never the pair wholesale.
+            emit_referenced_segments(
+                out,
                 r#"
 define private fastcc i1 @archx_str_startswith(%ArchxStr %s, %ArchxStr %pre) nounwind {
 entry:
@@ -1135,6 +1140,7 @@ ret_false:
 }
 
 "#,
+                &self.referenced_helpers,
             );
         }
 

@@ -67,6 +67,9 @@
         let compat_cases = [
             "print(2 ** 100)\nprint(len('héllo'))\n",
             "x = 1\nx = 'two'\nprint(x, [1, 'two', 3.0])\n",
+            // Compare-only bigint: no to_str path, so neither str_from_int nor str_from_slice
+            // may be emitted (the `used_bigint ⇒ str_from_slice` forcing was removed for this).
+            "print(2 ** 100 > 2 ** 99)\n",
         ];
         for src in compat_cases {
             assert_no_dead_runtime_defines(
