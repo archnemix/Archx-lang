@@ -27,13 +27,33 @@ impl Codegen {
 
     pub(super) fn finalize_runtime_flags(&mut self) {
         if self.used_bigint {
+            // Declares only (malloc/free/memcpy are libc prototypes, never dead defines). The
+            // *defines* a bigint segment can call get their flags from the referenced-implies-flag
+            // derivations below, so a module pays for exactly the helpers it uses (AX-020).
             self.used_malloc = true;
             self.used_free = true;
             self.used_memcpy = true;
+        }
+        // Referenced ⇒ defined: flag-gated helpers that an emitted helper body (scanned by the
+        // fixpoint) can call. This is what lets the bigint/str families emit per-helper without
+        // a hand-maintained edge table, and it can only *add* defines the IR actually references.
+        if self.referenced_helpers.contains("archx_oom_fail") {
             self.used_oom_fail = true;
+        }
+        if self.referenced_helpers.contains("archx_div_zero_fail") {
             self.used_div_zero_fail = true;
+        }
+        if self.referenced_helpers.contains("archx_neg_exp_fail") {
             self.used_neg_exp_fail = true;
+        }
+        if self.referenced_helpers.contains("archx_str_from_int") {
             self.used_str_from_int = true;
+        }
+        if self.referenced_helpers.contains("archx_str_from_slice") {
+            self.used_str_from_slice = true;
+        }
+        if self.referenced_helpers.contains("archx_str_eq") {
+            self.used_str_eq = true;
         }
         // AX-028: the compat Unicode helpers share the byte/fail infrastructure and build
         // results through @archx_str_from_slice. In compat, `any_len`/`any_get_idx` route
@@ -94,9 +114,10 @@ impl Codegen {
         {
             self.used_realloc = true;
         }
-        if self.used_str_starts_ends || self.used_str_find {
-            self.used_str_eq = true;
-        }
+        // (`str_eq` is *not* derived from `used_str_find`/`used_str_starts_ends`: neither helper's
+        // body calls it — that derivation predates per-helper gating and emitted a dead define.
+        // The real callers set the flag at their own sites, and the referenced-implies-flag rule
+        // above covers helper-internal references.)
         if self.used_print_float {
             self.used_print_inline = true;
         }

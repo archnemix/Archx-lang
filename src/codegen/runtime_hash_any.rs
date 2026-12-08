@@ -148,6 +148,9 @@ impl Codegen {
             if self.used_any_rt {
                 self.emit_any_runtime(&mut buf);
             }
+            // The bigint family self-gates on `used_bigint` and emits per-helper, so it joins
+            // the same fixpoint: helper→helper edges (pow → promote → mag_*) resolve by scanning.
+            self.emit_bigint_runtime(&mut buf);
             let mut grew = false;
             for name in collect_referenced_helpers(&[&buf]) {
                 grew |= self.referenced_helpers.insert(name);

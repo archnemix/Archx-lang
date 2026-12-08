@@ -16,6 +16,76 @@
         lower(&prog)
     }
 
+    fn lower_src_dialect(src: &str, dialect: crate::dialect::Dialect) -> Result<String> {
+        let toks = Lexer::new(src).tokenize()?;
+        let prog = Parser::new(toks, dialect).parse_program()?;
+        lower(&prog)
+    }
+
+    /// Asserts AX-020's invariant on a lowered module: every `@archx_*` runtime *define* has at
+    /// least one caller in the same module (helper→helper references count — the emission
+    /// fixpoint covers them). A define with zero callers is dead code: LLVM's globaldce strips
+    /// it, so it costs IR size and clang time and historically hid whole-family over-emission.
+    fn assert_no_dead_runtime_defines(ir: &str) {
+        let mut defines = Vec::new();
+        for line in ir.lines() {
+            if !line.starts_with("define ") {
+                continue;
+            }
+            let Some(at) = line.find('@') else { continue };
+            let Some(end) = line[at..].find('(').map(|e| at + e) else { continue };
+            defines.push(&line[at + 1..end]);
+        }
+        for name in defines {
+            if name == "main" {
+                continue; // the entry point is called by the OS, not from inside the module
+            }
+            let needle = format!("@{name}(");
+            let refs = ir.matches(&needle).count();
+            assert!(
+                refs > 1,
+                "dead runtime define @{name}: emitted but never called (the define line is the only occurrence)"
+            );
+        }
+    }
+
+    /// AX-020's invariant, pinned: runtime helpers are emitted reference-driven, so no module
+    /// carries a dead `@archx_*` define. Regressions this catches: the bigint family was emitted
+    /// wholesale on one flag (a pow-only program dragged in add/sub/mul/divmod/…), and a
+    /// vestigial `used_str_find ⇒ used_str_eq` derivation emitted `archx_str_eq` uncalled.
+    #[test]
+    fn emitted_runtime_helpers_are_all_referenced() {
+        let native_cases = [
+            "fn main() -> int:\n    print(\"hello\")\n    return 0\n",
+            "fn main() -> int:\n    let xs = [1, 2, 3]\n    let d = {\"a\": 1}\n    xs.append(4)\n    print(xs, d[\"a\"], len(xs))\n    return 0\n",
+            "fn main() -> int:\n    let s = \"hello world\"\n    print(s.upper(), s[0:5], s.find(\"o\"), s.startswith(\"he\"))\n    return 0\n",
+            "fn main() -> int:\n    let xs = [3, 1, 2]\n    let ys = sorted(xs)\n    let total = sum([x * x for x in ys])\n    print(ys, total)\n    return 0\n",
+        ];
+        for src in native_cases {
+            assert_no_dead_runtime_defines(&lower_src(src).unwrap());
+        }
+        let compat_cases = [
+            "print(2 ** 100)\nprint(len('héllo'))\n",
+            "x = 1\nx = 'two'\nprint(x, [1, 'two', 3.0])\n",
+        ];
+        for src in compat_cases {
+            assert_no_dead_runtime_defines(
+                &lower_src_dialect(src, crate::dialect::Dialect::Compat).unwrap(),
+            );
+        }
+
+        // The pinpoint: a pow-only compat program emits `archx_bigint_pow` but must NOT carry the
+        // rest of the family (per-helper emission, not wholesale).
+        let ir = lower_src_dialect("print(2 ** 100)\n", crate::dialect::Dialect::Compat).unwrap();
+        assert!(
+            ir.contains("@archx_bigint_pow("),
+            "pow was used but its helper is missing:\n{ir}"
+        );
+        assert!(
+            !ir.contains("define private fastcc %ArchxBig @archx_bigint_add("),
+            "an unreferenced bigint define was emitted:\n{ir}"
+        );
+    }
 
     #[test]
     fn pub_fn_gets_external_linkage_and_a_module_qualified_name() {

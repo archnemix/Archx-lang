@@ -15,15 +15,39 @@
 use super::*;
 
 impl Codegen {
-    /// Emits the whole bigint runtime once, gated on `used_bigint`. The block references the
-    /// shared fail helpers (`oom`, `div-zero`, `neg-exp`), malloc/free and the string runtime;
-    /// `finalize_runtime_flags` turns those on together with this flag.
+    /// AX-020 pattern applied to AX-027: the bigint runtime is emitted *per helper*, gated on the
+    /// reference fixpoint (`collect_helper_references` calls this while scanning), never
+    /// wholesale — a program that only uses `**` must not pay for add/sub/mul/divmod defines it
+    /// never calls. The shared fail/str helpers the segments reference get their flags from the
+    /// referenced-implies-flag derivations in `finalize_runtime_flags`.
     pub(super) fn emit_bigint_runtime(&self, out: &mut String) {
         if !self.used_bigint {
             return;
         }
-        out.push_str(
-            r#"
+        emit_referenced_segments(out, BIGINT_DEFINES, &self.referenced_helpers);
+        // The message globals follow their users (the two fail helpers are per-segment too).
+        if self.referenced_helpers.contains("archx_bigint_narrow_fail") {
+            emit_cstr_global(
+                out,
+                "@.err.narrow",
+                "archx runtime panic: big int too large to fit in machine int\\n",
+            );
+        }
+        if self.referenced_helpers.contains("archx_bigint_float_overflow_fail") {
+            emit_cstr_global(
+                out,
+                "@.err.bigfloat",
+                "archx runtime panic: big int too large to convert to float\\n",
+            );
+        }
+    }
+}
+
+/// One `define` per bigint helper, emitted per-helper by `emit_bigint_runtime` (split at `define`
+/// boundaries by `emit_referenced_segments`). The trailing `declare` lines are LLVM intrinsic
+/// prototypes used by whichever segments survive; the emitter re-attaches them at the end.
+const BIGINT_DEFINES: &str =
+    r#"
 ; ---- bigint (AX-027): %ArchxBig = { i64 small, ptr heap } --------------------
 
 define private ptr @archx_big_alloc(i64 %n) {
@@ -1474,20 +1498,4 @@ declare { i64, i1 } @llvm.uadd.with.overflow.i64(i64, i64) nounwind readnone spe
 declare { i64, i1 } @llvm.usub.with.overflow.i64(i64, i64) nounwind readnone speculatable
 declare i64 @llvm.abs.i64(i64, i1 immarg) nounwind readnone speculatable willreturn
 declare double @llvm.fabs.f64(double) nounwind readnone speculatable willreturn
-"#,
-        );
-
-        // Both fail helpers are part of the always-emitted block (narrow / to_f64 call them),
-        // so the message global is emitted with them unconditionally.
-        emit_cstr_global(
-            out,
-            "@.err.narrow",
-            "archx runtime panic: big int too large to fit in machine int\n",
-        );
-        emit_cstr_global(
-            out,
-            "@.err.bigfloat",
-            "archx runtime panic: big int too large to convert to float\n",
-        );
-    }
-}
+"#;

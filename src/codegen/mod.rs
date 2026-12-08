@@ -1127,7 +1127,7 @@ fn lower_module(
     cg.emit_runtime_helpers(&mut out);
     cg.emit_pythonic_runtime_helpers(&mut out);
     cg.emit_hash_any_runtime_helpers(&mut out);
-    cg.emit_bigint_runtime(&mut out);
+    // (bigint defines ride in `helper_preamble` — emitted per-helper by the fixpoint above.)
     cg.emit_unicode_runtime(&mut out);
 
     out.push_str(&dialect_flag_defs(
@@ -1155,6 +1155,50 @@ pub(super) fn collect_referenced_helpers(chunks: &[&str]) -> std::collections::B
         }
     }
     set
+}
+
+/// Emits a runtime block kept as one source string *per helper* (AX-020 pattern): the block is
+/// split at `define` boundaries and only the segments whose `@archx_*` name is in `referenced`
+/// survive. Helper→helper references are resolved by the caller's fixpoint loop
+/// (`collect_helper_references`), so a segment may freely call a sibling emitted in a later
+/// round. The comment preamble is emitted only when at least one helper is, and trailing
+/// `declare` lines (LLVM intrinsics — prototypes, never dead code) are re-attached at the end.
+pub(super) fn emit_referenced_segments(
+    out: &mut String,
+    block: &str,
+    referenced: &std::collections::BTreeSet<String>,
+) {
+    // Detach trailing `declare` lines so they survive independently of which define is last.
+    let (defs, declares) = match block.find("\ndeclare ") {
+        Some(p) => (&block[..p], &block[p..]),
+        None => (block, ""),
+    };
+    let mut marks = Vec::new();
+    let mut from = 0;
+    while let Some(p) = defs[from..].find("\ndefine ") {
+        marks.push(from + p + 1);
+        from += p + 1;
+    }
+    if marks.is_empty() {
+        return;
+    }
+    let mut emitted = false;
+    for (i, &m) in marks.iter().enumerate() {
+        let end = if i + 1 < marks.len() { marks[i + 1] } else { defs.len() };
+        let seg = &defs[m..end];
+        let Some(at) = seg.find('@') else { continue };
+        let name_end = seg[at..].find('(').map(|e| at + e).unwrap_or(seg.len());
+        if referenced.contains(&seg[at + 1..name_end]) {
+            if !emitted {
+                out.push_str(&defs[..marks[0]]); // the comment preamble, once
+                emitted = true;
+            }
+            out.push_str(seg);
+        }
+    }
+    if emitted {
+        out.push_str(declares);
+    }
 }
 
 /// The module flag that records which contract this IR was lowered against (AX-013).
