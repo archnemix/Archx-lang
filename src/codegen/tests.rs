@@ -18,7 +18,15 @@
 
     fn lower_src_dialect(src: &str, dialect: crate::dialect::Dialect) -> Result<String> {
         let toks = Lexer::new(src).tokenize()?;
-        let prog = Parser::new(toks, dialect).parse_program()?;
+        let mut prog = Parser::new(toks, dialect).parse_program()?;
+        // `parse_program` stamps `Native` as a placeholder for the driver to overwrite (it owns
+        // the CLI override); a direct lowering must set the dialect itself or compat programs
+        // lower with native rules (e.g. `2 ** 100` stays i64-checked instead of growing).
+        prog.dialect = crate::dialect::DialectSpec {
+            dialect,
+            version: crate::dialect::DIRECTIVE_VERSION,
+            source: crate::dialect::DialectSource::Directive,
+        };
         lower(&prog)
     }
 
