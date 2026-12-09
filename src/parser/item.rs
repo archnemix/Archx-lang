@@ -1,0 +1,681 @@
+//! Item parsing: imports, `struct`/`class` + methods, `enum`, `fn`/`def`/`func` with
+//! decorators and type parameters. Methods on `Parser`; the type grammar is in `typ`,
+//! statements in `stmt`, expressions in `expr`.
+use super::*;
+
+impl Parser {
+    /// `import a.b` / `from a.b import ...` at the top level? Both keywords are ordinary
+    /// identifiers in the lexer (so `import = 3` stays a legal assignment), which is why the
+    /// second token must be an identifier or `*` before this commits to an import declaration.
+    pub(super) fn is_import_decl(&self) -> bool {
+        match &self.peek().kind {
+            TokenKind::Ident(k) if k == "import" || k == "from" => matches!(
+                &self.peek_at(1).kind,
+                TokenKind::Ident(_) | TokenKind::Star
+            ),
+            _ => false,
+        }
+    }
+
+    /// Parses one top-level import declaration (AX-030): `import a.b`, `import a.b as x`,
+    /// `from a.b import f`, `from a.b import f as g, h`. Star imports are rejected: every binding
+    /// a module introduces must be nameable in the source, so `from m import *` is never allowed.
+    pub(super) fn parse_import(&mut self) -> Result<crate::ast::ImportDecl> {
+        let span = self.peek().span;
+        let is_from = matches!(&self.peek().kind, TokenKind::Ident(k) if k == "from");
+        self.bump(); // `import` or `from`
+        let path = self.parse_dotted_path()?;
+        if !is_from {
+            let alias = if matches!(&self.peek().kind, TokenKind::Ident(k) if k == "as") {
+                self.bump();
+                Some(self.parse_import_ident("a name after `as`")?)
+            } else {
+                None
+            };
+            self.expect(TokenKind::Newline, "a newline after the import")?;
+            return Ok(crate::ast::ImportDecl {
+                path,
+                alias,
+                names: None,
+                span,
+            });
+        }
+        // `from a.b import ...`
+        match &self.peek().kind {
+            TokenKind::Ident(k) if k == "import" => {
+                self.bump();
+            }
+            _ => {
+                return Err(self.error(
+                    "E0301: expected `import` after the `from` module path",
+                ))
+            }
+        }
+        let mut names = Vec::new();
+        loop {
+            if self.check(&TokenKind::Star) {
+                return Err(self.error(
+                    "E0301: `from m import *` is not supported — name each import explicitly so every binding is visible in the source",
+                ));
+            }
+            let name_span = self.peek().span;
+            let name = self.parse_import_ident("a name in the import list")?;
+            let alias = if matches!(&self.peek().kind, TokenKind::Ident(k) if k == "as") {
+                self.bump();
+                Some(self.parse_import_ident("a name after `as`")?)
+            } else {
+                None
+            };
+            names.push(crate::ast::ImportName {
+                name,
+                alias,
+                span: name_span,
+            });
+            if self.check(&TokenKind::Comma) {
+                self.bump();
+                continue;
+            }
+            break;
+        }
+        self.expect(TokenKind::Newline, "a newline after the import list")?;
+        Ok(crate::ast::ImportDecl {
+            path,
+            alias: None,
+            names: Some(names),
+            span,
+        })
+    }
+
+    /// `a` or `a.b.c` — one or more identifiers joined by dots.
+    pub(super) fn parse_dotted_path(&mut self) -> Result<Vec<String>> {
+        let mut path = vec![self.parse_import_ident("a module name")?];
+        while self.check(&TokenKind::Dot) {
+            self.bump();
+            path.push(self.parse_import_ident("a module name after `.`")?);
+        }
+        Ok(path)
+    }
+
+    /// An identifier inside an import declaration, with an E0301 that says what was expected
+    /// (the shared `expect_ident` message shape has no classify rule, which would render E0901).
+    pub(super) fn parse_import_ident(&mut self, what: &str) -> Result<String> {
+        let token = self.peek().clone();
+        match token.kind {
+            TokenKind::Ident(name) => {
+                self.bump();
+                Ok(name)
+            }
+            _ => Err(self.error(format!(
+                "E0301: expected {what}, found {}",
+                token.kind.describe()
+            ))),
+        }
+    }
+
+    pub(super) fn parse_enum(&mut self, is_pub: bool) -> Result<EnumDef> {
+        let span = self.peek().span;
+        self.bump(); // `enum`
+        let name = self.expect_ident("an enum name")?;
+        self.expect(TokenKind::Colon, "`:`")?;
+        self.expect(TokenKind::Newline, "a newline after enum header")?;
+        self.expect(TokenKind::Indent, "an indented enum body")?;
+
+        let mut variants = Vec::new();
+        loop {
+            self.skip_newlines();
+            if self.check(&TokenKind::Dedent) || self.check(&TokenKind::Eof) {
+                break;
+            }
+            if self.check(&TokenKind::Pass) {
+                self.bump();
+                self.expect(TokenKind::Newline, "a newline after `pass`")?;
+                continue;
+            }
+            let vspan = self.peek().span;
+            let vname = self.expect_ident("an enum variant name")?;
+            let mut fields = Vec::new();
+            if self.check(&TokenKind::LParen) {
+                self.bump();
+                while !self.check(&TokenKind::RParen) {
+                    let fty = if matches!(&self.peek().kind, TokenKind::Ident(_))
+                        && self.peek_at(1).kind == TokenKind::Colon
+                    {
+                        self.bump(); // field label
+                        self.bump(); // `:`
+                        self.parse_type()?
+                    } else {
+                        self.parse_type()?
+                    };
+                    if fty == Type::Void {
+                        return Err(Diagnostic::new(
+                            "enum variant payload field cannot have type `None` / `void`",
+                            vspan,
+                        ));
+                    }
+                    fields.push(fty);
+                    if self.check(&TokenKind::Comma) {
+                        self.bump();
+                    } else {
+                        break;
+                    }
+                }
+                self.expect(TokenKind::RParen, "`)`")?;
+            }
+            self.expect(TokenKind::Newline, "a newline after enum variant")?;
+            variants.push(EnumVariant {
+                name: vname,
+                fields,
+                span: vspan,
+            });
+        }
+
+        self.expect(TokenKind::Dedent, "the end of the enum body")?;
+        if variants.is_empty() {
+            return Err(Diagnostic::new("enum must have at least one variant", span));
+        }
+        Ok(EnumDef {
+            name,
+            variants,
+            is_pub,
+            span,
+        })
+    }
+
+    pub(super) fn parse_type_params(&mut self) -> Result<Vec<String>> {
+        if !self.check(&TokenKind::LBracket) {
+            return Ok(Vec::new());
+        }
+        let span = self.peek().span;
+        self.bump(); // `[`
+        let mut params = Vec::new();
+        while !self.check(&TokenKind::RBracket) {
+            let tp = self.expect_ident("a type parameter name")?;
+            if params.contains(&tp) {
+                return Err(Diagnostic::new(
+                    format!("duplicate type parameter `{tp}`"),
+                    span,
+                ));
+            }
+            // Optional PEP 695 bound: `def f[T: int](...)` or `def f[T: (int, float)](...)`
+            if self.check(&TokenKind::Colon) {
+                self.bump();
+                if self.check(&TokenKind::LParen) {
+                    self.bump();
+                    while !self.check(&TokenKind::RParen) {
+                        let _ = self.parse_type()?;
+                        if self.check(&TokenKind::Comma) {
+                            self.bump();
+                        } else {
+                            break;
+                        }
+                    }
+                    self.expect(TokenKind::RParen, "`)`")?;
+                } else {
+                    let _ = self.parse_type()?;
+                }
+            }
+            params.push(tp);
+            if self.check(&TokenKind::Comma) {
+                self.bump();
+            } else {
+                break;
+            }
+        }
+        self.expect(TokenKind::RBracket, "`]` after type parameters")?;
+        if params.is_empty() {
+            return Err(Diagnostic::new(
+                "type parameter list `[...]` cannot be empty",
+                span,
+            ));
+        }
+        Ok(params)
+    }
+
+    pub(super) fn parse_struct(&mut self, is_pub: bool) -> Result<StructDef> {
+        let span = self.peek().span;
+        self.expect(TokenKind::Struct, "`class` or `struct`")?;
+        let name = self.expect_ident("a class/struct name")?;
+        let type_params = self.parse_type_params()?;
+        self.expect(TokenKind::Colon, "`:`")?;
+        self.expect(TokenKind::Newline, "a newline after class/struct header")?;
+        self.expect(TokenKind::Indent, "an indented class/struct body")?;
+
+        let mut fields = Vec::new();
+        let mut methods = Vec::new();
+        loop {
+            self.skip_newlines();
+            if self.check(&TokenKind::Dedent) || self.check(&TokenKind::Eof) {
+                break;
+            }
+            if self.check(&TokenKind::Pass) {
+                self.bump();
+                self.expect(TokenKind::Newline, "a newline after `pass`")?;
+                continue;
+            }
+            if self.check(&TokenKind::Func) || self.check(&TokenKind::At) {
+                methods.push(self.parse_method(&name)?);
+                continue;
+            }
+            let field_name = self.expect_ident("a field name or `def` method")?;
+            self.expect(TokenKind::Colon, "`:`")?;
+            let ty = self.parse_type()?;
+            self.expect(TokenKind::Newline, "a newline after field declaration")?;
+            fields.push(Param {
+                name: field_name,
+                ty,
+                default: None,
+            });
+        }
+
+        self.expect(TokenKind::Dedent, "the end of the class/struct body")?;
+        if fields.is_empty() {
+            if let Some(init_m) = methods.iter().find(|m| m.name == "__init__") {
+                fields = infer_fields_from_init(init_m);
+            }
+        }
+        if fields.is_empty() {
+            return Err(Diagnostic::new(
+                "class/struct must have at least one field",
+                span,
+            ));
+        }
+
+        Ok(StructDef {
+            name,
+            type_params,
+            fields,
+            methods,
+            is_pub,
+            span,
+        })
+    }
+
+    pub(super) fn parse_method(&mut self, struct_name: &str) -> Result<Func> {
+        let safety = self.parse_decorators()?;
+        let span = self.peek().span;
+        self.expect(TokenKind::Func, "`def`")?;
+        let name = self.expect_ident("a method name")?;
+        let type_params = self.parse_type_params()?;
+        self.expect(TokenKind::LParen, "`(`")?;
+
+        let mut params = Vec::new();
+        if self.check(&TokenKind::RParen) {
+            return Err(Diagnostic::new(
+                format!("method `{name}` on `{struct_name}` must take `self` as its first parameter"),
+                span,
+            ));
+        }
+
+        let first_name = self.expect_ident("`self`")?;
+        if first_name != "self" {
+            return Err(Diagnostic::new(
+                format!("method `{name}` on `{struct_name}` must name its first parameter `self`"),
+                span,
+            ));
+        }
+        let self_ty = if self.check(&TokenKind::Colon) {
+            self.bump();
+            let t = self.parse_type()?;
+            let valid_self = t == Type::Struct(struct_name.to_string())
+                || matches!(&t, Type::GenericInst { name: gn, .. } if gn == struct_name);
+            if !valid_self {
+                return Err(Diagnostic::new(
+                    format!("`self` in `{struct_name}.{name}` must have type `{struct_name}`"),
+                    span,
+                ));
+            }
+            Type::Struct(struct_name.to_string())
+        } else {
+            Type::Struct(struct_name.to_string())
+        };
+        params.push(Param {
+            name: "self".to_string(),
+            ty: self_ty,
+            default: None,
+        });
+
+        while self.check(&TokenKind::Comma) {
+            self.bump();
+            if self.check(&TokenKind::RParen) {
+                break;
+            }
+            let param_name = self.expect_ident("a parameter name")?;
+            let ty = if self.check(&TokenKind::Colon) {
+                self.bump();
+                self.parse_type()?
+            } else {
+                Type::Any
+            };
+            // `param: T = default`
+            let default = if self.check(&TokenKind::Eq) {
+                self.bump();
+                Some(self.parse_expr()?)
+            } else {
+                None
+            };
+            params.push(Param {
+                name: param_name,
+                ty,
+                default,
+            });
+        }
+
+        self.expect(TokenKind::RParen, "`)`")?;
+
+        let explicit_arrow = self.check(&TokenKind::Arrow);
+        let mut ret = if explicit_arrow {
+            self.bump();
+            Some(self.parse_type()?)
+        } else {
+            None
+        };
+
+        self.expect(TokenKind::Colon, "`:`")?;
+        self.expect(TokenKind::Newline, "a newline after method signature")?;
+        self.expect(TokenKind::Indent, "an indented method body")?;
+        let body = self.parse_block_body()?;
+        self.expect(TokenKind::Dedent, "the end of the method body")?;
+        if body.is_empty() {
+            return Err(Diagnostic::new("method body cannot be empty", span));
+        }
+        if !explicit_arrow && stmts_have_value_return(&body) {
+            ret = Some(Type::Any);
+        }
+
+        let globals = collect_global_decls(&body);
+        // A method inherits its module's contract (AX-015): compat modules hold boxed dynamic
+        // methods, native modules typed ones.
+        let abi = match self.dialect {
+            crate::dialect::Dialect::Compat => crate::ast::FuncAbi::Compat,
+            crate::dialect::Dialect::Native => crate::ast::FuncAbi::Native,
+        };
+        Ok(Func {
+            name,
+            type_params,
+            params,
+            ret,
+            body,
+            globals,
+            abi,
+            // A method's reachability is governed by its enclosing type's `pub`, not its own.
+            is_pub: false,
+            is_script_main: false,
+            safety,
+            span,
+        })
+    }
+
+    /// True when the next tokens are `pub fn` (AX-031). `pub` also marks `class`/`struct`,
+    /// `enum`, and module constants — those heads are detected in `parse_program` — and
+    /// everywhere else `pub` is an ordinary identifier, so no lookahead ambiguity is possible.
+    pub(super) fn is_pub_fn(&self) -> bool {
+        matches!(&self.peek().kind, TokenKind::Ident(k) if k == "pub")
+            && self.peek_at(1).kind == TokenKind::NativeFn
+    }
+
+    /// Parses the `@archx.*` decorator lines that may precede a function or method (AX-022).
+    ///
+    /// Three safety opt-outs exist — `@archx.boundscheck(False)`,
+    /// `@archx.negative_index(False)`, `@archx.overflow(assume)` — and every one of them requires
+    /// an `@archx.unsafe("reason")` marker on the same function (the proof obligation; `E0803`
+    /// when missing). The compat dialect rejects the opt-outs with `E0802`, decided by the
+    /// divergence matrix rather than by a local `if`.
+    pub(super) fn parse_decorators(&mut self) -> Result<crate::ast::SafetyOptOuts> {
+        let mut safety = crate::ast::SafetyOptOuts::default();
+        let mut first_span: Option<Span> = None;
+        while self.check(&TokenKind::At) {
+            let span = self.peek().span;
+            first_span.get_or_insert(span);
+            self.bump(); // `@`
+            let ns = self.expect_ident("a decorator (only `@archx.<name>(...)` decorators exist)")?;
+            if ns != "archx" {
+                return Err(Diagnostic::new(
+                    format!("unknown decorator namespace `@{ns}`: only `@archx.*` decorators exist"),
+                    span,
+                ));
+            }
+            self.expect(TokenKind::Dot, "`.` after `@archx`")?;
+            let name_span = self.peek().span;
+            let name = self.expect_ident("the decorator name after `@archx.`")?;
+            self.expect(TokenKind::LParen, "`(` after the decorator name")?;
+
+            // Compat rejection goes through the matrix row, exactly like `wrapping_*` (AX-016).
+            let reject_in_compat = |rule: crate::dialect_rules::Rule,
+                                    what: &str,
+                                    span: Span|
+             -> Result<()> {
+                if matches!(
+                    crate::dialect_rules::value(rule, self.dialect),
+                    crate::dialect_rules::RuleValue::Rejected
+                ) {
+                    return Err(Diagnostic::new(
+                        format!(
+                            "`@archx.{what}` is native-only: a `compat` module promises CPython \
+                             semantics, where this check is not optional. Change the directive to \
+                             `dialect=native`, or remove the opt-out"
+                        ),
+                        span,
+                    ));
+                }
+                Ok(())
+            };
+
+            match name.as_str() {
+                "unsafe" => {
+                    let text = match self.peek().kind.clone() {
+                        TokenKind::Str(v) => {
+                            self.bump();
+                            v
+                        }
+                        _ => {
+                            return Err(Diagnostic::new(
+                                "`@archx.unsafe` takes a string: the proof obligation, e.g. \
+                                 `@archx.unsafe(\"i < len(xs) from the loop range\")`",
+                                name_span,
+                            ))
+                        }
+                    };
+                    if text.trim().is_empty() {
+                        return Err(Diagnostic::new(
+                            "`@archx.unsafe` requires a non-empty proof: say *why* the disabled check cannot fire",
+                            name_span,
+                        ));
+                    }
+                    if safety.unsafe_proof.is_some() {
+                        return Err(Diagnostic::new("duplicate `@archx.unsafe` marker", name_span));
+                    }
+                    safety.unsafe_proof = Some((text, span));
+                }
+                "boundscheck" | "negative_index" => {
+                    let (slot, rule): (
+                        &mut Option<Span>,
+                        crate::dialect_rules::Rule,
+                    ) = if name == "boundscheck" {
+                        (
+                            &mut safety.boundscheck_off,
+                            crate::dialect_rules::Rule::BoundsCheckOptOut,
+                        )
+                    } else {
+                        (
+                            &mut safety.negative_index_off,
+                            crate::dialect_rules::Rule::NegativeIndexOptOut,
+                        )
+                    };
+                    reject_in_compat(rule, &format!("{name}(False)"), span)?;
+                    match self.peek().kind {
+                        TokenKind::Bool(false) => {
+                            self.bump();
+                        }
+                        _ => {
+                            return Err(Diagnostic::new(
+                                format!(
+                                    "`@archx.{name}` only accepts `False`: the checks are on by \
+                                     default, so only disabling them needs a decorator"
+                                ),
+                                name_span,
+                            ))
+                        }
+                    }
+                    if slot.is_some() {
+                        return Err(Diagnostic::new(
+                            format!("duplicate `@archx.{name}` decorator"),
+                            name_span,
+                        ));
+                    }
+                    *slot = Some(span);
+                }
+                "overflow" => {
+                    reject_in_compat(
+                        crate::dialect_rules::Rule::OverflowAssumeOptOut,
+                        "overflow(assume)",
+                        span,
+                    )?;
+                    let arg = self.expect_ident("`assume` (the only `@archx.overflow` argument)")?;
+                    if arg != "assume" {
+                        return Err(Diagnostic::new(
+                            format!("`@archx.overflow` only accepts `assume`, found `{arg}`"),
+                            name_span,
+                        ));
+                    }
+                    if safety.overflow_assume.is_some() {
+                        return Err(Diagnostic::new(
+                            "duplicate `@archx.overflow` decorator",
+                            name_span,
+                        ));
+                    }
+                    safety.overflow_assume = Some(span);
+                }
+                other => {
+                    return Err(Diagnostic::new(
+                        format!(
+                            "unknown decorator `@archx.{other}`: the decorators are \
+                             `@archx.unsafe`, `@archx.boundscheck`, `@archx.negative_index`, \
+                             `@archx.overflow`"
+                        ),
+                        name_span,
+                    ));
+                }
+            }
+            self.expect(TokenKind::RParen, "`)` after the decorator argument")?;
+            self.expect(TokenKind::Newline, "a newline after the decorator")?;
+        }
+
+        if !safety.is_default() && safety.unsafe_proof.is_none() {
+            return Err(Diagnostic::new(
+                "safety opt-outs require an `@archx.unsafe(\"reason\")` marker on the same \
+                 function: the reason is the proof obligation and is recorded in the build \
+                 manifest. See `archx explain E0803`",
+                first_span.unwrap_or_else(|| self.peek().span),
+            ));
+        }
+        Ok(safety)
+    }
+
+    pub(super) fn parse_func(&mut self) -> Result<Func> {
+        let safety = self.parse_decorators()?;
+        let span = self.peek().span;
+
+        let is_pub = self.is_pub_fn();
+        if is_pub {
+            self.bump(); // `pub`
+        }
+        // AX-015: `def` and `fn` both introduce a function; the *module dialect* decides the
+        // ABI (the AX-016 divergence matrix holds no function-definition row, so there is no
+        // per-keyword behavioral split to enforce). `fn` is the idiomatic native spelling,
+        // `def`/`func` the compat one, and `pub fn` additionally exports the symbol to other
+        // modules (AX-031): it gets external linkage and a module-qualified ABI name in codegen.
+        if self.check(&TokenKind::NativeFn) {
+            self.bump();
+        } else if self.check(&TokenKind::Func) {
+            self.bump();
+        } else {
+            return Err(Diagnostic::new("`def` or `fn`", span));
+        }
+        // The recorded ABI follows the module dialect — the keyword expresses intent, the
+        // contract comes from the dialect.
+        let abi = match self.dialect {
+            crate::dialect::Dialect::Compat => crate::ast::FuncAbi::Compat,
+            crate::dialect::Dialect::Native => crate::ast::FuncAbi::Native,
+        };
+        let name = self.expect_ident("a function name")?;
+        let type_params = self.parse_type_params()?;
+        self.expect(TokenKind::LParen, "`(`")?;
+
+        let mut params = Vec::new();
+        if !self.check(&TokenKind::RParen) {
+            loop {
+                if self.check(&TokenKind::RParen) {
+                    break;
+                }
+                let param_name = self.expect_ident("a parameter name")?;
+                let ty = if self.check(&TokenKind::Colon) {
+                    self.bump();
+                    self.parse_type()?
+                } else {
+                    Type::Any
+                };
+                // `def f(a: int, b: int = 3)` — an optional trailing default.
+                let default = if self.check(&TokenKind::Eq) {
+                    self.bump();
+                    Some(self.parse_expr()?)
+                } else {
+                    None
+                };
+                params.push(Param {
+                    name: param_name,
+                    ty,
+                    default,
+                });
+
+                if self.check(&TokenKind::Comma) {
+                    self.bump();
+                } else {
+                    break;
+                }
+            }
+        }
+
+        self.expect(TokenKind::RParen, "`)`")?;
+
+        let explicit_arrow = self.check(&TokenKind::Arrow);
+        let mut ret = if explicit_arrow {
+            self.bump();
+            Some(self.parse_type()?)
+        } else {
+            None
+        };
+
+        self.expect(TokenKind::Colon, "`:`")?;
+        self.expect(
+            TokenKind::Newline,
+            "a newline after the function signature",
+        )?;
+        self.expect(TokenKind::Indent, "an indented function body")?;
+
+        let body = self.parse_block_body()?;
+        self.expect(TokenKind::Dedent, "the end of the function body")?;
+
+        if body.is_empty() {
+            return Err(Diagnostic::new("function body cannot be empty", span));
+        }
+        if !explicit_arrow && name != "main" && stmts_have_value_return(&body) {
+            ret = Some(Type::Any);
+        }
+
+        let globals = collect_global_decls(&body);
+        Ok(Func {
+            name,
+            type_params,
+            params,
+            ret,
+            body,
+            globals,
+            abi,
+            is_pub,
+            is_script_main: false,
+            safety,
+            span,
+        })
+    }
+
+}
