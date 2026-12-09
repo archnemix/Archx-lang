@@ -37,8 +37,8 @@ mod ir_text;
 mod state;
 
 pub use ir_text::{mangle_init_fn, mangle_public_fn};
-pub(super) use ir_text::*;
-pub(super) use state::*;
+pub(in crate::codegen) use ir_text::*;
+pub(in crate::codegen) use state::*;
 
 use self::analysis::*;
 use self::generics::*;
