@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use crate::ast::*;
 
 use super::analysis::eval_const_int;
+use super::state::FuncSig;
 
 pub(super) fn bind_comp_vars(
     clauses: &[CompClause],
