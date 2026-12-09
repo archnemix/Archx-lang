@@ -9,6 +9,7 @@ mod calls;
 mod collections;
 mod comprehensions;
 mod sort;
+mod slicing;
 mod expr;
 mod expr_bigint;
 mod expr_binary;
