@@ -8,6 +8,8 @@ mod collections;
 mod comprehensions;
 mod sort;
 mod expr;
+mod expr_bigint;
+mod expr_binary;
 mod generics;
 mod io;
 mod loops;
