@@ -1557,6 +1557,10 @@ impl Codegen {
         Ok((Type::Bool, result))
     }
 
+}
+
+/// `base ** exp` for a non-negative `exp`, or `None` when the exact result does not fit in an
+/// `i64`. Wrapping here would let constant folding disagree with the trapping runtime.
 pub(super) fn ipow_checked(mut base: i64, mut exp: u64) -> Option<i64> {
     let mut acc: i64 = 1;
     while exp > 0 {
@@ -1569,6 +1573,4 @@ pub(super) fn ipow_checked(mut base: i64, mut exp: u64) -> Option<i64> {
         }
     }
     Some(acc)
-}
-
 }

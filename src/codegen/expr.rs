@@ -10,6 +10,8 @@ use crate::diag::{Diagnostic, Result, Span};
 use super::*;
 
 impl Codegen {
+    // ---------------- Expressions --------------------------------------------
+
     pub(super) fn eval_str_lit(&mut self, value: &str) -> (Type, String) {
         self.used_str_type = true;
         let bytes = value.as_bytes();
@@ -1315,6 +1317,8 @@ impl Codegen {
         Ok((Type::Str, res))
     }
 
+}
+
 pub(super) fn pack_sso_str_words(bytes: &[u8]) -> (i64, i64) {
     debug_assert!(bytes.len() <= 12);
     let mut buf = [0u8; 16];
@@ -1334,8 +1338,3 @@ pub(super) fn pack_long_str_w0(bytes: &[u8]) -> i64 {
     buf[4..8].copy_from_slice(&bytes[0..4]);
     i64::from_le_bytes(buf)
 }
-
-}
-
-/// `base ** exp` for a non-negative `exp`, or `None` when the exact result does not fit in an
-/// `i64`. Wrapping here would let constant folding disagree with the trapping runtime.
