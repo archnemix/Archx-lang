@@ -24,7 +24,7 @@ impl Codegen {
     /// comparison rules stay in exactly one place. (Operands are re-evaluated per link, which is
     /// pure-but-redundant for calls such as `f() < g() < h()`; the values are identical because
     /// Archx has no `global`-mutable state at expression level.)
-    fn gen_compare_chain(
+    pub(super) fn gen_compare_chain(
         &mut self,
         operands: &[(Box<Expr>, BinOp)],
         span: Span,
