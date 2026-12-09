@@ -186,7 +186,7 @@ pub(super) fn emit_cstr_global_aligned(out: &mut String, name: &str, value: &str
 }
 
 /// A quoted-free `[A-Za-z0-9_.]` spelling for a module-level symbol.
-fn sanitize_symbol(name: &str) -> String {
+pub(super) fn sanitize_symbol(name: &str) -> String {
     name.chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || c == '_' {
