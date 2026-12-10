@@ -978,6 +978,4 @@ impl Codegen {
         let _ = writeln!(out, "  {res} = icmp {cmp} i64 {didx}, 0");
         Ok((Type::Bool, res))
     }
-
-    #[allow(clippy::too_many_arguments)]
 }

@@ -11,6 +11,7 @@ use super::soa_escape::*;
 use super::*;
 
 impl Codegen {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn gen_dict_method(
         &mut self,
         k_ty: &Type,
