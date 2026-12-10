@@ -20,6 +20,7 @@ mod generics;
 mod io;
 mod infer;
 mod loops;
+mod list_methods;
 mod memory;
 mod methods;
 mod ownership;
@@ -39,6 +40,7 @@ mod runtime_fs;
 mod runtime_math;
 mod runtime_slice;
 mod stmt;
+mod str_methods;
 mod tuples_enums;
 mod zip_loops;
 #[cfg(test)]
