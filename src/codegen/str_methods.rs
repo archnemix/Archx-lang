@@ -6,7 +6,6 @@ use std::fmt::Write as _;
 use crate::ast::*;
 use crate::diag::{Diagnostic, Result, Span};
 
-use super::analysis::*;
 use super::*;
 
 impl Codegen {
