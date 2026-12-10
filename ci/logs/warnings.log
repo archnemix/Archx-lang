@@ -1,2 +1,19 @@
 [1m[92m   Compiling[0m archx v0.9.1 (/home/runner/work/Archx-lang/Archx-lang)
-[1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 6.28s
+[1m[91merror[0m[1m: unused import: `super::analysis::*`[0m
+ [1m[94m--> [0msrc/codegen/list_methods.rs:9:5
+  [1m[94m|[0m
+[1m[94m9[0m [1m[94m|[0m use super::analysis::*;
+  [1m[94m|[0m     [1m[91m^^^^^^^^^^^^^^^^^^[0m
+  [1m[94m|[0m
+  [1m[94m= [0m[1mnote[0m: `-D unused-imports` implied by `-D warnings`
+  [1m[94m= [0m[1mhelp[0m: to override `-D warnings` add `#[allow(unused_imports)]`
+
+[1m[91merror[0m[1m: unused import: `super::analysis::*`[0m
+ [1m[94m--> [0msrc/codegen/str_methods.rs:9:5
+  [1m[94m|[0m
+[1m[94m9[0m [1m[94m|[0m use super::analysis::*;
+  [1m[94m|[0m     [1m[91m^^^^^^^^^^^^^^^^^^[0m
+
+[1m[91merror[0m: could not compile `archx` (bin "archx") due to 2 previous errors
+[1m[33mwarning[0m: build failed, waiting for other jobs to finish...
+[1m[91merror[0m: could not compile `archx` (bin "archx" test) due to 2 previous errors
