@@ -1,0 +1,218 @@
+//! Module-flag and runtime-intrinsic emission: `archx.*` artifact flags (dialect,
+//! wrapping, safety opt-outs — AX-002/AX-022) and the sys/fs/math extern signatures
+//! seeded into every module. Called from the module driver in `mod.rs`.
+use std::collections::HashMap;
+
+/// The module flag that records which contract this IR was lowered against (AX-013).
+///
+/// It is carried as a comment *and* as LLVM named metadata, so the flag survives in the `.ll` file:
+/// anyone holding only the IR can tell compat from native without reparsing the source, and two
+/// dialect builds of one module never produce byte-identical IR.
+pub(super) fn dialect_flag(spec: &crate::dialect::DialectSpec) -> String {
+    let source = match spec.source {
+        crate::dialect::DialectSource::Directive => "directive",
+        crate::dialect::DialectSource::Cli => "cli",
+    };
+    format!(
+        "; archx.dialect={} version={} source={source}\n",
+        spec.dialect.name(),
+        spec.version
+    )
+}
+
+/// The same flag for a machine reader, as an `llvm.module.flags` metadata pair.
+///
+/// Module flags are the only place LLVM lets a frontend record a module-level property that
+/// survives `llvm-as`/`opt`/`clang` without being attached to a declaration. Behaviour bit 1 means
+/// `Error`: a linker that sees two modules claiming different dialects fails instead of silently
+/// picking one — exactly the mistake this flag exists to prevent.
+pub(super) fn dialect_flag_defs(
+    spec: &crate::dialect::DialectSpec,
+    wrapping: bool,
+    safety_opt_outs: &[&str],
+) -> String {
+    // `archx.wrapping` records that this module deliberately uses modular arithmetic through
+    // `wrapping_*`. It is part of the artifact, so a binary that opted out of trapping `int`
+    // arithmetic is identifiable from its IR alone — the opt-out cannot be a silent property of a
+    // source file nobody kept (AX-002).
+    // `archx.safety_optouts` names every safety check a function in this module opted out of
+    // through `@archx.*` decorators (AX-022): like `archx.wrapping`, the trade must be visible in
+    // the artifact, not just in source nobody kept.
+    let opt_outs = if safety_opt_outs.is_empty() {
+        "none".to_string()
+    } else {
+        safety_opt_outs.join(",")
+    };
+    format!(
+        "\n!llvm.module.flags = !{{!0, !1, !2, !3}}\n\
+         !0 = !{{i32 1, !\"archx.dialect\", !\"{}\"}}\n\
+         !1 = !{{i32 1, !\"archx.directive_version\", !\"{}\"}}\n\
+         !2 = !{{i32 1, !\"archx.wrapping\", !\"{}\"}}\n\
+         !3 = !{{i32 1, !\"archx.safety_optouts\", !\"{}\"}}\n",
+        spec.dialect.name(),
+        spec.version,
+        if wrapping { "true" } else { "false" },
+        opt_outs
+    )
+}
+
+/// The sorted, de-duplicated names of the safety checks any function in this module opted out of
+/// (AX-022) — the value recorded in the `archx.safety_optouts` module flag.
+pub(crate) fn module_safety_opt_outs(program: &crate::ast::Program) -> Vec<&'static str> {
+    let mut names: Vec<&'static str> = Vec::new();
+    let mut collect = |f: &crate::ast::Func| {
+        if f.safety.boundscheck_off.is_some() {
+            names.push("boundscheck");
+        }
+        if f.safety.negative_index_off.is_some() {
+            names.push("negative_index");
+        }
+        if f.safety.overflow_assume.is_some() {
+            names.push("overflow_assume");
+        }
+    };
+    for f in &program.funcs {
+        collect(f);
+    }
+    for s in &program.structs {
+        for m in &s.methods {
+            collect(m);
+        }
+    }
+    names.sort_unstable();
+    names.dedup();
+    names
+}
+
+/// AX-037: the `__archx_sys_*` intrinsics that back `stdlib/sys.archx.lang`, injected into the
+/// `std.sys` module's signature table and extern-symbol map so its source wrappers typecheck and
+/// emit exactly like cross-module calls. The definitions are compiler-emitted (`emit_sys_runtime`)
+/// under the same unmangled `@__archx_sys_*` names. Archx has no raw-pointer type, so the whole
+/// surface is expressed in `int` / `bool` / `str` / `list[str]`; the pointer work stays in IR.
+pub(super) fn inject_sys_intrinsics(
+    sigs: &mut HashMap<String, FuncSig>,
+    extern_symbols: &mut std::collections::BTreeMap<String, String>,
+) {
+    use Type::*;
+    let list_str = || Array(Box::new(Str));
+    // (name, params, ret). `None` ret lowers to `void`. Parameter names are unused (no defaults,
+    // no keyword calls into intrinsics), so a single conventional name per slot is enough.
+    let table: &[(&str, Vec<Type>, Option<Type>)] = &[
+        ("__archx_sys_argc", vec![], Some(Int)),
+        ("__archx_sys_argv_list", vec![], Some(list_str())),
+        ("__archx_sys_arg_str", vec![Int], Some(Str)),
+        ("__archx_sys_env_get", vec![Str], Some(Str)),
+        ("__archx_sys_env_has", vec![Str], Some(Bool)),
+        ("__archx_sys_env_set", vec![Str, Str, Bool], Some(Int)),
+        ("__archx_sys_env_unset", vec![Str], Some(Int)),
+        ("__archx_sys_exit", vec![Int], None),
+        ("__archx_sys_abort", vec![], None),
+        ("__archx_sys_platform", vec![], Some(Str)),
+    ];
+    for (name, params, ret) in table {
+        let param_names = (0..params.len()).map(|i| format!("a{i}")).collect();
+        sigs.insert(
+            name.to_string(),
+            FuncSig {
+                params: params.clone(),
+                param_names,
+                defaults: vec![None; params.len()],
+                ret: ret.clone(),
+            },
+        );
+        extern_symbols.insert(name.to_string(), format!("@{name}"));
+    }
+}
+
+/// AX-038: the `__archx_fs_*` intrinsics that back `stdlib/fs.archx.lang`, injected exactly like
+/// the `std.sys` ones. The whole surface is `int` / `bool` / `str` / `list[str]` (Archx has no
+/// raw-pointer type); `FILE*` handles cross the boundary as opaque `int`s (0 = failed) and the
+/// failure reason is read back through `__archx_fs_errno` (the AX-064 interim error model — see
+/// the `runtime_fs.rs` module doc). When AX-048 lands the wrappers grow a `Result` shape on top of
+/// these unchanged intrinsics.
+pub(super) fn inject_fs_intrinsics(
+    sigs: &mut HashMap<String, FuncSig>,
+    extern_symbols: &mut std::collections::BTreeMap<String, String>,
+) {
+    use Type::*;
+    let list_str = || Array(Box::new(Str));
+    let table: &[(&str, Vec<Type>, Option<Type>)] = &[
+        ("__archx_fs_errno", vec![], Some(Int)),
+        ("__archx_fs_strerror", vec![Int], Some(Str)),
+        ("__archx_fs_open", vec![Str, Int], Some(Int)),
+        ("__archx_fs_close", vec![Int], Some(Int)),
+        ("__archx_fs_flush", vec![Int], Some(Int)),
+        ("__archx_fs_write", vec![Int, Str], Some(Int)),
+        ("__archx_fs_read", vec![Int, Int], Some(Str)),
+        ("__archx_fs_read_all", vec![Str], Some(Str)),
+        ("__archx_fs_write_all", vec![Str, Str, Bool], Some(Int)),
+        ("__archx_fs_exists", vec![Str], Some(Bool)),
+        ("__archx_fs_remove", vec![Str], Some(Int)),
+        ("__archx_fs_getcwd", vec![], Some(Str)),
+        ("__archx_fs_list_dir", vec![Str], Some(list_str())),
+    ];
+    for (name, params, ret) in table {
+        let param_names = (0..params.len()).map(|i| format!("a{i}")).collect();
+        sigs.insert(
+            name.to_string(),
+            FuncSig {
+                params: params.clone(),
+                param_names,
+                defaults: vec![None; params.len()],
+                ret: ret.clone(),
+            },
+        );
+        extern_symbols.insert(name.to_string(), format!("@{name}"));
+    }
+}
+
+/// AX-039: the `__archx_math_*` intrinsics that back `stdlib/math.archx.lang`, injected exactly
+/// like the `std.sys`/`std.fs` ones. The surface is pure `float` in / `float` out, plus three
+/// `bool` classification predicates — Archx has no `extern "C"` declaration yet (AX-044), so the
+/// libm calls are emitted by `runtime_math.rs` as one typed passthrough each. Calling the
+/// platform libm directly is what makes the results byte-identical to CPython's `math` module,
+/// which wraps the same libm (see the `runtime_math.rs` module doc). Return types match the
+/// injected signatures exactly (`double` for the functions, `i1` for the predicates) — see the
+/// `std.fs` note in `runtime_fs.rs` for why declare/define types must agree.
+pub(super) fn inject_math_intrinsics(
+    sigs: &mut HashMap<String, FuncSig>,
+    extern_symbols: &mut std::collections::BTreeMap<String, String>,
+) {
+    use Type::*;
+    let unary = [
+        "cbrt", "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "log",
+        "log2", "log10", "log1p", "exp", "expm1", "sqrt", "floor", "ceil", "trunc", "fabs",
+    ];
+    let binary = ["pow", "fmod", "atan2", "hypot", "copysign"];
+    let mut table: Vec<(&str, Vec<Type>, Option<Type>)> = Vec::new();
+    for f in unary {
+        table.push((f, vec![Float], Some(Float)));
+    }
+    for f in binary {
+        table.push((f, vec![Float, Float], Some(Float)));
+    }
+    // Zero-arg and ternary functions plus the classification predicates.
+    table.push(("fma", vec![Float, Float, Float], Some(Float)));
+    table.push(("inf", vec![], Some(Float)));
+    table.push(("nan", vec![], Some(Float)));
+    table.push(("isnan", vec![Float], Some(Bool)));
+    table.push(("isinf", vec![Float], Some(Bool)));
+    table.push(("isfinite", vec![Float], Some(Bool)));
+
+    for (name, params, ret) in table {
+        let name = format!("__archx_math_{name}");
+        let arity = params.len();
+        let param_names = (0..arity).map(|i| format!("a{i}")).collect();
+        sigs.insert(
+            name.clone(),
+            FuncSig {
+                params,
+                param_names,
+                defaults: vec![None; arity],
+                ret,
+            },
+        );
+        extern_symbols.insert(name.clone(), format!("@{name}"));
+    }
+}
+
