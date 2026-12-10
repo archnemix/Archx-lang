@@ -8,6 +8,7 @@ mod any;
 mod calls;
 mod collections;
 mod comprehensions;
+mod sets;
 mod sort;
 mod slicing;
 mod expr;
