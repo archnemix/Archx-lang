@@ -17,6 +17,7 @@ mod sort;
 mod slicing;
 mod soa_escape;
 mod expr;
+mod expr_arith;
 mod expr_bigint;
 mod expr_binary;
 mod func;

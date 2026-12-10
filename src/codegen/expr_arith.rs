@@ -1,0 +1,760 @@
+//! Numeric coercion, equality, string/list concatenation, float and checked-integer
+//! arithmetic, and short-circuit `and`/`or` emission.
+//!
+//! Split out of `expr_binary.rs`: these `impl Codegen` helpers are the leaf emitters the
+//! `gen_binary` dispatcher calls once it has classified the operand pair.
+
+use std::fmt::Write as _;
+
+use crate::ast::*;
+use crate::diag::{Diagnostic, Result, Span};
+
+use super::*;
+
+impl Codegen {
+    /// Python numeric promotion: `int` and `float` mix freely (`1 + 1.5`, `2 < 2.5`, `1 == 1.0`).
+    /// Returns the two operands widened to `double` when the pair is `int`/`float`; `None` when
+    /// the operands are not a numeric mix and the caller should keep its own diagnostics.
+    pub(super) fn coerce_numeric_pair(
+        &mut self,
+        lhs_ty: &Type,
+        rhs_ty: &Type,
+        lhs_val: &str,
+        rhs_val: &str,
+        out: &mut String,
+    ) -> Option<(String, String)> {
+        let as_double = |cg: &mut Self, ty: &Type, val: &str, out: &mut String| match ty {
+            Type::Float => Some(val.to_string()),
+            Type::Int => {
+                let t = cg.next_tmp();
+                let _ = writeln!(out, "  {t} = sitofp i64 {val} to double");
+                Some(t)
+            }
+            _ => None,
+        };
+        if *lhs_ty == *rhs_ty || (!matches!(lhs_ty, Type::Int | Type::Float))
+            || (!matches!(rhs_ty, Type::Int | Type::Float))
+        {
+            return None;
+        }
+        let l = as_double(self, lhs_ty, lhs_val, out)?;
+        let r = as_double(self, rhs_ty, rhs_val, out)?;
+        Some((l, r))
+    }
+
+    pub(super) fn emit_equality(
+        &mut self,
+        lhs_ty: &Type,
+        lhs_val: &str,
+        rhs_ty: &Type,
+        rhs_val: &str,
+        span: Span,
+        out: &mut String,
+    ) -> Result<String> {
+        if let Type::Optional(inner) = lhs_ty {
+            if **inner == *rhs_ty {
+                let (_, wrapped_r) = self.wrap_optional_some(rhs_ty, rhs_val, out);
+                return self.emit_structural_eq(lhs_ty, lhs_val, &wrapped_r, span, out);
+            }
+        }
+        if let Type::Optional(inner) = rhs_ty {
+            if **inner == *lhs_ty {
+                let (_, wrapped_l) = self.wrap_optional_some(lhs_ty, lhs_val, out);
+                return self.emit_structural_eq(rhs_ty, &wrapped_l, rhs_val, span, out);
+            }
+        }
+        // `1 == 1.0` is legal Python: the int operand is widened to float first.
+        if let Some((pl, pr)) = self.coerce_numeric_pair(lhs_ty, rhs_ty, lhs_val, rhs_val, out) {
+            let eq = self.next_tmp();
+            let _ = writeln!(out, "  {eq} = fcmp oeq double {pl}, {pr}");
+            return Ok(eq);
+        }
+        // Compat bigint equality (AX-027): compare in the bigint domain; a float side widens
+        // both operands to double like CPython's numeric tower.
+        if matches!(lhs_ty, Type::BigInt) || matches!(rhs_ty, Type::BigInt) {
+            return self.emit_bigint_eq(lhs_ty, lhs_val, rhs_ty, rhs_val, span, out);
+        }
+        if lhs_ty != rhs_ty {
+            return Err(Diagnostic::new(
+                format!("cannot compare `{}` and `{}`", lhs_ty.name(), rhs_ty.name()),
+                span,
+            ));
+        }
+        match lhs_ty {
+            Type::Tuple(_) | Type::Optional(_) | Type::Enum(_) => {
+                self.emit_structural_eq(lhs_ty, lhs_val, rhs_val, span, out)
+            }
+            // Intercepted by the emit_bigint_eq hook above (either side big int).
+            Type::BigInt => unreachable!("bigint equality is handled before the same-type dispatch"),
+            Type::Int => {
+                let reg = self.next_tmp();
+                let _ = writeln!(out, "  {reg} = icmp eq i64 {lhs_val}, {rhs_val}");
+                Ok(reg)
+            }
+            Type::Float => {
+                let reg = self.next_tmp();
+                let _ = writeln!(out, "  {reg} = fcmp oeq double {lhs_val}, {rhs_val}");
+                Ok(reg)
+            }
+            Type::Bool => {
+                let reg = self.next_tmp();
+                let _ = writeln!(out, "  {reg} = icmp eq i1 {lhs_val}, {rhs_val}");
+                Ok(reg)
+            }
+            Type::Void => Ok("true".to_string()),
+            Type::Str => {
+                self.used_str_eq = true;
+                let reg = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "  {reg} = call fastcc i1 @archx_str_eq(%ArchxStr {lhs_val}, %ArchxStr {rhs_val})"
+                );
+                Ok(reg)
+            }
+            Type::Any => {
+                self.mark_runtime_type(&Type::Any);
+                self.used_any_rt = true;
+                let reg = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "  {reg} = call fastcc i1 @archx_any_eq(%ArchxAny {lhs_val}, %ArchxAny {rhs_val})"
+                );
+                Ok(reg)
+            }
+            Type::Array(_) | Type::Dict(_, _) | Type::Set(_) => {
+                let la = self.emit_box_any_owned(lhs_ty, lhs_val, span, out)?;
+                let ra = self.emit_box_any_owned(rhs_ty, rhs_val, span, out)?;
+                let reg = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "  {reg} = call fastcc i1 @archx_any_eq(%ArchxAny {la}, %ArchxAny {ra})"
+                );
+                let _ = writeln!(out, "  call fastcc void @archx_any_drop(%ArchxAny {la})");
+                let _ = writeln!(out, "  call fastcc void @archx_any_drop(%ArchxAny {ra})");
+                Ok(reg)
+            }
+            Type::Struct(sname) => {
+                let fields = self.structs[sname].clone();
+                let mut acc: Option<String> = None;
+                for (i, f) in fields.iter().enumerate() {
+                    let lf = self.next_tmp();
+                    let _ = writeln!(
+                        out,
+                        "  {lf} = extractvalue %ArchxStruct_{sname} {lhs_val}, {i}"
+                    );
+                    let rf = self.next_tmp();
+                    let _ = writeln!(
+                        out,
+                        "  {rf} = extractvalue %ArchxStruct_{sname} {rhs_val}, {i}"
+                    );
+                    let feq = self.emit_equality(&f.ty, &lf, &f.ty, &rf, span, out)?;
+                    acc = Some(match acc {
+                        None => feq,
+                        Some(prev) => {
+                            let both = self.next_tmp();
+                            let _ = writeln!(out, "  {both} = and i1 {prev}, {feq}");
+                            both
+                        }
+                    });
+                }
+                Ok(acc.unwrap_or_else(|| "true".to_string()))
+            }
+            Type::GenericInst { .. } => Err(Diagnostic::new(
+                format!(
+                    "cannot compare generic value of type `{}` (it must be monomorphized)",
+                    lhs_ty.name()
+                ),
+                span,
+            )),
+        }
+    }
+
+    pub(super) fn emit_str_concat_call(&mut self, lhs_val: &str, rhs_val: &str, out: &mut String) -> String {
+        self.used_str_concat = true;
+        let reg_arg = if !self.region_stack.is_empty() {
+            self.func_region_slot.clone().unwrap()
+        } else {
+            "null".to_string()
+        };
+        let res = self.next_tmp();
+        let _ = writeln!(
+            out,
+            "  {res} = call fastcc %ArchxStr @archx_str_concat(%ArchxStr {lhs_val}, %ArchxStr {rhs_val}, ptr {reg_arg})"
+        );
+        self.stmt_temps.push(TempDrop {
+            val: res.clone(),
+            ty: Type::Str,
+        });
+        res
+    }
+
+    pub(super) fn emit_float_arith(
+        &mut self,
+        op: BinOp,
+        lhs_val: &str,
+        rhs_val: &str,
+        out: &mut String,
+    ) -> String {
+        match op {
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {
+                if op == BinOp::Mod && self.dialect == crate::dialect::Dialect::Compat {
+                    // CPython's float `%` is floor-mod (`-7.0 % 3.0 == 2.0`): correct `frem`
+                    // by adding the divisor back when the signs differ and the remainder is
+                    // non-zero. (Native keeps plain IEEE `frem` — the documented divergence.)
+                    let r0 = self.next_tmp();
+                    let _ = writeln!(out, "  {r0} = frem double {lhs_val}, {rhs_val}");
+                    let nz = self.next_tmp();
+                    let _ = writeln!(out, "  {nz} = fcmp one double {r0}, 0.0");
+                    let rsign = self.next_tmp();
+                    let _ = writeln!(out, "  {rsign} = fcmp olt double {r0}, 0.0");
+                    let bsign = self.next_tmp();
+                    let _ = writeln!(out, "  {bsign} = fcmp olt double {rhs_val}, 0.0");
+                    let differ = self.next_tmp();
+                    let _ = writeln!(out, "  {differ} = xor i1 {rsign}, {bsign}");
+                    let need = self.next_tmp();
+                    let _ = writeln!(out, "  {need} = and i1 {nz}, {differ}");
+                    let adj = self.next_tmp();
+                    let _ = writeln!(out, "  {adj} = select i1 {need}, double {rhs_val}, double 0.0");
+                    let res = self.next_tmp();
+                    let _ = writeln!(out, "  {res} = fadd double {r0}, {adj}");
+                    return res;
+                }
+                let instr = match op {
+                    BinOp::Add => "fadd",
+                    BinOp::Sub => "fsub",
+                    BinOp::Mul => "fmul",
+                    BinOp::Div => "fdiv",
+                    BinOp::Mod => "frem",
+                    _ => unreachable!(),
+                };
+                let reg = self.next_tmp();
+                let _ = writeln!(out, "  {reg} = {instr} double {lhs_val}, {rhs_val}");
+                reg
+            }
+            BinOp::FloorDiv => {
+                self.used_floor_f64 = true;
+                let q = self.next_tmp();
+                let _ = writeln!(out, "  {q} = fdiv double {lhs_val}, {rhs_val}");
+                let fl = self.next_tmp();
+                let _ = writeln!(out, "  {fl} = call double @llvm.floor.f64(double {q})");
+                fl
+            }
+            BinOp::Pow => {
+                self.used_pow_f64 = true;
+                let r = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "  {r} = call double @llvm.pow.f64(double {lhs_val}, double {rhs_val})"
+                );
+                r
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    /// Python `int / int` -> `float` (true division). `sitofp` + `fdiv` is the fast path and is
+    /// correctly rounded for magnitudes below 2^53; above that the `sitofp` round-trip loses bits
+    /// before the divide sees them, so the remainder is folded back in (`a/b == q + r/b` with
+    /// `q = a sdiv b` exact), which is the classic "two-step correctly rounded division".
+    pub(super) fn emit_int_true_div(&mut self, lhs_val: &str, rhs_val: &str, out: &mut String) -> String {
+        self.used_div_zero_fail = true;
+        let dz = self.next_tmp();
+        let _ = writeln!(out, "  {dz} = icmp eq i64 {rhs_val}, 0");
+        let dz_lbl = self.fresh_label("tdiv.zero");
+        let ok_lbl = self.fresh_label("tdiv.ok");
+        self.emit_cond_br(&dz, &dz_lbl, &ok_lbl, out);
+
+        self.start_block(&dz_lbl, out);
+        let _ = writeln!(out, "  call void @archx_div_zero_fail()");
+        let _ = writeln!(out, "  unreachable");
+        self.terminated = true;
+
+        self.start_block(&ok_lbl, out);
+
+        // sdiv overflows only for i64::MIN / -1, which is exactly 2^63 — representable as a float.
+        let is_min = self.next_tmp();
+        let _ = writeln!(out, "  {is_min} = icmp eq i64 {lhs_val}, {}", i64::MIN);
+        let is_neg1 = self.next_tmp();
+        let _ = writeln!(out, "  {is_neg1} = icmp eq i64 {rhs_val}, -1");
+        let ovf = self.next_tmp();
+        let _ = writeln!(out, "  {ovf} = and i1 {is_min}, {is_neg1}");
+        let safe_rhs = self.next_tmp();
+        let _ = writeln!(out, "  {safe_rhs} = select i1 {ovf}, i64 1, i64 {rhs_val}");
+        let q = self.next_tmp();
+        let _ = writeln!(out, "  {q} = sdiv i64 {lhs_val}, {safe_rhs}");
+        let r = self.next_tmp();
+        let _ = writeln!(out, "  {r} = srem i64 {lhs_val}, {safe_rhs}");
+
+        let fast = self.next_tmp();
+        let _ = writeln!(out, "  {fast} = sitofp i64 {q} to double");
+        let fr = self.next_tmp();
+        let _ = writeln!(out, "  {fr} = sitofp i64 {r} to double");
+        let fd = self.next_tmp();
+        let _ = writeln!(out, "  {fd} = sitofp i64 {safe_rhs} to double");
+        let frac = self.next_tmp();
+        let _ = writeln!(out, "  {frac} = fdiv double {fr}, {fd}");
+        let slow = self.next_tmp();
+        let _ = writeln!(out, "  {slow} = fadd double {fast}, {frac}");
+
+        // Small magnitudes (both |a| < 2^53) need no correction; use the plain `a / b` there so
+        // the common case stays a single `sitofp` pair plus one `fdiv`.
+        let cast_l = self.next_tmp();
+        let _ = writeln!(out, "  {cast_l} = sitofp i64 {lhs_val} to double");
+        let cast_r = self.next_tmp();
+        let _ = writeln!(out, "  {cast_r} = sitofp i64 {safe_rhs} to double");
+        let plain = self.next_tmp();
+        let _ = writeln!(out, "  {plain} = fdiv double {cast_l}, {cast_r}");
+
+        // "Is |value| > 2^53?" decides whether the correction term is needed, but computing |x| by
+        // negating is unsafe: `x = i64::MIN` has no positive counterpart, so `sub nsw i64 0, x` is
+        // poison — and poison is exactly what LLVM may exploit by deleting the branch that reads it,
+        // which would be the wrong answer (`i64::MIN / 3` would lose its correction term). The test
+        // below is total instead: it splits on sign and compares against +2^53 and -2^53, so no
+        // negation is ever formed and no `nsw` is needed.
+        let limit: i64 = 1 << 53;
+        let neg_limit: i64 = -limit;
+        let lhs_big = self.exceeds_2_53(lhs_val, limit, neg_limit, out);
+        let rhs_big = self.exceeds_2_53(&safe_rhs, limit, neg_limit, out);
+        let big = self.next_tmp();
+        let _ = writeln!(out, "  {big} = or i1 {lhs_big}, {rhs_big}");
+        let res = self.next_tmp();
+        let _ = writeln!(out, "  {res} = select i1 {big}, double {slow}, double {plain}");
+        // i64::MIN / -1 takes the fold above with safe_rhs = 1, where every path reads -2^63;
+        // the true quotient is exactly +2^63 (representable as a double), so select it last.
+        // 0x43E0000000000000 is the exact double bit pattern of 2^63.
+        let fixed = self.next_tmp();
+        let _ = writeln!(
+            out,
+            "  {fixed} = select i1 {ovf}, double 0x43E0000000000000, double {res}"
+        );
+        fixed
+    }
+
+    /// True when an already-emitted integer operand is a negative literal (so its SSA name is
+    /// either `-N` or a constant-folded negative).
+    pub(super) fn neg_int_literal(&self, val: &str) -> bool {
+        match val.trim().parse::<i64>() {
+            Ok(v) => v < 0,
+            Err(_) => false,
+        }
+    }
+
+    /// `true` when the `i64` value in `val` has magnitude greater than `limit` (2^53).
+    ///
+    /// Written as a pure comparison on purpose: the obvious `|x| > limit` needs a negation, and
+    /// negating `i64::MIN` overflows. Emitting that negation with `nsw` would be undefined behaviour
+    /// the optimiser is entitled to exploit, so the sign is tested instead of removed.
+    fn exceeds_2_53(&mut self, val: &str, limit: i64, neg_limit: i64, out: &mut String) -> String {
+        let above = self.next_tmp();
+        let _ = writeln!(out, "  {above} = icmp sgt i64 {val}, {limit}");
+        let below = self.next_tmp();
+        let _ = writeln!(out, "  {below} = icmp slt i64 {val}, {neg_limit}");
+        let big = self.next_tmp();
+        let _ = writeln!(out, "  {big} = or i1 {above}, {below}");
+        big
+    }
+
+    pub(super) fn emit_int_arith(&mut self, op: BinOp, lhs_val: &str, rhs_val: &str, out: &mut String) -> String {
+        if let (Ok(a), Ok(b)) = (lhs_val.parse::<i64>(), rhs_val.parse::<i64>()) {
+            // Constant folding must obey the same trapping contract as emitted code: folding
+            // `MAX + 1` to a wrapped value would hand the program a wrong answer at compile time
+            // that the runtime check could never see. A fold that overflows leaves the expression
+            // unfolded, and the emitted `*.with.overflow` pair traps at run time.
+            let folded = match op {
+                BinOp::Add => a.checked_add(b),
+                BinOp::Sub => a.checked_sub(b),
+                BinOp::Mul => a.checked_mul(b),
+                // `int / int` is true division and produces a `float`; folding it to an
+                // integer here would silently truncate (`7 / 2` -> `3`).
+                BinOp::Div => None,
+                // `i64::MIN // -1` is 2^63, which no i64 holds: the runtime traps it as an
+                // overflow, so folding it here (to the wrapped `MIN`) would disagree. Leave it
+                // unfolded and let the trap fire.
+                BinOp::FloorDiv if b != 0 && !(a == i64::MIN && b == -1) => {
+                    let q = a.wrapping_div(b);
+                    let r = a.wrapping_rem(b);
+                    Some(if r != 0 && (a ^ b) < 0 {
+                        q.wrapping_sub(1)
+                    } else {
+                        q
+                    })
+                }
+                BinOp::Pow if (0..=62).contains(&b) => ipow_checked(a, b as u64),
+                BinOp::Mod if b != 0 => Some(a.wrapping_rem(b)),
+                _ => None,
+            };
+            if let Some(res) = folded {
+                return res.to_string();
+            }
+        }
+
+        if op == BinOp::Pow {
+            // A *non-constant* exponent that turns out negative cannot change the expression's
+            // type at runtime, so it is reported instead of silently returning an int.
+            // (`2 ** -1` with a literal exponent is routed to the float path by `emit_binary`.)
+            self.used_neg_exp_fail = true;
+            let neg = self.next_tmp();
+            let _ = writeln!(out, "  {neg} = icmp slt i64 {rhs_val}, 0");
+            let bad_lbl = self.fresh_label("pow.neg");
+            let pre_lbl = self.fresh_label("pow.pre");
+            self.emit_cond_br(&neg, &bad_lbl, &pre_lbl, out);
+
+            self.start_block(&bad_lbl, out);
+            let _ = writeln!(out, "  call void @archx_neg_exp_fail()");
+            let _ = writeln!(out, "  unreachable");
+            self.terminated = true;
+
+            self.start_block(&pre_lbl, out);
+            let acc_slot = self.next_slot("pow.acc");
+            let base_slot = self.next_slot("pow.base");
+            let exp_slot = self.next_slot("pow.exp");
+            let _ = writeln!(self.allocas, "  {acc_slot} = alloca i64, align 8");
+            let _ = writeln!(self.allocas, "  {base_slot} = alloca i64, align 8");
+            let _ = writeln!(self.allocas, "  {exp_slot} = alloca i64, align 8");
+            let _ = writeln!(out, "  store i64 1, ptr {acc_slot}, align 8");
+            let _ = writeln!(out, "  store i64 {lhs_val}, ptr {base_slot}, align 8");
+            let _ = writeln!(out, "  store i64 {rhs_val}, ptr {exp_slot}, align 8");
+
+            let cond_lbl = self.fresh_label("pow.cond");
+            let body_lbl = self.fresh_label("pow.body");
+            let done_lbl = self.fresh_label("pow.done");
+            self.emit_br(&cond_lbl, out);
+
+            self.start_block(&cond_lbl, out);
+            let e = self.next_tmp();
+            let _ = writeln!(out, "  {e} = load i64, ptr {exp_slot}, align 8");
+            let gt = self.next_tmp();
+            let _ = writeln!(out, "  {gt} = icmp sgt i64 {e}, 0");
+            self.emit_cond_br(&gt, &body_lbl, &done_lbl, out);
+
+            self.start_block(&body_lbl, out);
+            let b = self.next_tmp();
+            let _ = writeln!(out, "  {b} = load i64, ptr {base_slot}, align 8");
+            let acc = self.next_tmp();
+            let _ = writeln!(out, "  {acc} = load i64, ptr {acc_slot}, align 8");
+            let bit = self.next_tmp();
+            let _ = writeln!(out, "  {bit} = and i64 {e}, 1");
+            let odd = self.next_tmp();
+            let _ = writeln!(out, "  {odd} = icmp ne i64 {bit}, 0");
+            // Both multiplies are checked, for the same reason every other `int` op is (AX-002):
+            // `2 ** 63` used to multiply with a plain `mul` and print `-9223372036854775808`. The
+            // squaring step has to be checked as well, otherwise a base that overflows on a bit the
+            // exponent never uses would trap for an answer that is perfectly representable.
+            // AX-022: with `@archx.overflow(assume)` these are plain wrapping multiplies — no
+            // trap and no `nsw`, so a violated assumption wraps (defined) instead of becoming
+            // poison the optimizer could exploit.
+            let assume = self.cur_safety.overflow_assume.is_some();
+            if !assume {
+                self.used_int_overflow_fail = true;
+                self.used_smul_ovf = true;
+            }
+            let (prod, acc_ovf) = if assume {
+                let prod = self.next_tmp();
+                let _ = writeln!(out, "  {prod} = mul i64 {acc}, {b}");
+                (prod, String::new())
+            } else {
+                let acc_pair = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "  {acc_pair} = call {{ i64, i1 }} @llvm.smul.with.overflow.i64(i64 {acc}, i64 {b})"
+                );
+                let prod = self.next_tmp();
+                let _ = writeln!(out, "  {prod} = extractvalue {{ i64, i1 }} {acc_pair}, 0");
+                let acc_ovf = self.next_tmp();
+                let _ = writeln!(out, "  {acc_ovf} = extractvalue {{ i64, i1 }} {acc_pair}, 1");
+                (prod, acc_ovf)
+            };
+            let (b2, base_ovf) = if assume {
+                let b2 = self.next_tmp();
+                let _ = writeln!(out, "  {b2} = mul i64 {b}, {b}");
+                (b2, String::new())
+            } else {
+                let base_pair = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "  {base_pair} = call {{ i64, i1 }} @llvm.smul.with.overflow.i64(i64 {b}, i64 {b})"
+                );
+                let b2 = self.next_tmp();
+                let _ = writeln!(out, "  {b2} = extractvalue {{ i64, i1 }} {base_pair}, 0");
+                let base_ovf = self.next_tmp();
+                let _ = writeln!(out, "  {base_ovf} = extractvalue {{ i64, i1 }} {base_pair}, 1");
+                (b2, base_ovf)
+            };
+            let next_acc = self.next_tmp();
+            let _ = writeln!(out, "  {next_acc} = select i1 {odd}, i64 {prod}, i64 {acc}");
+            let _ = writeln!(out, "  store i64 {next_acc}, ptr {acc_slot}, align 8");
+            let _ = writeln!(out, "  store i64 {b2}, ptr {base_slot}, align 8");
+            let e2 = self.next_tmp();
+            let _ = writeln!(out, "  {e2} = lshr i64 {e}, 1");
+            // A flag only matters if the value it protects is actually used. The product is used only
+            // on an odd bit of the exponent, and the squared base only if another iteration follows:
+            // without this, `(2 ** 40) ** 2` would trap on a dead square instead of answering, and
+            // `2 ** 40` (base squared past the top bit, never read again) would trap on a correct
+            // result. Being conservative here would make the check *wrong*, not just slower.
+            if !assume {
+                let again = self.next_tmp();
+                let _ = writeln!(out, "  {again} = icmp ne i64 {e2}, 0");
+                let use_acc = self.next_tmp();
+                let _ = writeln!(out, "  {use_acc} = and i1 {odd}, {acc_ovf}");
+                let use_base = self.next_tmp();
+                let _ = writeln!(out, "  {use_base} = and i1 {again}, {base_ovf}");
+                let ovf = self.next_tmp();
+                let _ = writeln!(out, "  {ovf} = or i1 {use_acc}, {use_base}");
+                let ovf_lbl = self.fresh_label("pow.overflow");
+                let step_lbl = self.fresh_label("pow.step");
+                self.emit_cond_br(&ovf, &ovf_lbl, &step_lbl, out);
+                self.start_block(&ovf_lbl, out);
+                let _ = writeln!(out, "  call void @archx_int_overflow_fail()");
+                let _ = writeln!(out, "  unreachable");
+                self.terminated = true;
+                self.start_block(&step_lbl, out);
+            }
+            let _ = writeln!(out, "  store i64 {e2}, ptr {exp_slot}, align 8");
+            self.emit_br(&cond_lbl, out);
+
+            self.start_block(&done_lbl, out);
+            let res = self.next_tmp();
+            let _ = writeln!(out, "  {res} = load i64, ptr {acc_slot}, align 8");
+            return res;
+        }
+
+        if op == BinOp::FloorDiv {
+            self.used_div_zero_fail = true;
+            let dz = self.next_tmp();
+            let _ = writeln!(out, "  {dz} = icmp eq i64 {rhs_val}, 0");
+            let dz_lbl = self.fresh_label("fdiv.zero");
+            let ok_lbl = self.fresh_label("fdiv.ok");
+            self.emit_cond_br(&dz, &dz_lbl, &ok_lbl, out);
+
+            self.start_block(&dz_lbl, out);
+            let _ = writeln!(out, "  call void @archx_div_zero_fail()");
+            let _ = writeln!(out, "  unreachable");
+            self.terminated = true;
+
+            self.start_block(&ok_lbl, out);
+            let is_min = self.next_tmp();
+            let _ = writeln!(out, "  {is_min} = icmp eq i64 {lhs_val}, {}", i64::MIN);
+            let is_neg1 = self.next_tmp();
+            let _ = writeln!(out, "  {is_neg1} = icmp eq i64 {rhs_val}, -1");
+            let ovf = self.next_tmp();
+            let _ = writeln!(out, "  {ovf} = and i1 {is_min}, {is_neg1}");
+            let safe_rhs = self.next_tmp();
+            let _ = writeln!(out, "  {safe_rhs} = select i1 {ovf}, i64 1, i64 {rhs_val}");
+            // `i64::MIN // -1` is exactly 2^63, which no i64 can hold: under the trapping-int
+            // contract that is an overflow, not a wrap (the old `0 - MIN` fold wrapped to MIN).
+            let ovf_lbl = self.fresh_label("fdiv.overflow");
+            let noovf_lbl = self.fresh_label("fdiv.noovf");
+            self.emit_cond_br(&ovf, &ovf_lbl, &noovf_lbl, out);
+            self.start_block(&ovf_lbl, out);
+            self.used_int_overflow_fail = true;
+            let _ = writeln!(out, "  call void @archx_int_overflow_fail()");
+            let _ = writeln!(out, "  unreachable");
+            self.terminated = true;
+            self.start_block(&noovf_lbl, out);
+            let raw_q = self.next_tmp();
+            let _ = writeln!(out, "  {raw_q} = sdiv i64 {lhs_val}, {safe_rhs}");
+            let q = raw_q;
+            let rem = self.next_tmp();
+            let _ = writeln!(out, "  {rem} = srem i64 {lhs_val}, {safe_rhs}");
+            let has_rem = self.next_tmp();
+            let _ = writeln!(out, "  {has_rem} = icmp ne i64 {rem}, 0");
+            let xored = self.next_tmp();
+            let _ = writeln!(out, "  {xored} = xor i64 {lhs_val}, {rhs_val}");
+            let diff_sign = self.next_tmp();
+            let _ = writeln!(out, "  {diff_sign} = icmp slt i64 {xored}, 0");
+            let need_adj = self.next_tmp();
+            let _ = writeln!(out, "  {need_adj} = and i1 {has_rem}, {diff_sign}");
+            let adj = self.next_tmp();
+            let _ = writeln!(out, "  {adj} = zext i1 {need_adj} to i64");
+            let res = self.next_tmp();
+            let _ = writeln!(out, "  {res} = sub i64 {q}, {adj}");
+            return res;
+        }
+
+        if op == BinOp::Mod {
+            // Python's `%` is the *floor* modulus: the result takes the sign of the divisor
+            // (`-7 % 3 == 2`, `7 % -3 == -2`), unlike LLVM's truncating `srem`.
+            self.used_div_zero_fail = true;
+            let dz = self.next_tmp();
+            let _ = writeln!(out, "  {dz} = icmp eq i64 {rhs_val}, 0");
+            let dz_lbl = self.fresh_label("mod.zero");
+            let ok_lbl = self.fresh_label("mod.ok");
+            self.emit_cond_br(&dz, &dz_lbl, &ok_lbl, out);
+
+            self.start_block(&dz_lbl, out);
+            let _ = writeln!(out, "  call void @archx_div_zero_fail()");
+            let _ = writeln!(out, "  unreachable");
+            self.terminated = true;
+
+            self.start_block(&ok_lbl, out);
+            // `i64::MIN % -1` traps in `srem`, but its true remainder is 0.
+            let is_min = self.next_tmp();
+            let _ = writeln!(out, "  {is_min} = icmp eq i64 {lhs_val}, {}", i64::MIN);
+            let is_neg1 = self.next_tmp();
+            let _ = writeln!(out, "  {is_neg1} = icmp eq i64 {rhs_val}, -1");
+            let ovf = self.next_tmp();
+            let _ = writeln!(out, "  {ovf} = and i1 {is_min}, {is_neg1}");
+            let safe_rhs = self.next_tmp();
+            let _ = writeln!(out, "  {safe_rhs} = select i1 {ovf}, i64 1, i64 {rhs_val}");
+            let raw = self.next_tmp();
+            let _ = writeln!(out, "  {raw} = srem i64 {lhs_val}, {safe_rhs}");
+            let nz = self.next_tmp();
+            let _ = writeln!(out, "  {nz} = icmp ne i64 {raw}, 0");
+            let rsign = self.next_tmp();
+            let _ = writeln!(out, "  {rsign} = icmp slt i64 {raw}, 0");
+            let bsign = self.next_tmp();
+            let _ = writeln!(out, "  {bsign} = icmp slt i64 {safe_rhs}, 0");
+            let differ = self.next_tmp();
+            let _ = writeln!(out, "  {differ} = xor i1 {rsign}, {bsign}");
+            let need = self.next_tmp();
+            let _ = writeln!(out, "  {need} = and i1 {nz}, {differ}");
+            let adj = self.next_tmp();
+            let _ = writeln!(out, "  {adj} = select i1 {need}, i64 {safe_rhs}, i64 0");
+            let res = self.next_tmp();
+            let _ = writeln!(out, "  {res} = add i64 {raw}, {adj}");
+            return res;
+        }
+
+        if op == BinOp::Div {
+            let instr = "sdiv";
+            if let Ok(b) = rhs_val.parse::<i64>() {
+                if b == 0 {
+                    self.used_div_zero_fail = true;
+                    let ok_lbl = self.fresh_label("div.after");
+                    let _ = writeln!(out, "  call void @archx_div_zero_fail()");
+                    let _ = writeln!(out, "  unreachable");
+                    self.terminated = true;
+                    self.start_block(&ok_lbl, out);
+                    return "0".to_string();
+                }
+                if b == -1 {
+                    let neg = self.next_tmp();
+                    let _ = writeln!(out, "  {neg} = sub i64 0, {lhs_val}");
+                    return neg;
+                }
+                let reg = self.next_tmp();
+                let _ = writeln!(out, "  {reg} = {instr} i64 {lhs_val}, {rhs_val}");
+                return reg;
+            }
+
+            self.used_div_zero_fail = true;
+            let dz = self.next_tmp();
+            let _ = writeln!(out, "  {dz} = icmp eq i64 {rhs_val}, 0");
+            let dz_lbl = self.fresh_label("div.zero");
+            let ok_lbl = self.fresh_label("div.ok");
+            self.emit_cond_br(&dz, &dz_lbl, &ok_lbl, out);
+
+            self.start_block(&dz_lbl, out);
+            let _ = writeln!(out, "  call void @archx_div_zero_fail()");
+            let _ = writeln!(out, "  unreachable");
+            self.terminated = true;
+
+            self.start_block(&ok_lbl, out);
+            let is_min = self.next_tmp();
+            let _ = writeln!(out, "  {is_min} = icmp eq i64 {lhs_val}, {}", i64::MIN);
+            let is_neg1 = self.next_tmp();
+            let _ = writeln!(out, "  {is_neg1} = icmp eq i64 {rhs_val}, -1");
+            let ovf = self.next_tmp();
+            let _ = writeln!(out, "  {ovf} = and i1 {is_min}, {is_neg1}");
+            let safe_rhs = self.next_tmp();
+            let _ = writeln!(out, "  {safe_rhs} = select i1 {ovf}, i64 1, i64 {rhs_val}");
+            let reg = self.next_tmp();
+            let _ = writeln!(out, "  {reg} = {instr} i64 {lhs_val}, {safe_rhs}");
+            return reg;
+        }
+
+        // The native dialect's `int` is a trapping `i64`: it never wraps. Python's `int` is
+        // arbitrary precision, so wrapping would hand the program a *wrong answer* with no signal,
+        // which is the worst possible outcome. Overflow traps instead, before the value is used.
+        //
+        // The check is immediate on purpose. Deferring it to the end of the basic block batches the
+        // branches (which is tempting: each `br` inhibits vectorisation of the surrounding loop),
+        // but it makes the wrapped value observable — `print(MAX + 1)` would print
+        // `-9223372036854775808` and *then* panic. A trapping language must not expose that value at
+        // all. The cost this buys is measured and recorded in `docs/Change.md`.
+        // AX-022: `@archx.overflow(assume)` signs away the trap. The ops are emitted WITHOUT
+        // `nsw`: a violated assumption then wraps two's-complement (fully defined at the machine
+        // level) instead of producing poison the optimizer could exploit — the safe form of
+        // "assume" (see docs/Research.json `safety_opt_outs_ax022`). Allocation sizes and the
+        // `abs` corner guard stay checked regardless; this only covers `+` / `-` / `*` / `**`.
+        if self.cur_safety.overflow_assume.is_some() {
+            let instr = match op {
+                BinOp::Add => "add",
+                BinOp::Sub => "sub",
+                BinOp::Mul => "mul",
+                _ => unreachable!(),
+            };
+            let res = self.next_tmp();
+            let _ = writeln!(out, "  {res} = {instr} i64 {lhs_val}, {rhs_val}");
+            return res;
+        }
+        let (intr, name) = match op {
+            BinOp::Add => ("sadd.with.overflow", "overflow.add"),
+            BinOp::Sub => ("ssub.with.overflow", "overflow.sub"),
+            BinOp::Mul => ("smul.with.overflow", "overflow.mul"),
+            _ => unreachable!(),
+        };
+        self.used_int_overflow_fail = true;
+        let pair = self.next_tmp();
+        let _ = writeln!(
+            out,
+            "  {pair} = call {{ i64, i1 }} @llvm.{intr}.i64(i64 {lhs_val}, i64 {rhs_val})"
+        );
+        let res = self.next_tmp();
+        let _ = writeln!(out, "  {res} = extractvalue {{ i64, i1 }} {pair}, 0");
+        let ovf = self.next_tmp();
+        let _ = writeln!(out, "  {ovf} = extractvalue {{ i64, i1 }} {pair}, 1");
+        let bad_lbl = self.fresh_label(name);
+        let ok_lbl = self.fresh_label("overflow.ok");
+        self.emit_cond_br(&ovf, &bad_lbl, &ok_lbl, out);
+
+        self.start_block(&bad_lbl, out);
+        let _ = writeln!(out, "  call void @archx_int_overflow_fail()");
+        let _ = writeln!(out, "  unreachable");
+        self.terminated = true;
+
+        self.start_block(&ok_lbl, out);
+        res
+    }
+
+    pub(super) fn gen_short_circuit(
+        &mut self,
+        op: BinOp,
+        lhs: &Expr,
+        rhs: &Expr,
+        _span: Span,
+        out: &mut String,
+    ) -> Result<(Type, String)> {
+        let mark = self.stmt_temps.len();
+        let lhs_val = self.eval_cond_bool(lhs, op.symbol(), out)?;
+        self.flush_stmt_temps_from(mark, out);
+
+        let slot = self.next_slot("bool.result");
+        let _ = writeln!(self.allocas, "  {slot} = alloca i1, align 1");
+
+        let initial = if op == BinOp::And { "false" } else { "true" };
+        let _ = writeln!(out, "  store i1 {initial}, ptr {slot}, align 1");
+
+        let rhs_label = self.fresh_label("bool.rhs");
+        let merge_label = self.fresh_label("bool.merge");
+
+        if op == BinOp::And {
+            self.emit_cond_br(&lhs_val, &rhs_label, &merge_label, out);
+        } else {
+            self.emit_cond_br(&lhs_val, &merge_label, &rhs_label, out);
+        }
+
+        self.start_block(&rhs_label, out);
+        let mark_rhs = self.stmt_temps.len();
+        let rhs_val = self.eval_cond_bool(rhs, op.symbol(), out)?;
+        self.flush_stmt_temps_from(mark_rhs, out);
+        let _ = writeln!(out, "  store i1 {rhs_val}, ptr {slot}, align 1");
+        self.emit_br(&merge_label, out);
+
+        self.start_block(&merge_label, out);
+        let result = self.next_tmp();
+        let _ = writeln!(out, "  {result} = load i1, ptr {slot}, align 1");
+        Ok((Type::Bool, result))
+    }
+
+}
