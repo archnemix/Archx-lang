@@ -8,6 +8,7 @@ use crate::ast::*;
 
 use super::analysis::AdaptiveHints;
 use super::infer::*;
+use super::*;
 
 pub(super) fn compute_adaptive_hints(
     params: &[Param],
