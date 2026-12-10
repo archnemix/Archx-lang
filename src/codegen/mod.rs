@@ -18,6 +18,7 @@ mod expr_bigint;
 mod expr_binary;
 mod func;
 mod generics;
+mod generics_util;
 mod io;
 mod infer;
 mod loops;
