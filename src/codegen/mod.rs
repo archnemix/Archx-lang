@@ -48,6 +48,7 @@ mod runtime_slice;
 mod stmt;
 mod str_methods;
 mod tuples_enums;
+mod type_resolve;
 mod zip_loops;
 #[cfg(test)]
 mod tests;
@@ -62,6 +63,7 @@ pub(in crate::codegen) use state::*;
 use self::analysis::*;
 use self::generics::*;
 use self::tuples_enums::*;
+use self::type_resolve::*;
 use crate::ast::{
     AssignTarget, EnumDef, Expr, ExprKind, Func, Param, Program, Stmt, StmtKind, StructDef, Type,
 };
