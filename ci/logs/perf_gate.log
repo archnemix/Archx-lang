@@ -1,6 +1,6 @@
 == AX-021 native no-regression perf gate ==
-candidate:  a082c98 (/home/runner/work/Archx-lang/Archx-lang/target/release/archx)
-baseline:   9c549de (rebuilt from source, same machine)
+candidate:  30c2562 (/home/runner/work/Archx-lang/Archx-lang/target/release/archx)
+baseline:   c7abc41 (rebuilt from source, same machine)
 threshold:  >1% regression on any native program fails
 runs:       best of 25 interleaved A/B pairs per program
 
