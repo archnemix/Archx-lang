@@ -7,73 +7,153 @@ Thread model: posix
 InstalledDir: C:\Program Files\LLVM\bin
 --- warning gate ---
 [1m[92m   Compiling[0m archx v0.9.1 (D:\a\Archx-lang\Archx-lang)
-[1m[91merror[E0425][0m[1m[97m: cannot find type `EnumInfo` in this scope[0m
-  [1m[96m--> [0msrc\codegen\adaptive_hints.rs:16:29
+[1m[91merror[E0583][0m[1m[97m: file not found for module `graft_walk`[0m
+  [1m[96m--> [0msrc\graft.rs:36:1
    [1m[96m|[0m
-[1m[96m16[0m [1m[96m|[0m     enums: &HashMap<String, EnumInfo>,
-   [1m[96m|[0m                             [1m[91m^^^^^^^^[0m [1m[91mnot found in this scope[0m
+[1m[96m36[0m [1m[96m|[0m mod graft_walk;
+   [1m[96m|[0m [1m[91m^^^^^^^^^^^^^^^[0m
    [1m[96m|[0m
-[1m[96mhelp[0m: consider importing this struct through its public re-export
-   [1m[96m|[0m
-[1m[96m 5[0m [92m+ use crate::codegen::EnumInfo;[0m
-   [1m[96m|[0m
+   [1m[96m= [0m[1m[97mhelp[0m: to create the module `graft_walk`, create file "src\graft\graft_walk.rs" or "src\graft\graft_walk\mod.rs"
+   [1m[96m= [0m[1m[97mnote[0m: if there is a `mod graft_walk` elsewhere in the crate already, import it with `use crate::...` instead
 
-[1m[91merror[E0425][0m[1m[97m: cannot find type `FuncSig` in this scope[0m
-  [1m[96m--> [0msrc\codegen\adaptive_hints.rs:17:28
-   [1m[96m|[0m
-[1m[96m17[0m [1m[96m|[0m     sigs: &HashMap<String, FuncSig>,
-   [1m[96m|[0m                            [1m[91m^^^^^^^[0m [1m[91mnot found in this scope[0m
-   [1m[96m|[0m
-[1m[96mhelp[0m: consider importing this struct through its public re-export
-   [1m[96m|[0m
-[1m[96m 5[0m [92m+ use crate::codegen::FuncSig;[0m
-   [1m[96m|[0m
+[1m[91merror[E0425][0m[1m[97m: cannot find type `NsMode` in this scope[0m
+   [1m[96m--> [0msrc\graft.rs:567:18
+    [1m[96m|[0m
+[1m[96m567[0m [1m[96m|[0m         ns: &mut NsMode,
+    [1m[96m|[0m                  [1m[91m^^^^^^[0m [1m[91mnot found in this scope[0m
 
-[1m[91merror[E0425][0m[1m[97m: cannot find type `FuncSig` in this scope[0m
-  [1m[96m--> [0msrc\codegen\adaptive_hints.rs:53:32
-   [1m[96m|[0m
-[1m[96m53[0m [1m[96m|[0m         sigs: &HashMap<String, FuncSig>,
-   [1m[96m|[0m                                [1m[91m^^^^^^^[0m [1m[91mnot found in this scope[0m
-   [1m[96m|[0m
-[1m[96mhelp[0m: consider importing this struct through its public re-export
-   [1m[96m|[0m
-[1m[96m 5[0m [92m+ use crate::codegen::FuncSig;[0m
-   [1m[96m|[0m
+[1m[91merror[E0425][0m[1m[97m: cannot find type `NsMode` in this scope[0m
+   [1m[96m--> [0msrc\graft.rs:642:10
+    [1m[96m|[0m
+[1m[96m642[0m [1m[96m|[0m     ) -> NsMode<'m> {
+    [1m[96m|[0m          [1m[91m^^^^^^[0m [1m[91mnot found in this scope[0m
 
-[1m[91merror[E0425][0m[1m[97m: cannot find type `FuncSig` in this scope[0m
-   [1m[96m--> [0msrc\codegen\adaptive_hints.rs:316:32
+[1m[91merror[0m[1m[97m: unused imports: `AssignTarget`, `CompClause`, `ExprKind`, `Expr`, `FStrPart`, `MatchCase`, `Param`, `Pattern`, `StmtKind`, `Stmt`, and `Type`[0m
+  [1m[96m--> [0msrc\graft.rs:28:5
+   [1m[96m|[0m
+[1m[96m28[0m [1m[96m|[0m     AssignTarget, CompClause, EnumDef, Expr, ExprKind, FStrPart, Func, GlobalConst, ImportDecl,
+   [1m[96m|[0m     [1m[91m^^^^^^^^^^^^[0m  [1m[91m^^^^^^^^^^[0m           [1m[91m^^^^[0m  [1m[91m^^^^^^^^[0m  [1m[91m^^^^^^^^[0m
+[1m[96m29[0m [1m[96m|[0m     ImportName, MatchCase, Param, Pattern, Program, Stmt, StmtKind, StructDef, Type,
+   [1m[96m|[0m                 [1m[91m^^^^^^^^^[0m  [1m[91m^^^^^[0m  [1m[91m^^^^^^^[0m           [1m[91m^^^^[0m  [1m[91m^^^^^^^^[0m             [1m[91m^^^^[0m
+   [1m[96m|[0m
+   [1m[96m= [0m[1m[97mnote[0m: `-D unused-imports` implied by `-D warnings`
+   [1m[96m= [0m[1m[97mhelp[0m: to override `-D warnings` add `#[allow(unused_imports)]`
+
+[1m[91merror[0m[1m[97m: unused import: `graft_walk::*`[0m
+  [1m[96m--> [0msrc\graft.rs:38:5
+   [1m[96m|[0m
+[1m[96m38[0m [1m[96m|[0m use graft_walk::*;
+   [1m[96m|[0m     [1m[91m^^^^^^^^^^^^^[0m
+
+[1m[91merror[E0425][0m[1m[97m: cannot find function `walk_func` in this scope[0m
+   [1m[96m--> [0msrc\graft.rs:110:13
     [1m[96m|[0m
-[1m[96m316[0m [1m[96m|[0m         sigs: &HashMap<String, FuncSig>,
-    [1m[96m|[0m                                [1m[91m^^^^^^^[0m [1m[91mnot found in this scope[0m
+[1m[96m110[0m [1m[96m|[0m             walk_func(f, &BTreeMap::new(), &mut sink, &mut mode);
+    [1m[96m|[0m             [1m[91m^^^^^^^^^[0m [1m[91mnot found in this scope[0m
+
+[1m[91merror[E0425][0m[1m[97m: cannot find function `walk_func` in this scope[0m
+   [1m[96m--> [0msrc\graft.rs:119:17
     [1m[96m|[0m
-[1m[96mhelp[0m: consider importing this struct through its public re-export
+[1m[96m119[0m [1m[96m|[0m                 walk_func(m, &BTreeMap::new(), &mut sink, &mut mode);
+    [1m[96m|[0m                 [1m[91m^^^^^^^^^[0m [1m[91mnot found in this scope[0m
+
+[1m[91merror[E0425][0m[1m[97m: cannot find function `collect_type_names` in this scope[0m
+   [1m[96m--> [0msrc\graft.rs:349:29
     [1m[96m|[0m
-[1m[96m  5[0m [92m+ use crate::codegen::FuncSig;[0m
+[1m[96m349[0m [1m[96m|[0m [1m[96m...[0m                   collect_type_names(ty, &mut deps);
+    [1m[96m|[0m                       [1m[91m^^^^^^^^^^^^^^^^^^[0m [1m[91mnot found in this scope[0m
+
+[1m[91merror[E0425][0m[1m[97m: cannot find function `walk_func` in this scope[0m
+   [1m[96m--> [0msrc\graft.rs:373:25
+    [1m[96m|[0m
+[1m[96m373[0m [1m[96m|[0m                         walk_func(&mut g, &alias, &mut deps, &mut mode);
+    [1m[96m|[0m                         [1m[91m^^^^^^^^^[0m [1m[91mnot found in this scope[0m
+
+[1m[91merror[E0425][0m[1m[97m: cannot find function `struct_layout_eq` in this scope[0m
+   [1m[96m--> [0msrc\graft.rs:431:28
+    [1m[96m|[0m
+[1m[96m431[0m [1m[96m|[0m                         if struct_layout_eq(own, s) {
+    [1m[96m|[0m                            [1m[91m^^^^^^^^^^^^^^^^[0m [1m[91mnot found in this scope[0m
+
+[1m[91merror[E0425][0m[1m[97m: cannot find function `enum_layout_eq` in this scope[0m
+   [1m[96m--> [0msrc\graft.rs:445:28
+    [1m[96m|[0m
+[1m[96m445[0m [1m[96m|[0m                         if enum_layout_eq(own, e) {
+    [1m[96m|[0m                            [1m[91m^^^^^^^^^^^^^^[0m [1m[91mnot found in this scope[0m
+
+[1m[91merror[E0425][0m[1m[97m: cannot find function `collect_type_names` in this scope[0m
+   [1m[96m--> [0msrc\graft.rs:483:25
+    [1m[96m|[0m
+[1m[96m483[0m [1m[96m|[0m                         collect_type_names(ty, &mut deps);
+    [1m[96m|[0m                         [1m[91m^^^^^^^^^^^^^^^^^^[0m [1m[91mnot found in this scope[0m
+
+[1m[91merror[E0425][0m[1m[97m: cannot find function `walk_func` in this scope[0m
+   [1m[96m--> [0msrc\graft.rs:506:21
+    [1m[96m|[0m
+[1m[96m506[0m [1m[96m|[0m                     walk_func(&mut g, &alias, &mut deps, &mut mode);
+    [1m[96m|[0m                     [1m[91m^^^^^^^^^[0m [1m[91mnot found in this scope[0m
+
+[1m[91merror[E0425][0m[1m[97m: cannot find function `walk_expr` in this scope[0m
+   [1m[96m--> [0msrc\graft.rs:543:21
+    [1m[96m|[0m
+[1m[96m543[0m [1m[96m|[0m                     walk_expr(&mut g.value, &alias, &mut deps, &BTreeSet::new(), &mut mode);
+    [1m[96m|[0m                     [1m[91m^^^^^^^^^[0m [1m[91mnot found in this scope[0m
+
+[1m[91merror[E0425][0m[1m[97m: cannot find function `walk_type` in this scope[0m
+   [1m[96m--> [0msrc\graft.rs:578:13
+    [1m[96m|[0m
+[1m[96m578[0m [1m[96m|[0m             walk_type(&mut field.ty, &alias, &mut deps);
+    [1m[96m|[0m             [1m[91m^^^^^^^^^[0m [1m[91mnot found in this scope[0m
+
+[1m[91merror[E0425][0m[1m[97m: cannot find function `walk_func` in this scope[0m
+   [1m[96m--> [0msrc\graft.rs:581:13
+    [1m[96m|[0m
+[1m[96m581[0m [1m[96m|[0m             walk_func(method, &alias, &mut deps, ns);
+    [1m[96m|[0m             [1m[91m^^^^^^^^^[0m [1m[91mnot found in this scope[0m
+
+[1m[91merror[E0425][0m[1m[97m: cannot find function `walk_type` in this scope[0m
+   [1m[96m--> [0msrc\graft.rs:597:17
+    [1m[96m|[0m
+[1m[96m597[0m [1m[96m|[0m                 walk_type(ty, &alias, &mut deps);
+    [1m[96m|[0m                 [1m[91m^^^^^^^^^[0m [1m[91mnot found in this scope[0m
+
+[1m[91merror[E0425][0m[1m[97m: cannot find function `ns_binding_names` in this scope[0m
+   [1m[96m--> [0msrc\graft.rs:643:18
+    [1m[96m|[0m
+[1m[96m643[0m [1m[96m|[0m         *names = ns_binding_names(&self.modules[owner]);
+    [1m[96m|[0m                  [1m[91m^^^^^^^^^^^^^^^^[0m [1m[91mnot found in this scope[0m
+    [1m[96m|[0m
+[1m[92mnote[0m: similarly named function `ns_bindings` defined here
+   [1m[96m--> [0msrc\graft.rs:173:1
+    [1m[96m|[0m
+[1m[96m173[0m [1m[96m|[0m fn ns_bindings(module: &ResolvedModule) -> BTreeMap<String, (usize, Span, Vec<String>)> {
+    [1m[96m|[0m [1m[92m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+[1m[96mhelp[0m: a function with a similar name exists
+    [1m[96m|[0m
+[1m[96m643[0m [91m- [0m        *names = [91mns_binding_names[0m(&self.modules[owner]);
+[1m[96m643[0m [92m+ [0m        *names = [92mns_bindings[0m(&self.modules[owner]);
     [1m[96m|[0m
 
-[1m[91merror[E0425][0m[1m[97m: cannot find type `FuncSig` in this scope[0m
-   [1m[96m--> [0msrc\codegen\adaptive_hints.rs:397:32
+[1m[91merror[E0433][0m[1m[97m: cannot find type `NsMode` in this scope[0m
+   [1m[96m--> [0msrc\graft.rs:106:28
     [1m[96m|[0m
-[1m[96m397[0m [1m[96m|[0m         sigs: &HashMap<String, FuncSig>,
-    [1m[96m|[0m                                [1m[91m^^^^^^^[0m [1m[91mnot found in this scope[0m
-    [1m[96m|[0m
-[1m[96mhelp[0m: consider importing this struct through its public re-export
-    [1m[96m|[0m
-[1m[96m  5[0m [92m+ use crate::codegen::FuncSig;[0m
-    [1m[96m|[0m
+[1m[96m106[0m [1m[96m|[0m             let mut mode = NsMode::Rewrite {
+    [1m[96m|[0m                            [1m[91m^^^^^^[0m [1m[91muse of undeclared type `NsMode`[0m
 
-[1m[91merror[E0425][0m[1m[97m: cannot find type `FuncSig` in this scope[0m
-   [1m[96m--> [0msrc\codegen\adaptive_hints.rs:575:32
+[1m[91merror[E0433][0m[1m[97m: cannot find type `NsMode` in this scope[0m
+   [1m[96m--> [0msrc\graft.rs:115:32
     [1m[96m|[0m
-[1m[96m575[0m [1m[96m|[0m         sigs: &HashMap<String, FuncSig>,
-    [1m[96m|[0m                                [1m[91m^^^^^^^[0m [1m[91mnot found in this scope[0m
-    [1m[96m|[0m
-[1m[96mhelp[0m: consider importing this struct through its public re-export
-    [1m[96m|[0m
-[1m[96m  5[0m [92m+ use crate::codegen::FuncSig;[0m
-    [1m[96m|[0m
+[1m[96m115[0m [1m[96m|[0m                 let mut mode = NsMode::Rewrite {
+    [1m[96m|[0m                                [1m[91m^^^^^^[0m [1m[91muse of undeclared type `NsMode`[0m
 
-[1m[97mFor more information about this error, try `rustc --explain E0425`.[0m
-[1m[91merror[0m: could not compile `archx` (bin "archx" test) due to 6 previous errors
+[1m[91merror[E0433][0m[1m[97m: cannot find type `NsMode` in this scope[0m
+   [1m[96m--> [0msrc\graft.rs:644:9
+    [1m[96m|[0m
+[1m[96m644[0m [1m[96m|[0m         NsMode::Detect {
+    [1m[96m|[0m         [1m[91m^^^^^^[0m [1m[91muse of undeclared type `NsMode`[0m
+
+[1m[97mSome errors have detailed explanations: E0425, E0433, E0583.[0m
+[1m[97mFor more information about an error, try `rustc --explain E0425`.[0m
+[1m[91merror[0m: could not compile `archx` (bin "archx") due to 21 previous errors
 [1m[93mwarning[0m: build failed, waiting for other jobs to finish...
-[1m[91merror[0m: could not compile `archx` (bin "archx") due to 6 previous errors
+[1m[91merror[0m: could not compile `archx` (bin "archx" test) due to 21 previous errors
