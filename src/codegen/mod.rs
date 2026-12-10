@@ -10,6 +10,7 @@ mod assign;
 mod builtins_scalar;
 mod calls;
 mod collections;
+mod collections_methods;
 mod comprehensions;
 mod sets;
 mod sort;
