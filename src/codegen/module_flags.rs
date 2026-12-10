@@ -3,6 +3,10 @@
 //! seeded into every module. Called from the module driver in `mod.rs`.
 use std::collections::HashMap;
 
+use crate::ast::*;
+
+use super::*;
+
 /// The module flag that records which contract this IR was lowered against (AX-013).
 ///
 /// It is carried as a comment *and* as LLVM named metadata, so the flag survives in the `.ll` file:
