@@ -14,6 +14,7 @@ mod collections_methods;
 mod comprehensions;
 mod sets;
 mod sort;
+mod sort_engine;
 mod slicing;
 mod soa_escape;
 mod expr;
