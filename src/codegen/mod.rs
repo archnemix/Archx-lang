@@ -5,6 +5,7 @@
 
 mod analysis;
 mod any;
+mod assign;
 mod builtins_scalar;
 mod calls;
 mod collections;
