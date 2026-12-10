@@ -8,7 +8,6 @@ use crate::ast::*;
 
 use super::*;
 use super::soa_escape::*;
-use super::adaptive_hints::*;
 
 #[derive(Default, Clone)]
 pub(super) struct AdaptiveHints {
