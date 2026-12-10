@@ -24,10 +24,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::ast::{
-    AssignTarget, CompClause, EnumDef, Expr, ExprKind, FStrPart, Func, GlobalConst, ImportDecl,
-    ImportName, MatchCase, Param, Pattern, Program, Stmt, StmtKind, StructDef, Type,
-};
+use crate::ast::{EnumDef, Func, GlobalConst, ImportDecl, ImportName, Program, StructDef};
 use crate::codegen::{mangle_public_fn, ExternConst, ExternFn};
 use crate::diag::{Diagnostic, Span};
 use crate::resolve::ResolvedModule;
