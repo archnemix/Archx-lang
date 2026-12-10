@@ -9,7 +9,7 @@ use std::fmt::Write as _;
 use crate::ast::*;
 use crate::diag::{Diagnostic, Result, Span};
 
-use super::sort::static_tuple_size;
+use super::sort::*;
 use super::*;
 
 impl Codegen {
