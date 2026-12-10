@@ -35,6 +35,7 @@ mod ownership;
 mod pattern_match;
 mod runtime;
 mod runtime_bigint;
+mod runtime_bigint_defs;
 mod runtime_dict;
 mod runtime_hash_any;
 mod runtime_unicode;
