@@ -4,6 +4,7 @@
 //! (expressions, statements, loops, collections, …) has its own module.
 
 mod analysis;
+mod adaptive_hints;
 mod any;
 mod assign;
 mod builtins_scalar;
@@ -13,6 +14,7 @@ mod comprehensions;
 mod sets;
 mod sort;
 mod slicing;
+mod soa_escape;
 mod expr;
 mod expr_bigint;
 mod expr_binary;

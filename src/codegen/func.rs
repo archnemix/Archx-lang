@@ -6,6 +6,7 @@ use crate::ast::*;
 use crate::diag::{Diagnostic, Result};
 
 use super::analysis::*;
+use super::adaptive_hints::*;
 use super::*;
 
 impl Codegen {
