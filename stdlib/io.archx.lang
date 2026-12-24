@@ -1,0 +1,136 @@
+# archx: dialect=native, version=1
+#
+# std.io — standard streams: stdin/stdout/stderr handles, byte writes with
+# explicit buffering, and line-oriented input (AX-041).
+#
+# The module ships inside the compiler and is resolved through the bundled
+# stdlib fallback in module resolution: `import std.io` works from any project
+# without copying files. The functions are ordinary Archx source; the C
+# `FILE*` handles and libc stream calls are provided by the compiler-emitted
+# `__archx_io_*` intrinsics, whose definitions appear only in this module's
+# object. Archx has no raw-pointer type, so every intrinsic that crosses the C
+# boundary is exposed here in terms of `int` / `str` / `bool` only; the
+# pointer manipulation lives in the compiler-emitted IR.
+#
+# ## Error model (AX-064 foundation)
+#
+# Native dialect has no `Result[T, E]` yet (AX-048), so a fallible operation
+# returns a sentinel: `-1` for a failed write or invalid handle, `false` for a
+# failed flush/buffer request (and for `eof` on an invalid handle), and `""`
+# for a read that hit end-of-file, failed, or was given an invalid handle.
+# This matches the contract `std.fs` uses for handle-based I/O, and it is
+# forward-compatible: when `Result` lands, these wrappers grow an `Err(...)`
+# shape on top of the unchanged intrinsics, so code written against the
+# sentinel model keeps compiling.
+#
+# ## Windows binary mode
+#
+# On Windows each stream accessor switches its CRT file descriptor to binary
+# mode (`_setmode(fd, _O_BINARY)`), so a newline is written as the single byte
+# 10 and read bytes are not CRLF-translated. `read_line` still strips a
+# trailing newline and one trailing carriage return (13) so lines read from a
+# pipe that genuinely contains CRLF arrive clean, matching `input()`.
+
+# ---------------------------------------------------------------------------
+# Intrinsics (defined by the compiler in this module's emitted IR). They are
+# injected into this module's signature table by the compiler
+# (`inject_io_intrinsics`), so they need no source declaration here — Archx
+# has no bodyless `def`. They are not part of the public API:
+#   __archx_io_stdin() -> int
+#   __archx_io_stdout() -> int
+#   __archx_io_stderr() -> int
+#   __archx_io_write(handle: int, data: str) -> int
+#   __archx_io_flush(handle: int) -> int
+#   __archx_io_read(handle: int, max: int) -> str
+#   __archx_io_read_all(handle: int) -> str
+#   __archx_io_read_line(handle: int) -> str
+#   __archx_io_eof(handle: int) -> bool
+#   __archx_io_set_buffer(handle: int, size: int) -> int
+
+# ---------------------------------------------------------------------------
+# Standard stream handles. A handle is an opaque nonzero `int` (the C `FILE*`
+# cast to an integer); `0` is never a valid handle — it is the failure
+# sentinel.
+
+pub fn stdin() -> int:
+    """A handle for the process's standard input stream."""
+    return __archx_io_stdin()
+
+
+pub fn stdout() -> int:
+    """A handle for the process's standard output stream."""
+    return __archx_io_stdout()
+
+
+pub fn stderr() -> int:
+    """A handle for the process's standard error stream. (Unbuffered by
+    default, as in C.)"""
+    return __archx_io_stderr()
+
+
+# ---------------------------------------------------------------------------
+# Writing and buffering.
+
+pub fn write(handle: int, data: str) -> int:
+    """Write the bytes of `data` to `handle`; returns the number of bytes
+    written, or `-1` for the invalid handle `0`. Embedded NUL bytes are
+    written as ordinary bytes."""
+    return __archx_io_write(handle, data)
+
+
+pub fn writeln(handle: int, data: str) -> int:
+    """Write `data` followed by a newline (byte 10) to `handle`; returns the
+    number of bytes written, or `-1` for the invalid handle `0`."""
+    return write(handle, data + "\n")
+
+
+pub fn flush(handle: int) -> bool:
+    """Flush buffered writes on `handle` to the OS; returns whether the host
+    flushed them (`false` also for the invalid handle `0`)."""
+    return __archx_io_flush(handle) == 0
+
+
+pub fn set_buffer(handle: int, size: int) -> bool:
+    """Give `handle` a full-buffering buffer of `size` bytes (C `setvbuf`
+    with `_IOFBF`); returns whether the host accepted it. Must be called
+    before the first I/O on the stream. The invalid handle `0` and a
+    nonpositive `size` return `false`."""
+    return __archx_io_set_buffer(handle, size) == 0
+
+
+# ---------------------------------------------------------------------------
+# Reading.
+
+pub fn read(handle: int, max: int) -> str:
+    """Read up to `max` bytes from `handle`. The empty string means
+    end-of-file, an error, an invalid handle, or `max <= 0`."""
+    return __archx_io_read(handle, max)
+
+
+pub fn read_all(handle: int) -> str:
+    """Read `handle` to end-of-file and return everything read, or the empty
+    string when nothing was read (end-of-file, error, or invalid handle).
+    Works on pipes and other unseekable streams."""
+    return __archx_io_read_all(handle)
+
+
+pub fn read_line_from(handle: int) -> str:
+    """Read one line from `handle`: bytes up to a newline or end-of-file,
+    with the trailing newline (byte 10) and one trailing carriage return
+    (byte 13) removed. The empty string means end-of-file (or an invalid
+    handle); use `eof(handle)` to tell an empty line apart from end-of-file."""
+    return __archx_io_read_line(handle)
+
+
+pub fn read_line() -> str:
+    """Read one line from standard input, matching `input()`'s newline
+    handling: the trailing newline (and one trailing carriage return) is
+    stripped, and the empty string is returned at end-of-file. Unlike
+    `input()`, nothing is prompted or flushed first."""
+    return read_line_from(stdin())
+
+
+pub fn eof(handle: int) -> bool:
+    """Whether `handle` has reached end-of-file (C `feof`, which only becomes
+    true after a read hits end-of-file). `false` for the invalid handle `0`."""
+    return __archx_io_eof(handle)

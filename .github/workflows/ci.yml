@@ -8,6 +8,7 @@ on:
     branches: [main, "arena/**"]
     paths:
       - "src/**"
+      - "stdlib/**"
       - "tests/**"
       - "examples/**"
       - "benchmarks/**"
