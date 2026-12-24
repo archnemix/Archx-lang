@@ -805,5 +805,19 @@ entry:
         if self.module == "std.math" {
             self.emit_math_runtime(out);
         }
+        // AX-040 (`std.time`): the clock/sleep/strftime runtime (`__archx_time_*`), same pattern.
+        if self.module == "std.time" {
+            self.emit_time_runtime(out);
+        }
+        // AX-041 (`std.io`): the standard-stream runtime (`__archx_io_*`), same module-gated pattern.
+        if self.module == "std.io" {
+            self.emit_io_runtime(out);
+        }
+        // AX-041 (`print(file=...)`): every user module that redirects print emits its own private
+        // `FILE*` write helper, so redirecting to a `std.fs` handle needs no `std.io` import and no
+        // cross-object symbol beyond libc `fwrite`.
+        if self.used_file_print {
+            self.emit_file_print_helper(out);
+        }
     }
 }

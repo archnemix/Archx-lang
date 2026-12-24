@@ -136,6 +136,29 @@ impl Codegen {
             self.used_str_type = true;
             self.used_vec_type = true;
         }
+        // AX-040 (`std.time`): `strftime` builds an ArchxStr from the C buffer through
+        // `@archx_str_from_slice` and materialises/frees the format string with malloc/free/memcpy,
+        // so it needs the same string/allocation infrastructure as std.sys/std.fs (minus vectors).
+        if self.module == "std.time" {
+            self.used_str_from_slice = true;
+            self.used_malloc = true;
+            self.used_free = true;
+            self.used_memcpy = true;
+            self.used_oom_fail = true;
+            self.used_str_type = true;
+        }
+        // AX-041 (`std.io`): the stream runtime reads into malloc'd/realloc'd buffers and returns
+        // ArchxStr values through `@archx_str_from_slice`; `read`/`read_all`/`read_line` free those
+        // buffers, so `@free` is forced here explicitly (the sys/fs block does not list it).
+        if self.module == "std.io" {
+            self.used_str_from_slice = true;
+            self.used_malloc = true;
+            self.used_free = true;
+            self.used_realloc = true;
+            self.used_memcpy = true;
+            self.used_oom_fail = true;
+            self.used_str_type = true;
+        }
     }
 
     pub(super) fn emit_pythonic_runtime_helpers(&self, out: &mut String) {

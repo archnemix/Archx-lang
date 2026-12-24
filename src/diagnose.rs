@@ -144,6 +144,7 @@ const RULES: &[(&str, &str)] = &[
     ("requires at least 1 argument", "E0403"),
     ("duplicate keyword argument", "E0403"),
     ("unexpected keyword argument", "E0403"),
+    ("`file` must be a stream handle", "E0402"),
     ("no parameter named", "E0403"),
     ("got multiple values", "E0403"),
     ("is missing a value for parameter", "E0403"),

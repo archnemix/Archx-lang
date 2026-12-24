@@ -259,6 +259,10 @@ pub(super) struct Codegen {
     pub(super) used_str_eq: bool,
     pub(super) used_str_concat: bool,
     pub(super) used_str_print: bool,
+    /// `print(..., file=handle)` renders values through `emit_value_to_str` and writes them with
+    /// the per-module `@__archx_print_to_stream` helper (AX-041); module-local so a program can
+    /// pass a `std.fs` handle without importing `std.io`.
+    pub(super) used_file_print: bool,
     pub(super) used_str_drop: bool,
     pub(super) used_str_clone: bool,
     pub(super) used_str_promote: bool,

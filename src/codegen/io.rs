@@ -15,11 +15,12 @@ impl Codegen {
         args: &[Expr],
         sep_expr: Option<&Expr>,
         end_expr: Option<&Expr>,
+        file_expr: Option<&Expr>,
         span: Span,
         out: &mut String,
     ) -> Result<(Type, String)> {
-        // Fast path: 1 argument with default `sep` and `end`
-        if args.len() == 1 && sep_expr.is_none() && end_expr.is_none() {
+        // Fast path: 1 argument with default `sep`, `end`, and stdout
+        if args.len() == 1 && sep_expr.is_none() && end_expr.is_none() && file_expr.is_none() {
             if let ExprKind::Str(lit) = &args[0].kind {
                 if !lit.as_bytes().contains(&0) {
                     let sym = self.strings.intern(lit);
@@ -166,6 +167,49 @@ impl Codegen {
         } else {
             None
         };
+
+        // AX-041: `print(..., file=handle)` redirects every rendered piece to an opaque stream
+        // handle (a `FILE*` as `int`, from `std.io.stdout()`/`stderr()` or a `std.fs` open handle).
+        // Values go through the same `emit_value_to_str` formatter as f-strings/`str()`, so bool
+        // words and container reprs stay dialect-correct, and the module-local helper writes bytes
+        // with `fwrite` — the default stdout path above is untouched.
+        if let Some(fe) = file_expr {
+            let (fty, fval) = self.eval_expr(fe, out)?;
+            if fty != Type::Int {
+                return Err(Diagnostic::new(
+                    format!("`file` must be a stream handle (`int`), found `{}`", fty.name()),
+                    fe.span,
+                ));
+            }
+            self.used_file_print = true;
+            self.used_str_type = true;
+            let (sp0, sp1) = pack_sso_str_words(b" ");
+            let sep_op = sep_val
+                .clone()
+                .unwrap_or_else(|| format!("{{ i64 {sp0}, i64 {sp1} }}"));
+            let (nl0, nl1) = pack_sso_str_words(b"\n");
+            let end_op = end_val
+                .clone()
+                .unwrap_or_else(|| format!("{{ i64 {nl0}, i64 {nl1} }}"));
+            for (i, (aspan, (ty, val))) in evaluated.iter().enumerate() {
+                if i > 0 {
+                    let _ = writeln!(
+                        out,
+                        "  call fastcc i64 @__archx_print_to_stream(i64 {fval}, %ArchxStr {sep_op})"
+                    );
+                }
+                let rendered = self.emit_value_to_str(ty, val, *aspan, out)?;
+                let _ = writeln!(
+                    out,
+                    "  call fastcc i64 @__archx_print_to_stream(i64 {fval}, %ArchxStr {rendered})"
+                );
+            }
+            let _ = writeln!(
+                out,
+                "  call fastcc i64 @__archx_print_to_stream(i64 {fval}, %ArchxStr {end_op})"
+            );
+            return Ok((Type::Void, String::new()));
+        }
 
         for (i, (aspan, (ty, val))) in evaluated.iter().enumerate() {
             if i > 0 {

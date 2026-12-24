@@ -47,6 +47,8 @@ mod runtime_py_strmeth;
 mod runtime_sys;
 mod runtime_fs;
 mod runtime_math;
+mod runtime_time;
+mod runtime_io;
 mod runtime_slice;
 mod stmt;
 mod str_methods;
@@ -796,6 +798,15 @@ fn lower_module(
     if module == "std.math" {
         inject_math_intrinsics(&mut sigs, &mut extern_symbol_seed);
     }
+    // AX-040 (`std.time`): same mechanism for the clock/sleep/strftime intrinsics
+    // (`__archx_time_*`).
+    if module == "std.time" {
+        inject_time_intrinsics(&mut sigs, &mut extern_symbol_seed);
+    }
+    // AX-041 (`std.io`): same mechanism for the standard-stream intrinsics (`__archx_io_*`).
+    if module == "std.io" {
+        inject_io_intrinsics(&mut sigs, &mut extern_symbol_seed);
+    }
 
     let mut cg = Codegen {
         extern_symbols: extern_symbol_seed,
@@ -872,6 +883,7 @@ fn lower_module(
         used_str_eq: false,
         used_str_concat: false,
         used_str_print: false,
+        used_file_print: false,
         used_str_drop: false,
         used_str_clone: false,
         used_str_promote: false,
@@ -983,6 +995,7 @@ fn lower_module(
     if cg.used_str_eq
         || cg.used_str_concat
         || cg.used_str_print
+        || cg.used_file_print
         || cg.used_str_drop
         || cg.used_str_clone
         || cg.used_str_from_slice
@@ -1082,6 +1095,14 @@ fn lower_module(
         }
         // AX-039: the same holds for the `__archx_math_*` intrinsics in the `std.math` module.
         if module == "std.math" && symbol.starts_with("@__archx_math_") {
+            continue;
+        }
+        // AX-040: and for the `__archx_time_*` intrinsics in the `std.time` module.
+        if module == "std.time" && symbol.starts_with("@__archx_time_") {
+            continue;
+        }
+        // AX-041: and for the `__archx_io_*` intrinsics in the `std.io` module.
+        if module == "std.io" && symbol.starts_with("@__archx_io_") {
             continue;
         }
         let sig = &cg.sigs[local];

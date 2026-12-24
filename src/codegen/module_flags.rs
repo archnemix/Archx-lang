@@ -1,5 +1,5 @@
 //! Module-flag and runtime-intrinsic emission: `archx.*` artifact flags (dialect,
-//! wrapping, safety opt-outs — AX-002/AX-022) and the sys/fs/math extern signatures
+//! wrapping, safety opt-outs — AX-002/AX-022) and the sys/fs/math/time/io extern signatures
 //! seeded into every module. Called from the module driver in `mod.rs`.
 use std::collections::HashMap;
 
@@ -217,6 +217,76 @@ pub(super) fn inject_math_intrinsics(
             },
         );
         extern_symbols.insert(name.clone(), format!("@{name}"));
+    }
+}
+
+/// AX-040: the `__archx_time_*` intrinsics that back `stdlib/time.archx.lang`, injected exactly
+/// like the `std.sys`/`std.fs`/`std.math` ones. The surface is `int` (nanoseconds / epoch
+/// seconds), `void` (sleep), and `str` (UTC `strftime`); the host clock calls, the `timespec` /
+/// `time_t` / `struct tm` pointers, and the C-string materialisation stay in `runtime_time.rs`.
+/// Return types match the emitted definitions exactly (`i64` for `int`, `%ArchxStr` for `str`,
+/// `void` for `void`) — see the `std.fs` note in `runtime_fs.rs` for why declare/define types
+/// must agree.
+pub(super) fn inject_time_intrinsics(
+    sigs: &mut HashMap<String, FuncSig>,
+    extern_symbols: &mut std::collections::BTreeMap<String, String>,
+) {
+    use Type::*;
+    let table: &[(&str, Vec<Type>, Option<Type>)] = &[
+        ("__archx_time_monotonic_ns", vec![], Some(Int)),
+        ("__archx_time_realtime_ns", vec![], Some(Int)),
+        ("__archx_time_sleep_ns", vec![Int], None),
+        ("__archx_time_strftime", vec![Str, Int], Some(Str)),
+    ];
+    for (name, params, ret) in table {
+        let param_names = (0..params.len()).map(|i| format!("a{i}")).collect();
+        sigs.insert(
+            name.to_string(),
+            FuncSig {
+                params: params.clone(),
+                param_names,
+                defaults: vec![None; params.len()],
+                ret: ret.clone(),
+            },
+        );
+        extern_symbols.insert(name.to_string(), format!("@{name}"));
+    }
+}
+
+/// AX-041: the `__archx_io_*` intrinsics that back `stdlib/io.archx.lang`, injected exactly like
+/// the sys/fs/math/time ones. Handles are opaque nonzero `int`s (the C `FILE*` cast to an
+/// integer); reads/writes carry explicit byte lengths, so embedded NULs and binary data survive.
+/// Every return type matches the emitted definitions in `runtime_io.rs` exactly (`i1` for `bool`,
+/// `%ArchxStr` for `str`, `i64` for `int`).
+pub(super) fn inject_io_intrinsics(
+    sigs: &mut HashMap<String, FuncSig>,
+    extern_symbols: &mut std::collections::BTreeMap<String, String>,
+) {
+    use Type::*;
+    let table: &[(&str, Vec<Type>, Option<Type>)] = &[
+        ("__archx_io_stdin", vec![], Some(Int)),
+        ("__archx_io_stdout", vec![], Some(Int)),
+        ("__archx_io_stderr", vec![], Some(Int)),
+        ("__archx_io_write", vec![Int, Str], Some(Int)),
+        ("__archx_io_flush", vec![Int], Some(Int)),
+        ("__archx_io_read", vec![Int, Int], Some(Str)),
+        ("__archx_io_read_all", vec![Int], Some(Str)),
+        ("__archx_io_read_line", vec![Int], Some(Str)),
+        ("__archx_io_eof", vec![Int], Some(Bool)),
+        ("__archx_io_set_buffer", vec![Int, Int], Some(Int)),
+    ];
+    for (name, params, ret) in table {
+        let param_names = (0..params.len()).map(|i| format!("a{i}")).collect();
+        sigs.insert(
+            name.to_string(),
+            FuncSig {
+                params: params.clone(),
+                param_names,
+                defaults: vec![None; params.len()],
+                ret: ret.clone(),
+            },
+        );
+        extern_symbols.insert(name.to_string(), format!("@{name}"));
     }
 }
 

@@ -40,7 +40,7 @@ impl Codegen {
             }
         }
         match name {
-            "print" => return self.gen_builtin_print(args, None, None, span, out),
+            "print" => return self.gen_builtin_print(args, None, None, None, span, out),
             "input" => return self.gen_builtin_input(args, span, out),
             "len" => return self.gen_builtin_len(args, span, out),
             "push" => return self.gen_builtin_push(args, span, out),
@@ -217,6 +217,7 @@ impl Codegen {
         if name == "print" {
             let mut sep_expr: Option<&Expr> = None;
             let mut end_expr: Option<&Expr> = None;
+            let mut file_expr: Option<&Expr> = None;
             for (kw, val, kw_span) in kw_args {
                 match kw.as_str() {
                     "sep" => {
@@ -237,6 +238,15 @@ impl Codegen {
                         }
                         end_expr = Some(val);
                     }
+                    "file" => {
+                        if file_expr.is_some() {
+                            return Err(Diagnostic::new(
+                                "duplicate keyword argument `file` in `print()`",
+                                *kw_span,
+                            ));
+                        }
+                        file_expr = Some(val);
+                    }
                     other => {
                         return Err(Diagnostic::new(
                             format!("`print()` got an unexpected keyword argument `{other}`"),
@@ -245,7 +255,7 @@ impl Codegen {
                     }
                 }
             }
-            return self.gen_builtin_print(pos_args, sep_expr, end_expr, span, out);
+            return self.gen_builtin_print(pos_args, sep_expr, end_expr, file_expr, span, out);
         }
 
         if let Some(fields) = self.structs.get(name).cloned() {

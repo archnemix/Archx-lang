@@ -216,15 +216,19 @@ pub(crate) fn dotted_of(path: &Path) -> String {
     name.to_string()
 }
 
-/// AX-037/AX-038/AX-039: the bundled standard library, embedded in the compiler binary. Keyed by
-/// dotted module path; `std.sys` is the process-environment module (`argv`, `exit`, `getenv`,
-/// `platform`), `std.fs` the file-I/O module (`read_text`, `write_text`, `exists`, `list_dir`),
-/// `std.math` the floating-point math module (`sqrt`, `pow`, `sin`, `fsum`, `pi`, `inf`, `nan`).
-/// Adding a module here makes `import std.<name>` resolve from any project.
+/// AX-037–AX-041: the bundled standard library, embedded in the compiler binary.
+/// Keyed by dotted module path; `std.sys` is the process-environment module (`argv`, `exit`,
+/// `getenv`, `platform`), `std.fs` the file-I/O module (`read_text`, `write_text`, `exists`,
+/// `list_dir`), `std.math` the floating-point math module (`sqrt`, `pow`, `sin`, `fsum`, `pi`,
+/// `inf`, `nan`), `std.time` the clock/sleep module (`monotonic_ns`, `time_ns`, `sleep`,
+/// `strftime`), and `std.io` the standard-stream module (`stdin`, `stdout`, `stderr`, `write`,
+/// `read_line`). Adding a module here makes `import std.<name>` resolve from any project.
 const BUNDLED_STDLIB: &[(&str, &str)] = &[
     ("std.sys", include_str!("../stdlib/sys.archx.lang")),
     ("std.fs", include_str!("../stdlib/fs.archx.lang")),
     ("std.math", include_str!("../stdlib/math.archx.lang")),
+    ("std.time", include_str!("../stdlib/time.archx.lang")),
+    ("std.io", include_str!("../stdlib/io.archx.lang")),
 ];
 
 /// The Python-style bare names the bundled modules also answer to: `from math import sqrt` is the
@@ -243,8 +247,8 @@ pub(crate) fn bundled_stdlib_canonical(path: &[String]) -> Option<&'static str> 
             return Some(name);
         }
     }
-    // Bare alias: `math` for `std.math`, etc. Only a single-segment path aliases — `a.math` is a
-    // user's own package member, never the stdlib.
+    // Bare alias: `math` for `std.math`, `time` for `std.time`, etc. Only a single-segment path
+    // aliases — `a.math` is a user's own package member, never the stdlib.
     if path.len() == 1 {
         for (name, _) in BUNDLED_STDLIB {
             if let Some(short) = name.strip_prefix("std.") {
@@ -259,8 +263,8 @@ pub(crate) fn bundled_stdlib_canonical(path: &[String]) -> Option<&'static str> 
 
 /// Materialises a bundled stdlib module to the compiler's cache directory and returns its path,
 /// so the rest of the (file-path-keyed) resolver can load it like any on-disk module. Returns
-/// `None` when `path` names no bundled module (neither `std.math` nor its bare alias `math`). The
-/// write happens once per compiler version; a cached copy with the right bytes is reused.
+/// `None` when `path` names no bundled module (neither `std.<name>` nor its bare alias `<name>`).
+/// The write happens once per compiler version; a cached copy with the right bytes is reused.
 ///
 /// The file is materialised under the *canonical* name (`std/math.archx.lang`) even when the
 /// import wrote the bare alias (`from math import sqrt`), so both spellings share one on-disk
@@ -335,7 +339,7 @@ impl Graph<'_> {
                     &node.path,
                     &Diagnostic::new(
                         format!(
-                            "E0507: module `{}` not found (looked for `{}` next to `{}` and in the project root `{}`; the bundled standard library provides `math`, `fs`, and `sys` — also spelled `std.math`, `std.fs`, `std.sys`)",
+                            "E0507: module `{}` not found (looked for `{}` next to `{}` and in the project root `{}`; the bundled standard library provides `math`, `fs`, `sys`, `time`, and `io` — also spelled `std.math`, `std.fs`, `std.sys`, `std.time`, `std.io`)",
                             decl.path.join("."),
                             decl.path.join("/"),
                             node.path
