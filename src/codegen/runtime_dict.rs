@@ -48,6 +48,7 @@ entry:
         if self.used_any_rt || self.used_array_print {
             emit_cstr_global(out, "@.fmt.lbrace", "{");
             emit_cstr_global(out, "@.fmt.rbrace", "}");
+            emit_cstr_global(out, "@.fmt.setempty", "set()");
             emit_cstr_global(out, "@.fmt.colon", ": ");
             emit_cstr_global(out, "@.fmt.nl", "\n");
         }
@@ -244,6 +245,14 @@ k_i64:
 chk1:
 "#,
         );
+        if self.used_bigint {
+            out.push_str(
+                r#"  %is3 = icmp eq i64 %kind, 3
+  br i1 %is3, label %k_big, label %chk_rest
+chk_rest:
+"#,
+            );
+        }
         if self.used_any_rt {
             out.push_str(
                 r#"  %is1 = icmp eq i64 %kind, 1
@@ -264,10 +273,20 @@ k_any:
   %vs = load %ArchxStr, ptr %ps, align 8
   %hs = call fastcc i64 @archx_hash_str(%ArchxStr %vs)
   ret i64 %hs
-}
+"#,
+        );
+        if self.used_bigint {
+            out.push_str(
+                r#"k_big:
+  %pb = getelementptr inbounds %ArchxBig, ptr %keys, i64 %idx
+  %vb = load %ArchxBig, ptr %pb, align 8
+  %hb = call fastcc i64 @archx_bigint_hash(%ArchxBig %vb)
+  ret i64 %hb
 "#,
             );
         }
+        out.push_str("}\n");
+    }
 
         // `@archx_dict_grow(ptr %hdr)`
         if self.referenced_helpers.contains("archx_dict_grow") {
@@ -424,7 +443,7 @@ rehash_put:
   %ip = getelementptr inbounds i32, ptr %idx_base, i64 %slot
   %i32v = trunc i64 %i to i32
   store i32 %i32v, ptr %ip, align 4
-  %i_next = add nuw nsw i64 %i, 1
+  %i_next = add nuw nsw i64 %i, 1 ; archx.proof kind=loop-bound value=%i_next site=runtime detail=dict rehash loop index i < dense length; live container lengths <= MAX_ARRAY_LEN (2^47)
   br label %rehash_cond
 rehash_done:
   store i64 %len, ptr %used_p, align 8
@@ -469,10 +488,113 @@ rehash_done:
                 || self.referenced_helpers.contains("archx_any_set_idx");
             self.emit_dict_typed_family(out, "any", "%ArchxAny", 2, want_find, want_lookup, want_upsert);
         }
+        if self.used_bigint {
+            // AX-027: arbitrary-precision keys (`%ArchxBig` storage, meta kind 3).
+            let want_find = self.referenced_helpers.contains("archx_dict_find_big");
+            let want_lookup = self.referenced_helpers.contains("archx_dict_lookup_big");
+            let want_upsert = self.referenced_helpers.contains("archx_dict_upsert_big");
+            self.emit_dict_typed_family(out, "big", "%ArchxBig", 3, want_find, want_lookup, want_upsert);
+        }
 
-        // Generic O(1) swap-remove helper, emitted only when the module actually removes (AX-020).
+        // AX-066: compat preserves insertion order on deletion by compacting the dense arrays
+        // (shifting later entries left and decrementing the sparse-index entries that moved).
+        // This keeps every iterator/serializer's `0..len` dense-order assumption true and matches
+        // CPython's dict/set order semantics. Native keeps the O(1) swap-remove: the resulting
+        // order is deterministic (last entry fills the hole) and documented as a native contract.
         if self.used_dict_erase || self.referenced_helpers.contains("archx_dict_erase_slot") {
-            out.push_str(
+            if crate::dialect_rules::value(
+            crate::dialect_rules::Rule::DeletionOrder,
+            self.dialect,
+        ) == crate::dialect_rules::RuleValue::InsertionOrder
+        {
+                out.push_str(
+                r#"
+define private fastcc void @archx_dict_erase_slot(ptr %hdr, i64 %sparse_slot) {
+entry:
+  %len_p = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 0
+  %mask_p = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 2
+  %ctrl_p = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 4
+  %keys_p = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 5
+  %vals_p = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 6
+  %meta_p = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 7
+
+  %len = load i64, ptr %len_p, align 8
+  %mask = load i64, ptr %mask_p, align 8
+  %ctrl = load ptr, ptr %ctrl_p, align 8
+  %keys = load ptr, ptr %keys_p, align 8
+  %vals = load ptr, ptr %vals_p, align 8
+  %meta = load i64, ptr %meta_p, align 8
+
+  %scap = add i64 %mask, 1
+  %c_init = add i64 %scap, 16
+  %idx_base = getelementptr inbounds i8, ptr %ctrl, i64 %c_init
+  %sp_ip = getelementptr inbounds i32, ptr %idx_base, i64 %sparse_slot
+  %d_idx32 = load i32, ptr %sp_ip, align 4
+  %d_idx = zext i32 %d_idx32 to i64
+
+  call fastcc void @archx_dict_set_ctrl(ptr %ctrl, i64 %scap, i64 %sparse_slot, i8 -2)
+  %last = sub i64 %len, 1
+  store i64 %last, ptr %len_p, align 8
+  %need_shift = icmp slt i64 %d_idx, %last
+  br i1 %need_shift, label %do_shift, label %done
+do_shift:
+  %kind = and i64 %meta, 255
+  %ksz_sh = lshr i64 %meta, 8
+  %ksz = and i64 %ksz_sh, 16777215
+  %vsz = lshr i64 %meta, 32
+  %count = sub i64 %last, %d_idx
+
+  ; Shift keys[d_idx+1 .. last] left by one slot (ranges overlap: memmove).
+  %k_bytes = mul i64 %count, %ksz
+  %k_off_d = mul i64 %d_idx, %ksz
+  %k_off_next = add i64 %k_off_d, %ksz
+  %k_dst = getelementptr inbounds i8, ptr %keys, i64 %k_off_d
+  %k_src = getelementptr inbounds i8, ptr %keys, i64 %k_off_next
+  call void @llvm.memmove.p0.p0.i64(ptr align 1 %k_dst, ptr align 1 %k_src, i64 %k_bytes, i1 false)
+
+  %has_v = icmp ugt i64 %vsz, 0
+  br i1 %has_v, label %shift_v, label %fix_sparse
+shift_v:
+  %v_bytes = mul i64 %count, %vsz
+  %v_off_d = mul i64 %d_idx, %vsz
+  %v_off_next = add i64 %v_off_d, %vsz
+  %v_dst = getelementptr inbounds i8, ptr %vals, i64 %v_off_d
+  %v_src = getelementptr inbounds i8, ptr %vals, i64 %v_off_next
+  call void @llvm.memmove.p0.p0.i64(ptr align 1 %v_dst, ptr align 1 %v_src, i64 %v_bytes, i1 false)
+  br label %fix_sparse
+fix_sparse:
+  br label %fix_loop
+fix_loop:
+  %si = phi i64 [ 0, %fix_sparse ], [ %si_next, %fix_next ]
+  %s_more = icmp slt i64 %si, %scap
+  br i1 %s_more, label %fix_body, label %done
+fix_body:
+  %sc = getelementptr inbounds i8, ptr %ctrl, i64 %si
+  %cb = load i8, ptr %sc, align 1
+  ; Live control bytes hold the 7-bit top hash (0..127); empty=-128, tombstone=-2 are negative.
+  %is_live = icmp sge i8 %cb, 0
+  br i1 %is_live, label %fix_live, label %fix_next
+fix_live:
+  %sidxp = getelementptr inbounds i32, ptr %idx_base, i64 %si
+  %sidx32 = load i32, ptr %sidxp, align 4
+  %sidx = zext i32 %sidx32 to i64
+  %moved = icmp sgt i64 %sidx, %d_idx
+  br i1 %moved, label %fix_dec, label %fix_next
+fix_dec:
+  %sidx_dec = sub i64 %sidx, 1
+  %sidx_dec32 = trunc i64 %sidx_dec to i32
+  store i32 %sidx_dec32, ptr %sidxp, align 4
+  br label %fix_next
+fix_next:
+  %si_next = add i64 %si, 1
+  br label %fix_loop
+done:
+  ret void
+}
+"#,
+                );
+            } else {
+                out.push_str(
             r#"
 define private fastcc void @archx_dict_erase_slot(ptr %hdr, i64 %sparse_slot) {
 entry:
@@ -570,10 +692,12 @@ done:
   ret void
 }
 "#,
-        );
+                );
+            }
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn emit_dict_typed_family(
         &self,
         out: &mut String,
@@ -591,19 +715,23 @@ done:
         let hash_call = match kind {
             0 => "call fastcc i64 @archx_hash_i64(i64 %key)",
             1 => "call fastcc i64 @archx_hash_str(%ArchxStr %key)",
+            3 => "call fastcc i64 @archx_bigint_hash(%ArchxBig %key)",
             _ => "call fastcc i64 @archx_any_hash(%ArchxAny %key)",
         };
         let eq_cmp = match kind {
             0 => "icmp eq i64 %cand_k, %key",
             1 => "call fastcc i1 @archx_str_eq(%ArchxStr %cand_k, %ArchxStr %key)",
+            3 => "call fastcc i1 @archx_bigint_eq(%ArchxBig %cand_k, %ArchxBig %key)",
             _ => "call fastcc i1 @archx_any_eq(%ArchxAny %cand_k, %ArchxAny %key)",
         };
         let clone_new_key = match kind {
             0 => "%stored_k = add i64 %key, 0".to_string(),
             1 => "%stored_k = call fastcc %ArchxStr @archx_str_clone(%ArchxStr %key)".to_string(),
+            3 => "%stored_k = call fastcc %ArchxBig @archx_bigint_clone(%ArchxBig %key)"
+                .to_string(),
             _ => "%stored_k = call fastcc %ArchxAny @archx_any_clone(%ArchxAny %key)".to_string(),
         };
-        let inline_attr = if kind != 2 { "alwaysinline " } else { "" };
+        let inline_attr = if kind != 2 && kind != 3 { "alwaysinline " } else { "" };
 
         use std::fmt::Write as _;
         // Per-op emission (AX-020): find_h is the shared probe; find wraps it for membership;

@@ -34,6 +34,7 @@ pub(super) fn dialect_flag_defs(
     spec: &crate::dialect::DialectSpec,
     wrapping: bool,
     safety_opt_outs: &[&str],
+    hardening: &Hardening,
 ) -> String {
     // `archx.wrapping` records that this module deliberately uses modular arithmetic through
     // `wrapping_*`. It is part of the artifact, so a binary that opted out of trapping `int`
@@ -47,17 +48,41 @@ pub(super) fn dialect_flag_defs(
     } else {
         safety_opt_outs.join(",")
     };
-    format!(
-        "\n!llvm.module.flags = !{{!0, !1, !2, !3}}\n\
-         !0 = !{{i32 1, !\"archx.dialect\", !\"{}\"}}\n\
-         !1 = !{{i32 1, !\"archx.directive_version\", !\"{}\"}}\n\
-         !2 = !{{i32 1, !\"archx.wrapping\", !\"{}\"}}\n\
-         !3 = !{{i32 1, !\"archx.safety_optouts\", !\"{}\"}}\n",
-        spec.dialect.name(),
-        spec.version,
-        if wrapping { "true" } else { "false" },
-        opt_outs
-    )
+    let mut flags: Vec<String> = vec![
+        format!("!{{i32 1, !\"archx.dialect\", !\"{}\"}}", spec.dialect.name()),
+        format!("!{{i32 1, !\"archx.directive_version\", !\"{}\"}}", spec.version),
+        format!("!{{i32 1, !\"archx.wrapping\", !\"{}\"}}", if wrapping { "true" } else { "false" }),
+        format!("!{{i32 1, !\"archx.safety_optouts\", !\"{}\"}}", opt_outs),
+    ];
+    // AX-097: hardened builds record what IR-level hardening they carry, plus the target
+    // properties clang's C frontend would ordinarily emit (CET / BTI+PAC / stack-clash probes).
+    // These are the effective switches: clang's matching command-line flags do not reach `.ll`
+    // input. Default builds append nothing, keeping the historical four-flag IR unchanged.
+    if hardening.is_hardened() {
+        flags.push("!{i32 1, !\"archx.hardened\", !\"true\"}".to_string());
+        flags.push(format!(
+            "!{{i32 1, !\"archx.hardening\", !\"{}\"}}",
+            hardening.summary()
+        ));
+        if hardening.cf_protection {
+            flags.push("!{i32 8, !\"cf-protection-branch\", i32 1}".to_string());
+            flags.push("!{i32 8, !\"cf-protection-return\", i32 1}".to_string());
+        }
+        if hardening.branch_protection {
+            flags.push("!{i32 8, !\"branch-target-enforcement\", i32 2}".to_string());
+            flags.push("!{i32 8, !\"guarded-control-stack\", i32 2}".to_string());
+            flags.push("!{i32 8, !\"sign-return-address\", i32 2}".to_string());
+        }
+        if hardening.stack_clash {
+            flags.push("!{i32 4, !\"probe-stack\", !\"inline-asm\"}".to_string());
+        }
+    }
+    let refs: Vec<String> = (0..flags.len()).map(|i| format!("!{i}")).collect();
+    let mut out = format!("\n!llvm.module.flags = !{{{}}}\n", refs.join(", "));
+    for (i, body) in flags.iter().enumerate() {
+        out.push_str(&format!("!{i} = {body}\n"));
+    }
+    out
 }
 
 /// The sorted, de-duplicated names of the safety checks any function in this module opted out of
@@ -121,7 +146,13 @@ pub(super) fn inject_sys_intrinsics(
                 params: params.clone(),
                 param_names,
                 defaults: vec![None; params.len()],
+                param_kinds: vec![ParamKind::Normal; params.len()],
+                vararg_elem: None,
+                kwarg_val: None,
                 ret: ret.clone(),
+                c_abi: false,
+                param_owned: Vec::new(),
+                is_generator: false,
             },
         );
         extern_symbols.insert(name.to_string(), format!("@{name}"));
@@ -131,9 +162,8 @@ pub(super) fn inject_sys_intrinsics(
 /// AX-038: the `__archx_fs_*` intrinsics that back `stdlib/fs.archx.lang`, injected exactly like
 /// the `std.sys` ones. The whole surface is `int` / `bool` / `str` / `list[str]` (Archx has no
 /// raw-pointer type); `FILE*` handles cross the boundary as opaque `int`s (0 = failed) and the
-/// failure reason is read back through `__archx_fs_errno` (the AX-064 interim error model — see
-/// the `runtime_fs.rs` module doc). When AX-048 lands the wrappers grow a `Result` shape on top of
-/// these unchanged intrinsics.
+/// failure reason is read back through `__archx_fs_errno` (AX-064: `__archx_fs_error_kind`
+/// maps it to a portable `IoError` in the Archx wrapper, see `runtime_errno.rs`).
 pub(super) fn inject_fs_intrinsics(
     sigs: &mut HashMap<String, FuncSig>,
     extern_symbols: &mut std::collections::BTreeMap<String, String>,
@@ -143,11 +173,13 @@ pub(super) fn inject_fs_intrinsics(
     let table: &[(&str, Vec<Type>, Option<Type>)] = &[
         ("__archx_fs_errno", vec![], Some(Int)),
         ("__archx_fs_strerror", vec![Int], Some(Str)),
+        ("__archx_fs_error_kind", vec![Int], Some(Int)),
         ("__archx_fs_open", vec![Str, Int], Some(Int)),
         ("__archx_fs_close", vec![Int], Some(Int)),
         ("__archx_fs_flush", vec![Int], Some(Int)),
         ("__archx_fs_write", vec![Int, Str], Some(Int)),
         ("__archx_fs_read", vec![Int, Int], Some(Str)),
+        ("__archx_fs_ferror", vec![Int], Some(Bool)),
         ("__archx_fs_read_all", vec![Str], Some(Str)),
         ("__archx_fs_write_all", vec![Str, Str, Bool], Some(Int)),
         ("__archx_fs_exists", vec![Str], Some(Bool)),
@@ -163,7 +195,13 @@ pub(super) fn inject_fs_intrinsics(
                 params: params.clone(),
                 param_names,
                 defaults: vec![None; params.len()],
+                param_kinds: vec![ParamKind::Normal; params.len()],
+                vararg_elem: None,
+                kwarg_val: None,
                 ret: ret.clone(),
+                c_abi: false,
+                param_owned: Vec::new(),
+                is_generator: false,
             },
         );
         extern_symbols.insert(name.to_string(), format!("@{name}"));
@@ -213,7 +251,13 @@ pub(super) fn inject_math_intrinsics(
                 params,
                 param_names,
                 defaults: vec![None; arity],
+                param_kinds: vec![ParamKind::Normal; arity],
+                vararg_elem: None,
+                kwarg_val: None,
                 ret,
+                c_abi: false,
+                param_owned: Vec::new(),
+                is_generator: false,
             },
         );
         extern_symbols.insert(name.clone(), format!("@{name}"));
@@ -246,7 +290,13 @@ pub(super) fn inject_time_intrinsics(
                 params: params.clone(),
                 param_names,
                 defaults: vec![None; params.len()],
+                param_kinds: vec![ParamKind::Normal; params.len()],
+                vararg_elem: None,
+                kwarg_val: None,
                 ret: ret.clone(),
+                c_abi: false,
+                param_owned: Vec::new(),
+                is_generator: false,
             },
         );
         extern_symbols.insert(name.to_string(), format!("@{name}"));
@@ -272,6 +322,7 @@ pub(super) fn inject_io_intrinsics(
         ("__archx_io_read", vec![Int, Int], Some(Str)),
         ("__archx_io_read_all", vec![Int], Some(Str)),
         ("__archx_io_read_line", vec![Int], Some(Str)),
+        ("__archx_io_ferror", vec![Int], Some(Bool)),
         ("__archx_io_eof", vec![Int], Some(Bool)),
         ("__archx_io_set_buffer", vec![Int, Int], Some(Int)),
     ];
@@ -283,7 +334,13 @@ pub(super) fn inject_io_intrinsics(
                 params: params.clone(),
                 param_names,
                 defaults: vec![None; params.len()],
+                param_kinds: vec![ParamKind::Normal; params.len()],
+                vararg_elem: None,
+                kwarg_val: None,
                 ret: ret.clone(),
+                c_abi: false,
+                param_owned: Vec::new(),
+                is_generator: false,
             },
         );
         extern_symbols.insert(name.to_string(), format!("@{name}"));

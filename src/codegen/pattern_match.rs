@@ -181,6 +181,35 @@ impl Codegen {
         cases: &[MatchCase],
         span: Span,
     ) -> Result<()> {
+        if let Type::Result { ok, err } = subj_ty {
+            let mut covered: HashSet<String> = HashSet::new();
+            for case in cases {
+                if case.guard.is_some() {
+                    continue;
+                }
+                if mark_result_coverage(&case.pattern, ok, err, &mut covered) {
+                    return Ok(());
+                }
+                if covered.len() == 2 {
+                    return Ok(());
+                }
+            }
+            let mut missing = Vec::new();
+            if !covered.contains("Ok") {
+                missing.push("`Result.Ok`");
+            }
+            if !covered.contains("Err") {
+                missing.push("`Result.Err`");
+            }
+            return Err(Diagnostic::new(
+                format!(
+                    "non-exhaustive `match` on `{}`: missing variant(s) {}",
+                    subj_ty.name(),
+                    missing.join(", ")
+                ),
+                span,
+            ));
+        }
         let Type::Enum(ename) = subj_ty else {
             return Ok(());
         };
@@ -475,6 +504,72 @@ impl Codegen {
                 args,
                 span: pspan,
             } => {
+                if let Type::Result { ok, err } = val_ty {
+                    if enum_name != "Result" {
+                        return Err(Diagnostic::new(
+                            format!(
+                                "pattern `{enum_name}.{variant}` does not match `{}`",
+                                val_ty.name()
+                            ),
+                            *pspan,
+                        ));
+                    }
+                    let payload_ty = match variant.as_str() {
+                        "Ok" => ok.as_ref(),
+                        "Err" => err.as_ref(),
+                        _ => {
+                            return Err(Diagnostic::new(
+                                format!(
+                                    "`Result` has no variant `{variant}` (expected `Result.Ok` or `Result.Err`)"
+                                ),
+                                *pspan,
+                            ))
+                        }
+                    };
+                    if args.len() != 1 {
+                        return Err(Diagnostic::new(
+                            format!(
+                                "pattern `Result.{variant}` expects 1 field, found {}",
+                                args.len()
+                            ),
+                            *pspan,
+                        ));
+                    }
+                    let result_ir = ir_type(val_ty);
+                    let tag = self.next_tmp();
+                    let _ = writeln!(out, "  {tag} = extractvalue {result_ir} {val}, 0");
+                    let want = if variant == "Ok" { "true" } else { "false" };
+                    let is_arm = self.next_tmp();
+                    let _ = writeln!(out, "  {is_arm} = icmp eq i1 {tag}, {want}");
+                    let ok_lbl = self.fresh_label("pat.result.ok");
+                    self.emit_cond_br(&is_arm, &ok_lbl, fail_lbl, out);
+                    self.start_block(&ok_lbl, out);
+                    let rslot = self.next_slot("pat.result");
+                    let _ = writeln!(self.allocas, "  {rslot} = alloca {result_ir}, align 8");
+                    let _ = writeln!(out, "  store {result_ir} {val}, ptr {rslot}, align 8");
+                    let pp = self.next_tmp();
+                    let _ = writeln!(
+                        out,
+                        "  {pp} = getelementptr inbounds {result_ir}, ptr {rslot}, i32 0, i32 1"
+                    );
+                    let pv = self.next_tmp();
+                    let _ = writeln!(
+                        out,
+                        "  {pv} = load {}, ptr {pp}, align {}",
+                        ir_type(payload_ty),
+                        ir_align(payload_ty)
+                    );
+                    return self.emit_pattern_test(
+                        &args[0],
+                        payload_ty,
+                        &pv,
+                        false,
+                        fail_lbl,
+                        binds,
+                        *pspan,
+                        out,
+                    );
+                }
                 let Type::Enum(actual_ename) = val_ty else {
                     return Err(Diagnostic::new(
                         format!(
@@ -645,6 +740,16 @@ fn is_match_exhaustive(subj_ty: &Type, cases: &[MatchCase]) -> bool {
         // `check_enum_exhaustiveness` already verified all variants are covered unguarded.
         return true;
     }
+    if let Type::Result { ok, err } = subj_ty {
+        // `check_enum_exhaustiveness` already verified both Result arms are covered unguarded.
+        let mut covered = HashSet::new();
+        for c in cases {
+            if c.guard.is_none() && mark_result_coverage(&c.pattern, ok, err, &mut covered) {
+                return true;
+            }
+        }
+        return covered.len() == 2;
+    }
     if cases
         .iter()
         .any(|c| c.guard.is_none() && is_irrefutable_pattern(&c.pattern, subj_ty))
@@ -713,6 +818,46 @@ fn is_irrefutable_pattern(pat: &Pattern, subj_ty: &Type) -> bool {
             _ => false,
         },
         Pattern::Or(alts, _) => alts.iter().any(|a| is_irrefutable_pattern(a, subj_ty)),
+        _ => false,
+    }
+}
+
+fn mark_result_coverage(
+    pat: &Pattern,
+    ok: &Type,
+    err: &Type,
+    covered: &mut HashSet<String>,
+) -> bool {
+    match pat {
+        Pattern::Wildcard(_) | Pattern::Bind(_, _) => {
+            covered.insert("Ok".to_string());
+            covered.insert("Err".to_string());
+            true
+        }
+        Pattern::EnumVariant {
+            enum_name,
+            variant,
+            args,
+            ..
+        } if enum_name == "Result" => {
+            let (arm, payload_ty) = match variant.as_str() {
+                "Ok" => ("Ok", ok),
+                "Err" => ("Err", err),
+                _ => return false,
+            };
+            if args.len() == 1 && is_irrefutable_pattern(&args[0], payload_ty) {
+                covered.insert(arm.to_string());
+            }
+            false
+        }
+        Pattern::Or(alts, _) => {
+            for a in alts {
+                if mark_result_coverage(a, ok, err, covered) {
+                    return true;
+                }
+            }
+            false
+        }
         _ => false,
     }
 }

@@ -12,16 +12,25 @@ impl Codegen {
 
     pub(super) fn type_needs_drop(&self, ty: &Type) -> bool {
         match ty {
-            Type::Int | Type::Float | Type::Bool | Type::Void => false,
+            Type::Int | Type::Float | Type::Bool | Type::Void | Type::Ptr | Type::CStr => false,
             Type::BigInt => true,
             Type::Str | Type::Any | Type::Array(_) | Type::Dict(_, _) | Type::Set(_) => true,
+            Type::Fn { .. } => true,
+            Type::Exception => true,
             Type::Optional(inner) => self.type_needs_drop(inner),
+            Type::Result { ok, err } => self.type_needs_drop(ok) || self.type_needs_drop(err),
             Type::Tuple(items) => items.iter().any(|t| self.type_needs_drop(t)),
-            Type::Struct(name) => self
-                .structs
-                .get(name)
-                .map_or(false, |fs| fs.iter().any(|f| self.type_needs_drop(&f.ty))),
-            Type::Enum(name) => self.enums.get(name).map_or(false, |info| {
+            Type::Struct(name) => {
+                // AX-052: a boxed class/trait handle owns a reference-counted object even when
+                // it has no droppable fields.
+                if self.hierarchy.is_boxed(name) {
+                    return true;
+                }
+                self.structs
+                    .get(name)
+                    .is_some_and(|fs| fs.iter().any(|f| self.type_needs_drop(&f.ty)))
+            }
+            Type::Enum(name) => self.enums.get(name).is_some_and(|info| {
                 info.variants
                     .iter()
                     .any(|(_, fs, _)| fs.iter().any(|t| self.type_needs_drop(t)))
@@ -124,6 +133,10 @@ impl Codegen {
                 }
             }
             Type::Struct(sname) => {
+                if self.hierarchy.is_boxed(sname) {
+                    self.emit_handle_drop(sname, val, out);
+                    return;
+                }
                 let fields = self.structs[sname].clone();
                 for (i, f) in fields.iter().enumerate() {
                     if self.type_needs_drop(&f.ty) {
@@ -166,6 +179,22 @@ impl Codegen {
             Type::Enum(ename) => {
                 let fn_sym = self.ensure_enum_drop_helper(ename);
                 let _ = writeln!(out, "  call fastcc void {fn_sym}(%ArchxEnum_{ename} {val})");
+            }
+            Type::Result { .. } => {
+                let fn_sym = self.ensure_result_drop_helper(ty);
+                let _ = writeln!(
+                    out,
+                    "  call fastcc void {fn_sym}({} {val})",
+                    ir_type(ty)
+                );
+            }
+            Type::Exception => {
+                self.used_exception_rt = true;
+                let _ = writeln!(out, "  call fastcc void @archx_exc_drop(ptr {val})");
+            }
+            Type::Fn { .. } => {
+                self.ensure_fn_drop_helper();
+                let _ = writeln!(out, "  call fastcc void @archx_fn_drop(ptr {val})");
             }
             _ => {}
         }
@@ -255,6 +284,9 @@ impl Codegen {
                 res
             }
             Type::Struct(sname) => {
+                if self.hierarchy.is_boxed(sname) {
+                    return self.emit_handle_clone(sname, val, out);
+                }
                 let fields = self.structs[sname].clone();
                 let mut agg = val.to_string();
                 for (i, f) in fields.iter().enumerate() {
@@ -342,6 +374,29 @@ impl Codegen {
                 );
                 res
             }
+            Type::Result { .. } => {
+                let fn_sym = self.ensure_result_clone_helper(ty);
+                let res = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "  {res} = call fastcc {} {fn_sym}({} {val})",
+                    ir_type(ty),
+                    ir_type(ty)
+                );
+                res
+            }
+            Type::Exception => {
+                self.used_exception_rt = true;
+                let res = self.next_tmp();
+                let _ = writeln!(out, "  {res} = call fastcc ptr @archx_exc_clone(ptr {val})");
+                res
+            }
+            Type::Fn { .. } => {
+                self.ensure_fn_clone_helper();
+                let res = self.next_tmp();
+                let _ = writeln!(out, "  {res} = call fastcc ptr @archx_fn_clone(ptr {val})");
+                res
+            }
             _ => val.to_string(),
         }
     }
@@ -363,7 +418,14 @@ impl Codegen {
                 );
                 res
             }
-            Type::Any | Type::Dict(_, _) | Type::Set(_) | Type::Optional(_) | Type::Enum(_) => {
+            Type::Fn { .. } => val.to_string(),
+            Type::Any
+            | Type::Dict(_, _)
+            | Type::Set(_)
+            | Type::Optional(_)
+            | Type::Enum(_)
+            | Type::Result { .. }
+            | Type::Exception => {
                 let cloned = self.emit_clone_value(ty, val, out);
                 self.emit_drop_value(ty, val, out);
                 cloned
@@ -394,12 +456,21 @@ impl Codegen {
                     );
                     phi
                 } else {
+                    // Even when the outer list header is heap-owned (positive capacity), its
+                    // elements may be region-backed (e.g. inside `region:` with drop-needing
+                    // element types). Deep-clone elements to heap and drop the originals so the
+                    // returned list cannot alias the reclaimed region slab.
                     let cloned = self.emit_clone_value(ty, val, out);
                     self.emit_drop_value(ty, val, out);
                     cloned
                 }
             }
             Type::Struct(sname) => {
+                if self.hierarchy.is_boxed(sname) {
+                    let cloned = self.emit_handle_clone(sname, val, out);
+                    self.emit_handle_drop(sname, val, out);
+                    return cloned;
+                }
                 let fields = self.structs[sname].clone();
                 let mut agg = val.to_string();
                 for (i, f) in fields.iter().enumerate() {
@@ -444,6 +515,115 @@ impl Codegen {
         }
     }
 
+    /// AX-060: pre-emits per-user-type drop/clone helpers for dynamic tag-11 `any` values.
+    pub(super) fn prepare_any_user_helpers(&mut self) {
+        if !self.used_any_rt {
+            return;
+        }
+        let mut structs: Vec<String> = self.structs.keys().cloned().collect();
+        structs.sort();
+        for s in &structs {
+            self.ensure_struct_drop_helper(s);
+            self.ensure_struct_clone_helper(s);
+        }
+        let mut enums: Vec<String> = self.enums.keys().cloned().collect();
+        enums.sort();
+        for e in &enums {
+            self.ensure_enum_drop_helper(e);
+            self.ensure_enum_clone_helper(e);
+        }
+    }
+
+    pub(super) fn ensure_struct_drop_helper(&mut self, sname: &str) -> String {
+        let sym = format!("@archx_struct_drop_{sname}");
+        if self.emitted_struct_drops.contains(sname) {
+            return sym;
+        }
+        self.emitted_struct_drops.insert(sname.to_string());
+        let sty = format!("%ArchxStruct_{sname}");
+        let saved_tmp = self.next_tmp;
+        let saved_lbl = self.next_label;
+        let saved_term = self.terminated;
+        self.next_tmp = 0;
+        self.next_label = 0;
+        self.terminated = false;
+        let mut h = String::new();
+        let _ = writeln!(h, "define private fastcc void {sym}({sty} %v) nounwind {{");
+        let _ = writeln!(h, "entry:");
+        if self.hierarchy.is_boxed(sname) {
+            self.emit_drop_value(&Type::Struct(sname.to_string()), "%v", &mut h);
+            let _ = writeln!(h, "  ret void\n}}\n");
+            self.extra_helpers.push_str(&h);
+            self.next_tmp = saved_tmp;
+            self.next_label = saved_lbl;
+            self.terminated = saved_term;
+            return sym;
+        }
+        let fields = self.structs[sname].clone();
+        for (i, f) in fields.iter().enumerate() {
+            if self.type_needs_drop(&f.ty) {
+                let fv = self.next_tmp();
+                let _ = writeln!(h, "  {fv} = extractvalue {sty} %v, {i}");
+                self.emit_drop_value(&f.ty, &fv, &mut h);
+            }
+        }
+        let _ = writeln!(h, "  ret void\n}}\n");
+        self.extra_helpers.push_str(&h);
+        self.next_tmp = saved_tmp;
+        self.next_label = saved_lbl;
+        self.terminated = saved_term;
+        sym
+    }
+
+    pub(super) fn ensure_struct_clone_helper(&mut self, sname: &str) -> String {
+        let sym = format!("@archx_struct_clone_{sname}");
+        if self.emitted_struct_clones.contains(sname) {
+            return sym;
+        }
+        self.emitted_struct_clones.insert(sname.to_string());
+        let sty = format!("%ArchxStruct_{sname}");
+        let saved_tmp = self.next_tmp;
+        let saved_lbl = self.next_label;
+        let saved_term = self.terminated;
+        self.next_tmp = 0;
+        self.next_label = 0;
+        self.terminated = false;
+        let mut h = String::new();
+        let _ = writeln!(h, "define private fastcc {sty} {sym}({sty} %v) {{");
+        let _ = writeln!(h, "entry:");
+        if self.hierarchy.is_boxed(sname) {
+            let cloned = self.emit_handle_clone(sname, "%v", &mut h);
+            let _ = writeln!(h, "  ret {sty} {cloned}\n}}\n");
+            self.extra_helpers.push_str(&h);
+            self.next_tmp = saved_tmp;
+            self.next_label = saved_lbl;
+            self.terminated = saved_term;
+            return sym;
+        }
+        let fields = self.structs[sname].clone();
+        let mut agg = "%v".to_string();
+        for (i, f) in fields.iter().enumerate() {
+            if self.type_needs_drop(&f.ty) {
+                let fv = self.next_tmp();
+                let _ = writeln!(h, "  {fv} = extractvalue {sty} %v, {i}");
+                let cv = self.emit_clone_value(&f.ty, &fv, &mut h);
+                let next = self.next_tmp();
+                let _ = writeln!(
+                    h,
+                    "  {next} = insertvalue {sty} {agg}, {} {cv}, {i}",
+                    ir_type(&f.ty)
+                );
+                agg = next;
+            }
+        }
+        let _ = writeln!(h, "  ret {sty} {agg}\n}}\n");
+        self.extra_helpers.push_str(&h);
+        self.next_tmp = saved_tmp;
+        self.next_label = saved_lbl;
+        self.terminated = saved_term;
+        sym
+    }
+
     pub(super) fn ensure_vec_drop_helper(&mut self, elem_ty: &Type) -> String {
         let key = type_mangle_key(elem_ty);
         let sym = format!("@archx_vec_drop_{key}");
@@ -479,7 +659,7 @@ impl Codegen {
         self.emit_drop_value(elem_ty, &ev, &mut h);
         let _ = writeln!(h, "  br label %loop.latch");
         let _ = writeln!(h, "loop.latch:");
-        let _ = writeln!(h, "  %inext = add nuw nsw i64 %i, 1");
+        let _ = writeln!(h, "  %inext = add nuw nsw i64 %i, 1 ; archx.proof kind=loop-bound value=%inext site=loop-step detail=ownership helper loop index is guarded by i < len <= MAX_ARRAY_LEN (2^47); i + 1 fits i64");
         let _ = writeln!(h, "  %more = icmp slt i64 %inext, %len");
         let _ = writeln!(h, "  br i1 %more, label %loop, label %check.free");
         let _ = writeln!(h, "check.free:");
@@ -551,7 +731,7 @@ impl Codegen {
             self.emit_elem_store(elem_ty, &cv, "%dp", &mut h);
             let _ = writeln!(h, "  br label %loop.latch");
             let _ = writeln!(h, "loop.latch:");
-            let _ = writeln!(h, "  %inext = add nuw nsw i64 %i, 1");
+            let _ = writeln!(h, "  %inext = add nuw nsw i64 %i, 1 ; archx.proof kind=loop-bound value=%inext site=loop-step detail=ownership helper loop index is guarded by i < len <= MAX_ARRAY_LEN (2^47); i + 1 fits i64");
             let _ = writeln!(h, "  %more = icmp slt i64 %inext, %len");
             let _ = writeln!(h, "  br i1 %more, label %loop, label %finish");
         }
@@ -577,18 +757,43 @@ impl Codegen {
     pub(super) fn pop_scope_with_drops(&mut self, out: &mut String) {
         let scope = self.scopes.pop().expect("scope stack underflow");
         if !self.terminated {
-            self.emit_drops_for_targets(&scope.owned_buffers, None, out);
+            self.emit_scope_cleanup(&scope, None, out);
+        }
+    }
+
+    /// Drop one lexical scope's owned targets (reverse order) and then run its cleanup action
+    /// (AX-047 handler/finally active-exception restore). The restore is emitted even if the
+    /// scope owns nothing; it is a no-op for ordinary scopes.
+    pub(super) fn emit_scope_cleanup(
+        &mut self,
+        scope: &Scope,
+        skip_slot: Option<&str>,
+        out: &mut String,
+    ) {
+        self.emit_drops_for_targets(&scope.owned_buffers, skip_slot, out);
+        if let Some(saved) = &scope.active_restore {
+            let val = self.next_tmp();
+            let _ = writeln!(out, "  {val} = load ptr, ptr {saved}, align 8");
+            let _ = writeln!(out, "  store ptr {val}, ptr @__archx_exc_active, align 8");
         }
     }
 
     pub(super) fn emit_drops_down_to(&mut self, target_depth: usize, skip_slot: Option<&str>, out: &mut String) {
-        let mut all_targets = Vec::new();
-        for scope in self.scopes[target_depth..].iter().rev() {
-            for t in scope.owned_buffers.iter().rev() {
-                all_targets.push(t.clone());
-            }
+        let scopes: Vec<Scope> = self.scopes[target_depth..]
+            .iter()
+            .rev()
+            .map(|s| Scope {
+                vars: HashMap::new(),
+                known_lens: HashMap::new(),
+                bounded_vars: HashSet::new(),
+                narrowed_optionals: HashSet::new(),
+                owned_buffers: s.owned_buffers.clone(),
+                active_restore: s.active_restore.clone(),
+            })
+            .collect();
+        for scope in &scopes {
+            self.emit_scope_cleanup(scope, skip_slot, out);
         }
-        self.emit_drops_for_targets(&all_targets, skip_slot, out);
     }
 
     pub(super) fn emit_drops_for_targets(
@@ -603,6 +808,21 @@ impl Codegen {
                     self.used_free = true;
                     let _ = writeln!(out, "  call void @free(ptr {data_ptr})");
                 }
+                DropTarget::DataPtrSlot { ptr_slot } => {
+                    self.used_free = true;
+                    let val = self.next_tmp();
+                    let _ = writeln!(out, "  {val} = load ptr, ptr {ptr_slot}, align 8");
+                    let isnull = self.next_tmp();
+                    let _ = writeln!(out, "  {isnull} = icmp eq ptr {val}, null");
+                    let drop_lbl = self.fresh_label("dataptr.drop");
+                    let done_lbl = self.fresh_label("dataptr.done");
+                    self.emit_cond_br(&isnull, &done_lbl, &drop_lbl, out);
+                    self.start_block(&drop_lbl, out);
+                    let _ = writeln!(out, "  call void @free(ptr {val})");
+                    let _ = writeln!(out, "  store ptr null, ptr {ptr_slot}, align 8");
+                    self.emit_br(&done_lbl, out);
+                    self.start_block(&done_lbl, out);
+                }
                 DropTarget::TypedSlot { ptr, ty } => {
                     if skip_slot == Some(ptr.as_str()) {
                         continue;
@@ -615,6 +835,37 @@ impl Codegen {
                         ir_align(ty)
                     );
                     self.emit_drop_value(ty, &val, out);
+                    // AX-047: clear the slot after dropping. In compat, a `try` inside a loop can
+                    // jump to the handler/merge after a previous iteration already dropped the
+                    // value; dropping a zero slot is a no-op instead of a double free.
+                    if self.is_compat() {
+                        let _ = writeln!(
+                            out,
+                            "  store {} zeroinitializer, ptr {ptr}, align {}",
+                            ir_type(ty),
+                            ir_align(ty)
+                        );
+                    }
+                }
+                DropTarget::CellRef { cell, ty } => {
+                    let cell = cell.clone();
+                    let ty = ty.clone();
+                    self.emit_cell_release(&ty, &cell, out);
+                }
+                DropTarget::ExcSlot { ptr } => {
+                    self.used_exception_rt = true;
+                    let val = self.next_tmp();
+                    let _ = writeln!(out, "  {val} = load ptr, ptr {ptr}, align 8");
+                    let isnull = self.next_tmp();
+                    let _ = writeln!(out, "  {isnull} = icmp eq ptr {val}, null");
+                    let drop_lbl = self.fresh_label("exc.slot.drop");
+                    let done_lbl = self.fresh_label("exc.slot.done");
+                    self.emit_cond_br(&isnull, &done_lbl, &drop_lbl, out);
+                    self.start_block(&drop_lbl, out);
+                    let _ = writeln!(out, "  call fastcc void @archx_exc_drop(ptr {val})");
+                    let _ = writeln!(out, "  store ptr null, ptr {ptr}, align 8");
+                    self.emit_br(&done_lbl, out);
+                    self.start_block(&done_lbl, out);
                 }
             }
         }

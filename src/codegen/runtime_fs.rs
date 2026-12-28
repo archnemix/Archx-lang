@@ -6,22 +6,20 @@
 //! process state (`getcwd`, `list_dir`). Everything is exposed to the stdlib wrappers as
 //! `int` / `bool` / `str` / `list[str]`; the pointer work stays here, in compiler-emitted IR.
 //!
-//! ## Error model (AX-064 foundation)
+//! ## Error model (AX-064)
 //!
-//! Native dialect has no `Result[T, E]` yet (that is AX-048), so failures surface the way
-//! `std.sys` already does: a function that can fail returns `false` / `-1` / `0` / `""`, and the
-//! reason is available through a thread-local **errno cell** that every operation refreshes.
-//! `fs.errno()` reads the last error number and `fs.strerror(errno)` renders it, so a caller can
-//! distinguish "not found" from "permission denied" without the compiler growing an error type.
-//! When AX-048 lands, the wrappers grow a `Result` shape *on top of* these intrinsics — the
-//! intrinsic surface and the errno contract do not change, which is what makes the interim model
-//! forward-compatible rather than a throwaway.
-//!
-//! The definitions appear only in the module that *is* `std.fs` (the emitter gates on
-//! `self.module == "std.fs"`), exactly like the `std.sys` runtime. The root program reaches them
-//! through the extern `pub fn` declarations the graph driver seeds; no startup handshake is
-//! needed (unlike `std.sys`, there is no `argc`/`argv` to capture), so `std.fs` has no `uses_*`
-//! flag or init call in the root's `main`.
+//! Two layers share the host's thread-local **errno cell**: the legacy sentinel API
+//! (`false`/`-1`/`0`/`""` plus `fs.errno()`/`fs.strerror(code)`) and the native
+//! `try_* -> Result[T, IoError]` API. `fs.error_from_errno(code)` maps a raw errno through the
+//! target-specific kind mapper emitted by `runtime_errno.rs` into the public `IoError` enum,
+//! preserving unrecognised numbers in `IoError.Other(code)`. Every fallible intrinsic refreshes
+//! errno (clears before the libc call, stores `EIO` when a failure leaves it zero), so both
+//! layers observe the same reason without changing the sentinel surface. The definitions appear
+//! only in the module that *is* `std.fs` (the emitter gates on `self.module == "std.fs"`),
+//! exactly like the `std.sys` runtime. The root program reaches them through the extern `pub fn`
+//! declarations the graph driver seeds; no startup handshake is needed (unlike `std.sys`, there
+//! is no `argc`/`argv` to capture), so `std.fs` has no `uses_*` flag or init call in the root's
+//! `main`.
 
 use super::*;
 
@@ -43,25 +41,18 @@ impl Codegen {
         out.push_str("declare i32 @fseek(ptr, i64, i32) nounwind\n");
         out.push_str("declare i64 @ftell(ptr) nounwind\n");
         out.push_str("declare i32 @fflush(ptr) nounwind\n");
+        out.push_str("declare i32 @ferror(ptr) nounwind\n");
         out.push_str("declare i32 @remove(ptr nocapture) nounwind\n");
         out.push_str("declare ptr @strerror(i32) nounwind\n");
 
-        // errno: a function returning a pointer to the thread-local error number (POSIX
-        // `__errno_location`, macOS `__error`, Windows `_errno`). Reading it after a failed call
-        // is how `fs.errno()` reports the reason; writing 0 before an operation gives a clean
-        // baseline. The indirection returns a *pointer*, so the access helpers below load/store
-        // through it.
-        if cfg!(target_os = "macos") {
-            out.push_str("declare ptr @__error() nounwind\n");
-        } else if cfg!(windows) {
-            out.push_str("declare ptr @_errno() nounwind\n");
-        } else {
-            out.push_str("declare ptr @__errno_location() nounwind\n");
-        }
+        // AX-064: errno helpers live in runtime_errno.rs and are shared with `std.io`. The
+        // target-specific error-kind mapper is emitted only here; `std.io` calls the public
+        // `std.fs.error_from_errno` wrapper rather than duplicating the table.
+        self.emit_errno_decl(out);
 
         // getcwd: POSIX `getcwd(buf, size)`; Windows `_getcwd`. The buffer is a fixed 4 KiB
         // stack slot, matching the longest path the wrapper will materialise.
-        if cfg!(windows) {
+        if self.target.is_windows() {
             out.push_str("declare ptr @_getcwd(ptr, i32) nounwind\n");
         } else {
             out.push_str("declare ptr @getcwd(ptr, i64) nounwind\n");
@@ -72,7 +63,7 @@ impl Codegen {
         // stub there (see `__archx_fs_list_dir`). The `d_name` byte offset differs between Linux
         // (19: d_ino, d_off, d_reclen, d_type precede it) and macOS (21: the inode is 64-bit and
         // the seek offset is 32-bit, so the layout shifts by two bytes).
-        if cfg!(windows) {
+        if self.target.is_windows() {
             // No dirent declares; the listing intrinsic is a stub below.
         } else {
             out.push_str("declare ptr @opendir(ptr nocapture) nounwind\n");
@@ -80,34 +71,12 @@ impl Codegen {
             out.push_str("declare i32 @closedir(ptr) nounwind\n");
         }
 
-        // The errno cell helpers. Reading errno is `load` through the thread-local pointer;
-        // clearing it (before an operation whose failure is signalled only by a sentinel, like
-        // `fopen` returning null) stores 0. Emitted as two tiny fastcc functions so the call
-        // sites stay one line each.
-        let errno_fn = if cfg!(target_os = "macos") {
-            "@__error"
-        } else if cfg!(windows) {
-            "@_errno"
-        } else {
-            "@__errno_location"
-        };
-        out.push_str(&format!(
-            r#"define private fastcc i32 @__archx_fs_errno_read() {{
-entry:
-  %p = call ptr {errno_fn}()
-  %v = load i32, ptr %p, align 4
-  ret i32 %v
-}}
-
-define private fastcc void @__archx_fs_errno_clear() {{
-entry:
-  %p = call ptr {errno_fn}()
-  store i32 0, ptr %p, align 4
-  ret void
-}}
-
-"#
-        ));
+        // The errno cell helpers (`read`/`clear`/`set`/`ensure`) plus the portable error-kind
+        // mapper. Reading errno is a load through the thread-local pointer; clearing it before an
+        // operation gives a clean baseline, and `ensure` stores EIO only when a failing libc call
+        // left errno at zero.
+        self.emit_errno_helpers(out, "fs");
+        self.emit_error_kind(out, "fs");
 
         // Destructure a packed ArchxStr into (data ptr, len). Identical contract to the std.sys
         // version: the pointer escapes into the immediately-following libc call, so it must
@@ -115,7 +84,7 @@ entry:
         // stack `alloca` (which the optimiser is entitled to discard once the pointer escapes,
         // the bug that made `std.sys.getenv` read as empty at -O1+).
         out.push_str(
-            r#"define private fastcc { ptr, i64 } @__archx_fs_str_parts(%ArchxStr %s) {
+            r#"define private fastcc { ptr, i64 } @__archx_fs_str_parts(%ArchxStr %s, ptr %scratch) {
 entry:
   %w0 = extractvalue %ArchxStr %s, 0
   %w1 = extractvalue %ArchxStr %s, 1
@@ -123,11 +92,10 @@ entry:
   %short = icmp ule i64 %len, 12
   br i1 %short, label %mat_s, label %mat_l
 mat_s:
-  %tmp = call noalias ptr @malloc(i64 16)
-  store i64 %w0, ptr %tmp, align 8
-  %t8 = getelementptr inbounds i8, ptr %tmp, i64 8
+  store i64 %w0, ptr %scratch, align 8
+  %t8 = getelementptr inbounds i8, ptr %scratch, i64 8
   store i64 %w1, ptr %t8, align 8
-  %data4 = getelementptr inbounds i8, ptr %tmp, i64 4
+  %data4 = getelementptr inbounds i8, ptr %scratch, i64 4
   br label %done
 mat_l:
   %raw = and i64 %w1, -4
@@ -148,27 +116,30 @@ done:
         // call and then frees it. A path longer than the cap is rejected (the operation fails and
         // errno is set to ENAMETOOLONG) rather than risk a truncated or non-terminated lookup.
         // The block is `nl + 1` bytes so the trailing NUL fits.
-        out.push_str(
-            r#"define private fastcc ptr @__archx_fs_cstr(%ArchxStr %s) {
+        out.push_str(&format!(
+            r#"define private fastcc ptr @__archx_fs_cstr(%ArchxStr %s) {{
 entry:
-  %parts = call fastcc { ptr, i64 } @__archx_fs_str_parts(%ArchxStr %s)
-  %np = extractvalue { ptr, i64 } %parts, 0
-  %nl = extractvalue { ptr, i64 } %parts, 1
+  %sp = alloca [16 x i8], align 8
+  %parts = call fastcc {{ ptr, i64 }} @__archx_fs_str_parts(%ArchxStr %s, ptr %sp)
+  %np = extractvalue {{ ptr, i64 }} %parts, 0
+  %nl = extractvalue {{ ptr, i64 }} %parts, 1
   %fits = icmp ult i64 %nl, 4096
   br i1 %fits, label %copy, label %bad
 copy:
-  %cap = add nuw nsw i64 %nl, 1
+  %cap = add nuw nsw i64 %nl, 1 ; archx.proof kind=range value=%cap site=runtime detail=nl < 4096 branch dominates cap = nl + 1; fits i64
   %buf = call noalias ptr @malloc(i64 %cap)
   call void @llvm.memcpy.p0.p0.i64(ptr %buf, ptr %np, i64 %nl, i1 false)
   %nul = getelementptr inbounds i8, ptr %buf, i64 %nl
   store i8 0, ptr %nul, align 1
   ret ptr %buf
 bad:
+  call fastcc void @__archx_fs_errno_set(i32 {too_long})
   ret ptr null
-}
+}}
 
 "#,
-        );
+            too_long = self.errno_nametoolong()
+        ));
 
         // errno surface.
         out.push_str(
@@ -245,6 +216,7 @@ good:
   %h = ptrtoint ptr %f to i64
   ret i64 %h
 fail:
+  call fastcc void @__archx_fs_errno_ensure()
   ret i64 0
 }
 
@@ -263,17 +235,49 @@ go:
   %f = inttoptr i64 %h to ptr
   call fastcc void @__archx_fs_errno_clear()
   %rc = call i32 @fclose(ptr %f)
+  %ok = icmp eq i32 %rc, 0
+  br i1 %ok, label %good, label %fail
+good:
   ret i64 0
+fail:
+  call fastcc void @__archx_fs_errno_ensure()
+  %rc64 = sext i32 %rc to i64
+  ret i64 %rc64
 bad:
   ret i64 -1
 }
 
 define fastcc i64 @__archx_fs_flush(i64 %h) {
 entry:
+  %isnull = icmp eq i64 %h, 0
+  br i1 %isnull, label %bad, label %go
+go:
   %f = inttoptr i64 %h to ptr
+  call fastcc void @__archx_fs_errno_clear()
   %rc = call i32 @fflush(ptr %f)
+  %ok = icmp eq i32 %rc, 0
+  br i1 %ok, label %good, label %fail
+good:
+  ret i64 0
+fail:
+  call fastcc void @__archx_fs_errno_ensure()
   %rc64 = sext i32 %rc to i64
   ret i64 %rc64
+bad:
+  ret i64 -1
+}
+
+define fastcc i1 @__archx_fs_ferror(i64 %h) {
+entry:
+  %isnull = icmp eq i64 %h, 0
+  br i1 %isnull, label %no, label %go
+go:
+  %f = inttoptr i64 %h to ptr
+  %rc = call i32 @ferror(ptr %f)
+  %r = icmp ne i32 %rc, 0
+  ret i1 %r
+no:
+  ret i1 false
 }
 
 "#,
@@ -284,15 +288,22 @@ entry:
         out.push_str(
             r#"define fastcc i64 @__archx_fs_write(i64 %h, %ArchxStr %data) {
 entry:
+  %sp = alloca [16 x i8], align 8
   %isnull = icmp eq i64 %h, 0
   br i1 %isnull, label %bad, label %go
 go:
   %f = inttoptr i64 %h to ptr
-  %parts = call fastcc { ptr, i64 } @__archx_fs_str_parts(%ArchxStr %data)
+  %parts = call fastcc { ptr, i64 } @__archx_fs_str_parts(%ArchxStr %data, ptr %sp)
   %dp = extractvalue { ptr, i64 } %parts, 0
   %dl = extractvalue { ptr, i64 } %parts, 1
   call fastcc void @__archx_fs_errno_clear()
   %n = call i64 @fwrite(ptr %dp, i64 1, i64 %dl, ptr %f)
+  %short = icmp ult i64 %n, %dl
+  br i1 %short, label %short_fail, label %done
+short_fail:
+  call fastcc void @__archx_fs_errno_ensure()
+  ret i64 %n
+done:
   ret i64 %n
 bad:
   ret i64 -1
@@ -346,13 +357,14 @@ entry:
   %isnull = icmp eq i64 %h, 0
   br i1 %isnull, label %empty, label %go
 go:
+  call fastcc void @__archx_fs_errno_clear()
   %f = inttoptr i64 %h to ptr
   br label %ensure
 ensure:
   %ptr = phi ptr [ null, %go ], [ %ptr, %from_read ], [ %ptr_g, %grown ]
   %len = phi i64 [ 0, %go ], [ %len_c, %from_read ], [ %len_g, %grown ]
   %cap = phi i64 [ 0, %go ], [ %cap, %from_read ], [ %cap_g, %grown ]
-  %need = add nuw nsw i64 %len, 65536
+  %need = add i64 %len, 65536
   %ok = icmp ugt i64 %cap, %need
   br i1 %ok, label %do_read, label %grow
 grow:
@@ -376,12 +388,12 @@ grown:
   br label %ensure
 do_read:
   %dst = getelementptr inbounds i8, ptr %ptr, i64 %len
-  %space = sub nuw i64 %cap, %len
+  %space = sub i64 %cap, %len
   %n = call i64 @fread(ptr %dst, i64 1, i64 %space, ptr %f)
   %done = icmp eq i64 %n, 0
   br i1 %done, label %fin, label %from_read
 from_read:
-  %len_c = add nuw nsw i64 %len, %n
+  %len_c = add i64 %len, %n
   br label %ensure
 fin:
   %c = call i32 @fclose(ptr %f)
@@ -411,20 +423,35 @@ empty:
         out.push_str(
             r#"define fastcc i64 @__archx_fs_write_all(%ArchxStr %path, %ArchxStr %data, i1 %append) {
 entry:
+  %sp = alloca [16 x i8], align 8
   %mode = select i1 %append, i64 2, i64 1
   %h = call fastcc i64 @__archx_fs_open(%ArchxStr %path, i64 %mode)
   %isnull = icmp eq i64 %h, 0
   br i1 %isnull, label %bad, label %have_h
 have_h:
   %f = inttoptr i64 %h to ptr
-  %parts = call fastcc { ptr, i64 } @__archx_fs_str_parts(%ArchxStr %data)
+  %parts = call fastcc { ptr, i64 } @__archx_fs_str_parts(%ArchxStr %data, ptr %sp)
   %dp = extractvalue { ptr, i64 } %parts, 0
   %dl = extractvalue { ptr, i64 } %parts, 1
   call fastcc void @__archx_fs_errno_clear()
   %n = call i64 @fwrite(ptr %dp, i64 1, i64 %dl, ptr %f)
+  %short = icmp ult i64 %n, %dl
+  br i1 %short, label %short_fail, label %do_close
+short_fail:
+  call fastcc void @__archx_fs_errno_ensure()
+  %c1 = call i32 @fclose(ptr %f)
+  ret i64 -1
+do_close:
   %c = call i32 @fclose(ptr %f)
+  %cok = icmp eq i32 %c, 0
+  br i1 %cok, label %ok, label %close_fail
+ok:
   ret i64 %n
+close_fail:
+  call fastcc void @__archx_fs_errno_ensure()
+  ret i64 -1
 bad:
+  call fastcc void @__archx_fs_errno_ensure()
   ret i64 -1
 }
 
@@ -460,9 +487,16 @@ go:
   call fastcc void @__archx_fs_errno_clear()
   %rc = call i32 @remove(ptr %p)
   call void @free(ptr %p)
+  %ok = icmp eq i32 %rc, 0
+  br i1 %ok, label %good, label %fail
+good:
+  ret i64 0
+fail:
+  call fastcc void @__archx_fs_errno_ensure()
   %rc64 = sext i32 %rc to i64
   ret i64 %rc64
 bad:
+  call fastcc void @__archx_fs_errno_ensure()
   ret i64 -1
 }
 
@@ -472,11 +506,12 @@ bad:
 
     /// getcwd.
     fn emit_fs_getcwd(&self, out: &mut String) {
-        if cfg!(windows) {
+        if self.target.is_windows() {
             out.push_str(
                 r#"define fastcc %ArchxStr @__archx_fs_getcwd() {
 entry:
   %buf = alloca [4096 x i8], align 1
+  call fastcc void @__archx_fs_errno_clear()
   %p = call ptr @_getcwd(ptr %buf, i32 4096)
   %isnull = icmp eq ptr %p, null
   br i1 %isnull, label %empty, label %have
@@ -485,6 +520,7 @@ have:
   %s = call fastcc %ArchxStr @archx_str_from_slice(ptr %buf, i64 %len, ptr null)
   ret %ArchxStr %s
 empty:
+  call fastcc void @__archx_fs_errno_ensure()
   ret %ArchxStr zeroinitializer
 }
 
@@ -495,6 +531,7 @@ empty:
                 r#"define fastcc %ArchxStr @__archx_fs_getcwd() {
 entry:
   %buf = alloca [4096 x i8], align 1
+  call fastcc void @__archx_fs_errno_clear()
   %p = call ptr @getcwd(ptr %buf, i64 4096)
   %isnull = icmp eq ptr %p, null
   br i1 %isnull, label %empty, label %have
@@ -503,6 +540,7 @@ have:
   %s = call fastcc %ArchxStr @archx_str_from_slice(ptr %buf, i64 %len, ptr null)
   ret %ArchxStr %s
 empty:
+  call fastcc void @__archx_fs_errno_ensure()
   ret %ArchxStr zeroinitializer
 }
 
@@ -514,19 +552,20 @@ empty:
     /// list_dir: POSIX opendir/readdir/closedir; Windows stub (returns an empty list — the
     /// wrapper documents the v1 limitation). Skips "." and "..".
     fn emit_fs_list_dir(&self, out: &mut String) {
-        if cfg!(windows) {
+        if self.target.is_windows() {
             // The MSVC CRT has no `dirent`; a `_findfirst`/`_findnext` port is follow-up work
             // (tracked against AX-038). Return an empty list so the API is callable everywhere.
             out.push_str(
                 r#"define fastcc %ArchxVec @__archx_fs_list_dir(%ArchxStr %path) {
 entry:
+  call fastcc void @__archx_fs_errno_clear()
   ret %ArchxVec zeroinitializer
 }
 
 "#,
             );
         } else {
-            let d_name_off = if cfg!(target_os = "macos") { 21 } else { 19 };
+            let d_name_off = if self.target.is_macos() { 21 } else { 19 };
             out.push_str(&format!(
                 r#"define fastcc %ArchxVec @__archx_fs_list_dir(%ArchxStr %path) {{
 entry:
@@ -534,6 +573,7 @@ entry:
   %isnull = icmp eq ptr %p, null
   br i1 %isnull, label %empty, label %go
 go:
+  call fastcc void @__archx_fs_errno_clear()
   %dir = call ptr @opendir(ptr %p)
   call void @free(ptr %p)
   %dnull = icmp eq ptr %dir, null
@@ -587,7 +627,7 @@ store:
   %vcap_s = phi i64 [ %vcap, %push ], [ %ncap, %gmalloc ], [ %ncap, %grealloc ]
   %ep = getelementptr inbounds %ArchxStr, ptr %vptr_s, i64 %vlen
   store %ArchxStr %elem, ptr %ep, align 8
-  %vlen_s = add nuw nsw i64 %vlen, 1
+  %vlen_s = add i64 %vlen, 1
   br label %next
 next:
   %vptr_c = phi ptr [ %vptr, %maybe_skip ], [ %vptr, %chk_dotdot_end ], [ %vptr_s, %store ]
@@ -601,6 +641,7 @@ fin:
   %r2 = insertvalue %ArchxVec %r1, ptr %vptr, 2
   ret %ArchxVec %r2
 empty:
+  call fastcc void @__archx_fs_errno_ensure()
   ret %ArchxVec zeroinitializer
 }}
 

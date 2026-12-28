@@ -6,8 +6,22 @@ use super::*;
 impl Codegen {
     // ---------------- Runtime Helpers & Externs ------------------------------
 
+    /// Flag mutations for the CPython `repr(str)` runtime (AX-024): allocates an escaped copy via
+    /// `@archx_str_repr`, which calls `@archx_str_from_slice`, `@malloc`/`@free`, and OOM fail.
+    pub(super) fn mark_str_repr_needed(&mut self) {
+        self.used_str_repr = true;
+        self.used_str_type = true;
+        self.used_str_from_slice = true;
+        self.used_malloc = true;
+        self.used_free = true;
+        self.used_memcpy = true;
+        self.used_oom_fail = true;
+        self.used_str_drop = true;
+    }
+
     pub(super) fn emit_runtime_helpers(&self, out: &mut String) {
-        let needs_abort_io = self.used_bounds_fail
+        let needs_abort_io = self.used_exception_rt
+            || self.used_bounds_fail
             || self.used_neg_len_fail
             || self.used_pop_empty_fail
             || self.used_oom_fail
@@ -48,7 +62,7 @@ entry:
   %ovf_chk = icmp sgt i64 %body_sz, 9223372036854775791
   br i1 %ovf_chk, label %oom, label %do_malloc
 do_malloc:
-  %tot = add nuw nsw i64 %body_sz, 16
+  %tot = add nuw nsw i64 %body_sz, 16 ; archx.proof kind=range value=%tot site=runtime detail=region allocator overflow guard (body_sz <= i64::MAX - 16) dominates body_sz + 16
   %blk = call noalias align 16 ptr @malloc(i64 %tot)
   %isnull = icmp eq ptr %blk, null
   br i1 %isnull, label %oom, label %ok
@@ -162,7 +176,7 @@ oom:
   call void @archx_oom_fail()
   unreachable
 align_ok:
-  %a1 = add nuw nsw i64 %sz, 15
+  %a1 = add nuw nsw i64 %sz, 15 ; archx.proof kind=range value=%a1 site=runtime detail=region allocator overflow guard (sz <= i64::MAX - 15) dominates sz + 15
   %aligned = and i64 %a1, -16
   %cur_slot = getelementptr inbounds %ArchxRegion, ptr %reg, i32 0, i32 0
   %end_slot = getelementptr inbounds %ArchxRegion, ptr %reg, i32 0, i32 1
@@ -311,7 +325,7 @@ do_memcmp:
   %bp = inttoptr i64 %bp_i to ptr
   %ap4 = getelementptr inbounds i8, ptr %ap, i64 4
   %bp4 = getelementptr inbounds i8, ptr %bp, i64 4
-  %rem = sub nuw nsw i64 %len, 4
+  %rem = sub nuw nsw i64 %len, 4 ; archx.proof kind=range value=%rem site=runtime detail=long-string branch proves len > 12 and len <= 2^32-1; len - 4 is non-negative and fits i64
   %mc = call i32 @memcmp(ptr nonnull %ap4, ptr nonnull %bp4, i64 %rem)
   %eq_m = icmp eq i32 %mc, 0
   ret i1 %eq_m
@@ -393,6 +407,196 @@ ret_len:
             );
         }
 
+        if self.used_str_repr || self.used_str_print_repr {
+            out.push_str(
+                r#"
+; AX-024: CPython repr(str) - quote selection (prefer ' unless the text has ' and no "),
+; backslash/quote escapes, \n/\r/\t, and \xHH for other ASCII control bytes. Non-ASCII UTF-8
+; bytes stay verbatim (printable Unicode round-trips correctly).
+define private fastcc %ArchxStr @archx_str_repr(%ArchxStr %s, ptr %reg) {
+entry:
+  %w0 = extractvalue %ArchxStr %s, 0
+  %w1 = extractvalue %ArchxStr %s, 1
+  %len = and i64 %w0, 4294967295
+  %scratch = alloca [16 x i8], align 8
+  %short = icmp ule i64 %len, 12
+  br i1 %short, label %rpr.sso, label %rpr.long
+rpr.sso:
+  store i64 %w0, ptr %scratch, align 8
+  %scratch8 = getelementptr inbounds i8, ptr %scratch, i64 8
+  store i64 %w1, ptr %scratch8, align 8
+  %ssop = getelementptr inbounds i8, ptr %scratch, i64 4
+  br label %rpr.src
+rpr.long:
+  %lraw = and i64 %w1, -4
+  %lp = inttoptr i64 %lraw to ptr
+  br label %rpr.src
+rpr.src:
+  %src = phi ptr [ %ssop, %rpr.sso ], [ %lp, %rpr.long ]
+  %i_slot = alloca i64, align 8
+  store i64 0, ptr %i_slot, align 8
+  %has_sq = alloca i8, align 1
+  %has_dq = alloca i8, align 1
+  store i8 0, ptr %has_sq, align 1
+  store i8 0, ptr %has_dq, align 1
+  br label %rpr.scan
+rpr.scan:
+  %si = load i64, ptr %i_slot, align 8
+  %smore = icmp slt i64 %si, %len
+  br i1 %smore, label %rpr.scan_body, label %rpr.scan_done
+rpr.scan_body:
+  %sp = getelementptr inbounds i8, ptr %src, i64 %si
+  %sv = load i8, ptr %sp, align 1
+  %issq = icmp eq i8 %sv, 39
+  br i1 %issq, label %rpr.mark_sq, label %rpr.chk_dq
+rpr.mark_sq:
+  store i8 1, ptr %has_sq, align 1
+  br label %rpr.chk_dq
+rpr.chk_dq:
+  %isdq = icmp eq i8 %sv, 34
+  br i1 %isdq, label %rpr.mark_dq, label %rpr.scan_next
+rpr.mark_dq:
+  store i8 1, ptr %has_dq, align 1
+  br label %rpr.scan_next
+rpr.scan_next:
+  %si_next = add i64 %si, 1
+  store i64 %si_next, ptr %i_slot, align 8
+  br label %rpr.scan
+rpr.scan_done:
+  %sqv = load i8, ptr %has_sq, align 1
+  %dqv = load i8, ptr %has_dq, align 1
+  %sqb = icmp ne i8 %sqv, 0
+  %dqb = icmp ne i8 %dqv, 0
+  %not_dq = xor i1 %dqb, true
+  %use_dq = and i1 %sqb, %not_dq
+  %quote = select i1 %use_dq, i8 34, i8 39
+  %cap0 = mul i64 %len, 4
+  %cap = add i64 %cap0, 2
+  %buf = call noalias ptr @malloc(i64 %cap)
+  %bufnull = icmp eq ptr %buf, null
+  br i1 %bufnull, label %rpr.oom, label %rpr.begin
+rpr.oom:
+  call void @archx_oom_fail()
+  unreachable
+rpr.begin:
+  store i8 %quote, ptr %buf, align 1
+  store i64 0, ptr %i_slot, align 8
+  %o_slot = alloca i64, align 8
+  store i64 1, ptr %o_slot, align 8
+  br label %rpr.loop
+rpr.loop:
+  %li = load i64, ptr %i_slot, align 8
+  %lmore = icmp slt i64 %li, %len
+  br i1 %lmore, label %rpr.body, label %rpr.done
+rpr.body:
+  %lc_p = getelementptr inbounds i8, ptr %src, i64 %li
+  %ch = load i8, ptr %lc_p, align 1
+  %o = load i64, ptr %o_slot, align 8
+  %is_bs = icmp eq i8 %ch, 92
+  %is_q = icmp eq i8 %ch, %quote
+  %esc_direct = or i1 %is_bs, %is_q
+  br i1 %esc_direct, label %rpr.esc_direct, label %rpr.chk_nl
+rpr.esc_direct:
+  %d0 = getelementptr inbounds i8, ptr %buf, i64 %o
+  store i8 92, ptr %d0, align 1
+  %o1 = add i64 %o, 1
+  %d1 = getelementptr inbounds i8, ptr %buf, i64 %o1
+  store i8 %ch, ptr %d1, align 1
+  %o2 = add i64 %o1, 1
+  store i64 %o2, ptr %o_slot, align 8
+  br label %rpr.next
+rpr.chk_nl:
+  %is_nl = icmp eq i8 %ch, 10
+  br i1 %is_nl, label %rpr.esc_n, label %rpr.chk_cr
+rpr.esc_n:
+  %en0 = getelementptr inbounds i8, ptr %buf, i64 %o
+  store i8 92, ptr %en0, align 1
+  %en1 = add i64 %o, 1
+  %enp = getelementptr inbounds i8, ptr %buf, i64 %en1
+  store i8 110, ptr %enp, align 1
+  %en2 = add i64 %en1, 1
+  store i64 %en2, ptr %o_slot, align 8
+  br label %rpr.next
+rpr.chk_cr:
+  %is_cr = icmp eq i8 %ch, 13
+  br i1 %is_cr, label %rpr.esc_r, label %rpr.chk_tab
+rpr.esc_r:
+  %er0 = getelementptr inbounds i8, ptr %buf, i64 %o
+  store i8 92, ptr %er0, align 1
+  %er1 = add i64 %o, 1
+  %erp = getelementptr inbounds i8, ptr %buf, i64 %er1
+  store i8 114, ptr %erp, align 1
+  %er2 = add i64 %er1, 1
+  store i64 %er2, ptr %o_slot, align 8
+  br label %rpr.next
+rpr.chk_tab:
+  %is_tab = icmp eq i8 %ch, 9
+  br i1 %is_tab, label %rpr.esc_t, label %rpr.chk_ctrl
+rpr.esc_t:
+  %et0 = getelementptr inbounds i8, ptr %buf, i64 %o
+  store i8 92, ptr %et0, align 1
+  %et1 = add i64 %o, 1
+  %etp = getelementptr inbounds i8, ptr %buf, i64 %et1
+  store i8 116, ptr %etp, align 1
+  %et2 = add i64 %et1, 1
+  store i64 %et2, ptr %o_slot, align 8
+  br label %rpr.next
+rpr.chk_ctrl:
+  %ch_u = icmp ult i8 %ch, 32
+  %eq_7f = icmp eq i8 %ch, 127
+  %is_ctrl = or i1 %ch_u, %eq_7f
+  br i1 %is_ctrl, label %rpr.esc_hex, label %rpr.raw
+rpr.esc_hex:
+  %ch32 = zext i8 %ch to i32
+  %hi32 = lshr i32 %ch32, 4
+  %lo32 = and i32 %ch32, 15
+  %hi_gt = icmp sgt i32 %hi32, 9
+  %hi_a0 = add i32 %hi32, 87
+  %hi_d0 = add i32 %hi32, 48
+  %hi_v = select i1 %hi_gt, i32 %hi_a0, i32 %hi_d0
+  %hi8 = trunc i32 %hi_v to i8
+  %lo_gt = icmp sgt i32 %lo32, 9
+  %lo_a0 = add i32 %lo32, 87
+  %lo_d0 = add i32 %lo32, 48
+  %lo_v = select i1 %lo_gt, i32 %lo_a0, i32 %lo_d0
+  %lo8 = trunc i32 %lo_v to i8
+  %hx0 = getelementptr inbounds i8, ptr %buf, i64 %o
+  store i8 92, ptr %hx0, align 1
+  %hx1 = add i64 %o, 1
+  %hx1p = getelementptr inbounds i8, ptr %buf, i64 %hx1
+  store i8 120, ptr %hx1p, align 1
+  %hx2 = add i64 %hx1, 1
+  %hx2p = getelementptr inbounds i8, ptr %buf, i64 %hx2
+  store i8 %hi8, ptr %hx2p, align 1
+  %hx3 = add i64 %hx2, 1
+  %hx3p = getelementptr inbounds i8, ptr %buf, i64 %hx3
+  store i8 %lo8, ptr %hx3p, align 1
+  %hx4 = add i64 %hx3, 1
+  store i64 %hx4, ptr %o_slot, align 8
+  br label %rpr.next
+rpr.raw:
+  %rw = getelementptr inbounds i8, ptr %buf, i64 %o
+  store i8 %ch, ptr %rw, align 1
+  %o_r = add i64 %o, 1
+  store i64 %o_r, ptr %o_slot, align 8
+  br label %rpr.next
+rpr.next:
+  %li_next = add i64 %li, 1
+  store i64 %li_next, ptr %i_slot, align 8
+  br label %rpr.loop
+rpr.done:
+  %of = load i64, ptr %o_slot, align 8
+  %cq = getelementptr inbounds i8, ptr %buf, i64 %of
+  store i8 %quote, ptr %cq, align 1
+  %oend = add i64 %of, 1
+  %res = call fastcc %ArchxStr @archx_str_from_slice(ptr %buf, i64 %oend, ptr %reg)
+  call void @free(ptr %buf)
+  ret %ArchxStr %res
+}
+"#,
+            );
+        }
+
         if self.used_str_print {
             emit_cstr_global(out, "@.fmt.pstr.nl", "%.*s\n");
             emit_cstr_global(out, "@.fmt.pstr", "%.*s");
@@ -403,9 +607,9 @@ ret_len:
                     r#"
 define private void @archx_str_print_repr(%ArchxStr %s) nounwind {
 entry:
-  %q1 = call i32 @putchar(i32 39)
-  call fastcc void @archx_str_print(%ArchxStr %s, i1 false)
-  %q2 = call i32 @putchar(i32 39)
+  %r = call fastcc %ArchxStr @archx_str_repr(%ArchxStr %s, ptr null)
+  call fastcc void @archx_str_print(%ArchxStr %r, i1 false)
+  call fastcc void @archx_str_drop(%ArchxStr %r)
   ret void
 }
 "#,
@@ -453,7 +657,7 @@ byte_loop:
   %ch8 = load i8, ptr %bp, align 1
   %ch32 = zext i8 %ch8 to i32
   %pc = call i32 @putchar(i32 %ch32)
-  %bnext = add nuw nsw i64 %bi, 1
+  %bnext = add nuw nsw i64 %bi, 1 ; archx.proof kind=loop-bound value=%bnext site=runtime detail=string print loop index bi < 32-bit string length len <= 2^32-1; bi + 1 fits i64
   %bmore = icmp ult i64 %bnext, %len
   br i1 %bmore, label %byte_loop, label %chk_nl
 chk_nl:
@@ -512,7 +716,7 @@ ret_a_clone:
   %ac = call fastcc %ArchxStr @archx_str_clone(%ArchxStr %a)
   ret %ArchxStr %ac
 calc_tot:
-  %tot = add nuw nsw i64 %alen, %blen
+  %tot = add nuw nsw i64 %alen, %blen ; archx.proof kind=no-overflow value=%tot site=runtime detail=32-bit masked string lengths <= 2^32-1; alen + blen <= 2^33-2 fits signed i64
   %too_big = icmp sgt i64 %tot, 2147483647
   br i1 %too_big, label %oom, label %mat_a
 oom:
@@ -611,7 +815,7 @@ copy_long:
   call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 1 %dst_b, ptr nonnull align 1 %bptr, i64 %blen, i1 false)
   %pref32 = load i32, ptr %dst, align 16
   %pref64 = zext i32 %pref32 to i64
-  %pref_sh = shl nuw i64 %pref64, 32
+  %pref_sh = shl nuw i64 %pref64, 32 ; archx.proof kind=range value=%pref_sh site=runtime detail=archx_str_concat: zero-extended small prefix/byte shifted left 32 fits u64/i64
   %w0_out = or i64 %tot, %pref_sh
   %ls0 = insertvalue %ArchxStr poison, i64 %w0_out, 0
   %ls1 = insertvalue %ArchxStr %ls0, i64 %w1_out, 1
@@ -787,7 +991,7 @@ entry:
         // `@exit` backs the panic/abort paths *and* `std.sys`'s `exit`/`abort` intrinsics. The
         // sys runtime's other libc declares live in `runtime_sys.rs`; this one stays here (shared)
         // so it is declared exactly once — a duplicate `declare` is a hard clang error.
-        if needs_abort_io || self.module == "std.sys" {
+        if needs_abort_io || self.module == "std.sys" || self.used_str_from_cstr {
             out.push_str("declare void @exit(i32) cold noreturn nounwind\n");
         }
 

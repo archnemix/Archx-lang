@@ -803,6 +803,66 @@ by_mag:
   ret i64 %cf
 }
 
+; AX-027: equality/hash for dict/set keys (family kind 3). Hash mirrors the any-hash bigint arms
+; so equal values agree regardless of small/heap single-limb representation.
+define private fastcc i1 @archx_bigint_eq(%ArchxBig %a, %ArchxBig %b) {
+entry:
+  %c = call fastcc i64 @archx_bigint_cmp(%ArchxBig %a, %ArchxBig %b)
+  %e = icmp eq i64 %c, 0
+  ret i1 %e
+}
+
+define private fastcc i64 @archx_bigint_hash(%ArchxBig %a) {
+entry:
+  %h = extractvalue %ArchxBig %a, 1
+  %isnull = icmp eq ptr %h, null
+  br i1 %isnull, label %h_small, label %h_heap
+h_small:
+  %v = extractvalue %ArchxBig %a, 0
+  %r = call fastcc i64 @archx_hash_i64(i64 %v)
+  ret i64 %r
+h_heap:
+  %ln = load i64, ptr %h, align 8
+  %neg = icmp slt i64 %ln, 0
+  %ab0 = sub i64 0, %ln
+  %n = select i1 %neg, i64 %ab0, i64 %ln
+  %is1 = icmp eq i64 %n, 1
+  br i1 %is1, label %h_one, label %h_many
+h_one:
+  %lp = getelementptr i64, ptr %h, i64 1
+  %lv = load i64, ptr %lp, align 8
+  %nv = sub i64 0, %lv
+  %signed = select i1 %neg, i64 %nv, i64 %lv
+  %r1 = call fastcc i64 @archx_hash_i64(i64 %signed)
+  ret i64 %r1
+h_many:
+  %i_slot = alloca i64, align 8
+  %acc_slot = alloca i64, align 8
+  store i64 %n, ptr %i_slot, align 8
+  store i64 %n, ptr %acc_slot, align 8
+  br label %h_loop
+h_loop:
+  %iv = load i64, ptr %i_slot, align 8
+  %more = icmp sgt i64 %iv, 0
+  br i1 %more, label %h_body, label %h_done
+h_body:
+  %lp2 = getelementptr i64, ptr %h, i64 %iv
+  %lv2 = load i64, ptr %lp2, align 8
+  %acc = load i64, ptr %acc_slot, align 8
+  %m = mul i64 %acc, 1000003
+  %x = xor i64 %m, %lv2
+  store i64 %x, ptr %acc_slot, align 8
+  %im1 = sub i64 %iv, 1
+  store i64 %im1, ptr %i_slot, align 8
+  br label %h_loop
+h_done:
+  %af = load i64, ptr %acc_slot, align 8
+  %nacc = sub i64 0, %af
+  %f = select i1 %neg, i64 %nacc, i64 %af
+  %r2 = call fastcc i64 @archx_hash_i64(i64 %f)
+  ret i64 %r2
+}
+
 define private fastcc %ArchxBig @archx_bigint_neg(%ArchxBig %a) {
 entry:
   %ah = extractvalue %ArchxBig %a, 1
@@ -941,10 +1001,16 @@ general:
   %an = call i64 @llvm.abs.i64(i64 %al, i1 false)
   %bn = call i64 @llvm.abs.i64(i64 %bl, i1 false)
   %bsmall = icmp eq i64 %bn, 1
-  br i1 %bsmall, label %dsmall, label %dbig
-dsmall:
+  br i1 %bsmall, label %dchk, label %dbig
+dchk:
+  ; AX-069: the bit-serial small path assumes r < d <= 2^63 so r*2+1 fits u64. A single
+  ; limb with bit 63 set is a valid bigint magnitude in (2^63, 2^64); send it to the
+  ; general limb divider instead of letting the shift overflow.
   %blp = getelementptr i64, ptr %pb, i64 1
   %dl = load i64, ptr %blp, align 8
+  %dpos = icmp sgt i64 %dl, 0
+  br i1 %dpos, label %dsmall, label %dbig
+dsmall:
   %dm = call fastcc { ptr, i64 } @archx_big_mag_divmod_small(ptr %pa, i64 %an, i64 %dl)
   %qms = extractvalue { ptr, i64 } %dm, 0
   %rms = extractvalue { ptr, i64 } %dm, 1
@@ -1076,49 +1142,140 @@ small:
   %d = sitofp i64 %v to double
   ret double %d
 heap:
+  ; AX-069: correctly rounded bigint -> double (round-to-nearest-even). The old limb loop
+  ; rounded each limb to double before accumulating, so a second rounding could shift the
+  ; last bit (`float(10**30 + ...)` disagreed with CPython). Here we extract the top 53
+  ; bits directly, fold guard+sticky into a tie-to-even increment, and assemble the IEEE-754
+  ; bit pattern (overflow above exponent field 2046 traps as before).
+  %sticky_slot = alloca i1, align 1
+  %j = alloca i64, align 8
   %ln = load i64, ptr %h, align 8
   %an = call i64 @llvm.abs.i64(i64 %ln, i1 false)
-  %i = alloca i64, align 8
-  %acc = alloca double, align 8
-  store i64 %an, ptr %i, align 8
-  store double 0.0, ptr %acc, align 8
-  br label %loop
-loop:
-  %iv = load i64, ptr %i, align 8
-  %cont = icmp sgt i64 %iv, 0
-  br i1 %cont, label %body, label %fin
-body:
-  %im1 = sub i64 %iv, 1
-  store i64 %im1, ptr %i, align 8
-  %lp = getelementptr i64, ptr %h, i64 %iv
-  %lv = load i64, ptr %lp, align 8
-  ; u64 limb as double without uitofp (MSVC toolchain compatibility): split into two
-  ; signed halves and recombine at 2^32.
-  %llo = and i64 %lv, 4294967295
-  %lhi = lshr i64 %lv, 32
-  %llof = sitofp i64 %llo to double
-  %lhif = sitofp i64 %lhi to double
-  %lhis = fmul double %lhif, 0x41F0000000000000
-  %lf = fadd double %lhis, %llof
-  %a0 = load double, ptr %acc, align 8
-  %a1 = fmul double %a0, 0x43F0000000000000
-  %a2 = fadd double %a1, %lf
-  store double %a2, ptr %acc, align 8
-  br label %loop
-fin:
-  %mag = load double, ptr %acc, align 8
-  ; CPython raises OverflowError when the value does not fit a double.
-  %abs = call double @llvm.fabs.f64(double %mag)
-  %isinf = fcmp oeq double %abs, 0x7FF0000000000000
-  br i1 %isinf, label %fail, label %sign
-fail:
-  call void @archx_bigint_float_overflow_fail()
-  unreachable
-sign:
-  %neg = icmp slt i64 %ln, 0
-  %nmag = fsub double -0.0, %mag
-  %res = select i1 %neg, double %nmag, double %mag
+  %iszero = icmp eq i64 %an, 0
+  br i1 %iszero, label %retzero, label %nonzero
+retzero:
+  ret double 0.0
+nonzero:
+  %nneg = icmp slt i64 %ln, 0
+  %top_idx = sub i64 %an, 1
+  %top_addr = getelementptr i64, ptr %h, i64 %an
+  %top = load i64, ptr %top_addr, align 8
+  %tz = call i64 @llvm.ctlz.i64(i64 %top, i1 false)
+  %ntopbits = sub i64 64, %tz
+  %shiftbits = mul i64 %top_idx, 64
+  %lnbits = add i64 %shiftbits, %ntopbits
+  %fits = icmp sle i64 %lnbits, 53
+  br i1 %fits, label %exact, label %round
+exact:
+  ; L <= 53 implies a single limb whose value is exactly representable.
+  %limb1p = getelementptr i64, ptr %h, i64 1
+  %limb1 = load i64, ptr %limb1p, align 8
+  %exactmag = sitofp i64 %limb1 to double
+  %exactneg = fneg double %exactmag
+  %exactres = select i1 %nneg, double %exactneg, double %exactmag
+  ret double %exactres
+round:
+  %shift = sub i64 %lnbits, 53
+  %wi = lshr i64 %shift, 6
+  %off = and i64 %shift, 63
+  %lo_idx = add i64 %wi, 1
+  %lo_addr = getelementptr i64, ptr %h, i64 %lo_idx
+  %lo_limb = load i64, ptr %lo_addr, align 8
+  %lo_shifted = lshr i64 %lo_limb, %off
+  %offnz = icmp ne i64 %off, 0
+  br i1 %offnz, label %mant_hi, label %mant_done
+mant_hi:
+  %hi_idx = add i64 %wi, 2
+  %hi_in = icmp sle i64 %hi_idx, %an
+  br i1 %hi_in, label %mant_hi_load, label %mant_done
+mant_hi_load:
+  %hi_addr = getelementptr i64, ptr %h, i64 %hi_idx
+  %hi_limb = load i64, ptr %hi_addr, align 8
+  %inv = sub i64 64, %off
+  %hi_shifted = shl i64 %hi_limb, %inv
+  %mant_or = or i64 %lo_shifted, %hi_shifted
+  br label %mant_done
+mant_done:
+  %mant = phi i64 [ %lo_shifted, %round ], [ %lo_shifted, %mant_hi ], [ %mant_or, %mant_hi_load ]
+  ; Guard bit: off > 0 -> bit (off-1) of limb wi (array h[wi+1]); off == 0 -> bit 63 of
+  ; limb wi-1 (array h[wi]).
+  %glimb_idx0 = add i64 %wi, 1
+  %glimb_idx = select i1 %offnz, i64 %glimb_idx0, i64 %wi
+  %gpos_off = sub i64 %off, 1
+  %gpos = select i1 %offnz, i64 %gpos_off, i64 63
+  %g_addr = getelementptr i64, ptr %h, i64 %glimb_idx
+  %g_limb = load i64, ptr %g_addr, align 8
+  %g_bit = lshr i64 %g_limb, %gpos
+  %guard = and i64 %g_bit, 1
+  ; Sticky: any lower bit in the guard limb plus any lower limb.
+  %gpos_zero = icmp eq i64 %gpos, 0
+  br i1 %gpos_zero, label %sticky_limbs, label %sticky_mask
+sticky_mask:
+  %onem = shl i64 1, %gpos
+  %mask = sub i64 %onem, 1
+  %lowbits = and i64 %g_limb, %mask
+  %lownz = icmp ne i64 %lowbits, 0
+  store i1 %lownz, ptr %sticky_slot, align 1
+  br label %sticky_limbs
+sticky_limbs:
+  br i1 %gpos_zero, label %sticky_zero, label %sticky_loop_prep
+sticky_zero:
+  store i1 false, ptr %sticky_slot, align 1
+  br label %sticky_loop_prep
+sticky_loop_prep:
+  %wi_m1 = sub i64 %wi, 1
+  %scan_n = select i1 %offnz, i64 %wi, i64 %wi_m1
+  store i64 0, ptr %j, align 8
+  br label %sticky_loop
+sticky_loop:
+  %jv = load i64, ptr %j, align 8
+  %jmore = icmp slt i64 %jv, %scan_n
+  br i1 %jmore, label %sticky_body, label %sticky_done
+sticky_body:
+  %jl_idx = add i64 %jv, 1
+  %jl_addr = getelementptr i64, ptr %h, i64 %jl_idx
+  %jl = load i64, ptr %jl_addr, align 8
+  %jnz = icmp ne i64 %jl, 0
+  %old_st = load i1, ptr %sticky_slot, align 1
+  %new_st = or i1 %old_st, %jnz
+  store i1 %new_st, ptr %sticky_slot, align 1
+  %jv1 = add i64 %jv, 1
+  store i64 %jv1, ptr %j, align 8
+  br label %sticky_loop
+sticky_done:
+  %sticky_final = load i1, ptr %sticky_slot, align 1
+  %guardnz = icmp ne i64 %guard, 0
+  %mant_odd0 = and i64 %mant, 1
+  %mant_odd = icmp ne i64 %mant_odd0, 0
+  %odd_or_sticky = or i1 %sticky_final, %mant_odd
+  %roundup = and i1 %guardnz, %odd_or_sticky
+  %ru64 = zext i1 %roundup to i64
+  %mant_pre = add i64 %mant, %ru64
+  %carry_lim = icmp eq i64 %mant_pre, 9007199254740992
+  br i1 %carry_lim, label %carry, label %no_carry
+carry:
+  %lnbits1 = add i64 %lnbits, 1
+  br label %assemble
+no_carry:
+  br label %assemble
+assemble:
+  %lneff = phi i64 [ %lnbits1, %carry ], [ %lnbits, %no_carry ]
+  %mant_eff = phi i64 [ 4503599627370496, %carry ], [ %mant_pre, %no_carry ]
+  %exp_field = add i64 %lneff, 1022
+  %ovf = icmp sge i64 %exp_field, 2047
+  br i1 %ovf, label %fail, label %makebits
+makebits:
+  %frac = and i64 %mant_eff, 4503599627370495
+  %exp_shift = shl i64 %exp_field, 52
+  %magbits = or i64 %exp_shift, %frac
+  %negsign = select i1 %nneg, i64 -9223372036854775808, i64 0
+  %bits = or i64 %magbits, %negsign
+  %res = bitcast i64 %bits to double
   ret double %res
+fail:
+  ; AX-069: signal overflow to the caller with +inf; codegen turns that into a catchable
+  ; compat OverflowError (or the native trap) so `float(10**400)` matches CPython.
+  ret double 0x7FF0000000000000
 }
 
 ; Decimal text of the value. Builds digits into a scratch buffer (from the end) with repeated
@@ -1440,6 +1597,126 @@ done:
   ret %ArchxBig %w
 }
 
+; AX-069: exact `big int` vs `double` comparison. Returns -1 (n<f), 0 (=), 1 (n>f), 2 (NaN).
+; Heap bigints have magnitude > i64::MAX, so any finite float with |f| < 2^63 loses on magnitude
+; and only same-sign |f| >= 2^63 needs limb comparison. Those floats are exact integers
+; (ulp >= 2048); decoding M * 2^exp2 into up to 17 stack limbs and comparing against the bigint's
+; normalized limbs is exact and allocation-free. Small-form bigints forward to the i64 helper.
+define private fastcc i64 @archx_bigint_cmp_f64(%ArchxBig %n, double %f) {
+entry:
+  %unord = fcmp uno double %f, %f
+  br i1 %unord, label %ret2, label %chk_small
+chk_small:
+  %nh = extractvalue %ArchxBig %n, 1
+  %isnull = icmp eq ptr %nh, null
+  br i1 %isnull, label %small, label %heap
+small:
+  %nv = extractvalue %ArchxBig %n, 0
+  %sr = call fastcc i64 @archx_cmp_i64_f64(i64 %nv, double %f)
+  ret i64 %sr
+heap:
+  %bits = bitcast double %f to i64
+  %absb = and i64 %bits, 9223372036854775807
+  %isinf = icmp eq i64 %absb, 9218868437227405312
+  br i1 %isinf, label %inffield, label %heap_go
+inffield:
+  %fneg = icmp slt i64 %bits, 0
+  %ri = select i1 %fneg, i64 1, i64 -1
+  ret i64 %ri
+heap_go:
+  %ln = load i64, ptr %nh, align 8
+  %nneg = icmp slt i64 %ln, 0
+  %an0 = call i64 @llvm.abs.i64(i64 %ln, i1 false)
+  %fzero = icmp eq i64 %absb, 0
+  br i1 %fzero, label %fzero_case, label %signs
+fzero_case:
+  %nzero = icmp eq i64 %an0, 0
+  br i1 %nzero, label %ret0, label %fzero_ret
+fzero_ret:
+  %zr = select i1 %nneg, i64 -1, i64 1
+  ret i64 %zr
+signs:
+  %fneg2 = icmp slt i64 %bits, 0
+  %sdiff = xor i1 %nneg, %fneg2
+  br i1 %sdiff, label %by_sign, label %same_sign
+by_sign:
+  %byr = select i1 %nneg, i64 -1, i64 1
+  ret i64 %byr
+same_sign:
+  %exp_field = lshr i64 %absb, 52
+  %exp_i = and i64 %exp_field, 2047
+  %issub = icmp eq i64 %exp_i, 0
+  br i1 %issub, label %mag_n_gt, label %normal
+normal:
+  %frac_mask = and i64 %absb, 4503599627370495
+  %m = or i64 %frac_mask, 4503599627370496
+  %exp2_0 = sub i64 %exp_i, 1075
+  %exp2neg = icmp slt i64 %exp2_0, 0
+  br i1 %exp2neg, label %mag_n_gt, label %cmp_bits
+cmp_bits:
+  %lfb = add i64 %exp2_0, 53
+  %top_idx = sub i64 %an0, 1
+  %top_addr = getelementptr i64, ptr %nh, i64 %an0
+  %top = load i64, ptr %top_addr, align 8
+  %lz = call i64 @llvm.ctlz.i64(i64 %top, i1 false)
+  %ntop = sub i64 64, %lz
+  %shiftbits = mul i64 %top_idx, 64
+  %lnbits = add i64 %shiftbits, %ntop
+  %bgt = icmp sgt i64 %lnbits, %lfb
+  br i1 %bgt, label %mag_n_gt, label %chk_blt
+chk_blt:
+  %blt = icmp slt i64 %lnbits, %lfb
+  br i1 %blt, label %mag_n_lt, label %build_f_limbs
+build_f_limbs:
+  %fbuf = alloca [17 x i64], align 8
+  call void @llvm.memset.p0.i64(ptr align 8 %fbuf, i8 0, i64 136, i1 false)
+  %word = lshr i64 %exp2_0, 6
+  %off = and i64 %exp2_0, 63
+  %fbase = getelementptr i64, ptr %fbuf, i64 %word
+  %mlo = shl i64 %m, %off
+  store i64 %mlo, ptr %fbase, align 8
+  %offnz = icmp ne i64 %off, 0
+  br i1 %offnz, label %spill, label %cmp_limbs
+spill:
+  %inv = sub i64 64, %off
+  %mhi = lshr i64 %m, %inv
+  %next_word = add i64 %word, 1
+  %nextp = getelementptr i64, ptr %fbuf, i64 %next_word
+  store i64 %mhi, ptr %nextp, align 8
+  br label %cmp_limbs
+cmp_limbs:
+  %i = alloca i64, align 8
+  store i64 %an0, ptr %i, align 8
+  br label %cloop
+cloop:
+  %iv = load i64, ptr %i, align 8
+  %cont = icmp sgt i64 %iv, 0
+  br i1 %cont, label %cbody, label %ret0
+cbody:
+  %im1 = sub i64 %iv, 1
+  store i64 %im1, ptr %i, align 8
+  %nlimbi = add i64 %im1, 1
+  %nptr = getelementptr i64, ptr %nh, i64 %nlimbi
+  %nlimb = load i64, ptr %nptr, align 8
+  %fptr = getelementptr i64, ptr %fbuf, i64 %im1
+  %flimb = load i64, ptr %fptr, align 8
+  %ugt = icmp ugt i64 %nlimb, %flimb
+  br i1 %ugt, label %mag_n_gt, label %clt
+clt:
+  %ult = icmp ult i64 %nlimb, %flimb
+  br i1 %ult, label %mag_n_lt, label %cloop
+mag_n_gt:
+  %rgt = select i1 %nneg, i64 -1, i64 1
+  ret i64 %rgt
+mag_n_lt:
+  %rlt = select i1 %nneg, i64 1, i64 -1
+  ret i64 %rlt
+ret2:
+  ret i64 2
+ret0:
+  ret i64 0
+}
+
 define private void @archx_bigint_narrow_fail() cold noreturn nounwind {
 entry:
   %c = call i32 (ptr, ...) @printf(ptr @.err.narrow)
@@ -1457,5 +1734,6 @@ entry:
 declare { i64, i1 } @llvm.uadd.with.overflow.i64(i64, i64) nounwind readnone speculatable
 declare { i64, i1 } @llvm.usub.with.overflow.i64(i64, i64) nounwind readnone speculatable
 declare i64 @llvm.abs.i64(i64, i1 immarg) nounwind readnone speculatable willreturn
+declare i64 @llvm.ctlz.i64(i64, i1 immarg) nounwind readnone speculatable willreturn
 declare double @llvm.fabs.f64(double) nounwind readnone speculatable willreturn
 "#;

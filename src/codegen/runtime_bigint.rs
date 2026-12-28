@@ -31,14 +31,14 @@ impl Codegen {
             emit_cstr_global(
                 out,
                 "@.err.narrow",
-                "archx runtime panic: big int too large to fit in machine int\\n",
+                "archx runtime panic: big int too large to fit in machine int\n",
             );
         }
         if self.referenced_helpers.contains("archx_bigint_float_overflow_fail") {
             emit_cstr_global(
                 out,
                 "@.err.bigfloat",
-                "archx runtime panic: big int too large to convert to float\\n",
+                "archx runtime panic: big int too large to convert to float\n",
             );
         }
     }
