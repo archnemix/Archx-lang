@@ -12,16 +12,16 @@
 # boundary is exposed here in terms of `int` / `str` / `bool` only; the
 # pointer manipulation lives in the compiler-emitted IR.
 #
-# ## Error model (AX-064 foundation)
+# ## Error model (AX-064)
 #
-# Native dialect has no `Result[T, E]` yet (AX-048), so a fallible operation
-# returns a sentinel: `-1` for a failed write or invalid handle, `false` for a
-# failed flush/buffer request (and for `eof` on an invalid handle), and `""`
-# for a read that hit end-of-file, failed, or was given an invalid handle.
-# This matches the contract `std.fs` uses for handle-based I/O, and it is
-# forward-compatible: when `Result` lands, these wrappers grow an `Err(...)`
-# shape on top of the unchanged intrinsics, so code written against the
-# sentinel model keeps compiling.
+# The sentinel contract is kept for compatibility: a fallible operation returns `-1` for a
+# failed write or invalid handle, `false` for a failed flush/buffer request (and for `eof` on
+# an invalid handle), and `""` for a read that hit end-of-file, failed, or was given an invalid
+# handle. The `try_*` API returns native `Result[T, IoError]` using the single canonical
+# `IoError` enum exported by `std.fs`; raw errno stays available through `errno()` /
+# `strerror(code)` (thin wrappers over `std.fs`) and unknown codes are preserved in
+# `IoError.Other(code)`. `eof()` is a predicate, not a fallible operation, so it has no
+# `try_` counterpart.
 #
 # ## Windows binary mode
 #
@@ -30,6 +30,12 @@
 # 10 and read bytes are not CRLF-translated. `read_line` still strips a
 # trailing newline and one trailing carriage return (13) so lines read from a
 # pipe that genuinely contains CRLF arrive clean, matching `input()`.
+
+# ---------------------------------------------------------------------------
+# AX-064: one canonical IoError enum and errno mapping live in std.fs. std.io
+# reuses them so a `Result[_, IoError]` from either module composes with `?`.
+
+from std.fs import IoError, errno as __fs_errno, strerror as __fs_strerror, error_from_errno as __fs_error_from_errno
 
 # ---------------------------------------------------------------------------
 # Intrinsics (defined by the compiler in this module's emitted IR). They are
@@ -44,6 +50,7 @@
 #   __archx_io_read(handle: int, max: int) -> str
 #   __archx_io_read_all(handle: int) -> str
 #   __archx_io_read_line(handle: int) -> str
+#   __archx_io_ferror(handle: int) -> bool
 #   __archx_io_eof(handle: int) -> bool
 #   __archx_io_set_buffer(handle: int, size: int) -> int
 
@@ -134,3 +141,127 @@ pub fn eof(handle: int) -> bool:
     """Whether `handle` has reached end-of-file (C `feof`, which only becomes
     true after a read hits end-of-file). `false` for the invalid handle `0`."""
     return __archx_io_eof(handle)
+
+
+# ---------------------------------------------------------------------------
+# AX-064: errno surface (shared with std.fs) and native Result-returning I/O.
+
+pub fn errno() -> int:
+    """The error number from the most recent failed `std.fs`/`std.io` operation
+    (the host's errno cell). `0` means the last operation did not report one."""
+    return __fs_errno()
+
+
+pub fn strerror(code: int) -> str:
+    """The human-readable message for an error number (C `strerror`)."""
+    return __fs_strerror(code)
+
+
+pub fn error_from_errno(code: int) -> IoError:
+    """Map a raw host errno to the shared portable `IoError` enum."""
+    return __fs_error_from_errno(code)
+
+
+pub fn last_error() -> IoError:
+    """The portable `IoError` for the current `errno()` value."""
+    return __fs_error_from_errno(__fs_errno())
+
+
+fn __archx_io_error(code: int) -> IoError:
+    if code == 0:
+        return IoError.Other(5)
+    return __fs_error_from_errno(code)
+
+
+pub fn try_write(handle: int, data: str) -> Result[int, IoError]:
+    """Write all bytes of `data` to `handle`; `Ok(bytes_written)` or
+    `Err(InvalidHandle)` for `0` / the portable host error."""
+    if handle == 0:
+        return Err(IoError.InvalidHandle)
+    let n = __archx_io_write(handle, data)
+    let e = __fs_errno()
+    if e != 0:
+        return Err(__fs_error_from_errno(e))
+    if n < 0 or n != len(data):
+        return Err(__archx_io_error(0))
+    return Ok(n)
+
+
+pub fn try_writeln(handle: int, data: str) -> Result[int, IoError]:
+    """Write `data` plus a newline (byte 10); `Ok(bytes_written)` or `Err`."""
+    let n = try_write(handle, data + "\n")?
+    return Ok(n)
+
+
+pub fn try_flush(handle: int) -> Result[bool, IoError]:
+    """Flush buffered writes on `handle`; `Ok(true)` or `Err`."""
+    if handle == 0:
+        return Err(IoError.InvalidHandle)
+    if __archx_io_flush(handle) == 0:
+        return Ok(true)
+    return Err(__archx_io_error(__fs_errno()))
+
+
+pub fn try_set_buffer(handle: int, size: int) -> Result[bool, IoError]:
+    """Give `handle` a full-buffering buffer of `size` bytes; `Ok(true)` or
+    `Err` (`InvalidHandle` / `InvalidInput`, or the host reason)."""
+    if handle == 0:
+        return Err(IoError.InvalidHandle)
+    if size <= 0:
+        return Err(IoError.InvalidInput)
+    let rc = __archx_io_set_buffer(handle, size)
+    if rc == 0:
+        return Ok(true)
+    let e = __fs_errno()
+    if e != 0:
+        return Err(__fs_error_from_errno(e))
+    return Err(IoError.InvalidInput)
+
+
+pub fn try_read(handle: int, max: int) -> Result[str, IoError]:
+    """Read up to `max` bytes from `handle`. `Ok("")` means end-of-file on a
+    healthy handle; `Err` reports an invalid handle, negative count, or host
+    read error."""
+    if handle == 0:
+        return Err(IoError.InvalidHandle)
+    if max < 0:
+        return Err(IoError.InvalidInput)
+    if max == 0:
+        return Ok("")
+    let chunk = __archx_io_read(handle, max)
+    if len(chunk) == 0:
+        let e = __fs_errno()
+        if e != 0 or __archx_io_ferror(handle):
+            return Err(__archx_io_error(e))
+    return Ok(chunk)
+
+
+pub fn try_read_all(handle: int) -> Result[str, IoError]:
+    """Read `handle` to end-of-file; `Ok(bytes)` (including `Ok("")` at once
+    at EOF) or `Err` when the host read failed."""
+    if handle == 0:
+        return Err(IoError.InvalidHandle)
+    let body = __archx_io_read_all(handle)
+    let e = __fs_errno()
+    if e != 0 or __archx_io_ferror(handle):
+        return Err(__archx_io_error(e))
+    return Ok(body)
+
+
+pub fn try_read_line_from(handle: int) -> Result[str, IoError]:
+    """Read one line from `handle`, stripping the trailing newline (and one
+    trailing carriage return); `Ok("")` at end-of-file or `Err` on a host
+    read error / invalid handle. Use `eof(handle)` to tell an empty line from
+    end-of-file."""
+    if handle == 0:
+        return Err(IoError.InvalidHandle)
+    let line = __archx_io_read_line(handle)
+    if __archx_io_ferror(handle):
+        return Err(__archx_io_error(__fs_errno()))
+    return Ok(line)
+
+
+pub fn try_read_line() -> Result[str, IoError]:
+    """Read one line from standard input; `Ok("")` at end-of-file or `Err` on
+    failure."""
+    return try_read_line_from(stdin())

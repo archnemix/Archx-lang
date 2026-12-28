@@ -262,8 +262,13 @@ pub fn hypot(x: float, y: float) -> float:
 pub fn fsum(xs: list[float]) -> float:
     """An accurate floating-point sum of `xs`, exact to within one rounding.
 
-    Special values follow CPython: if any term is non-finite the result is
-    the ordinary sum (so a lone `inf` propagates, and `inf + -inf` is `nan`).
+    Special values: a lone `inf`/`-inf` or a `nan` propagates (a `nan` in the
+    input yields `nan`, and a single infinity keeps its sign). CPython raises
+    `ValueError` when both `+inf` and `-inf` occur and `OverflowError` on
+    intermediate finite overflow; `std.math` is native, which has no catchable
+    exceptions (AX-048), so this implementation returns `nan` for both cases
+    and sets no exception - test with `isnan`. Exact cancellation and an
+    all-zero input return positive `0.0` (never `-0.0`), matching CPython.
     """
     let partials: list[float] = []
     let n = 0
@@ -330,4 +335,8 @@ pub fn fsum(xs: list[float]) -> float:
         let yr3 = x3 - hi
         if y3 == yr3:
             hi = x3
+    # IEEE addition preserves the sign of a zero result (`-0.0 + -0.0` is
+    # `-0.0`), but CPython's `math.fsum` normalises every zero result to +0.0.
+    if hi == 0.0:
+        return 0.0
     return hi

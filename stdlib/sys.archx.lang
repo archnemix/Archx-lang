@@ -88,7 +88,13 @@ pub fn hasenv(name: str) -> bool:
 
 pub fn setenv(name: str, value: str) -> bool:
     """Set (overwriting) the environment variable `name` to `value`; returns
-    whether the host accepted the change."""
+    whether the host accepted the change.
+
+    Platform note: POSIX `setenv(name, "")` stores an empty value (`hasenv`
+    stays true). On Windows the UCRT represents an empty value as removal
+    (`_putenv_s(name, "")`), so `setenv(name, "")` unsets the variable there
+    and `hasenv(name)` becomes false. Use a non-empty sentinel if you need to
+    distinguish "set to empty" from "unset" portably."""
     return __archx_sys_env_set(name, value, true) == 0
 
 

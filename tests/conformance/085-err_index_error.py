@@ -1,4 +1,7 @@
 # archx: dialect=compat, version=1
-# conformance: xfail compat index errors trap instead of raising IndexError
 xs = [1]
-print(xs[5])
+i = 5
+try:
+    print(xs[i])
+except IndexError as e:
+    print('index', e)
