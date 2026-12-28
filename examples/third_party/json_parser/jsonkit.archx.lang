@@ -1,0 +1,701 @@
+# archx: dialect=compat, version=1
+# jsonkit.archx.lang - a strict, standalone JSON parser and pretty-printer (third-party style app).
+#
+# The parser implements RFC 8259 grammar directly (no delegation to std.json):
+#   * strict numbers (no leading zeros, no plus sign, no NaN/Infinity literals)
+#   * string escapes including \uXXXX with UTF-16 surrogate-pair combining
+#   * ordered objects (Archx dicts preserve insertion order; duplicate keys keep the last value)
+#   * a bounded nesting depth and line/column error messages
+#
+# Usage:
+#   jsonkit [--check] [--pretty [N] | --compact] [file]
+#   jsonkit --self-test
+#
+# With no file, input is read from stdin. Exit codes: 0 success, 1 invalid JSON/serialization,
+# 2 usage or I/O error, 3 internal self-test failure.
+
+from std.sys import argv, exit
+from std.io import stdin, stderr, read_all
+from std.fs import exists, read_text
+
+MAX_DEPTH = 128
+
+
+class TestRunner:
+    passed: int
+    failed: int
+
+    def __init__(self):
+        self.passed = 0
+        self.failed = 0
+
+    def check(self, name: str, cond: bool) -> None:
+        if cond:
+            self.passed += 1
+        else:
+            self.failed += 1
+            print(f"FAIL: {name}")
+
+    def eq(self, name: str, got: str, want: str) -> None:
+        if got == want:
+            self.passed += 1
+        else:
+            self.failed += 1
+            print(f"FAIL: {name}: got {got!r} expected {want!r}")
+
+
+class Parser:
+    text: str
+    pos: int
+    line: int
+    col: int
+
+    def __init__(self, text: str):
+        self.text = text
+        self.pos = 0
+        self.line = 1
+        self.col = 1
+
+    def at_end(self) -> bool:
+        return self.pos >= len(self.text)
+
+    def peek(self) -> str:
+        if self.at_end():
+            return ""
+        return self.text[self.pos]
+
+    def advance(self) -> str:
+        if self.at_end():
+            return ""
+        ch = self.text[self.pos]
+        self.pos += 1
+        if ch == chr(10):
+            self.line += 1
+            self.col = 1
+        else:
+            self.col += 1
+        return ch
+
+    def fail(self, msg: str) -> None:
+        raise ValueError(f"{msg} at line {self.line}, column {self.col}")
+
+    def skip_ws(self) -> None:
+        while not self.at_end():
+            ch = self.peek()
+            if ch == " " or ch == "\t" or ch == "\n" or ch == "\r":
+                self.advance()
+            else:
+                return
+
+    def expect(self, ch: str, what: str) -> None:
+        if self.at_end() or self.peek() != ch:
+            self.fail(f"expected {what}")
+        self.advance()
+
+    def hex_digit_val(self, ch: str) -> int:
+        c = ord(ch)
+        if c >= 48 and c <= 57:
+            return c - 48
+        if c >= 65 and c <= 70:
+            return c - 55
+        if c >= 97 and c <= 102:
+            return c - 87
+        return -1
+
+    def parse_hex4(self) -> int:
+        val = 0
+        k = 0
+        while k < 4:
+            if self.at_end():
+                self.fail("incomplete \\u escape")
+            d = self.hex_digit_val(self.advance())
+            if d < 0:
+                self.fail("invalid hex digit in \\u escape")
+            val = val * 16 + d
+            k += 1
+        return val
+
+    def parse_string(self) -> str:
+        self.expect("\"", "string")
+        out = ""
+        while not self.at_end():
+            ch = self.advance()
+            if ch == "\"":
+                return out
+            code = ord(ch)
+            if code < 32:
+                self.fail("unescaped control character in string")
+            if ch != "\\":
+                out = out + ch
+                continue
+            if self.at_end():
+                self.fail("unterminated escape sequence")
+            esc = self.advance()
+            if esc == "\"":
+                out = out + "\""
+            elif esc == "\\":
+                out = out + "\\"
+            elif esc == "/":
+                out = out + "/"
+            elif esc == "b":
+                out = out + chr(8)
+            elif esc == "f":
+                out = out + chr(12)
+            elif esc == "n":
+                out = out + chr(10)
+            elif esc == "r":
+                out = out + chr(13)
+            elif esc == "t":
+                out = out + chr(9)
+            elif esc == "u":
+                cp = self.parse_hex4()
+                if cp >= 55296 and cp <= 56319:
+                    if self.at_end() or self.peek() != "\\":
+                        self.fail("unpaired high surrogate escape")
+                    self.advance()
+                    if self.at_end() or self.peek() != "u":
+                        self.fail("unpaired high surrogate escape")
+                    self.advance()
+                    low = self.parse_hex4()
+                    if low < 56320 or low > 57343:
+                        self.fail("invalid low surrogate escape")
+                    cp = 65536 + (cp - 55296) * 1024 + (low - 56320)
+                elif cp >= 56320 and cp <= 57343:
+                    self.fail("unpaired low surrogate escape")
+                out = out + chr(cp)
+            else:
+                self.fail(f"invalid escape sequence \\{esc}")
+        self.fail("unterminated string")
+        return ""
+
+    def parse_number(self) -> any:
+        start = self.pos
+        if self.peek() == "-":
+            self.advance()
+        if self.at_end():
+            self.fail("incomplete number")
+        ch = self.peek()
+        if ch == "0":
+            self.advance()
+            if not self.at_end() and self.peek().isdigit():
+                self.fail("leading zero in number")
+        elif ch >= "1" and ch <= "9":
+            while not self.at_end() and self.peek().isdigit():
+                self.advance()
+        else:
+            self.fail("invalid number")
+        is_float = false
+        if not self.at_end() and self.peek() == ".":
+            is_float = true
+            self.advance()
+            if self.at_end() or not self.peek().isdigit():
+                self.fail("expected digit after decimal point")
+            while not self.at_end() and self.peek().isdigit():
+                self.advance()
+        if not self.at_end() and (self.peek() == "e" or self.peek() == "E"):
+            is_float = true
+            self.advance()
+            if not self.at_end() and (self.peek() == "+" or self.peek() == "-"):
+                self.advance()
+            if self.at_end() or not self.peek().isdigit():
+                self.fail("expected digit in exponent")
+            while not self.at_end() and self.peek().isdigit():
+                self.advance()
+        raw = self.text[start:self.pos]
+        if is_float:
+            return float(raw)
+        try:
+            return int(raw)
+        except ValueError:
+            self.fail("integer literal out of 64-bit range")
+        return 0
+
+    def parse_literal(self, word: str, value: any) -> any:
+        end = self.pos + len(word)
+        if end > len(self.text) or self.text[self.pos:end] != word:
+            self.fail(f"invalid literal (expected `{word}`)")
+        k = 0
+        while k < len(word):
+            self.advance()
+            k += 1
+        return value
+
+    def parse_array(self, depth: int) -> list[any]:
+        self.expect("[", "array")
+        arr: list[any] = []
+        self.skip_ws()
+        if not self.at_end() and self.peek() == "]":
+            self.advance()
+            return arr
+        while true:
+            self.skip_ws()
+            if self.at_end():
+                self.fail("unterminated array")
+            arr.append(self.parse_value(depth + 1))
+            self.skip_ws()
+            if self.at_end():
+                self.fail("unterminated array")
+            ch = self.peek()
+            if ch == ",":
+                self.advance()
+                self.skip_ws()
+                if not self.at_end() and self.peek() == "]":
+                    self.fail("trailing comma in array")
+            elif ch == "]":
+                self.advance()
+                return arr
+            else:
+                self.fail("expected ',' or ']' in array")
+        return arr
+
+    def parse_object(self, depth: int) -> dict[str, any]:
+        self.expect("{", "object")
+        obj: dict[str, any] = {}
+        self.skip_ws()
+        if not self.at_end() and self.peek() == "}":
+            self.advance()
+            return obj
+        while true:
+            self.skip_ws()
+            if self.at_end():
+                self.fail("unterminated object")
+            if self.peek() != "\"":
+                self.fail("expected string key in object")
+            key = self.parse_string()
+            self.skip_ws()
+            if self.at_end() or self.peek() != ":":
+                self.fail("expected ':' after object key")
+            self.advance()
+            self.skip_ws()
+            if self.at_end():
+                self.fail("unterminated object")
+            value = self.parse_value(depth + 1)
+            obj[key] = value
+            self.skip_ws()
+            if self.at_end():
+                self.fail("unterminated object")
+            ch = self.peek()
+            if ch == ",":
+                self.advance()
+                self.skip_ws()
+                if not self.at_end() and self.peek() == "}":
+                    self.fail("trailing comma in object")
+            elif ch == "}":
+                self.advance()
+                return obj
+            else:
+                self.fail("expected ',' or '}' in object")
+        return obj
+
+    def parse_value(self, depth: int) -> any:
+        if depth > MAX_DEPTH:
+            self.fail("maximum nesting depth exceeded")
+        if self.at_end():
+            self.fail("unexpected end of input")
+        ch = self.peek()
+        if ch == "{":
+            return self.parse_object(depth)
+        if ch == "[":
+            return self.parse_array(depth)
+        if ch == "\"":
+            return self.parse_string()
+        if ch == "t":
+            return self.parse_literal("true", true)
+        if ch == "f":
+            return self.parse_literal("false", false)
+        if ch == "n":
+            return self.parse_literal("null", None)
+        if ch == "-" or ch.isdigit():
+            return self.parse_number()
+        self.fail(f"unexpected character `{ch}`")
+
+    def parse_document(self) -> any:
+        self.skip_ws()
+        if self.at_end():
+            self.fail("empty input")
+        value = self.parse_value(0)
+        self.skip_ws()
+        if not self.at_end():
+            self.fail("unexpected trailing characters")
+        return value
+
+
+class Writer:
+    out: str
+    indent: int
+    tight: bool
+    ensure_ascii: bool
+
+    def __init__(self, indent: int, tight: bool, ensure_ascii: bool):
+        self.out = ""
+        self.indent = indent
+        self.tight = tight
+        self.ensure_ascii = ensure_ascii
+
+    def write(self, text: str) -> None:
+        self.out = self.out + text
+
+    def newline(self, depth: int) -> None:
+        self.out = self.out + chr(10)
+        let_count = 0
+        total = depth * self.indent
+        while let_count < total:
+            self.out = self.out + " "
+            let_count += 1
+
+    def hex_digit(self, v: int) -> str:
+        if v < 10:
+            return chr(48 + v)
+        return chr(87 + v)
+
+    def write_u4(self, cp: int) -> None:
+        self.out = self.out + "\\u"
+        self.out = self.out + self.hex_digit((cp // 4096) % 16)
+        self.out = self.out + self.hex_digit((cp // 256) % 16)
+        self.out = self.out + self.hex_digit((cp // 16) % 16)
+        self.out = self.out + self.hex_digit(cp % 16)
+
+    def write_string(self, s: str) -> None:
+        self.out = self.out + "\""
+        i = 0
+        n = len(s)
+        while i < n:
+            ch = s[i]
+            code = ord(ch)
+            if ch == "\"":
+                self.out = self.out + "\\\""
+            elif ch == "\\":
+                self.out = self.out + "\\\\"
+            elif code == 8:
+                self.out = self.out + "\\b"
+            elif code == 12:
+                self.out = self.out + "\\f"
+            elif code == 10:
+                self.out = self.out + "\\n"
+            elif code == 13:
+                self.out = self.out + "\\r"
+            elif code == 9:
+                self.out = self.out + "\\t"
+            elif code < 32:
+                self.write_u4(code)
+            elif code >= 127 and self.ensure_ascii:
+                if code < 65536:
+                    self.write_u4(code)
+                else:
+                    v = code - 65536
+                    self.write_u4(55296 + v // 1024)
+                    self.write_u4(56320 + v % 1024)
+            else:
+                self.out = self.out + ch
+            i += 1
+        self.out = self.out + "\""
+
+    def write_float(self, v: float) -> None:
+        if v != v:
+            raise ValueError("non-finite float NaN cannot be serialized as JSON")
+        if v - v != v - v:
+            raise ValueError("non-finite float Infinity cannot be serialized as JSON")
+        self.out = self.out + str(v)
+
+    def dump(self, v: any, depth: int) -> None:
+        if v is None:
+            self.out = self.out + "null"
+            return
+        if isinstance(v, bool):
+            if v:
+                self.out = self.out + "true"
+            else:
+                self.out = self.out + "false"
+            return
+        if isinstance(v, int):
+            self.out = self.out + str(v)
+            return
+        if isinstance(v, float):
+            self.write_float(v)
+            return
+        if isinstance(v, str):
+            self.write_string(v)
+            return
+        if isinstance(v, list):
+            if len(v) == 0:
+                self.out = self.out + "[]"
+                return
+            self.out = self.out + "["
+            i = 0
+            while i < len(v):
+                if i > 0:
+                    self.out = self.out + ","
+                    if self.indent < 0 and not self.tight:
+                        self.out = self.out + " "
+                if self.indent >= 0:
+                    self.newline(depth + 1)
+                self.dump(v[i], depth + 1)
+                i += 1
+            if self.indent >= 0:
+                self.newline(depth)
+            self.out = self.out + "]"
+            return
+        if isinstance(v, dict):
+            if len(v) == 0:
+                self.out = self.out + "{}"
+                return
+            self.out = self.out + "{"
+            first = true
+            for k in v:
+                if not isinstance(k, str):
+                    raise ValueError("JSON object keys must be strings")
+                if not first:
+                    self.out = self.out + ","
+                    if self.indent < 0 and not self.tight:
+                        self.out = self.out + " "
+                first = false
+                if self.indent >= 0:
+                    self.newline(depth + 1)
+                self.write_string(k)
+                if self.indent >= 0:
+                    self.out = self.out + ": "
+                elif self.tight:
+                    self.out = self.out + ":"
+                else:
+                    self.out = self.out + ": "
+                self.dump(v[k], depth + 1)
+            if self.indent >= 0:
+                self.newline(depth)
+            self.out = self.out + "}"
+            return
+        raise ValueError(f"object of type {type(v)} is not JSON serializable")
+
+
+def parse(text: str) -> any:
+    parser = Parser(text)
+    return parser.parse_document()
+
+
+def dumps(value: any) -> str:
+    writer = Writer(-1, false, true)
+    writer.dump(value, 0)
+    return writer.out
+
+
+def dumps_compact(value: any) -> str:
+    writer = Writer(-1, true, true)
+    writer.dump(value, 0)
+    return writer.out
+
+
+def dumps_pretty(value: any, indent: int) -> str:
+    if indent < 0:
+        raise ValueError("indent must be non-negative")
+    writer = Writer(indent, false, true)
+    writer.dump(value, 0)
+    return writer.out
+
+
+def parse_error_message(text: str) -> str:
+    try:
+        parse(text)
+    except ValueError as e:
+        return str(e)
+    return "no error"
+
+
+def run_self_test() -> int:
+    r = TestRunner()
+    r.check("null", parse("null") is None)
+    r.check("true", parse("true") == true)
+    r.check("false", parse("false") == false)
+    r.check("int", parse("42") == 42)
+    r.check("negative", parse("-17") == -17)
+    r.check("zero", parse("0") == 0)
+    r.check("float", parse("2.5") == 2.5)
+    r.check("exponent", parse("1e3") == 1000.0)
+    r.check("neg exponent", parse("2.5e-2") == 0.025)
+    r.check("whitespace", parse(" \t\r\n [1, 2] \n")[1] == 2)
+
+    doc = parse("{\"name\": \"jsonkit\", \"ok\": true, \"items\": [1, null, {\"nested\": [3, 4]}], \"sum\": 0.5}")
+    r.check("object string", doc["name"] == "jsonkit")
+    r.check("object bool", doc["ok"] == true)
+    r.check("object list len", len(doc["items"]) == 3)
+    r.check("object nested", doc["items"][2]["nested"][1] == 4)
+    r.check("object float", doc["sum"] == 0.5)
+
+    order = parse("{\"z\": 1, \"a\": 2, \"m\": 3}")
+    keys: list[str] = []
+    for k in order:
+        keys.append(k)
+    r.eq("insertion order", ",".join(keys), "z,a,m")
+    dup = parse("{\"k\": 1, \"k\": 2}")
+    r.check("duplicate key last wins", dup["k"] == 2 and len(dup) == 1)
+
+    escapes = parse("\"a\\\"b\\\\c\\/d\\b\\f\\n\\r\\t\\u0041\\u00e9\\ud83d\\ude00\"")
+    want = "a\"b\\c/d" + chr(8) + chr(12) + chr(10) + chr(13) + chr(9) + "A" + chr(233) + chr(128512)
+    r.check("string escapes", escapes == want)
+    r.check("unicode code point length", len(parse("\"\\u00e9\"")) == 1)
+    r.check("non-ascii literal", parse("\"caf" + chr(233) + "\"") == "caf" + chr(233))
+
+    invalid = [
+        ["empty", ""],
+        ["whitespace only", "   \n\t"],
+        ["unterminated object", "{"],
+        ["unterminated array", "[1, 2"],
+        ["trailing array comma", "[1,]"],
+        ["trailing object comma", "{\"a\": 1,}"],
+        ["missing value", "{\"a\":}"],
+        ["missing colon", "{\"a\" 1}"],
+        ["non-string key", "{1: 2}"],
+        ["bad keyword", "tru"],
+        ["bad keyword tail", "truex"],
+        ["leading zero", "01"],
+        ["bare minus", "-"],
+        ["trailing dot", "1."],
+        ["bad exponent", "1e+"],
+        ["plus number", "+1"],
+        ["unterminated string", "\"abc"],
+        ["bad escape", "\"\\q\""],
+        ["bad unicode escape", "\"\\u12\""],
+        ["bad unicode hex", "\"\\u12xz\""],
+        ["lone high surrogate", "\"\\ud83d\""],
+        ["lone low surrogate", "\"\\udc00\""],
+        ["raw newline in string", "\"a" + chr(10) + "b\""],
+        ["trailing tokens", "1 2"],
+        ["array missing comma", "[1 2]"],
+        ["object missing comma", "{\"a\":1 \"b\":2}"],
+    ]
+    for item in invalid:
+        name = item[0]
+        src = item[1]
+        failed = false
+        try:
+            parse(src)
+        except ValueError:
+            failed = true
+        r.check("reject " + name, failed)
+    msg = parse_error_message("{\n  \"a\": ]\n}")
+    r.check("error has line", "line 2" in msg and "column" in msg)
+    r.check("error has position for empty", "line 1" in parse_error_message(""))
+
+    deep = "[" * 130 + "]" * 130
+    deep_failed = false
+    try:
+        parse(deep)
+    except ValueError:
+        deep_failed = true
+    r.check("depth limit", deep_failed)
+
+    r.eq("dump null", dumps(None), "null")
+    r.eq("dump bools", dumps([true, false]), "[true, false]")
+    r.eq("dump numbers", dumps([1, 2.5, -0.5]), "[1, 2.5, -0.5]")
+    r.eq("dump compact", dumps_compact({"a": 1, "b": [true, "x"]}), "{\"a\":1,\"b\":[true,\"x\"]}")
+    r.eq(
+        "dump pretty",
+        dumps_pretty({"a": 1, "b": [2, 3]}, 2),
+        "{\n  \"a\": 1,\n  \"b\": [\n    2,\n    3\n  ]\n}",
+    )
+    r.eq("dump special escapes", dumps("a\"b\\c\n" + chr(9)), "\"a\\\"b\\\\c\\n\\t\"")
+    r.eq("dump ascii escapes", dumps("caf" + chr(233) + chr(128512)), "\"caf\\u00e9\\ud83d\\ude00\"")
+    r.eq("dump empty containers", dumps({"a": [], "b": {}}), "{\"a\": [], \"b\": {}}")
+
+    nonfinite = false
+    try:
+        dumps(parse("1e999"))
+    except ValueError:
+        nonfinite = true
+    r.check("reject non-finite", nonfinite)
+    bad_key = false
+    try:
+        dumps({1: 2})
+    except ValueError:
+        bad_key = true
+    r.check("reject non-string key", bad_key)
+
+    round1 = parse("{\"z\": [1, 2.5, true, null, \"x\\ny\", {\"nested\": []}], \"a\": -3}")
+    r.eq("roundtrip dump", dumps(parse(dumps(round1))), dumps(round1))
+    r.eq("roundtrip pretty compact", dumps_compact(parse(dumps_pretty(round1, 4))), dumps_compact(round1))
+
+    print(f"jsonkit self-test: {r.passed} passed, {r.failed} failed")
+    if r.failed == 0:
+        return 0
+    return 3
+
+
+def usage() -> str:
+    lines = [
+        "jsonkit - strict JSON parser and formatter",
+        "usage: jsonkit [--check] [--pretty [N] | --compact] [file]",
+        "       jsonkit --self-test",
+    ]
+    return "\n".join(lines)
+
+
+def main() -> int:
+    raw = argv()
+    args: list[str] = []
+    for i, a in enumerate(raw):
+        if i > 0:
+            args.append(a)
+    if len(args) > 0 and args[0] == "--self-test":
+        return run_self_test()
+    if len(args) > 0 and (args[0] == "--help" or args[0] == "-h"):
+        print(usage())
+        return 0
+
+    mode = "pretty"
+    indent = 4
+    files: list[str] = []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--check":
+            mode = "check"
+        elif a == "--compact":
+            mode = "compact"
+        elif a == "--pretty":
+            mode = "pretty"
+            if i + 1 < len(args) and args[i + 1].isdigit():
+                indent = int(args[i + 1])
+                i += 1
+        elif a.startswith("--indent="):
+            mode = "pretty"
+            num = a[9:]
+            if not num.isdigit():
+                print("jsonkit: --indent needs a non-negative integer", file=stderr())
+                return 2
+            indent = int(num)
+        elif a.startswith("--"):
+            print(f"jsonkit: unknown option `{a}`", file=stderr())
+            return 2
+        else:
+            files.append(a)
+        i += 1
+    if len(files) > 1:
+        print("jsonkit: expected at most one input file", file=stderr())
+        return 2
+
+    text = ""
+    if len(files) == 1:
+        path = files[0]
+        if not exists(path):
+            print(f"jsonkit: no such file: {path}", file=stderr())
+            return 2
+        text = read_text(path)
+    else:
+        text = read_all(stdin())
+
+    try:
+        value = parse(text)
+        if mode == "check":
+            print("valid JSON")
+        elif mode == "compact":
+            print(dumps_compact(value))
+        else:
+            print(dumps_pretty(value, indent))
+        return 0
+    except ValueError as e:
+        print(f"jsonkit: {e}", file=stderr())
+        return 1
+
+
+if __name__ == "__main__":
+    code = main()
+    if code != 0:
+        exit(code)

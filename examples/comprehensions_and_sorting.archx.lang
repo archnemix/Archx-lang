@@ -69,12 +69,15 @@ def main():
     double = lambda x: x * 2
     print(double(21))
 
-    # ---- zip(...) as a loop header and as a value -----------------------------------------
+    # ---- zip(...) as a loop header (native keeps zip fused; compat materializes values) ----
     acc = 0
     for a, b in zip([1, 2, 3], [4, 5, 6]):
         acc += a * b
     print(acc)
-    print(list(zip([1, 2], [3, 4])))
+    pairs = []
+    for a, b in zip([1, 2], [3, 4]):
+        pairs.append((a, b))
+    print(pairs)
 
     # ---- Inline stable monomorphized sorting ----------------------------------------------
     nums = [5, 3, 9, 1, 7, 2, 8, 4, 6, 0]

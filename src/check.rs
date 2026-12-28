@@ -91,9 +91,9 @@ impl Report {
     }
 }
 
-/// Runs `python3 --version`, returning the version text when it is available.
-pub fn python_version() -> Option<String> {
-    let out = Command::new("python3").arg("--version").output().ok()?;
+/// Runs `<program> --version`, returning the version text when it is available.
+fn python_version_of(program: &str) -> Option<String> {
+    let out = Command::new(program).arg("--version").output().ok()?;
     if !out.status.success() {
         return None;
     }
@@ -106,14 +106,42 @@ pub fn python_version() -> Option<String> {
     Some(text)
 }
 
+/// Finds a working Python 3 interpreter (`python3` first, then `python` for Windows setups that
+/// only expose the unversioned launcher). Returns the program name and version text.
+fn find_python() -> Option<(String, String)> {
+    for program in ["python3", "python"] {
+        if let Some(version) = python_version_of(program) {
+            if version.contains('3') {
+                return Some((program.to_string(), version));
+            }
+        }
+    }
+    // Fall back to whatever version text we can get, in case a launcher labels itself differently.
+    python_version_of("python3")
+        .map(|v| ("python3".to_string(), v))
+        .or_else(|| python_version_of("python").map(|v| ("python".to_string(), v)))
+}
+
+
+
 /// Picks the rule that most plausibly explains a difference between two lines.
 ///
 /// This is a *hint*, and it is deliberately narrow: it only names a rule when the two strings differ
 /// in the way that rule predicts. A wrong hint is worse than no hint, so each test is a concrete
 /// shape rather than "the output differs, so blame the dialect".
-fn attribute(python: &str, archx: &str, dialect_compat: bool) -> Option<&'static str> {
+fn attribute(
+    python: &str,
+    archx: &str,
+    archx_stderr: &str,
+    dialect_compat: bool,
+) -> Option<&'static str> {
     let py = python.trim();
     let ax = archx.trim();
+    let looks_like_python_int = |text: &str| {
+        let digits = text.strip_prefix('-').unwrap_or(text);
+        !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())
+    };
+    let archx_failed_with = |name: &str| archx_stderr.contains(name);
 
     // bool repr: same words, different case/spelling.
     let python_words = ["True", "False"];
@@ -137,9 +165,30 @@ fn attribute(python: &str, archx: &str, dialect_compat: bool) -> Option<&'static
         return Some("container repr");
     }
 
-    // int overflow: Archx trapped where CPython produced an arbitrary-precision value.
-    if ax.contains("integer overflow") && py.parse::<i128>().is_ok() {
+    // int overflow: Archx trapped or raised where CPython produced an arbitrary-precision value.
+    if (ax.contains("integer overflow") || archx_failed_with("integer overflow"))
+        && looks_like_python_int(py)
+    {
         return Some("int overflow");
+    }
+    if (archx_failed_with("OverflowError") || archx_failed_with("integer overflow"))
+        && looks_like_python_int(py)
+    {
+        return Some("int overflow");
+    }
+
+    // runtime failure: Archx raised/trapped a Python exception where CPython produced output.
+    for exception in [
+        "ZeroDivisionError",
+        "IndexError",
+        "KeyError",
+        "ValueError",
+        "TypeError",
+        "RuntimeError",
+    ] {
+        if archx_failed_with(exception) {
+            return Some("runtime failure");
+        }
     }
 
     // int division: `3.5` in one and a truncated `3` in the other.
@@ -162,16 +211,13 @@ fn attribute(python: &str, archx: &str, dialect_compat: bool) -> Option<&'static
 /// gate could never pass on the documented gaps, and a gate that is always red gets ignored.
 pub fn xfail_reason(source: &str) -> Option<String> {
     let second = source.lines().nth(1)?;
-    second
-        .strip_prefix("# conformance: xfail ")
-        .map(|reason| {
-            let reason = reason.trim();
-            if reason.is_empty() {
-                "(no reason given)".to_string()
-            } else {
-                reason.to_string()
-            }
-        })
+    let reason = second.trim_end().strip_prefix("# conformance: xfail")?;
+    let reason = reason.trim();
+    if reason.is_empty() {
+        None
+    } else {
+        Some(reason.to_string())
+    }
 }
 
 /// Compares one module's output against CPython.
@@ -182,16 +228,18 @@ pub fn against_python(archx_bin: &Path, source: &Path, work_dir: &Path) -> std::
     let mut report = Report {
         path: source.to_path_buf(),
         verdict: Verdict::Match,
-        python_version: python_version(),
+        python_version: None,
         archx_status: None,
         archx_stderr: String::new(),
         assumed_compat: false,
     };
 
-    if report.python_version.is_none() {
-        report.verdict = Verdict::Unavailable("`python3` is not on PATH".to_string());
+    let Some((python_program, python_version_text)) = find_python() else {
+        report.verdict =
+            Verdict::Unavailable("no Python 3 interpreter (`python3` or `python`) is on PATH".to_string());
         return Ok(report);
-    }
+    };
+    report.python_version = Some(python_version_text);
 
     fs::create_dir_all(work_dir)?;
     let exe = work_dir.join(format!(
@@ -213,12 +261,7 @@ pub fn against_python(archx_bin: &Path, source: &Path, work_dir: &Path) -> std::
     // behave like CPython?", the compat contract is the right thing to compile it under — recorded in
     // the report so the output never implies the module declared it.
     let declares_dialect = fs::read_to_string(source)
-        .map(|text| {
-            text.lines()
-                .next()
-                .map(|line| line.trim_start().starts_with("# archx:"))
-                .unwrap_or(false)
-        })
+        .map(|text| !matches!(crate::dialect::parse_directive(&text), Ok(None)))
         .unwrap_or(false);
     report.assumed_compat = !declares_dialect;
 
@@ -257,7 +300,7 @@ pub fn against_python(archx_bin: &Path, source: &Path, work_dir: &Path) -> std::
     report.archx_stderr = String::from_utf8_lossy(&archx_run.stderr).to_string();
 
     // The probe file's first line is a comment in Python, so the same path runs under both.
-    let python_run = Command::new("python3").arg(source).output()?;
+    let python_run = Command::new(&python_program).arg(source).output()?;
     let _ = fs::remove_file(&exe);
     let _ = fs::remove_file(&build_source);
 
@@ -321,7 +364,7 @@ pub fn against_python(archx_bin: &Path, source: &Path, work_dir: &Path) -> std::
                 .to_string(),
         ),
     };
-    let rule = attribute(&python, &archx, true);
+    let rule = attribute(&python, &archx, &report.archx_stderr, true);
     report.verdict = match expected_gap {
         Some(reason) => Verdict::KnownGap(reason),
         None => Verdict::Diverged(Divergence {
@@ -352,11 +395,11 @@ pub fn render_human(report: &Report) -> String {
             }
             if let Some(code) = report.archx_status {
                 if code != 0 {
-                    // Not a failure — a compat module traps where CPython raises — but the user should
-                    // know the programs did not exit the same way.
+                    // Not a stdout failure, but the user should know the process exited nonzero
+                    // (e.g. an uncaught exception printed a traceback to stderr, or a native trap).
                     out.push_str(&format!(
-                        "        stdout agrees, but the process exited {code} (CPython raised; this \
-                         is the `runtime failure` row of `archx --dialect-matrix`)\n"
+                        "        stdout agrees, but the process exited {code} (stderr/exit status are \
+                         reported separately by the dedicated exception tests)\n"
                     ));
                 }
             }
@@ -369,6 +412,14 @@ pub fn render_human(report: &Report) -> String {
             }
             out.push_str(&format!("          python3: {}\n", divergence.python));
             out.push_str(&format!("          archx:   {}\n", divergence.archx));
+            if let Some(first_err) = report
+                .archx_stderr
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+            {
+                out.push_str(&format!("          archx stderr: {first_err}\n"));
+            }
             match divergence.rule {
                 Some(rule) => out.push_str(&format!(
                     "        this looks like the `{rule}` divergence; run `archx --dialect-matrix` \
@@ -487,70 +538,6 @@ pub fn xml_escape(text: &str) -> String {
         }
     }
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_a_predicted_difference_gets_a_rule_name() {
-        // bool repr: same words, different spelling.
-        assert_eq!(attribute("True", "true", true), Some("bool repr"));
-        assert_eq!(attribute("x True y", "x true y", true), Some("bool repr"));
-        // container repr: quotes only.
-        assert_eq!(attribute("[a, b]", "['a', 'b']", true), Some("container repr"));
-        assert_eq!(attribute("['a']", "[a]", true), Some("container repr"));
-        // int overflow: Archx trapped, CPython produced the exact value.
-        assert_eq!(
-            attribute("9223372036854775808", "archx runtime panic: integer overflow", true),
-            Some("int overflow")
-        );
-        // int division.
-        assert_eq!(attribute("3.5", "3", true), Some("int division"));
-        // An unrelated difference must NOT be blamed on a rule.
-        assert_eq!(attribute("hello", "goodbye", true), None);
-        assert_eq!(attribute("42", "43", true), None);
-    }
-
-    #[test]
-    fn xml_escaping_keeps_the_document_legal() {
-        assert_eq!(xml_escape("a<b&c>d\"e'f"), "a&lt;b&amp;c&gt;d&quot;e&apos;f");
-        // A control character would make the XML unparseable; it becomes a space.
-        assert_eq!(xml_escape("a\u{1}b"), "a b");
-        assert_eq!(xml_escape("keep\nnewline"), "keep\nnewline");
-    }
-
-    #[test]
-    fn exit_codes_distinguish_pass_fail_and_cannot_compare() {
-        let base = |verdict| Report {
-            path: PathBuf::from("x.archx.lang"),
-            verdict,
-            python_version: Some("Python 3.12.0".to_string()),
-            archx_status: Some(0),
-            archx_stderr: String::new(),
-            assumed_compat: false,
-        };
-        assert_eq!(base(Verdict::Match).exit_code(), 0);
-        assert_eq!(
-            base(Verdict::Unavailable("no python3".to_string())).exit_code(),
-            2,
-            "a skip must not look like a pass"
-        );
-        assert_eq!(base(Verdict::DidNotCompile).exit_code(), 1);
-        assert_eq!(
-            base(Verdict::Diverged(Divergence {
-                line: Some(1),
-                python: "a".to_string(),
-                archx: "b".to_string(),
-                rule: None,
-                python_stdout: "a\n".to_string(),
-                archx_stdout: "b\n".to_string(),
-            }))
-            .exit_code(),
-            1
-        );
-    }
 }
 
 /// Collects checkable files from the paths on the command line, expanding directories.
@@ -707,4 +694,96 @@ pub fn run(archx_bin: &Path, files: &[PathBuf], work_dir: &Path, format: Format)
         }
     }
     (exit, out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_predicted_difference_gets_a_rule_name() {
+        // bool repr: same words, different spelling.
+        assert_eq!(attribute("True", "true", "", true), Some("bool repr"));
+        assert_eq!(attribute("x True y", "x true y", "", true), Some("bool repr"));
+        // container repr: quotes only.
+        assert_eq!(attribute("[a, b]", "['a', 'b']", "", true), Some("container repr"));
+        assert_eq!(attribute("['a']", "[a]", "", true), Some("container repr"));
+        // int overflow: Archx trapped, CPython produced the exact value.
+        assert_eq!(
+            attribute("9223372036854775808", "archx runtime panic: integer overflow", "", true),
+            Some("int overflow")
+        );
+        // Compat raises OverflowError on stderr while producing no stdout line.
+        assert_eq!(
+            attribute(
+                "9223372036854775808",
+                "",
+                "Traceback (most recent call last):\n  File \"x\", line 1\nOverflowError: integer overflow",
+                true
+            ),
+            Some("int overflow")
+        );
+        // Runtime failure attributed when Archx raises an exception that CPython did not.
+        assert_eq!(
+            attribute("1", "", "Traceback...\nZeroDivisionError: division by zero", true),
+            Some("runtime failure")
+        );
+        // int division.
+        assert_eq!(attribute("3.5", "3", "", true), Some("int division"));
+        // An unrelated difference must NOT be blamed on a rule.
+        assert_eq!(attribute("hello", "goodbye", "", true), None);
+        assert_eq!(attribute("42", "43", "", true), None);
+    }
+
+    #[test]
+    fn xfail_markers_require_a_reason() {
+        assert_eq!(
+            xfail_reason("# archx: dialect=compat, version=1\n# conformance: xfail real reason\nprint(1)\n"),
+            Some("real reason".to_string())
+        );
+        assert_eq!(
+            xfail_reason("# archx: dialect=compat, version=1\n# conformance: xfail   \nprint(1)\n"),
+            None,
+            "an empty reason is not a documented gap"
+        );
+    }
+
+    #[test]
+    fn xml_escaping_keeps_the_document_legal() {
+        assert_eq!(xml_escape("a<b&c>d\"e'f"), "a&lt;b&amp;c&gt;d&quot;e&apos;f");
+        // A control character would make the XML unparseable; it becomes a space.
+        assert_eq!(xml_escape("a\u{1}b"), "a b");
+        assert_eq!(xml_escape("keep\nnewline"), "keep\nnewline");
+    }
+
+    #[test]
+    fn exit_codes_distinguish_pass_fail_and_cannot_compare() {
+        let base = |verdict| Report {
+            path: PathBuf::from("x.archx.lang"),
+            verdict,
+            python_version: Some("Python 3.12.0".to_string()),
+            archx_status: Some(0),
+            archx_stderr: String::new(),
+            assumed_compat: false,
+        };
+        assert_eq!(base(Verdict::Match).exit_code(), 0);
+        assert_eq!(
+            base(Verdict::Unavailable("no python3".to_string())).exit_code(),
+            2,
+            "a skip must not look like a pass"
+        );
+        assert_eq!(base(Verdict::DidNotCompile).exit_code(), 1);
+        assert_eq!(
+            base(Verdict::Diverged(Divergence {
+                line: Some(1),
+                python: "a".to_string(),
+                archx: "b".to_string(),
+                rule: None,
+                python_stdout: "a\n".to_string(),
+                archx_stdout: "b\n".to_string(),
+            }))
+            .exit_code(),
+            1
+        );
+    }
 }

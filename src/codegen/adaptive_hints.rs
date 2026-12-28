@@ -24,6 +24,18 @@ pub(super) fn compute_adaptive_hints(
     for p in params {
         env.insert(p.name.clone(), p.ty.clone());
     }
+    // AX-049: top-level functions are first-class values; knowing their Fn[...] signature lets
+    // the adaptive engine keep a homogeneous function variable static or promote a variable
+    // reassigned across incompatible function signatures to `any`.
+    for (name, sig) in sigs {
+        env.insert(
+            name.clone(),
+            Type::Fn {
+                params: sig.params.clone(),
+                ret: Box::new(sig.ret.clone().unwrap_or(Type::Void)),
+            },
+        );
+    }
     let mut explicitly_typed: HashSet<String> = params.iter().map(|p| p.name.clone()).collect();
     let mut dynamic_vars: HashSet<String> = HashSet::new();
 
@@ -38,6 +50,24 @@ pub(super) fn compute_adaptive_hints(
     let mut dict_keys: HashMap<String, Vec<Type>> = HashMap::new();
     let mut dict_vals: HashMap<String, Vec<Type>> = HashMap::new();
     let mut set_elems: HashMap<String, Vec<Type>> = HashMap::new();
+
+/// Type inference for a value stored into an initially empty container. `**` and `<<` can widen
+/// a compat `int` to `BigInt` at runtime even when both operands are typed `int`; keeping the
+/// container dynamic avoids specializing it to `int` and then failing to store the big value.
+fn infer_container_type(
+    expr: &Expr,
+    env: &HashMap<String, Type>,
+    structs: &HashMap<String, Vec<Param>>,
+    sigs: &HashMap<String, FuncSig>,
+) -> Type {
+    let inferred = quick_infer(expr, env, structs, sigs);
+    if matches!(&expr.kind, ExprKind::Binary { op: BinOp::Pow | BinOp::Shl, .. })
+        && matches!(inferred, Some(Type::Int) | Some(Type::BigInt))
+    {
+        return Type::Any;
+    }
+    inferred.unwrap_or(Type::Any)
+}
 
     #[allow(clippy::too_many_arguments)]
     fn walk(
@@ -86,8 +116,8 @@ pub(super) fn compute_adaptive_hints(
                             walk_expr_hints(index, env, list_elems, dict_keys, dict_vals, set_elems, structs, sigs);
                             if let ExprKind::Var(cname) = &t.kind {
                                 if empty_inits.get(cname) == Some(&EmptyKind::Dict) {
-                                    let kt = quick_infer(index, env, structs, sigs).unwrap_or(Type::Any);
-                                    let vt = quick_infer(value, env, structs, sigs).unwrap_or(Type::Any);
+                                    let kt = infer_container_type(index, env, structs, sigs);
+                                    let vt = infer_container_type(value, env, structs, sigs);
                                     dict_keys.entry(cname.clone()).or_default().push(kt);
                                     dict_vals.entry(cname.clone()).or_default().push(vt);
                                 }
@@ -117,6 +147,13 @@ pub(super) fn compute_adaptive_hints(
                     if let Some(m) = msg {
                         walk_expr_hints(m, env, list_elems, dict_keys, dict_vals, set_elems, structs, sigs);
                     }
+                }
+                StmtKind::LocalFunc(func) => {
+                    let fn_ty = Type::Fn {
+                        params: func.params.iter().map(|p| p.ty.clone()).collect(),
+                        ret: Box::new(func.ret.clone().unwrap_or(Type::Void)),
+                    };
+                    env.insert(func.name.clone(), fn_ty);
                 }
                 StmtKind::Del { name } => {
                     env.remove(name);
@@ -194,6 +231,7 @@ pub(super) fn compute_adaptive_hints(
                     iter,
                     start,
                     body,
+                    else_body,
                 } => {
                     walk_expr_hints(iter, env, list_elems, dict_keys, dict_vals, set_elems, structs, sigs);
                     if let Some(st) = start {
@@ -207,12 +245,16 @@ pub(super) fn compute_adaptive_hints(
                     env.insert(idx_var.clone(), Type::Int);
                     env.insert(elem_var.clone(), et);
                     walk(body, env, explicitly_typed, dynamic_vars, empty_inits, list_elems, dict_keys, dict_vals, set_elems, structs, sigs);
+                    if let Some(eb) = else_body {
+                        walk(eb, env, explicitly_typed, dynamic_vars, empty_inits, list_elems, dict_keys, dict_vals, set_elems, structs, sigs);
+                    }
                 }
                 StmtKind::ForDictItems {
                     key_var,
                     val_var,
                     dict,
                     body,
+                    else_body,
                 } => {
                     walk_expr_hints(dict, env, list_elems, dict_keys, dict_vals, set_elems, structs, sigs);
                     let (kt, vt) = match quick_infer(dict, env, structs, sigs) {
@@ -230,6 +272,9 @@ pub(super) fn compute_adaptive_hints(
                     env.insert(key_var.clone(), kt);
                     env.insert(val_var.clone(), vt);
                     walk(body, env, explicitly_typed, dynamic_vars, empty_inits, list_elems, dict_keys, dict_vals, set_elems, structs, sigs);
+                    if let Some(eb) = else_body {
+                        walk(eb, env, explicitly_typed, dynamic_vars, empty_inits, list_elems, dict_keys, dict_vals, set_elems, structs, sigs);
+                    }
                 }
                 StmtKind::TupleAssign { targets, value } => {
                     walk_expr_hints(value, env, list_elems, dict_keys, dict_vals, set_elems, structs, sigs);
@@ -237,7 +282,7 @@ pub(super) fn compute_adaptive_hints(
                         Some(Type::Tuple(ts)) if ts.len() == targets.len() => ts,
                         _ => vec![Type::Any; targets.len()],
                     };
-                    for (tname, et) in targets.iter().zip(elem_tys.into_iter()) {
+                    for (tname, et) in targets.iter().zip(elem_tys) {
                         if explicitly_typed.contains(tname) {
                             continue;
                         }
@@ -263,7 +308,12 @@ pub(super) fn compute_adaptive_hints(
                         walk(&c.body, env, explicitly_typed, dynamic_vars, empty_inits, list_elems, dict_keys, dict_vals, set_elems, structs, sigs);
                     }
                 }
-                StmtKind::ForZip { vars, iters, body } => {
+                StmtKind::ForZip {
+                    vars,
+                    iters,
+                    body,
+                    else_body,
+                } => {
                     for it in iters {
                         walk_expr_hints(it, env, list_elems, dict_keys, dict_vals, set_elems, structs, sigs);
                     }
@@ -277,8 +327,16 @@ pub(super) fn compute_adaptive_hints(
                         env.insert(v.clone(), et);
                     }
                     walk(body, env, explicitly_typed, dynamic_vars, empty_inits, list_elems, dict_keys, dict_vals, set_elems, structs, sigs);
+                    if let Some(eb) = else_body {
+                        walk(eb, env, explicitly_typed, dynamic_vars, empty_inits, list_elems, dict_keys, dict_vals, set_elems, structs, sigs);
+                    }
                 }
-                StmtKind::ForTupleUnpack { vars, iter, body } => {
+                StmtKind::ForTupleUnpack {
+                    vars,
+                    iter,
+                    body,
+                    else_body,
+                } => {
                     walk_expr_hints(iter, env, list_elems, dict_keys, dict_vals, set_elems, structs, sigs);
                     let elem_tys: Vec<Type> = match quick_infer(iter, env, structs, sigs) {
                         Some(Type::Array(inner)) => match *inner {
@@ -288,7 +346,7 @@ pub(super) fn compute_adaptive_hints(
                         Some(Type::Str) => vec![Type::Str; vars.len()],
                         _ => vec![Type::Any; vars.len()],
                     };
-                    for (v, et) in vars.iter().zip(elem_tys.into_iter()) {
+                    for (v, et) in vars.iter().zip(elem_tys) {
                         if !explicitly_typed.contains(v) && et != Type::Any {
                             env.insert(v.clone(), et);
                         } else {
@@ -296,9 +354,48 @@ pub(super) fn compute_adaptive_hints(
                         }
                     }
                     walk(body, env, explicitly_typed, dynamic_vars, empty_inits, list_elems, dict_keys, dict_vals, set_elems, structs, sigs);
+                    if let Some(eb) = else_body {
+                        walk(eb, env, explicitly_typed, dynamic_vars, empty_inits, list_elems, dict_keys, dict_vals, set_elems, structs, sigs);
+                    }
                 }
                 StmtKind::Region { body } => {
                     walk(body, env, explicitly_typed, dynamic_vars, empty_inits, list_elems, dict_keys, dict_vals, set_elems, structs, sigs);
+                }
+                StmtKind::Raise { exc } => {
+                    if let Some(e) = exc {
+                        walk_expr_hints(e, env, list_elems, dict_keys, dict_vals, set_elems, structs, sigs);
+                    }
+                }
+                StmtKind::Try {
+                    body,
+                    handlers,
+                    else_body,
+                    finally_body,
+                } => {
+                    walk(body, env, explicitly_typed, dynamic_vars, empty_inits, list_elems, dict_keys, dict_vals, set_elems, structs, sigs);
+                    for h in handlers {
+                        let saved = h
+                            .name
+                            .as_ref()
+                            .and_then(|n| env.insert(n.clone(), Type::Any));
+                        walk(&h.body, env, explicitly_typed, dynamic_vars, empty_inits, list_elems, dict_keys, dict_vals, set_elems, structs, sigs);
+                        if let Some(n) = &h.name {
+                            match saved {
+                                Some(prev) => {
+                                    env.insert(n.clone(), prev);
+                                }
+                                None => {
+                                    env.remove(n);
+                                }
+                            }
+                        }
+                    }
+                    if let Some(eb) = else_body {
+                        walk(eb, env, explicitly_typed, dynamic_vars, empty_inits, list_elems, dict_keys, dict_vals, set_elems, structs, sigs);
+                    }
+                    if let Some(fb) = finally_body {
+                        walk(fb, env, explicitly_typed, dynamic_vars, empty_inits, list_elems, dict_keys, dict_vals, set_elems, structs, sigs);
+                    }
                 }
                 StmtKind::Return(None) | StmtKind::Pass | StmtKind::Break | StmtKind::Continue => {}
             }
@@ -365,7 +462,6 @@ pub(super) fn compute_adaptive_hints(
                 if prev_t != new_t && !compatible_assign(&prev_t, &new_t) {
                     dynamic_vars.insert(name.to_string());
                     env.insert(name.to_string(), Type::Any);
-                    return;
                 }
             } else {
                 env.insert(name.to_string(), new_t);
@@ -425,16 +521,16 @@ pub(super) fn compute_adaptive_hints(
                             list_elems.entry(vname.clone()).or_default().push(et);
                         }
                         ("add", 1) | ("discard", 1) | ("remove", 1) => {
-                            let et = quick_infer(&args[0], env, structs, sigs).unwrap_or(Type::Any);
+                            let et = infer_container_type(&args[0], env, structs, sigs);
                             set_elems.entry(vname.clone()).or_default().push(et);
                         }
                         ("get", 1) => {
-                            let kt = quick_infer(&args[0], env, structs, sigs).unwrap_or(Type::Any);
+                            let kt = infer_container_type(&args[0], env, structs, sigs);
                             dict_keys.entry(vname.clone()).or_default().push(kt);
                         }
                         ("get", 2) => {
-                            let kt = quick_infer(&args[0], env, structs, sigs).unwrap_or(Type::Any);
-                            let vt = quick_infer(&args[1], env, structs, sigs).unwrap_or(Type::Any);
+                            let kt = infer_container_type(&args[0], env, structs, sigs);
+                            let vt = infer_container_type(&args[1], env, structs, sigs);
                             dict_keys.entry(vname.clone()).or_default().push(kt);
                             dict_vals.entry(vname.clone()).or_default().push(vt);
                         }
@@ -487,8 +583,15 @@ pub(super) fn compute_adaptive_hints(
             }
             ExprKind::FString(parts) => {
                 for p in parts {
-                    if let FStrPart::Expr(e) = p {
+                    if let FStrPart::Expr(e) | FStrPart::Formatted { expr: e, .. } = p {
                         walk_expr_hints(e, env, list_elems, dict_keys, dict_vals, set_elems, structs, sigs);
+                        if let FStrPart::Formatted { spec: Some(parts), .. } = p {
+                            for sp in parts {
+                                if let FStrSpecPart::Expr(e) = sp {
+                                    walk_expr_hints(e, env, list_elems, dict_keys, dict_vals, set_elems, structs, sigs);
+                                }
+                            }
+                        }
                     }
                 }
             }
