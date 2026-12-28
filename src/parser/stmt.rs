@@ -24,10 +24,62 @@ impl Parser {
         if matches!(self.peek().kind, TokenKind::Str(_)) {
             let expr = self.parse_expr()?;
             self.expect(TokenKind::Newline, "a newline after the string literal")?;
+            // Only a bare string literal is a docstring/no-op. `"ab"[5]` or `"x".split("")`
+            // start with the same token but have runtime effects (and can raise), so keep them
+            // as expression statements.
+            if matches!(expr.kind, ExprKind::Str(_)) {
+                return Ok(Stmt {
+                    kind: StmtKind::Pass,
+                    origin: self.tag(expr.span),
+                });
+            }
             return Ok(Stmt {
-                kind: StmtKind::Pass,
-                origin: self.tag(expr.span),
+                kind: StmtKind::Expr(expr),
+                origin: self.tag(span),
             });
+        }
+
+        // AX-050: nested `def`/`fn` declarations are statements inside a function body. The
+        // parser records them verbatim; the monomorphizer/lambda pass lifts each into a closure
+        // body with leading capture parameters and lowers the statement to a local binding.
+        if self.check(&TokenKind::Func) || self.check(&TokenKind::NativeFn) {
+            let func = self.parse_func_after_decorators(crate::ast::SafetyOptOuts::default())?;
+            if func.params.iter().any(|p| p.kind != ParamKind::Normal) {
+                return Err(Diagnostic::new(
+                    "nested functions do not support variadic or keyword-only parameters yet (define the function at module scope)",
+                    func.span,
+                ));
+            }
+            if func.type_params.is_empty() {
+                if crate::ast::stmts_contain_yield(&func.body) {
+                    return Err(Diagnostic::new(
+                        "nested generator functions are not supported yet; define the generator at module scope",
+                        func.span,
+                    ));
+                }
+                return Ok(Stmt {
+                    kind: StmtKind::LocalFunc(Box::new(func)),
+                    origin: self.tag(span),
+                });
+            }
+            return Err(Diagnostic::new(
+                "nested functions cannot declare type parameters (define the generic at module scope)",
+                func.span,
+            ));
+        }
+        if self.check(&TokenKind::At) {
+            return Err(Diagnostic::new(
+                "decorators on nested functions are not supported; define the function at module scope",
+                span,
+            ));
+        }
+        if matches!(&self.peek().kind, TokenKind::Ident(k) if k == "nonlocal")
+            && matches!(&self.peek_at(1).kind, TokenKind::Ident(_))
+        {
+            return Err(Diagnostic::new(
+                "`nonlocal` rebinding is not supported yet (captured variables are read-only snapshots in this version)",
+                span,
+            ));
         }
 
         if self.check(&TokenKind::Pass) {
@@ -53,6 +105,45 @@ impl Parser {
                 kind: StmtKind::Assert { cond, msg },
                 origin: self.tag(span),
             });
+        }
+
+        if self.check(&TokenKind::Raise) {
+            if matches!(self.dialect, crate::dialect::Dialect::Native) {
+                return Err(Diagnostic::new(
+                    "`raise` is a compat-dialect feature: native code reports failures by trapping with exit code 101; use `Result[T, E]` or switch the module to `dialect=compat` (see `archx explain E0801`)",
+                    span,
+                ));
+            }
+            self.bump();
+            let exc = if self.check(&TokenKind::Newline)
+                || self.check(&TokenKind::Semicolon)
+                || self.check(&TokenKind::Eof)
+            {
+                None
+            } else {
+                Some(self.parse_expr()?)
+            };
+            if matches!(&self.peek().kind, TokenKind::Ident(k) if k == "from") {
+                return Err(Diagnostic::new(
+                    "E0301: `raise ... from ...` exception chaining is not supported yet",
+                    self.peek().span,
+                ));
+            }
+            self.expect(TokenKind::Newline, "a newline after `raise`")?;
+            return Ok(Stmt {
+                kind: StmtKind::Raise { exc },
+                origin: self.tag(span),
+            });
+        }
+
+        if self.check(&TokenKind::Try) {
+            if matches!(self.dialect, crate::dialect::Dialect::Native) {
+                return Err(Diagnostic::new(
+                    "`try`/`except`/`finally` is a compat-dialect feature: native code reports failures by trapping with exit code 101; use `Result[T, E]` or switch the module to `dialect=compat` (see `archx explain E0801`)",
+                    span,
+                ));
+            }
+            return self.parse_try_stmt(span);
         }
 
         if self.check(&TokenKind::Global) {
@@ -288,11 +379,12 @@ impl Parser {
                         let ExprKind::Call { args, .. } = iter_expr.kind else {
                             unreachable!()
                         };
-                        return Ok(Stmt {
+                        return self.maybe_parse_loop_else(Stmt {
                             kind: StmtKind::ForZip {
                                 vars: loop_vars,
                                 iters: args,
                                 body,
+                                else_body: None,
                             },
                             origin: self.tag(span),
                         });
@@ -301,7 +393,7 @@ impl Parser {
                 if loop_vars.len() == 2 {
                     let elem_var = loop_vars.pop().unwrap();
                     let var = loop_vars.pop().unwrap();
-                    return match iter_expr.kind {
+                    let loop_stmt = match iter_expr.kind {
                         ExprKind::Call { name, mut args } if name == "enumerate" => {
                             if args.is_empty() || args.len() > 2 {
                                 return Err(Diagnostic::new(
@@ -315,31 +407,33 @@ impl Parser {
                                 None
                             };
                             let iter = args.remove(0);
-                            Ok(Stmt {
+                            Stmt {
                                 kind: StmtKind::ForEnumerate {
                                     idx_var: var,
                                     elem_var,
                                     iter,
                                     start,
                                     body,
+                                    else_body: None,
                                 },
                                 origin: self.tag(span),
-                            })
+                            }
                         }
                         ExprKind::MethodCall {
                             target,
                             method,
                             args,
-                        } if method == "items" && args.is_empty() => Ok(Stmt {
+                        } if method == "items" && args.is_empty() => Stmt {
                             kind: StmtKind::ForDictItems {
                                 key_var: var,
                                 val_var: elem_var,
                                 dict: *target,
                                 body,
+                                else_body: None,
                             },
                             origin: self.tag(span),
-                        }),
-                        other => Ok(Stmt {
+                        },
+                        other => Stmt {
                             kind: StmtKind::ForDictItems {
                                 key_var: var,
                                 val_var: elem_var,
@@ -348,16 +442,19 @@ impl Parser {
                                     origin: self.tag(iter_expr.origin.span),
                                 },
                                 body,
+                                else_body: None,
                             },
                             origin: self.tag(span),
-                        }),
+                        },
                     };
+                    return self.maybe_parse_loop_else(loop_stmt);
                 }
-                return Ok(Stmt {
+                return self.maybe_parse_loop_else(Stmt {
                     kind: StmtKind::ForTupleUnpack {
                         vars: loop_vars,
                         iter: iter_expr,
                         body,
+                        else_body: None,
                     },
                     origin: self.tag(span),
                 });
@@ -829,6 +926,25 @@ impl Parser {
                         args,
                         span,
                     })
+                } else if (name == "Ok" || name == "Err") && self.check(&TokenKind::LParen) {
+                    // AX-048: bare `Ok(x)` / `Err(e)` patterns match `Result` arms.
+                    self.bump();
+                    let mut args = Vec::new();
+                    while !self.check(&TokenKind::RParen) {
+                        args.push(self.parse_pattern()?);
+                        if self.check(&TokenKind::Comma) {
+                            self.bump();
+                        } else {
+                            break;
+                        }
+                    }
+                    self.expect(TokenKind::RParen, "`)`")?;
+                    Ok(Pattern::EnumVariant {
+                        enum_name: "Result".to_string(),
+                        variant: name,
+                        args,
+                        span,
+                    })
                 } else {
                     Ok(Pattern::Bind(name, span))
                 }
@@ -926,6 +1042,10 @@ impl Parser {
         match &mut loop_stmt.kind {
             StmtKind::For { else_body: slot, .. }
             | StmtKind::ForEach { else_body: slot, .. }
+            | StmtKind::ForEnumerate { else_body: slot, .. }
+            | StmtKind::ForDictItems { else_body: slot, .. }
+            | StmtKind::ForZip { else_body: slot, .. }
+            | StmtKind::ForTupleUnpack { else_body: slot, .. }
             | StmtKind::While { else_body: slot, .. } => *slot = Some(else_body),
             _ => {
                 return Err(Diagnostic::new(
@@ -935,6 +1055,179 @@ impl Parser {
             }
         }
         Ok(loop_stmt)
+    }
+
+    /// `try: <body> [except ...: <body>]* [else: <body>] [finally: <body>]` (AX-047).
+    /// The module dialect was already checked by the caller; only compat reaches here.
+    fn parse_try_stmt(&mut self, span: Span) -> Result<Stmt> {
+        self.bump(); // `try`
+        self.expect(TokenKind::Colon, "`:` after `try`")?;
+        self.expect(TokenKind::Newline, "a newline after `try:`")?;
+        self.expect(TokenKind::Indent, "an indented `try` body")?;
+        let body = self.parse_block_body()?;
+        self.expect(TokenKind::Dedent, "the end of the `try` body")?;
+        if body.is_empty() {
+            return Err(Diagnostic::new("`try` body cannot be empty", span));
+        }
+
+        let mut handlers = Vec::new();
+        while self.check(&TokenKind::Except) {
+            let hspan = self.peek().span;
+            self.bump(); // `except`
+            let mut types = Vec::new();
+            if !self.check(&TokenKind::Colon) {
+                if self.check(&TokenKind::LParen) {
+                    self.bump();
+                    while !self.check(&TokenKind::RParen) {
+                        let tname = self.parse_exception_type_name()?;
+                        self.validate_exception_type_name(&tname, hspan)?;
+                        types.push(tname);
+                        if self.check(&TokenKind::Comma) {
+                            self.bump();
+                            if self.check(&TokenKind::RParen) {
+                                break;
+                            }
+                        } else {
+                            break;
+                        }
+                    }
+                    self.expect(TokenKind::RParen, "`)` after the exception type tuple")?;
+                    if types.is_empty() {
+                        return Err(Diagnostic::new(
+                            "E0301: exception type tuple cannot be empty; use bare `except:` to catch everything",
+                            hspan,
+                        ));
+                    }
+                } else {
+                    let tname = self.parse_exception_type_name()?;
+                    self.validate_exception_type_name(&tname, hspan)?;
+                    types.push(tname);
+                }
+            }
+            let name = if matches!(&self.peek().kind, TokenKind::Ident(k) if k == "as") {
+                self.bump();
+                Some(self.parse_exception_type_name_as("a variable name after `as`")?)
+            } else {
+                None
+            };
+            self.expect(TokenKind::Colon, "`:` after the `except` clause")?;
+            self.expect(TokenKind::Newline, "a newline after the `except` header")?;
+            self.expect(TokenKind::Indent, "an indented `except` body")?;
+            let hbody = self.parse_block_body()?;
+            self.expect(TokenKind::Dedent, "the end of the `except` body")?;
+            if hbody.is_empty() {
+                return Err(Diagnostic::new("`except` body cannot be empty", hspan));
+            }
+            if types.is_empty() {
+                // Record that a bare handler appeared; any following except is rejected by the
+                // check at the top of the next iteration.
+                handlers.push(ExceptHandler {
+                    types,
+                    name,
+                    body: hbody,
+                    span: hspan,
+                });
+                if self.check(&TokenKind::Except) {
+                    return Err(Diagnostic::new(
+                        "E0301: bare `except:` must be the last handler",
+                        self.peek().span,
+                    ));
+                }
+            } else {
+                handlers.push(ExceptHandler {
+                    types,
+                    name,
+                    body: hbody,
+                    span: hspan,
+                });
+            }
+        }
+
+        let else_body = if self.check(&TokenKind::Else) {
+            if handlers.is_empty() {
+                return Err(Diagnostic::new(
+                    "E0301: `else` on `try` requires at least one `except` clause",
+                    self.peek().span,
+                ));
+            }
+            let espan = self.peek().span;
+            self.bump();
+            self.expect(TokenKind::Colon, "`:` after `else`")?;
+            self.expect(TokenKind::Newline, "a newline after `else:`")?;
+            self.expect(TokenKind::Indent, "an indented `else` body")?;
+            let eb = self.parse_block_body()?;
+            self.expect(TokenKind::Dedent, "the end of the `else` body")?;
+            if eb.is_empty() {
+                return Err(Diagnostic::new("`else` body cannot be empty", espan));
+            }
+            Some(eb)
+        } else {
+            None
+        };
+
+        let finally_body = if self.check(&TokenKind::Finally) {
+            let fspan = self.peek().span;
+            self.bump();
+            self.expect(TokenKind::Colon, "`:` after `finally`")?;
+            self.expect(TokenKind::Newline, "a newline after `finally:`")?;
+            self.expect(TokenKind::Indent, "an indented `finally` body")?;
+            let fb = self.parse_block_body()?;
+            self.expect(TokenKind::Dedent, "the end of the `finally` body")?;
+            if fb.is_empty() {
+                return Err(Diagnostic::new("`finally` body cannot be empty", fspan));
+            }
+            Some(fb)
+        } else {
+            None
+        };
+
+        if handlers.is_empty() && finally_body.is_none() {
+            return Err(Diagnostic::new(
+                "E0301: `try` requires at least one `except` or `finally` clause",
+                span,
+            ));
+        }
+
+        Ok(Stmt {
+            kind: StmtKind::Try {
+                body,
+                handlers,
+                else_body,
+                finally_body,
+            },
+            origin: self.tag(span),
+        })
+    }
+
+    fn validate_exception_type_name(&self, name: &str, span: Span) -> Result<()> {
+        if !crate::exceptions::is_exception_name(name) {
+            return Err(Diagnostic::new(
+                format!(
+                    "E0503: unknown type `{name}` in `except` clause; built-in exceptions are: {}",
+                    crate::exceptions::supported_names()
+                ),
+                span,
+            ));
+        }
+        Ok(())
+    }
+
+    fn parse_exception_type_name(&mut self) -> Result<String> {
+        self.parse_exception_type_name_as("an exception type name")
+    }
+
+    fn parse_exception_type_name_as(&mut self, what: &str) -> Result<String> {
+        let token = self.peek().clone();
+        match token.kind {
+            TokenKind::Ident(name) => {
+                self.bump();
+                Ok(name)
+            }
+            _ => Err(Diagnostic::new(
+                format!("E0301: expected {what}, found {}", token.kind.describe()),
+                token.span,
+            )),
+        }
     }
 
     pub(super) fn parse_block_body(&mut self) -> Result<Vec<Stmt>> {

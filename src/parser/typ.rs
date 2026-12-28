@@ -176,6 +176,26 @@ impl Parser {
                 self.bump();
                 Ok(Type::Int)
             }
+            // AX-044: accepted spellings in FFI signatures (`extern "C" fn puts(...) -> i32`);
+            // Archx's machine integer is the same `int` type internally.
+            TokenKind::Ident(name) if name == "i32" || name == "i64" => {
+                self.bump();
+                Ok(Type::Int)
+            }
+            TokenKind::Ident(name) if name == "ptr" || name == "cstr" => {
+                if matches!(self.dialect, crate::dialect::Dialect::Compat) {
+                    return Err(Diagnostic::new(
+                        format!(
+                            "`{name}` is native-only: a `compat` module promises CPython semantics \
+                             and has no raw C pointers. Change the directive to `dialect=native`, \
+                             or remove the annotation. See `archx explain E0802`"
+                        ),
+                        token.span,
+                    ));
+                }
+                self.bump();
+                Ok(if name == "ptr" { Type::Ptr } else { Type::CStr })
+            }
             TokenKind::Ident(name) if name == "float" => {
                 self.bump();
                 Ok(Type::Float)
@@ -191,6 +211,116 @@ impl Parser {
             TokenKind::Ident(name) if name == "void" => {
                 self.bump();
                 Ok(Type::Void)
+            }
+            TokenKind::Ident(name) if name == "Result" => {
+                // AX-048: native-only `Result[T, E]`. Two type arguments are mandatory; `None`
+                // cannot be an arm because there would be no payload to lay out or return.
+                if matches!(self.dialect, crate::dialect::Dialect::Compat) {
+                    return Err(Diagnostic::new(
+                        "`Result[T, E]` is native-only: a `compat` module raises Python exceptions \
+                         instead of returning error values. Change the directive to `dialect=native`, \
+                         or remove the annotation. See `archx explain E0802`",
+                        token.span,
+                    ));
+                }
+                self.bump();
+                self.expect(TokenKind::LBracket, "`[` after `Result`")?;
+                let ok = self.parse_type()?;
+                self.expect(
+                    TokenKind::Comma,
+                    "`,` between the success and error types of `Result[T, E]`",
+                )?;
+                if self.check(&TokenKind::RBracket) {
+                    return Err(Diagnostic::new(
+                        "E0404: `Result[T, E]` requires both a success type and an error type",
+                        token.span,
+                    ));
+                }
+                let err = self.parse_type()?;
+                if self.check(&TokenKind::Comma) {
+                    return Err(Diagnostic::new(
+                        "E0404: `Result[T, E]` takes exactly two type arguments",
+                        token.span,
+                    ));
+                }
+                self.expect(TokenKind::RBracket, "`]` after `Result[T, E]`")?;
+                if ok == Type::Void || err == Type::Void {
+                    return Err(Diagnostic::new(
+                        "E0404: `Result[T, E]` cannot use `None` / `void` as its success or error type",
+                        token.span,
+                    ));
+                }
+                Ok(Type::Result {
+                    ok: Box::new(ok),
+                    err: Box::new(err),
+                })
+            }
+            TokenKind::Ident(name) if name == "Fn" => {
+                // AX-049: native first-class function type. Accepted spellings:
+                //   Fn[[int, str], bool]   (list of parameter types)
+                //   Fn[(int, str), bool]   (tuple of parameter types)
+                //   Fn[int, bool]          (single parameter shorthand)
+                //   Fn[[], None]           (zero parameters, void return)
+                self.bump();
+                self.expect(TokenKind::LBracket, "`[` after `Fn`")?;
+                let mut params = Vec::new();
+                if self.check(&TokenKind::LBracket) {
+                    self.bump();
+                    if !self.check(&TokenKind::RBracket) {
+                        loop {
+                            params.push(self.parse_type()?);
+                            if self.check(&TokenKind::Comma) {
+                                self.bump();
+                                if self.check(&TokenKind::RBracket) {
+                                    break;
+                                }
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+                    self.expect(TokenKind::RBracket, "`]` closing the parameter list of `Fn[...]`")?;
+                } else if self.check(&TokenKind::LParen) {
+                    self.bump();
+                    if !self.check(&TokenKind::RParen) {
+                        loop {
+                            params.push(self.parse_type()?);
+                            if self.check(&TokenKind::Comma) {
+                                self.bump();
+                                if self.check(&TokenKind::RParen) {
+                                    break;
+                                }
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+                    self.expect(TokenKind::RParen, "`)` closing the parameter list of `Fn[...]`")?;
+                } else {
+                    params.push(self.parse_type()?);
+                }
+                self.expect(
+                    TokenKind::Comma,
+                    "`,` between the parameter list and the return type of `Fn[...]`",
+                )?;
+                let ret = self.parse_type()?;
+                if self.check(&TokenKind::Comma) {
+                    return Err(Diagnostic::new(
+                        "`Fn[...]` takes a parameter list and one return type (`Fn[[int], int]`)",
+                        token.span,
+                    ));
+                }
+                self.expect(TokenKind::RBracket, "`]` after `Fn[...]`")?;
+                if params.contains(&Type::Void) {
+                    return Err(Diagnostic::new(
+                        "a function parameter cannot have type `void` / `None`",
+                        token.span,
+                    ));
+                }
+                Ok(Type::Fn {
+                    params,
+                    ret: Box::new(ret),
+                })
             }
             TokenKind::Ident(name) if name == "Callable" => {
                 self.bump();

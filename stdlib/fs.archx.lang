@@ -13,15 +13,18 @@
 # boundary is exposed here in terms of `int` / `str` / `bool` / `list[str]`
 # only; the pointer manipulation lives in the compiler-emitted IR.
 #
-# ## Error model (AX-064 foundation)
+# ## Error model (AX-064)
 #
-# Native dialect has no `Result[T, E]` yet (AX-048), so a fallible operation
-# returns a sentinel — `false`, `-1`, `0`, or `""` — and the *reason* is read
-# back with `errno()` / `strerror(errno())`. This is the same contract
-# `std.sys` uses for `getenv`/`setenv`, and it is forward-compatible: when
-# `Result` lands, these wrappers grow an `Err(...)` shape on top of the
-# unchanged intrinsics, so code written against the sentinel + errno model
-# keeps compiling.
+# Two layers share one host errno cell and the same public `IoError` enum:
+#
+# * The legacy sentinel API is unchanged and remains the compatibility surface for existing
+#   callers (including compat-dialect programs): a fallible operation returns `false`, `-1`,
+#   `0`, or `""`, and the reason is read back with `errno()` / `strerror(errno())`.
+# * The native `try_*` API returns `Result[T, IoError]`. `error_from_errno(code)` maps a raw
+#   host errno to a portable `IoError` variant (`NotFound`, `PermissionDenied`, ...), preserving
+#   the raw number in `Other(code)` when no category applies. Runtime IR owns the target-specific
+#   number -> kind table; `std.fs` owns the single public enum and mapping, and `std.io` imports
+#   both so `?` composes across the two modules without a second nominal error type.
 #
 # All byte I/O is binary (`fopen` modes carry `b`), so the bytes a program
 # writes are exactly the bytes on disk on every OS — there is no text-mode
@@ -74,6 +77,254 @@ pub fn strerror(code: int) -> str:
     """The human-readable message for an error number (C `strerror`), e.g.
     `strerror(errno())` after a failed `open`."""
     return __archx_fs_strerror(code)
+
+
+# ---------------------------------------------------------------------------
+# Portable I/O errors (AX-064).
+
+# A portable category for a failed I/O operation. `Other(code)` carries the
+# host's raw errno when no category applies.
+pub enum IoError:
+    NotFound
+    PermissionDenied
+    AlreadyExists
+    InvalidInput
+    InvalidHandle
+    NotADirectory
+    IsADirectory
+    DirectoryNotEmpty
+    ReadOnlyFilesystem
+    NoSpace
+    FileTooLarge
+    TooManyOpenFiles
+    FilenameTooLong
+    BrokenPipe
+    Interrupted
+    WouldBlock
+    TimedOut
+    Unsupported
+    OutOfMemory
+    Busy
+    CrossesDevices
+    Other(int)
+
+
+pub fn error_from_errno(code: int) -> IoError:
+    """Map a host errno number to a portable `IoError`. The target-specific
+    number-to-kind table lives in the compiler runtime; unknown codes become
+    `IoError.Other(code)` so the raw reason is never lost."""
+    let kind = __archx_fs_error_kind(code)
+    if kind == 1:
+        return IoError.NotFound
+    if kind == 2:
+        return IoError.PermissionDenied
+    if kind == 3:
+        return IoError.AlreadyExists
+    if kind == 4:
+        return IoError.InvalidInput
+    if kind == 5:
+        return IoError.InvalidHandle
+    if kind == 6:
+        return IoError.NotADirectory
+    if kind == 7:
+        return IoError.IsADirectory
+    if kind == 8:
+        return IoError.DirectoryNotEmpty
+    if kind == 9:
+        return IoError.ReadOnlyFilesystem
+    if kind == 10:
+        return IoError.NoSpace
+    if kind == 11:
+        return IoError.FileTooLarge
+    if kind == 12:
+        return IoError.TooManyOpenFiles
+    if kind == 13:
+        return IoError.FilenameTooLong
+    if kind == 14:
+        return IoError.BrokenPipe
+    if kind == 15:
+        return IoError.Interrupted
+    if kind == 16:
+        return IoError.WouldBlock
+    if kind == 17:
+        return IoError.TimedOut
+    if kind == 18:
+        return IoError.Unsupported
+    if kind == 19:
+        return IoError.OutOfMemory
+    if kind == 20:
+        return IoError.Busy
+    if kind == 21:
+        return IoError.CrossesDevices
+    return IoError.Other(code)
+
+
+pub fn last_error() -> IoError:
+    """The portable category for the current `errno()` value, e.g.
+    `last_error()` immediately after a failed sentinel call."""
+    return error_from_errno(__archx_fs_errno())
+
+
+fn __archx_fs_error(code: int) -> IoError:
+    # Host failures that did not set errno are reported as EIO (5 on every
+    # supported target) rather than a misleading Other(0).
+    if code == 0:
+        return IoError.Other(5)
+    return error_from_errno(code)
+
+
+# ---------------------------------------------------------------------------
+# Result-returning I/O (native dialect, AX-064). The sentinel functions above
+# remain unchanged for compatibility; these mirror them with `Result[T, IoError]`
+# and are what `?` composes with. `std.io` uses the same `IoError` type.
+
+pub fn try_exists(path: str) -> Result[bool, IoError]:
+    """Like `exists`, but a missing path is `Ok(false)` and a real failure
+    (for example `PermissionDenied` or `FilenameTooLong`) is `Err`."""
+    if __archx_fs_exists(path):
+        return Ok(true)
+    let err = error_from_errno(__archx_fs_errno())
+    match err:
+        case IoError.NotFound:
+            return Ok(false)
+        case _:
+            return Err(err)
+
+
+pub fn try_remove(path: str) -> Result[bool, IoError]:
+    """Delete the file at `path`; `Ok(true)` on success, `Err(IoError)` with
+    the portable reason on failure."""
+    if __archx_fs_remove(path) == 0:
+        return Ok(true)
+    return Err(error_from_errno(__archx_fs_errno()))
+
+
+pub fn try_read_text(path: str) -> Result[str, IoError]:
+    """The entire contents of the file at `path`, or `Err(IoError)` when it
+    cannot be opened/read/closed. A missing file returns `Err(NotFound)`."""
+    let body = __archx_fs_read_all(path)
+    let e = __archx_fs_errno()
+    if e != 0:
+        return Err(error_from_errno(e))
+    return Ok(body)
+
+
+pub fn try_write_text(path: str, data: str) -> Result[int, IoError]:
+    """Write `data` to `path` (truncating); `Ok(bytes)` when the whole payload
+    was written and closed, otherwise `Err(IoError)`."""
+    let n = __archx_fs_write_all(path, data, false)
+    let e = __archx_fs_errno()
+    if e != 0:
+        return Err(error_from_errno(e))
+    if n != len(data):
+        return Err(__archx_fs_error(0))
+    return Ok(n)
+
+
+pub fn try_append_text(path: str, data: str) -> Result[int, IoError]:
+    """Append `data` to `path` (creating it if needed); `Ok(bytes)` on
+    success, otherwise `Err(IoError)`."""
+    let n = __archx_fs_write_all(path, data, true)
+    let e = __archx_fs_errno()
+    if e != 0:
+        return Err(error_from_errno(e))
+    if n != len(data):
+        return Err(__archx_fs_error(0))
+    return Ok(n)
+
+
+fn __archx_fs_try_open(path: str, mode: int) -> Result[int, IoError]:
+    let h = __archx_fs_open(path, mode)
+    if h == 0:
+        return Err(__archx_fs_error(__archx_fs_errno()))
+    return Ok(h)
+
+
+pub fn try_open_read(path: str) -> Result[int, IoError]:
+    """Open `path` for reading; `Ok(handle)` or `Err(IoError)`."""
+    return __archx_fs_try_open(path, __archx_fs_MODE_READ())
+
+
+pub fn try_open_write(path: str) -> Result[int, IoError]:
+    """Open `path` for writing (truncating); `Ok(handle)` or `Err(IoError)`."""
+    return __archx_fs_try_open(path, __archx_fs_MODE_WRITE())
+
+
+pub fn try_open_append(path: str) -> Result[int, IoError]:
+    """Open `path` for appending; `Ok(handle)` or `Err(IoError)`."""
+    return __archx_fs_try_open(path, __archx_fs_MODE_APPEND())
+
+
+pub fn try_close(handle: int) -> Result[bool, IoError]:
+    """Close a handle from `try_open_*`; `Ok(true)` on success, `Err` for the
+    invalid handle `0` or a failed close."""
+    if handle == 0:
+        return Err(IoError.InvalidHandle)
+    if __archx_fs_close(handle) == 0:
+        return Ok(true)
+    return Err(__archx_fs_error(__archx_fs_errno()))
+
+
+pub fn try_write(handle: int, data: str) -> Result[int, IoError]:
+    """Write `data` to an open handle; `Ok(bytes_written)` or `Err(IoError)`
+    (`InvalidHandle` for handle `0`, otherwise the host reason)."""
+    if handle == 0:
+        return Err(IoError.InvalidHandle)
+    let n = __archx_fs_write(handle, data)
+    let e = __archx_fs_errno()
+    if e != 0:
+        return Err(error_from_errno(e))
+    if n < 0 or n != len(data):
+        return Err(__archx_fs_error(0))
+    return Ok(n)
+
+
+pub fn try_read(handle: int, max: int) -> Result[str, IoError]:
+    """Read up to `max` bytes from an open handle. `Ok("")` means end-of-file
+    on a healthy handle; `Err(IoError)` distinguishes an invalid handle,
+    a negative count, or a host read error."""
+    if handle == 0:
+        return Err(IoError.InvalidHandle)
+    if max < 0:
+        return Err(IoError.InvalidInput)
+    if max == 0:
+        return Ok("")
+    let chunk = __archx_fs_read(handle, max)
+    if len(chunk) == 0:
+        let e = __archx_fs_errno()
+        if e != 0 or __archx_fs_ferror(handle):
+            return Err(__archx_fs_error(e))
+    return Ok(chunk)
+
+
+pub fn try_flush(handle: int) -> Result[bool, IoError]:
+    """Flush buffered writes on `handle`; `Ok(true)` on success, `Err` for an
+    invalid handle or a failed flush."""
+    if handle == 0:
+        return Err(IoError.InvalidHandle)
+    if __archx_fs_flush(handle) == 0:
+        return Ok(true)
+    return Err(__archx_fs_error(__archx_fs_errno()))
+
+
+pub fn try_cwd() -> Result[str, IoError]:
+    """The current working directory, or `Err(IoError)` when it cannot be
+    determined."""
+    let d = __archx_fs_getcwd()
+    if len(d) == 0:
+        return Err(__archx_fs_error(__archx_fs_errno()))
+    return Ok(d)
+
+
+pub fn try_list_dir(path: str) -> Result[list[str], IoError]:
+    """Directory entries for `path`, or `Err(IoError)` when the directory
+    cannot be opened/read. On Windows this preserves the v1 empty-list stub
+    (`Ok([])`) documented on `list_dir`."""
+    let names = __archx_fs_list_dir(path)
+    let e = __archx_fs_errno()
+    if e != 0:
+        return Err(error_from_errno(e))
+    return Ok(names)
 
 
 # ---------------------------------------------------------------------------

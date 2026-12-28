@@ -1,0 +1,381 @@
+# archx: dialect=native, version=1
+#
+# std.collections — ordered-list algorithms and sequence helpers: binary
+# search and insertion (`bisect_*`), a binary min-heap (`heap*`), the
+# itertools-style helpers (`accumulate`, `pairwise`, `chain`, `repeat`,
+# `islice`, `flatten`), a frequency table (`count_values`), and a fixed-capacity
+# double-ended queue (`Deque`).
+#
+# The module ships inside the compiler and is resolved through the bundled
+# stdlib fallback in module resolution: `import std.collections` (or
+# `from collections import ...`) works from any project without copying files.
+#
+# ## Value semantics
+#
+# List mutation through a function parameter is not a reliable way to update
+# the caller's list in Archx: `append`/`pop` inside a function change only the
+# callee's local view (the caller still sees the original length and
+# elements), while element assignment (`xs[i] = v`) can write through the
+# shared backing buffer. This module avoids that mixed model entirely: the
+# `heap*` and `bisect_insort_*` helpers copy their input before modifying it
+# and **return the updated list**; the caller's list is never changed. Assign
+# the result back at the call site:
+#
+#     heap = heappush(heap, 5)
+#     let smallest, rest = heappop(heap)
+#
+# A `Deque` is a class whose methods mutate the instance they are called on,
+# so a local `let d = Deque(8)` works as a mutable queue inside one scope; as
+# with any class, passing `d` to a function hands over a copy.
+#
+# ## Errors
+#
+# Native dialect has no exceptions (AX-048), so operations that Python would
+# reject with `IndexError` (popping an empty heap or deque, reading `front` or
+# `back` of an empty deque) panic through `assert`. Empty-input list helpers
+# (`accumulate([])`, `pairwise([])`, `flatten([])`, …) simply return `[]`.
+
+# ---------------------------------------------------------------------------
+# Binary search on a sorted list.
+
+pub fn bisect_left(xs: list[int], x: int) -> int:
+    """Insertion point for `x` in the sorted list `xs`: the leftmost index at
+    which inserting `x` keeps the list sorted (before any equal elements)."""
+    let lo = 0
+    let hi = len(xs)
+    while lo < hi:
+        let mid = lo + (hi - lo) // 2
+        if xs[mid] < x:
+            lo = mid + 1
+        else:
+            hi = mid
+    return lo
+
+
+pub fn bisect_right(xs: list[int], x: int) -> int:
+    """Insertion point for `x` in the sorted list `xs`: the rightmost index at
+    which inserting `x` keeps the list sorted (after any equal elements)."""
+    let lo = 0
+    let hi = len(xs)
+    while lo < hi:
+        let mid = lo + (hi - lo) // 2
+        if xs[mid] <= x:
+            lo = mid + 1
+        else:
+            hi = mid
+    return lo
+
+
+pub fn bisect_insort_left(xs: list[int], x: int) -> list[int]:
+    """A new sorted list with `x` inserted before any equal elements. The
+    caller's list is not modified (value semantics); assign the result back."""
+    let i = bisect_left(xs, x)
+    return xs[0:i] + [x] + xs[i:len(xs)]
+
+
+pub fn bisect_insort_right(xs: list[int], x: int) -> list[int]:
+    """A new sorted list with `x` inserted after any equal elements. The
+    caller's list is not modified (value semantics); assign the result back."""
+    let i = bisect_right(xs, x)
+    return xs[0:i] + [x] + xs[i:len(xs)]
+
+
+# ---------------------------------------------------------------------------
+# Binary min-heap on list[int]. The smallest element is always at index 0.
+#
+# Every helper takes the heap list and returns the updated heap (Archx passes
+# lists by value, so in-place mutation cannot propagate to the caller).
+# `heappop`, `heappushpop`, and `heapreplace` return a tuple
+# `(popped_or_returned_element, updated_heap)`.
+
+pub fn heappush(heap: list[int], x: int) -> list[int]:
+    """A new min-heap with `x` added to `heap`. The caller's list is not
+    modified; assign the result back (`heap = heappush(heap, x)`)."""
+    let h = heap[0:len(heap)]
+    h.append(x)
+    let i = len(h) - 1
+    while i > 0:
+        let parent = (i - 1) // 2
+        if h[parent] <= h[i]:
+            break
+        let tmp = h[parent]
+        h[parent] = h[i]
+        h[i] = tmp
+        i = parent
+    return h
+
+
+pub fn heappop(heap: list[int]) -> tuple[int, list[int]]:
+    """Remove and return the smallest element of `heap` as
+    `(smallest, remaining_heap)`. Panics when `heap` is empty. The caller's
+    list is not modified; use the returned heap."""
+    assert len(heap) > 0, "heappop from an empty heap"
+    let h = heap[0:len(heap)]
+    let smallest = h[0]
+    let last = h.pop()
+    let n = len(h)
+    if n > 0:
+        h[0] = last
+        let i = 0
+        while true:
+            let left = 2 * i + 1
+            if left >= n:
+                break
+            let right = left + 1
+            let child = left
+            if right < n and h[right] < h[left]:
+                child = right
+            if h[i] <= h[child]:
+                break
+            let tmp = h[i]
+            h[i] = h[child]
+            h[child] = tmp
+            i = child
+    return (smallest, h)
+
+
+pub fn heapify(xs: list[int]) -> list[int]:
+    """A min-heap containing the elements of `xs`, built in linear time. The
+    caller's list is not modified; assign the result back."""
+    let h = xs[0:len(xs)]
+    let n = len(h)
+    let start = n // 2 - 1
+    while start >= 0:
+        let i = start
+        while true:
+            let left = 2 * i + 1
+            if left >= n:
+                break
+            let right = left + 1
+            let child = left
+            if right < n and h[right] < h[left]:
+                child = right
+            if h[i] <= h[child]:
+                break
+            let tmp = h[i]
+            h[i] = h[child]
+            h[child] = tmp
+            i = child
+        start = start - 1
+    return h
+
+
+pub fn heappushpop(heap: list[int], x: int) -> tuple[int, list[int]]:
+    """Push `x` onto `heap` and pop the smallest element in one step, returning
+    `(popped, updated_heap)`. Equivalent to popping after pushing, but faster:
+    when `x` is no larger than the current minimum it is returned directly and
+    the heap is unchanged. An empty heap returns `(x, [])`. The caller's list
+    is not modified."""
+    if len(heap) == 0 or x <= heap[0]:
+        return (x, heap[0:len(heap)])
+    let h = heap[0:len(heap)]
+    let popped = h[0]
+    h[0] = x
+    let n = len(h)
+    let i = 0
+    while true:
+        let left = 2 * i + 1
+        if left >= n:
+            break
+        let right = left + 1
+        let child = left
+        if right < n and h[right] < h[left]:
+            child = right
+        if h[i] <= h[child]:
+            break
+        let tmp = h[i]
+        h[i] = h[child]
+        h[child] = tmp
+        i = child
+    return (popped, h)
+
+
+pub fn heapreplace(heap: list[int], x: int) -> tuple[int, list[int]]:
+    """Pop the smallest element of `heap` and push `x`, returning
+    `(popped, updated_heap)`. Unlike `heappushpop`, `x` is always inserted (it
+    may become the new minimum). Panics when `heap` is empty. The caller's
+    list is not modified."""
+    assert len(heap) > 0, "heapreplace on an empty heap"
+    let h = heap[0:len(heap)]
+    let popped = h[0]
+    h[0] = x
+    let n = len(h)
+    let i = 0
+    while true:
+        let left = 2 * i + 1
+        if left >= n:
+            break
+        let right = left + 1
+        let child = left
+        if right < n and h[right] < h[left]:
+            child = right
+        if h[i] <= h[child]:
+            break
+        let tmp = h[i]
+        h[i] = h[child]
+        h[child] = tmp
+        i = child
+    return (popped, h)
+
+
+# ---------------------------------------------------------------------------
+# itertools-style sequence helpers. Each returns a new list.
+
+pub fn accumulate(xs: list[int]) -> list[int]:
+    """Running sums of `xs`: element `i` is the sum of `xs[0..i]`. An empty
+    input yields `[]`."""
+    let out: list[int] = []
+    if len(xs) == 0:
+        return out
+    let acc = xs[0]
+    out.append(acc)
+    let i = 1
+    while i < len(xs):
+        acc = acc + xs[i]
+        out.append(acc)
+        i = i + 1
+    return out
+
+
+pub fn pairwise(xs: list[int]) -> list[tuple[int, int]]:
+    """Overlapping consecutive pairs `(xs[i], xs[i + 1])`. Inputs shorter than
+    two elements yield `[]`."""
+    let out: list[tuple[int, int]] = []
+    let i = 1
+    while i < len(xs):
+        out.append((xs[i - 1], xs[i]))
+        i = i + 1
+    return out
+
+
+pub fn chain(a: list[int], b: list[int]) -> list[int]:
+    """All elements of `a` followed by all elements of `b`, as a new list."""
+    return a + b
+
+
+pub fn repeat(x: int, n: int) -> list[int]:
+    """A list containing `x` repeated `n` times; `n <= 0` yields `[]`."""
+    if n <= 0:
+        return []
+    return [x] * n
+
+
+pub fn islice(xs: list[int], start: int, stop: int) -> list[int]:
+    """The elements of `xs` with indices from `start` up to but not including
+    `stop`. Bounds are clamped to the list: a negative `start` behaves as 0, a
+    `stop` past the end behaves as `len(xs)`, and an empty range yields `[]`."""
+    let s = start
+    if s < 0:
+        s = 0
+    let e = stop
+    if e > len(xs):
+        e = len(xs)
+    if e <= s:
+        return []
+    return xs[s:e]
+
+
+pub fn flatten(xs: list[list[int]]) -> list[int]:
+    """Concatenate a list of lists into one flat list, in row-major order."""
+    let out: list[int] = []
+    for row in xs:
+        for v in row:
+            out.append(v)
+    return out
+
+
+pub fn count_values(xs: list[str]) -> dict[str, int]:
+    """A frequency table mapping each distinct string in `xs` to the number of
+    times it occurs (a `Counter`-style helper for string lists)."""
+    let counts: dict[str, int] = {}
+    for s in xs:
+        if s in counts:
+            counts[s] = counts[s] + 1
+        else:
+            counts[s] = 1
+    return counts
+
+
+# ---------------------------------------------------------------------------
+# Double-ended queue.
+#
+# `Deque(capacity)` is a fixed-capacity double-ended queue backed by a
+# circular buffer (`capacity` must be positive). It behaves like Python's
+# `collections.deque(maxlen=capacity)`: when full, `push_back` evicts the front
+# element and `push_front` evicts the back element, so the capacity is never
+# exceeded. `pop_front`, `pop_back`, `front`, and `back` panic on an empty
+# deque.
+#
+# Methods mutate the instance they are called on, so a local `let d =
+# Deque(8)` is a mutable queue within its scope. Archx passes class values by
+# value, so a `Deque` passed to a function is a copy; return the deque from
+# the function (or keep it local) to observe mutations.
+
+pub class Deque:
+    buf: list[int]
+    head: int
+    size: int
+    cap: int
+
+    def __init__(self, capacity: int):
+        assert capacity > 0, "Deque capacity must be positive"
+        self.cap = capacity
+        self.buf = [0] * capacity
+        self.head = 0
+        self.size = 0
+
+    def push_back(self, x: int) -> None:
+        """Append `x` to the back; if the deque is full, evict the front."""
+        if self.size == self.cap:
+            self.head = (self.head + 1) % self.cap
+            self.size = self.cap - 1
+        let tail = (self.head + self.size) % self.cap
+        self.buf[tail] = x
+        self.size += 1
+
+    def push_front(self, x: int) -> None:
+        """Prepend `x` to the front; if the deque is full, evict the back."""
+        if self.size == self.cap:
+            self.size = self.cap - 1
+        self.head = (self.head - 1 + self.cap) % self.cap
+        self.buf[self.head] = x
+        self.size += 1
+
+    def pop_back(self) -> int:
+        """Remove and return the last element; panics when empty."""
+        assert self.size > 0, "pop_back from an empty deque"
+        let idx = (self.head + self.size - 1) % self.cap
+        let val = self.buf[idx]
+        self.size -= 1
+        return val
+
+    def pop_front(self) -> int:
+        """Remove and return the first element; panics when empty."""
+        assert self.size > 0, "pop_front from an empty deque"
+        let val = self.buf[self.head]
+        self.head = (self.head + 1) % self.cap
+        self.size -= 1
+        return val
+
+    def front(self) -> int:
+        """The first element without removing it; panics when empty."""
+        assert self.size > 0, "front of an empty deque"
+        return self.buf[self.head]
+
+    def back(self) -> int:
+        """The last element without removing it; panics when empty."""
+        assert self.size > 0, "back of an empty deque"
+        return self.buf[(self.head + self.size - 1) % self.cap]
+
+    def len(self) -> int:
+        """The number of elements currently in the deque."""
+        return self.size
+
+    def to_list(self) -> list[int]:
+        """The deque's elements from front to back, as a new `list[int]`."""
+        let out: list[int] = []
+        let i = 0
+        while i < self.size:
+            out.append(self.buf[(self.head + i) % self.cap])
+            i = i + 1
+        return out

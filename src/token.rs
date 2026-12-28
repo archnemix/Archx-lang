@@ -2,12 +2,37 @@
 
 use crate::diag::Span;
 
+/// One parsed replacement field of an f-string token. The lexer only splits the field boundary
+/// (`expr[=][!conv][:spec]` at top level); the parser tokenizes and parses `expr`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FStrField {
+    /// For `{expr=}` debug fields: the exact source text from the start of the field through
+    /// `=` and the whitespace after it up to `!conv`/`:spec`/end.
+    pub debug: Option<String>,
+    /// The expression source text.
+    pub expr: String,
+    /// Explicit conversion: `'r'`, `'s'`, or `'a'`.
+    pub conv: Option<char>,
+    /// Raw format specification after the separating colon (`Some("")` for `{expr:}`).
+    pub spec: Option<String>,
+}
+
+/// One literal or replacement-field part of an f-string token.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FStrTokenPart {
+    Lit(String),
+    Field(FStrField),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum TokenKind {
     // Keywords
     Func,
     /// `fn`: a native function definition (AX-015), distinct from compat `def`.
     NativeFn,
+    /// AX-052: `class` and `struct` are distinct declaration heads: compat `class` is the
+    /// Pythonic reference type, while native `struct` is the fixed-layout value type.
+    Class,
     Struct,
     Region,
     With,
@@ -27,6 +52,16 @@ pub enum TokenKind {
     In,
     Break,
     Continue,
+    /// `try` — compat-dialect exception handling (AX-047).
+    Try,
+    /// `except` — compat-dialect exception handler clause (AX-047).
+    Except,
+    /// `finally` — compat-dialect cleanup clause (AX-047).
+    Finally,
+    /// `raise` — compat-dialect exception raise statement (AX-047).
+    Raise,
+    /// `yield` — generator suspension expression (AX-051).
+    Yield,
     And,
     Or,
     Not,
@@ -41,7 +76,7 @@ pub enum TokenKind {
     BigInt(String),
     Float(f64),
     Str(String),
-    FStr(Vec<(bool, String)>),
+    FStr(Vec<FStrTokenPart>),
     Bool(bool),
 
     // Punctuation
@@ -86,6 +121,8 @@ pub enum TokenKind {
     Gt,
     Le,
     Ge,
+    /// `?`: postfix `Result` error propagation (AX-048).
+    Question,
 
     // Layout
     Newline,
@@ -99,7 +136,8 @@ impl TokenKind {
         match self {
             TokenKind::Func => "`def` / `func`".to_string(),
             TokenKind::NativeFn => "`fn`".to_string(),
-            TokenKind::Struct => "`class` / `struct`".to_string(),
+            TokenKind::Class => "`class`".to_string(),
+            TokenKind::Struct => "`struct`".to_string(),
             TokenKind::Region => "`region`".to_string(),
             TokenKind::With => "`with`".to_string(),
             TokenKind::Pass => "`pass`".to_string(),
@@ -116,6 +154,11 @@ impl TokenKind {
             TokenKind::In => "`in`".to_string(),
             TokenKind::Break => "`break`".to_string(),
             TokenKind::Continue => "`continue`".to_string(),
+            TokenKind::Try => "`try`".to_string(),
+            TokenKind::Except => "`except`".to_string(),
+            TokenKind::Finally => "`finally`".to_string(),
+            TokenKind::Raise => "`raise`".to_string(),
+            TokenKind::Yield => "`yield`".to_string(),
             TokenKind::And => "`and`".to_string(),
             TokenKind::Or => "`or`".to_string(),
             TokenKind::Not => "`not`".to_string(),
@@ -168,6 +211,7 @@ impl TokenKind {
             TokenKind::Gt => "`>`".to_string(),
             TokenKind::Le => "`<=`".to_string(),
             TokenKind::Ge => "`>=`".to_string(),
+            TokenKind::Question => "`?`".to_string(),
             TokenKind::Newline => "a newline".to_string(),
             TokenKind::Indent => "an indent".to_string(),
             TokenKind::Dedent => "a dedent".to_string(),

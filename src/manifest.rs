@@ -11,6 +11,8 @@
 //! dialect = "compat"                    # optional; every target must declare this dialect
 //! opt = 2                               # optional; 0, 1, 2, 3 or "s" (default 2)
 //! targets = ["src/main.archx.lang"]     # optional; default: discover `src/`, then the root
+//! libs = ["m"]                          # optional; extra link libraries (`-l<name>`, AX-044)
+//! lib_dirs = ["lib"]                    # optional; linker search dirs (`-L<dir>`, AX-045)
 //!
 //! [profile.release]
 //! opt = 3                               # `archx build --profile release` uses this
@@ -51,8 +53,16 @@ pub struct Manifest {
     pub dialect: Option<Dialect>,
     /// `[package] opt` as a clang flag, when set.
     pub opt_level: Option<String>,
+    /// AX-044: `[package] libs`, extra libraries passed to the linker as `-l<name>`.
+    pub link_libs: Vec<String>,
+    /// AX-045: `[package] lib_dirs`, extra linker search directories passed as `-L<dir>`.
+    pub lib_dirs: Vec<String>,
     /// `[profile.<name>]` tables, by name.
     pub profiles: BTreeMap<String, Profile>,
+    /// `[dependencies]` entries: package name -> semver requirement string.
+    pub dependencies: BTreeMap<String, String>,
+    /// `[package] targets` was given explicitly (as opposed to auto-discovered).
+    pub targets_explicit: bool,
     /// Every source the build compiles, in build order, joined to the project root.
     pub targets: Vec<PathBuf>,
 }
@@ -107,16 +117,20 @@ pub fn load(source: &str, root: &Path) -> Result<Manifest, Diagnostic> {
             ))
         }
     };
-    let targets = match raw.targets {
-        Some((list, span)) => resolve_explicit(&list, span, root)?,
-        None => discover(root),
+    let (targets, targets_explicit) = match raw.targets {
+        Some((list, span)) => (resolve_explicit(&list, span, root)?, true),
+        None => (discover(root), false),
     };
     Ok(Manifest {
         name,
         version: raw.version.unwrap_or_else(|| "0.0.0".to_string()),
         dialect: raw.dialect.map(|(dialect, _)| dialect),
         opt_level: raw.opt_level,
+        link_libs: raw.link_libs.unwrap_or_default(),
+        lib_dirs: raw.lib_dirs.unwrap_or_default(),
         profiles: raw.profiles,
+        dependencies: raw.dependencies,
+        targets_explicit,
         targets,
     })
 }
@@ -378,10 +392,7 @@ fn parse_array(text: &str, line: usize, col: usize) -> Result<(Value, usize), Di
         offset += used;
         let ws = text[offset..].len() - text[offset..].trim_start().len();
         offset += ws;
-        match text[offset..].chars().next() {
-            Some(',') => offset += 1,
-            _ => {}
-        }
+        if let Some(',') = text[offset..].chars().next() { offset += 1 }
     }
     if !closed {
         return Err(malformed(line, col, "unterminated array (missing closing `]`)"));
@@ -426,7 +437,7 @@ fn parse_bool(text: &str, line: usize, col: usize) -> Result<(Value, usize), Dia
             let boundary = rest
                 .chars()
                 .next()
-                .map_or(true, |c| !c.is_ascii_alphanumeric() && c != '_' && c != '-');
+                .is_none_or(|c| !c.is_ascii_alphanumeric() && c != '_' && c != '-');
             if boundary {
                 return Ok((Value::Bool(value), word.len()));
             }
@@ -447,7 +458,12 @@ struct Raw {
     dialect: Option<(Dialect, Span)>,
     opt_level: Option<String>,
     targets: Option<(Vec<String>, Span)>,
+    /// AX-044: `[package] libs`, raw until `load` moves them onto `Manifest`.
+    link_libs: Option<Vec<String>>,
+    /// AX-045: `[package] lib_dirs`.
+    lib_dirs: Option<Vec<String>>,
     profiles: BTreeMap<String, Profile>,
+    dependencies: BTreeMap<String, String>,
 }
 
 /// Schema validation: every entry lands in a known table under a known key with the right type.
@@ -458,7 +474,10 @@ fn validate(entries: Vec<Entry>) -> Result<Raw, Diagnostic> {
         dialect: None,
         opt_level: None,
         targets: None,
+        link_libs: None,
+        lib_dirs: None,
         profiles: BTreeMap::new(),
+        dependencies: BTreeMap::new(),
     };
     for entry in entries {
         // Destructured, so the `&str` view used for matching borrows a local and the payload can
@@ -473,14 +492,14 @@ fn validate(entries: Vec<Entry>) -> Result<Raw, Diagnostic> {
         match path.as_slice() {
             ["package"] => validate_package(&mut raw, key, value, span)?,
             ["dependencies"] => {
-                // Recognised so the *shape* is stable, but resolution is a later work order —
-                // an entry we cannot honour must fail loudly, not be skipped.
-                return Err(Diagnostic::new(
-                    format!(
-                        "E0208: `[dependencies]` is reserved for the package-manager work order — Archx cannot fetch or link `{key}` yet; remove the entry to build now"
-                    ),
-                    span,
-                ));
+                if let Err(msg) = crate::registry::validate_package_name(&key) {
+                    return Err(Diagnostic::new(
+                        format!("E0207: `[dependencies]`: {msg}"),
+                        span,
+                    ));
+                }
+                let req = expect_string(&value, span, &format!("dependency `{key}`"))?;
+                raw.dependencies.insert(key, req);
             }
             ["profile", name] => validate_profile(&mut raw, name, key, value, span)?,
             ["profile"] => {
@@ -526,10 +545,36 @@ fn validate_package(raw: &mut Raw, key: String, value: Value, span: Span) -> Res
         "targets" => {
             raw.targets = Some((expect_string_array(&value, span, "`package.targets`")?, span));
         }
+        "libs" => {
+            let libs = expect_string_array(&value, span, "`package.libs`")?;
+            for lib in &libs {
+                if lib.is_empty() || lib.chars().any(|c| c.is_whitespace()) {
+                    return Err(Diagnostic::new(
+                        format!(
+                            "E0207: `package.libs` entries must be non-empty library names without whitespace, found `{lib}`"
+                        ),
+                        span,
+                    ));
+                }
+            }
+            raw.link_libs = Some(libs);
+        }
+        "lib_dirs" => {
+            let dirs = expect_string_array(&value, span, "`package.lib_dirs`")?;
+            for dir in &dirs {
+                if dir.is_empty() {
+                    return Err(Diagnostic::new(
+                        "E0207: `package.lib_dirs` entries must be non-empty directory paths",
+                        span,
+                    ));
+                }
+            }
+            raw.lib_dirs = Some(dirs);
+        }
         other => {
             return Err(Diagnostic::new(
                 format!(
-                    "E0206: unknown key `{other}` in `[package]` (expected `name`, `version`, `dialect`, `opt`, or `targets`)"
+                    "E0206: unknown key `{other}` in `[package]` (expected `name`, `version`, `dialect`, `opt`, `targets`, `libs`, or `lib_dirs`)"
                 ),
                 span,
             ));
@@ -788,14 +833,59 @@ mod tests {
     }
 
     #[test]
-    fn dependencies_are_recognised_but_deferred() {
+    fn dependencies_are_parsed_and_type_checked() {
+        let raw = validate(
+            parse_entries("[package]\nname = \"x\"\n[dependencies]\nfoo = \"1.0\"\nbar = \"^2.1\"\n")
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(raw.dependencies.get("foo").map(String::as_str), Some("1.0"));
+        assert_eq!(raw.dependencies.get("bar").map(String::as_str), Some("^2.1"));
+
         let err =
-            validate(parse_entries("[package]\nname = \"x\"\n[dependencies]\nfoo = \"1.0\"\n").unwrap())
+            validate(parse_entries("[package]\nname = \"x\"\n[dependencies]\nfoo = 1\n").unwrap())
                 .unwrap_err();
-        assert_eq!(err.code, Some(Code::UnsupportedManifest));
+        assert_eq!(err.code, Some(Code::ManifestTypeMismatch));
 
         let err = validate(parse_entries("[package]\nname = \"x\"\n[profile]\nopt = 3\n").unwrap())
             .unwrap_err();
         assert_eq!(err.code, Some(Code::UnknownManifestKey));
+    }
+
+    #[test]
+    fn package_libs_are_parsed_and_validated() {
+        let raw = validate(
+            parse_entries("[package]\nname = \"x\"\nlibs = [\"m\", \"helper\"]\n").unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            raw.link_libs,
+            Some(vec!["m".to_string(), "helper".to_string()])
+        );
+
+        let raw = validate(
+            parse_entries("[package]\nname = \"x\"\nlib_dirs = [\"lib\", \"vendor/out\"]\n").unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            raw.lib_dirs,
+            Some(vec!["lib".to_string(), "vendor/out".to_string()])
+        );
+        let err =
+            validate(parse_entries("[package]\nname = \"x\"\nlib_dirs = [\"\"]\n").unwrap())
+                .unwrap_err();
+        assert_eq!(err.code, Some(Code::ManifestTypeMismatch));
+        assert!(err.message.contains("non-empty"));
+
+        let err = validate(
+            parse_entries("[package]\nname = \"x\"\nlibs = [\"bad lib\"]\n").unwrap(),
+        )
+        .unwrap_err();
+        assert_eq!(err.code, Some(Code::ManifestTypeMismatch));
+        assert!(err.message.contains("without whitespace"));
+
+        let err =
+            validate(parse_entries("[package]\nname = \"x\"\nlibs = \"m\"\n").unwrap()).unwrap_err();
+        assert_eq!(err.code, Some(Code::ManifestTypeMismatch));
     }
 }

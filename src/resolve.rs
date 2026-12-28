@@ -44,11 +44,29 @@ pub(crate) struct ParsedModule {
 /// used by the driver for the root module and by the resolver for every module it discovers.
 /// `require_dialect` is the AX-029 project pin (the dialect and the manifest that pinned it);
 /// every module of a project must declare the same contract.
+///
+/// AX-067: this entry point parses a single-module program's root (`__name__` = `"__main__"`).
+/// The driver uses [`parse_module_file_as`] when the role is different — an imported module or a
+/// library crate root — and the resolver always parses dependencies with their dotted module
+/// name and `is_program_entry = false`.
 pub(crate) fn parse_module_file(
     path: &Path,
     dialect_override: Option<Dialect>,
     require_dialect: Option<&(Dialect, PathBuf)>,
     json: bool,
+) -> Result<ParsedModule, DriverError> {
+    parse_module_file_as(path, dialect_override, require_dialect, json, "__main__", true)
+}
+
+/// AX-067: as [`parse_module_file`], but with the module's statically-known `__name__` and
+/// whether it is the root program entry (only a `bin` root is).
+pub(crate) fn parse_module_file_as(
+    path: &Path,
+    dialect_override: Option<Dialect>,
+    require_dialect: Option<&(Dialect, PathBuf)>,
+    json: bool,
+    module_name: &str,
+    is_program_entry: bool,
 ) -> Result<ParsedModule, DriverError> {
     if !crate::has_valid_archx_extension(path) {
         return Err(DriverError::new(
@@ -112,7 +130,12 @@ pub(crate) fn parse_module_file(
         .tokenize()
         .map_err(|diagnostic| source_failure(&source, path, &diagnostic, json))?;
 
-    let mut module_parser = parser::Parser::new(tokens, spec.dialect);
+    let mut module_parser = parser::Parser::for_module(
+        tokens,
+        spec.dialect,
+        module_name,
+        is_program_entry,
+    );
     let mut program = module_parser
         .parse_program()
         .map_err(|diagnostic| source_failure(&source, path, &diagnostic, json))?;
@@ -154,12 +177,14 @@ pub(crate) fn resolve(
     dialect_override: Option<Dialect>,
     require_dialect: Option<&(Dialect, PathBuf)>,
     json: bool,
+    extra_roots: &[PathBuf],
 ) -> Result<Resolution, DriverError> {
     let mut graph = Graph {
         root_dir: root_path
             .parent()
             .map(|p| p.to_path_buf())
             .unwrap_or_else(|| PathBuf::from(".")),
+        extra_roots: extra_roots.to_vec(),
         dialect_override,
         require_dialect,
         json,
@@ -229,6 +254,9 @@ const BUNDLED_STDLIB: &[(&str, &str)] = &[
     ("std.math", include_str!("../stdlib/math.archx.lang")),
     ("std.time", include_str!("../stdlib/time.archx.lang")),
     ("std.io", include_str!("../stdlib/io.archx.lang")),
+    ("std.collections", include_str!("../stdlib/collections.archx.lang")),
+    ("std.string", include_str!("../stdlib/string.archx.lang")),
+    ("std.json", include_str!("../stdlib/json.archx.lang")),
 ];
 
 /// The Python-style bare names the bundled modules also answer to: `from math import sqrt` is the
@@ -297,6 +325,9 @@ fn bundled_stdlib_file(path: &[String]) -> Option<PathBuf> {
 
 struct Graph<'a> {
     root_dir: PathBuf,
+    /// AX-043: vendored package roots from `archx.lock` (`vendor/<pkg>/<ver>` and its `src/`),
+    /// appended after the importer and root directories so project sources shadow vendored ones.
+    extra_roots: Vec<PathBuf>,
     dialect_override: Option<Dialect>,
     require_dialect: Option<&'a (Dialect, PathBuf)>,
     json: bool,
@@ -339,7 +370,7 @@ impl Graph<'_> {
                     &node.path,
                     &Diagnostic::new(
                         format!(
-                            "E0507: module `{}` not found (looked for `{}` next to `{}` and in the project root `{}`; the bundled standard library provides `math`, `fs`, `sys`, `time`, and `io` — also spelled `std.math`, `std.fs`, `std.sys`, `std.time`, `std.io`)",
+                            "E0507: module `{}` not found (looked for `{}` next to `{}`, in the project root `{}`, and in vendored package roots; the bundled standard library provides `math`, `fs`, `sys`, `time`, `io`, `collections`, `string`, and `json` — also spelled `std.math`, `std.fs`, `std.sys`, `std.time`, `std.io`, `std.collections`, `std.string`, `std.json`)",
                             decl.path.join("."),
                             decl.path.join("/"),
                             node.path
@@ -408,12 +439,6 @@ impl Graph<'_> {
             let target_idx = match self.by_file.get(&file) {
                 Some(target) => *target,
                 None => {
-                    let parsed = parse_module_file(
-                        &file,
-                        self.dialect_override,
-                        self.require_dialect,
-                        self.json,
-                    )?;
                     // A bundled-stdlib import names its module canonically (`std.math`) even when
                     // written with the bare alias (`math`), so the module's symbols, its object
                     // cache key, and the `std.<name>`-gated runtime emission never depend on the
@@ -422,6 +447,16 @@ impl Graph<'_> {
                         Some(canonical) => canonical.to_string(),
                         None => decl.path.join("."),
                     };
+                    // AX-067: an imported module's `__name__` is its canonical dotted module name
+                    // (not `"__main__"`), and its `if __name__ == "__main__":` guard is false.
+                    let parsed = parse_module_file_as(
+                        &file,
+                        self.dialect_override,
+                        self.require_dialect,
+                        self.json,
+                        &dotted,
+                        false,
+                    )?;
                     self.push_node(file.clone(), dotted, parsed)
                 }
             };
@@ -459,6 +494,11 @@ impl Graph<'_> {
         let mut bases: Vec<PathBuf> = vec![importer_dir];
         if !bases.contains(&self.root_dir) {
             bases.push(self.root_dir.clone());
+        }
+        for extra in &self.extra_roots {
+            if !bases.contains(extra) {
+                bases.push(extra.clone());
+            }
         }
         for base in &bases {
             let dir = base.join(&rel);
@@ -732,7 +772,7 @@ mod tests {
     fn resolve_root(dir: &Path, entry: &str) -> Result<Resolution, DriverError> {
         let root_path = dir.join(entry);
         let parsed = parse_module_file(&root_path, None, None, false).unwrap();
-        resolve(&root_path, parsed, None, None, false)
+        resolve(&root_path, parsed, None, None, false, &[])
     }
 
     #[test]

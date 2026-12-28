@@ -233,9 +233,35 @@ impl Parser {
 
     pub(super) fn parse_struct(&mut self, is_pub: bool) -> Result<StructDef> {
         let span = self.peek().span;
-        self.expect(TokenKind::Struct, "`class` or `struct`")?;
+        let is_class = self.check(&TokenKind::Class);
+        if !is_class && !self.check(&TokenKind::Struct) {
+            return Err(self.error("expected `class` or `struct`"));
+        }
+        self.bump(); // `class` or `struct`
         let name = self.expect_ident("a class/struct name")?;
         let type_params = self.parse_type_params()?;
+        // AX-052: optional base list `class B(A):` / `class C(A, Trait):`.
+        let mut bases = Vec::new();
+        if self.check(&TokenKind::LParen) {
+            self.bump();
+            while !self.check(&TokenKind::RParen) {
+                let bspan = self.peek().span;
+                let base = self.expect_ident("a base class or trait name")?;
+                if bases.contains(&base) {
+                    return Err(Diagnostic::new(
+                        format!("duplicate base `{base}` in `{name}`"),
+                        bspan,
+                    ));
+                }
+                bases.push(base);
+                if self.check(&TokenKind::Comma) {
+                    self.bump();
+                } else {
+                    break;
+                }
+            }
+            self.expect(TokenKind::RParen, "`)` after the base list")?;
+        }
         self.expect(TokenKind::Colon, "`:`")?;
         self.expect(TokenKind::Newline, "a newline after class/struct header")?;
         self.expect(TokenKind::Indent, "an indented class/struct body")?;
@@ -252,7 +278,10 @@ impl Parser {
                 self.expect(TokenKind::Newline, "a newline after `pass`")?;
                 continue;
             }
-            if self.check(&TokenKind::Func) || self.check(&TokenKind::At) {
+            if self.check(&TokenKind::Func)
+                || self.check(&TokenKind::NativeFn)
+                || self.check(&TokenKind::At)
+            {
                 methods.push(self.parse_method(&name)?);
                 continue;
             }
@@ -264,6 +293,7 @@ impl Parser {
                 name: field_name,
                 ty,
                 default: None,
+                kind: ParamKind::Normal,
             });
         }
 
@@ -273,7 +303,7 @@ impl Parser {
                 fields = infer_fields_from_init(init_m);
             }
         }
-        if fields.is_empty() {
+        if fields.is_empty() && bases.is_empty() && methods.is_empty() {
             return Err(Diagnostic::new(
                 "class/struct must have at least one field",
                 span,
@@ -285,6 +315,172 @@ impl Parser {
             type_params,
             fields,
             methods,
+            bases,
+            is_class,
+            is_pub,
+            span,
+        })
+    }
+
+    /// AX-052: parses a `trait` / `protocol` / `interface` declaration. Methods have signatures
+    /// only: `def area(self) -> float` (optionally followed by `: pass` or `: ...`).
+    pub(super) fn parse_trait(&mut self, is_pub: bool) -> Result<TraitDef> {
+        let span = self.peek().span;
+        self.bump(); // `trait` / `protocol` / `interface`
+        let name = self.expect_ident("a trait name")?;
+        let mut bases = Vec::new();
+        if self.check(&TokenKind::LParen) {
+            self.bump();
+            while !self.check(&TokenKind::RParen) {
+                let bspan = self.peek().span;
+                let base = self.expect_ident("a parent trait name")?;
+                if bases.contains(&base) {
+                    return Err(Diagnostic::new(
+                        format!("duplicate parent trait `{base}` in `{name}`"),
+                        bspan,
+                    ));
+                }
+                bases.push(base);
+                if self.check(&TokenKind::Comma) {
+                    self.bump();
+                } else {
+                    break;
+                }
+            }
+            self.expect(TokenKind::RParen, "`)` after the parent trait list")?;
+        }
+        self.expect(TokenKind::Colon, "`:`")?;
+        self.expect(TokenKind::Newline, "a newline after trait header")?;
+        self.expect(TokenKind::Indent, "an indented trait body")?;
+
+        let mut methods = Vec::new();
+        loop {
+            self.skip_newlines();
+            if self.check(&TokenKind::Dedent) || self.check(&TokenKind::Eof) {
+                break;
+            }
+            if self.check(&TokenKind::Pass) {
+                self.bump();
+                self.expect(TokenKind::Newline, "a newline after `pass`")?;
+                continue;
+            }
+            if !self.check(&TokenKind::Func) && !self.check(&TokenKind::NativeFn) {
+                return Err(Diagnostic::new(
+                    "a trait body contains only method signatures (or `pass`)",
+                    self.peek().span,
+                ));
+            }
+            let mspan = self.peek().span;
+            self.bump(); // `def` / `fn`
+            let mname = self.expect_ident("a trait method name")?;
+            if methods.iter().any(|m: &TraitMethod| m.name == mname) {
+                return Err(Diagnostic::new(
+                    format!("method `{mname}` is declared more than once in trait `{name}`"),
+                    mspan,
+                ));
+            }
+            self.expect(TokenKind::LParen, "`(`")?;
+            if self.check(&TokenKind::RParen) {
+                return Err(Diagnostic::new(
+                    format!("trait method `{name}.{mname}` must take `self` as its first parameter"),
+                    mspan,
+                ));
+            }
+            let first = self.expect_ident("`self`")?;
+            if first != "self" {
+                return Err(Diagnostic::new(
+                    format!("trait method `{name}.{mname}` must name its first parameter `self`"),
+                    mspan,
+                ));
+            }
+            if self.check(&TokenKind::Colon) {
+                self.bump();
+                let t = self.parse_type()?;
+                if t != Type::Struct(name.clone()) && t != Type::Any {
+                    return Err(Diagnostic::new(
+                        format!("`self` in `{name}.{mname}` must have type `{name}`"),
+                        mspan,
+                    ));
+                }
+            }
+            let mut params = Vec::new();
+            while self.check(&TokenKind::Comma) {
+                self.bump();
+                if self.check(&TokenKind::RParen) {
+                    break;
+                }
+                let pname = self.expect_ident("a parameter name")?;
+                let pty = if self.check(&TokenKind::Colon) {
+                    self.bump();
+                    self.parse_type()?
+                } else {
+                    Type::Any
+                };
+                params.push(Param {
+                    name: pname,
+                    ty: pty,
+                    default: None,
+                    kind: ParamKind::Normal,
+                });
+            }
+            self.expect(TokenKind::RParen, "`)`")?;
+            let ret = if self.check(&TokenKind::Arrow) {
+                self.bump();
+                Some(self.parse_type()?)
+            } else if self.dialect == crate::dialect::Dialect::Compat {
+                // Pythonic protocol methods without a return annotation return a dynamic value.
+                Some(Type::Any)
+            } else {
+                None
+            };
+            // Optional stub marker: `: pass`, `: ...` (or a colon then indented `pass`/`...`).
+            if self.check(&TokenKind::Colon) {
+                self.bump();
+                if self.check(&TokenKind::Newline) {
+                    self.bump();
+                    if self.check(&TokenKind::Indent) {
+                        self.bump();
+                        while self.check(&TokenKind::Newline) {
+                            self.bump();
+                        }
+                        if self.check(&TokenKind::Pass) {
+                            self.bump();
+                        } else if self.check(&TokenKind::DotDot) {
+                            self.bump();
+                            if self.check(&TokenKind::Dot) {
+                                self.bump();
+                            }
+                        } else {
+                            return Err(Diagnostic::new(
+                                "a trait method has no body; write `pass` or `...` as its stub",
+                                self.peek().span,
+                            ));
+                        }
+                        self.skip_newlines();
+                        self.expect(TokenKind::Dedent, "the end of the trait method stub")?;
+                    }
+                } else if self.check(&TokenKind::Pass) {
+                    self.bump();
+                } else if self.check(&TokenKind::DotDot) {
+                    self.bump();
+                    if self.check(&TokenKind::Dot) {
+                        self.bump();
+                    }
+                }
+            }
+            self.expect(TokenKind::Newline, "a newline after the trait method signature")?;
+            methods.push(TraitMethod {
+                name: mname,
+                params,
+                ret,
+                span: mspan,
+            });
+        }
+        self.expect(TokenKind::Dedent, "the end of the trait body")?;
+        Ok(TraitDef {
+            name,
+            bases,
+            methods,
             is_pub,
             span,
         })
@@ -293,7 +489,14 @@ impl Parser {
     pub(super) fn parse_method(&mut self, struct_name: &str) -> Result<Func> {
         let safety = self.parse_decorators()?;
         let span = self.peek().span;
-        self.expect(TokenKind::Func, "`def`")?;
+        if self.check(&TokenKind::NativeFn) || self.check(&TokenKind::Func) {
+            self.bump();
+        } else {
+            return Err(Diagnostic::new(
+                "expected `def` or `fn` for a method",
+                span,
+            ));
+        }
         let name = self.expect_ident("a method name")?;
         let type_params = self.parse_type_params()?;
         self.expect(TokenKind::LParen, "`(`")?;
@@ -332,6 +535,7 @@ impl Parser {
             name: "self".to_string(),
             ty: self_ty,
             default: None,
+            kind: ParamKind::Normal,
         });
 
         while self.check(&TokenKind::Comma) {
@@ -357,6 +561,7 @@ impl Parser {
                 name: param_name,
                 ty,
                 default,
+                kind: ParamKind::Normal,
             });
         }
 
@@ -377,6 +582,12 @@ impl Parser {
         self.expect(TokenKind::Dedent, "the end of the method body")?;
         if body.is_empty() {
             return Err(Diagnostic::new("method body cannot be empty", span));
+        }
+        if crate::ast::stmts_contain_yield(&body) {
+            return Err(Diagnostic::new(
+                "generator methods are not supported yet; define a top-level generator function",
+                span,
+            ));
         }
         if !explicit_arrow && stmts_have_value_return(&body) {
             ret = Some(Type::Any);
@@ -571,8 +782,173 @@ impl Parser {
         Ok(safety)
     }
 
+    /// True when the next tokens are `extern "C" fn` (AX-044). `extern` stays an ordinary
+    /// identifier everywhere else, so a script variable named `extern` still parses; the string
+    /// literal plus `fn` makes the declaration unambiguous.
+    pub(super) fn is_extern_decl(&self) -> bool {
+        matches!(&self.peek().kind, TokenKind::Ident(k) if k == "extern")
+            && matches!(&self.peek_at(1).kind, TokenKind::Str(_))
+            && self.peek_at(2).kind == TokenKind::NativeFn
+    }
+
+    /// Parses a bodyless `@archx.unsafe("reason") extern "C" fn name(params) -> ret` declaration
+    /// (AX-044). The declaration ends at the newline; every parameter is `name: type` with an
+    /// optional trailing `@owned`/`@borrowed` ownership annotation (default borrowed). The
+    /// construct is native-only (`E0801`), and the `@archx.unsafe` marker is mandatory (`E0803`).
+    pub(super) fn parse_extern(
+        &mut self,
+        safety: crate::ast::SafetyOptOuts,
+    ) -> Result<crate::ast::ExternDecl> {
+        let span = self.peek().span;
+        self.bump(); // `extern`
+        let abi = match self.peek().kind.clone() {
+            TokenKind::Str(text) => {
+                self.bump();
+                text
+            }
+            _ => {
+                return Err(Diagnostic::new(
+                    "E0301: `extern` must name an ABI string after it: write `extern \"C\"`",
+                    span,
+                ))
+            }
+        };
+        if abi != "C" {
+            return Err(Diagnostic::new(
+                format!("E0301: unsupported extern ABI `{abi}`: only `extern \"C\"` is supported"),
+                span,
+            ));
+        }
+        if matches!(self.dialect, crate::dialect::Dialect::Compat) {
+            return Err(Diagnostic::new(
+                "`extern \"C\"` is native-only: a `compat` module promises CPython semantics and \
+                 cannot call raw C. Change the directive to `dialect=native`, or remove the \
+                 declaration. See `archx explain E0802`",
+                span,
+            ));
+        }
+        if safety.unsafe_proof.is_none() {
+            return Err(Diagnostic::new(
+                "E0803: `extern \"C\"` declarations require an `@archx.unsafe(\"reason\")` marker \
+                 on the same declaration: the reason is the proof obligation and is recorded in \
+                 the build manifest. See `archx explain E0803`",
+                span,
+            ));
+        }
+        self.expect(TokenKind::NativeFn, "`fn` after `extern \"C\"`")?;
+        let name = self.expect_ident("a function name")?;
+        if self.check(&TokenKind::LBracket) {
+            return Err(Diagnostic::new(
+                "E0301: an `extern \"C\"` declaration cannot have type parameters",
+                self.peek().span,
+            ));
+        }
+        self.expect(TokenKind::LParen, "`(`")?;
+        let mut params = Vec::new();
+        let mut param_owned = Vec::new();
+        if !self.check(&TokenKind::RParen) {
+            loop {
+                if self.check(&TokenKind::RParen) {
+                    break;
+                }
+                let pname = self.expect_ident("a parameter name")?;
+                if !self.check(&TokenKind::Colon) {
+                    return Err(Diagnostic::new(
+                        "E0301: an `extern \"C\"` parameter must declare its C type (`name: cstr`, `name: int`, ...)",
+                        self.peek().span,
+                    ));
+                }
+                self.bump(); // `:`
+                let ty = self.parse_type()?;
+                let mut owned = false;
+                if self.check(&TokenKind::At) {
+                    self.bump(); // `@`
+                    let ann_span = self.peek().span;
+                    let ann = self.expect_ident("an ownership annotation (`owned` or `borrowed`)")?;
+                    match ann.as_str() {
+                        "owned" => owned = true,
+                        "borrowed" => owned = false,
+                        other => {
+                            return Err(Diagnostic::new(
+                                format!(
+                                    "E0301: unknown ownership annotation `@{other}`: use `@owned` or `@borrowed`"
+                                ),
+                                ann_span,
+                            ))
+                        }
+                    }
+                    if owned && !matches!(ty, Type::CStr | Type::Ptr) {
+                        return Err(Diagnostic::new(
+                            "E0301: `@owned` only applies to `cstr` or `ptr` parameters (the C \
+                             function cannot take ownership of a scalar)",
+                            ann_span,
+                        ));
+                    }
+                }
+                if self.check(&TokenKind::Eq) {
+                    return Err(Diagnostic::new(
+                        "E0301: an `extern \"C\"` parameter cannot have a default value",
+                        self.peek().span,
+                    ));
+                }
+                params.push(Param {
+                    name: pname,
+                    ty,
+                    default: None,
+                    kind: ParamKind::Normal,
+                });
+                param_owned.push(owned);
+                if self.check(&TokenKind::Comma) {
+                    self.bump();
+                } else {
+                    break;
+                }
+            }
+        }
+        self.expect(TokenKind::RParen, "`)`")?;
+        let ret = if self.check(&TokenKind::Arrow) {
+            self.bump();
+            Some(self.parse_type()?)
+        } else {
+            None
+        };
+        match &self.peek().kind {
+            TokenKind::Newline => {
+                self.bump();
+            }
+            TokenKind::Eof => {}
+            TokenKind::Semicolon => {
+                self.bump();
+            }
+            other => {
+                return Err(Diagnostic::new(
+                    format!(
+                        "E0301: an `extern \"C\"` declaration is bodyless and ends at the newline, found {}",
+                        other.describe()
+                    ),
+                    self.peek().span,
+                ))
+            }
+        }
+        Ok(crate::ast::ExternDecl {
+            name,
+            params,
+            ret,
+            param_owned,
+            safety,
+            span,
+        })
+    }
+
     pub(super) fn parse_func(&mut self) -> Result<Func> {
         let safety = self.parse_decorators()?;
+        self.parse_func_after_decorators(safety)
+    }
+
+    pub(super) fn parse_func_after_decorators(
+        &mut self,
+        safety: crate::ast::SafetyOptOuts,
+    ) -> Result<Func> {
         let span = self.peek().span;
 
         let is_pub = self.is_pub_fn();
@@ -584,9 +960,7 @@ impl Parser {
         // per-keyword behavioral split to enforce). `fn` is the idiomatic native spelling,
         // `def`/`func` the compat one, and `pub fn` additionally exports the symbol to other
         // modules (AX-031): it gets external linkage and a module-qualified ABI name in codegen.
-        if self.check(&TokenKind::NativeFn) {
-            self.bump();
-        } else if self.check(&TokenKind::Func) {
+        if self.check(&TokenKind::NativeFn) || self.check(&TokenKind::Func) {
             self.bump();
         } else {
             return Err(Diagnostic::new("`def` or `fn`", span));
@@ -602,37 +976,131 @@ impl Parser {
         self.expect(TokenKind::LParen, "`(`")?;
 
         let mut params = Vec::new();
+        // AX-054: Python parameter grammar. Normal positional-or-keyword parameters come first;
+        // `*name` (or bare `*`) switches to keyword-only parameters; `**name` must be last.
+        let mut kw_only_mode = false;
+        let mut seen_varargs = false;
+        let mut seen_kwargs = false;
+        let mut bare_star = false;
+        let mut kwonly_after_bare = false;
         if !self.check(&TokenKind::RParen) {
             loop {
                 if self.check(&TokenKind::RParen) {
                     break;
                 }
-                let param_name = self.expect_ident("a parameter name")?;
-                let ty = if self.check(&TokenKind::Colon) {
-                    self.bump();
-                    self.parse_type()?
+                if seen_kwargs {
+                    return Err(Diagnostic::new(
+                        "parameter cannot follow `**kwargs`",
+                        self.peek().span,
+                    ));
+                }
+                if self.check(&TokenKind::StarStar) {
+                    let star_span = self.peek().span;
+                    self.bump(); // `**`
+                    let param_name = self.expect_ident("a `**kwargs` parameter name")?;
+                    let ty = if self.check(&TokenKind::Colon) {
+                        self.bump();
+                        self.parse_type()?
+                    } else {
+                        Type::Any
+                    };
+                    if self.check(&TokenKind::Eq) {
+                        return Err(Diagnostic::new(
+                            "a `**kwargs` parameter cannot have a default value",
+                            star_span,
+                        ));
+                    }
+                    params.push(Param {
+                        name: param_name,
+                        ty,
+                        default: None,
+                        kind: ParamKind::KwArgs,
+                    });
+                    seen_kwargs = true;
+                } else if self.check(&TokenKind::Star) {
+                    let star_span = self.peek().span;
+                    self.bump(); // `*`
+                    if self.check(&TokenKind::Comma) || self.check(&TokenKind::RParen) {
+                        // Bare `*`: the following parameters are keyword-only.
+                        if seen_varargs || kw_only_mode {
+                            return Err(Diagnostic::new(
+                                "only one `*` separator is allowed in a parameter list",
+                                star_span,
+                            ));
+                        }
+                        kw_only_mode = true;
+                        bare_star = true;
+                    } else {
+                        if seen_varargs || kw_only_mode {
+                            return Err(Diagnostic::new(
+                                "`*args` must appear before keyword-only parameters",
+                                star_span,
+                            ));
+                        }
+                        let param_name = self.expect_ident("a `*args` parameter name")?;
+                        let ty = if self.check(&TokenKind::Colon) {
+                            self.bump();
+                            self.parse_type()?
+                        } else {
+                            Type::Any
+                        };
+                        if self.check(&TokenKind::Eq) {
+                            return Err(Diagnostic::new(
+                                "a `*args` parameter cannot have a default value",
+                                star_span,
+                            ));
+                        }
+                        params.push(Param {
+                            name: param_name,
+                            ty,
+                            default: None,
+                            kind: ParamKind::VarArgs,
+                        });
+                        seen_varargs = true;
+                        kw_only_mode = true;
+                    }
                 } else {
-                    Type::Any
-                };
-                // `def f(a: int, b: int = 3)` — an optional trailing default.
-                let default = if self.check(&TokenKind::Eq) {
-                    self.bump();
-                    Some(self.parse_expr()?)
-                } else {
-                    None
-                };
-                params.push(Param {
-                    name: param_name,
-                    ty,
-                    default,
-                });
-
+                    let param_name = self.expect_ident("a parameter name")?;
+                    let ty = if self.check(&TokenKind::Colon) {
+                        self.bump();
+                        self.parse_type()?
+                    } else {
+                        Type::Any
+                    };
+                    // `def f(a: int, b: int = 3)` - an optional trailing default.
+                    let default = if self.check(&TokenKind::Eq) {
+                        self.bump();
+                        Some(self.parse_expr()?)
+                    } else {
+                        None
+                    };
+                    let kind = if kw_only_mode {
+                        if bare_star {
+                            kwonly_after_bare = true;
+                        }
+                        ParamKind::KwOnly
+                    } else {
+                        ParamKind::Normal
+                    };
+                    params.push(Param {
+                        name: param_name,
+                        ty,
+                        default,
+                        kind,
+                    });
+                }
                 if self.check(&TokenKind::Comma) {
                     self.bump();
                 } else {
                     break;
                 }
             }
+        }
+        if bare_star && !kwonly_after_bare {
+            return Err(Diagnostic::new(
+                "bare `*` must be followed by at least one keyword-only parameter",
+                span,
+            ));
         }
 
         self.expect(TokenKind::RParen, "`)`")?;
@@ -658,7 +1126,15 @@ impl Parser {
         if body.is_empty() {
             return Err(Diagnostic::new("function body cannot be empty", span));
         }
-        if !explicit_arrow && name != "main" && stmts_have_value_return(&body) {
+        let is_generator = crate::ast::stmts_contain_yield(&body);
+        if is_generator && explicit_arrow && ret != Some(Type::Any) {
+            return Err(Diagnostic::new(
+                "a generator function yields values, so it returns a generator object: omit the \
+                 return annotation (or annotate `any`) instead of declaring a concrete return type",
+                span,
+            ));
+        }
+        if !explicit_arrow && name != "main" && (stmts_have_value_return(&body) || is_generator) {
             ret = Some(Type::Any);
         }
 

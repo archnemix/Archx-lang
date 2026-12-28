@@ -2,12 +2,154 @@
 //! comprehensions, and explicit type arguments. Methods on `Parser`.
 use super::*;
 
+type ParsedCallArgs = (Vec<Expr>, Vec<(String, Expr, Span)>);
+
 impl Parser {
+    /// Parses a call argument list (the opening `(` has already been consumed). Returns the
+    /// positional arguments (with `*expr` wrapped as `ExprKind::Starred`) and keyword entries
+    /// (with `**expr` encoded as the synthetic keyword name `"**"`). Consumes the closing `)`.
+    pub(super) fn parse_call_args(&mut self, allow_comp: bool) -> Result<ParsedCallArgs> {
+        let mut pos_args = Vec::new();
+        let mut kw_args = Vec::new();
+        if !self.check(&TokenKind::RParen) {
+            loop {
+                if self.check(&TokenKind::RParen) {
+                    break;
+                }
+                if self.check(&TokenKind::StarStar) {
+                    let kw_span = self.peek().span;
+                    self.bump(); // `**`
+                    let val = self.parse_expr()?;
+                    kw_args.push(("**".to_string(), val, kw_span));
+                } else if self.check(&TokenKind::Star) {
+                    let star_span = self.peek().span;
+                    self.bump(); // `*`
+                    let inner = self.parse_expr()?;
+                    pos_args.push(Expr {
+                        kind: ExprKind::Starred(Box::new(inner)),
+                        origin: self.tag(star_span),
+                    });
+                } else if matches!(&self.peek().kind, TokenKind::Ident(_))
+                    && self.peek_at(1).kind == TokenKind::Eq
+                {
+                    let kw_span = self.peek().span;
+                    let kw = self.expect_ident("keyword argument name")?;
+                    self.bump(); // `=`
+                    let val = self.parse_expr()?;
+                    kw_args.push((kw, val, kw_span));
+                } else {
+                    if !kw_args.is_empty() {
+                        return Err(Diagnostic::new(
+                            "positional argument cannot follow keyword argument",
+                            self.peek().span,
+                        ));
+                    }
+                    let first_arg = self.parse_expr()?;
+                    if allow_comp
+                        && pos_args.is_empty()
+                        && kw_args.is_empty()
+                        && self.check(&TokenKind::For)
+                    {
+                        let arg_span = first_arg.span;
+                        let clauses = self.parse_comp_clauses()?;
+                        pos_args.push(Expr {
+                            kind: ExprKind::GenExpr {
+                                elt: Box::new(first_arg),
+                                clauses,
+                            },
+                            origin: self.tag(arg_span),
+                        });
+                        break;
+                    }
+                    pos_args.push(first_arg);
+                }
+                if self.check(&TokenKind::Comma) {
+                    self.bump();
+                } else {
+                    break;
+                }
+            }
+        }
+        self.expect(TokenKind::RParen, "`)`")?;
+        Ok((pos_args, kw_args))
+    }
+
+    /// Tokenizes and parses one expression embedded in an f-string (field or nested format spec).
+    fn parse_fstr_subexpr(&self, text: &str, span: Span) -> Result<Expr> {
+        let sub_tokens = crate::lexer::Lexer::new(text)
+            .tokenize()
+            .map_err(|d| Diagnostic::new(format!("in f-string: {}", d.message), span))?;
+        let mut sub = Parser::new(sub_tokens, self.dialect);
+        sub.module_name = self.module_name.clone();
+        sub.is_program_entry = self.is_program_entry;
+        sub.depth = self.depth;
+        let expr = sub
+            .parse_expr()
+            .map_err(|d| Diagnostic::new(format!("in f-string: {}", d.message), span))?;
+        sub.skip_newlines();
+        if !sub.check(&TokenKind::Eof) {
+            return Err(Diagnostic::new(
+                format!(
+                    "unexpected token {} inside f-string expression",
+                    sub.peek().kind.describe()
+                ),
+                span,
+            ));
+        }
+        Ok(expr)
+    }
+
     pub(super) fn parse_expr(&mut self) -> Result<Expr> {
         self.enter_depth()?;
-        let res = self.parse_if_expr();
+        let res = if self.check(&TokenKind::Yield) {
+            self.parse_yield_expr()
+        } else {
+            self.parse_if_expr()
+        };
         self.depth -= 1;
         res
+    }
+
+    /// AX-051: `yield [expr]` / `yield from expr`. Lowered to a synthetic call node that codegen
+    /// intercepts inside generator functions.
+    fn parse_yield_expr(&mut self) -> Result<Expr> {
+        let span = self.peek().span;
+        self.bump(); // `yield`
+        if matches!(&self.peek().kind, TokenKind::Ident(k) if k == "from") {
+            self.bump(); // `from`
+            let inner = self.parse_expr()?;
+            return Ok(Expr {
+                kind: ExprKind::Call {
+                    name: crate::ast::YIELD_FROM_CALL.to_string(),
+                    args: vec![inner],
+                },
+                origin: self.tag(span),
+            });
+        }
+        let bare = matches!(
+            self.peek().kind,
+            TokenKind::Newline
+                | TokenKind::Semicolon
+                | TokenKind::RParen
+                | TokenKind::RBracket
+                | TokenKind::RBrace
+                | TokenKind::Comma
+                | TokenKind::Colon
+                | TokenKind::Eof
+                | TokenKind::Dedent
+        );
+        let args = if bare {
+            Vec::new()
+        } else {
+            vec![self.parse_expr()?]
+        };
+        Ok(Expr {
+            kind: ExprKind::Call {
+                name: crate::ast::YIELD_CALL.to_string(),
+                args,
+            },
+            origin: self.tag(span),
+        })
     }
 
     // Python inline conditional (`then_expr if cond else else_expr`) and `lambda`
@@ -53,6 +195,7 @@ impl Parser {
                     name: pname,
                     ty,
                     default: None,
+                    kind: ParamKind::Normal,
                 });
                 if self.check(&TokenKind::Comma) {
                     self.bump();
@@ -76,6 +219,7 @@ impl Parser {
                     name: pname,
                     ty: Type::Any,
                     default: None,
+                    kind: ParamKind::Normal,
                 });
                 if self.check(&TokenKind::Comma) {
                     self.bump();
@@ -644,54 +788,7 @@ impl Parser {
                 let member = self.expect_ident("a field or method name after `.`")?;
                 if self.check(&TokenKind::LParen) {
                     self.bump();
-                    let mut pos_args = Vec::new();
-                    let mut kw_args = Vec::new();
-                    if !self.check(&TokenKind::RParen) {
-                        loop {
-                            if self.check(&TokenKind::RParen) {
-                                break;
-                            }
-                            if matches!(&self.peek().kind, TokenKind::Ident(_))
-                                && self.peek_at(1).kind == TokenKind::Eq
-                            {
-                                let kw_span = self.peek().span;
-                                let kw = self.expect_ident("keyword argument name")?;
-                                self.bump(); // `=`
-                                let val = self.parse_expr()?;
-                                kw_args.push((kw, val, kw_span));
-                            } else {
-                                if !kw_args.is_empty() {
-                                    return Err(Diagnostic::new(
-                                        "positional argument cannot follow keyword argument",
-                                        self.peek().span,
-                                    ));
-                                }
-                                let first_arg = self.parse_expr()?;
-                                if pos_args.is_empty()
-                                    && kw_args.is_empty()
-                                    && self.check(&TokenKind::For)
-                                {
-                                    let arg_span = first_arg.span;
-                                    let clauses = self.parse_comp_clauses()?;
-                                    pos_args.push(Expr {
-                                        kind: ExprKind::GenExpr {
-                                            elt: Box::new(first_arg),
-                                            clauses,
-                                        },
-                                        origin: self.tag(arg_span),
-                                    });
-                                    break;
-                                }
-                                pos_args.push(first_arg);
-                            }
-                            if self.check(&TokenKind::Comma) {
-                                self.bump();
-                            } else {
-                                break;
-                            }
-                        }
-                    }
-                    self.expect(TokenKind::RParen, "`)`")?;
+                    let (pos_args, kw_args) = self.parse_call_args(true)?;
                     expr = if kw_args.is_empty() {
                         Expr {
                             kind: ExprKind::MethodCall {
@@ -724,25 +821,33 @@ impl Parser {
             } else if self.check(&TokenKind::LParen) {
                 let span = self.peek().span;
                 self.bump();
-                let mut args = Vec::new();
-                if !self.check(&TokenKind::RParen) {
-                    loop {
-                        if self.check(&TokenKind::RParen) {
-                            break;
-                        }
-                        args.push(self.parse_expr()?);
-                        if self.check(&TokenKind::Comma) {
-                            self.bump();
-                        } else {
-                            break;
-                        }
-                    }
+                let (args, kw_args) = self.parse_call_args(false)?;
+                if !kw_args.is_empty() {
+                    return Err(Diagnostic::new(
+                        "keyword arguments are not supported when calling a computed callee expression; bind it to a name first",
+                        span,
+                    ));
                 }
-                self.expect(TokenKind::RParen, "`)`")?;
                 expr = Expr {
                     kind: ExprKind::CallExpr {
                         callee: Box::new(expr),
                         args,
+                    },
+                    origin: self.tag(span),
+                };
+            } else if self.check(&TokenKind::Question) {
+                let span = self.peek().span;
+                self.bump();
+                if matches!(self.dialect, crate::dialect::Dialect::Compat) {
+                    return Err(Diagnostic::new(
+                        "`?` is native-only: compat modules raise Python exceptions; use `try`/`except` \
+                         or switch the directive to `dialect=native` (see `archx explain E0802`)",
+                        span,
+                    ));
+                }
+                expr = Expr {
+                    kind: ExprKind::Try {
+                        expr: Box::new(expr),
                     },
                     origin: self.tag(span),
                 };
@@ -812,39 +917,59 @@ impl Parser {
             TokenKind::FStr(raw_parts) => {
                 self.bump();
                 let mut parts = Vec::with_capacity(raw_parts.len());
-                for (is_expr, text) in raw_parts {
-                    if !is_expr {
-                        parts.push(FStrPart::Lit(text));
-                    } else {
-                        let (body, spec) = match text.find('\u{1}') {
-                            Some(i) => (text[..i].to_string(), Some(text[i + 1..].to_string())),
-                            None => (text.clone(), None),
-                        };
-                        let text = body;
-                        let sub_tokens = crate::lexer::Lexer::new(&text).tokenize().map_err(|d| {
-                            Diagnostic::new(format!("in f-string: {}", d.message), span)
-                        })?;
-                        let mut sub = Parser::new(sub_tokens, self.dialect);
-                        sub.depth = self.depth;
-                        let expr = sub.parse_expr().map_err(|d| {
-                            Diagnostic::new(format!("in f-string: {}", d.message), span)
-                        })?;
-                        sub.skip_newlines();
-                        if !sub.check(&TokenKind::Eof) {
+                for part in raw_parts {
+                    let field = match part {
+                        FStrTokenPart::Lit(text) => {
+                            parts.push(FStrPart::Lit(text));
+                            continue;
+                        }
+                        FStrTokenPart::Field(field) => field,
+                    };
+                    let expr = self.parse_fstr_subexpr(&field.expr, span)?;
+                    let conversion = match field.conv {
+                        Some('r') => Some(FStrConv::Repr),
+                        Some('s') => Some(FStrConv::Str),
+                        Some('a') => Some(FStrConv::Ascii),
+                        Some(other) => {
                             return Err(Diagnostic::new(
-                                format!(
-                                    "unexpected token {} inside f-string expression",
-                                    sub.peek().kind.describe()
-                                ),
+                                format!("invalid f-string conversion `!{other}`"),
                                 span,
-                            ));
+                            ))
                         }
-                        match spec {
-                            Some(spec) if !spec.is_empty() => {
-                                parts.push(FStrPart::Spec { expr, spec })
+                        None => None,
+                    };
+                    let spec = match field.spec {
+                        None => None,
+                        Some(raw) => {
+                            let raw_parts =
+                                crate::lexer::split_format_spec_template(&raw).map_err(|msg| {
+                                    Diagnostic::new(
+                                        format!("in f-string format spec: {msg}"),
+                                        span,
+                                    )
+                                })?;
+                            let mut sparts = Vec::with_capacity(raw_parts.len());
+                            for (is_expr, text) in raw_parts {
+                                if is_expr {
+                                    sparts.push(FStrSpecPart::Expr(
+                                        self.parse_fstr_subexpr(&text, span)?,
+                                    ));
+                                } else {
+                                    sparts.push(FStrSpecPart::Lit(text));
+                                }
                             }
-                            _ => parts.push(FStrPart::Expr(expr)),
+                            Some(sparts)
                         }
+                    };
+                    if conversion.is_none() && spec.is_none() && field.debug.is_none() {
+                        parts.push(FStrPart::Expr(expr));
+                    } else {
+                        parts.push(FStrPart::Formatted {
+                            expr,
+                            conversion,
+                            spec,
+                            debug: field.debug,
+                        });
                     }
                 }
                 Ok(Expr {
@@ -857,54 +982,7 @@ impl Parser {
                 let explicit_targs = self.try_parse_explicit_type_args();
                 if self.check(&TokenKind::LParen) {
                     self.bump();
-                    let mut pos_args = Vec::new();
-                    let mut kw_args = Vec::new();
-                    if !self.check(&TokenKind::RParen) {
-                        loop {
-                            if self.check(&TokenKind::RParen) {
-                                break;
-                            }
-                            if matches!(&self.peek().kind, TokenKind::Ident(_))
-                                && self.peek_at(1).kind == TokenKind::Eq
-                            {
-                                let kw_span = self.peek().span;
-                                let kw = self.expect_ident("keyword argument name")?;
-                                self.bump(); // `=`
-                                let val = self.parse_expr()?;
-                                kw_args.push((kw, val, kw_span));
-                            } else {
-                                if !kw_args.is_empty() {
-                                    return Err(Diagnostic::new(
-                                        "positional argument cannot follow keyword argument",
-                                        self.peek().span,
-                                    ));
-                                }
-                                let first_arg = self.parse_expr()?;
-                                if pos_args.is_empty()
-                                    && kw_args.is_empty()
-                                    && self.check(&TokenKind::For)
-                                {
-                                    let arg_span = first_arg.span;
-                                    let clauses = self.parse_comp_clauses()?;
-                                    pos_args.push(Expr {
-                                        kind: ExprKind::GenExpr {
-                                            elt: Box::new(first_arg),
-                                            clauses,
-                                        },
-                                        origin: self.tag(arg_span),
-                                    });
-                                    break;
-                                }
-                                pos_args.push(first_arg);
-                            }
-                            if self.check(&TokenKind::Comma) {
-                                self.bump();
-                            } else {
-                                break;
-                            }
-                        }
-                    }
-                    self.expect(TokenKind::RParen, "`)`")?;
+                    let (pos_args, kw_args) = self.parse_call_args(true)?;
                     if let Some(type_args) = explicit_targs {
                         Ok(Expr {
                             kind: ExprKind::CallGeneric {
@@ -934,8 +1012,12 @@ impl Parser {
                         })
                     }
                 } else if name == "__name__" {
+                    // AX-067: `__name__` is statically known per module. Record the source span
+                    // so the top-level entry-guard folder can distinguish this from a literal,
+                    // then fold it to the module's name string (no runtime global/compare).
+                    self.name_refs.insert((span.line, span.col));
                     Ok(Expr {
-                        kind: ExprKind::Str("__main__".to_string()),
+                        kind: ExprKind::Str(self.module_name.clone()),
                         origin: self.tag(span),
                     })
                 } else {

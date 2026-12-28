@@ -9,7 +9,7 @@
 //!
 //! The transforms:
 //!   * the module gains the `# archx: dialect=native, version=1` directive;
-//!   * `def` -> `func`, `class` -> `struct` (with `__init__` folded into the field list when it
+//!   * `def` -> `fn`, `class` -> `struct` (with `__init__` folded into the field list when it
 //!     is pure `self.x = x` boilerplate);
 //!   * the first binding of a name in a scope becomes `let name = ...` (`let name: T = ...` when
 //!     the source carried an annotation); later assignments stay bare;
@@ -21,13 +21,18 @@
 //!
 //! The report (stderr) lists semantics that *change* under the native contract rather than
 //! refuse outright: bool repr (`True` -> `true`), byte-based string indexing, big-int trapping,
-//! and type-changing rebinds (which native boxes as `any`).
+//! and type-changing rebinds (which native boxes as `any`). Constructs with no native meaning at
+//! all (`try`/`except`/`finally`, `raise`, dynamic namespace/introspection builtins such as
+//! `eval`) are collected as *refusals*: the CLI prints them and exits nonzero without writing a
+//! broken translation.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+
+mod infer;
 
 use crate::ast::{
-    AssignTarget, BinOp, CompClause, EnumDef, Expr, ExprKind, FStrPart, Func, MatchCase, Param,
-    Pattern, Program, Stmt, StmtKind, StructDef, Type, UnOp,
+    AssignTarget, BinOp, CompClause, EnumDef, Expr, ExprKind, FStrConv, FStrPart, FStrSpecPart,
+    Func, MatchCase, Param, ParamKind, Pattern, Program, Stmt, StmtKind, StructDef, Type, UnOp,
 };
 use crate::diag::Diagnostic;
 
@@ -44,21 +49,63 @@ pub struct MigrationNote {
 pub struct Migration {
     pub source: String,
     pub notes: Vec<MigrationNote>,
+    /// Constructs that have no native translation at all. A non-empty list means the caller must
+    /// refuse the migration (nonzero exit, do not write the partial translation).
+    pub refusals: Vec<MigrationNote>,
 }
+
+/// Python builtin calls that the native dialect does not provide. A local/user definition with
+/// the same name shadows the builtin and is not refused.
+const UNTRANSLATABLE_CALLS: &[&str] = &[
+    "eval",
+    "exec",
+    "compile",
+    "globals",
+    "locals",
+    "vars",
+    "getattr",
+    "setattr",
+    "delattr",
+    "hasattr",
+    "__import__",
+    "breakpoint",
+    "dir",
+    "callable",
+    "iter",
+    "next",
+    "open",
+    "format",
+    "id",
+    "hash",
+    "repr",
+    "ascii",
+    "reversed",
+];
 
 /// Parse `source` as the compat dialect and re-emit it as a native-dialect module.
 pub fn migrate_to_native(source: &str) -> Result<Migration, Diagnostic> {
     let tokens = crate::lexer::Lexer::new(source).tokenize()?;
     let mut parser = crate::parser::Parser::new(tokens, crate::dialect::Dialect::Compat);
     let program = parser.parse_program()?;
+    let signatures = infer::infer_program(&program);
     let mut migrator = Migrator {
         notes: Vec::new(),
+        refusals: Vec::new(),
         scopes: Vec::new(),
+        user_defs: program
+            .funcs
+            .iter()
+            .filter(|f| f.name != "__archx_user_main")
+            .map(|f| f.name.clone())
+            .collect(),
+        signatures,
+        current_locals: HashMap::new(),
     };
     let source = migrator.emit_program(&program);
     Ok(Migration {
         source,
         notes: migrator.notes,
+        refusals: migrator.refusals,
     })
 }
 
@@ -113,9 +160,16 @@ impl LitKind {
 
 struct Migrator {
     notes: Vec<MigrationNote>,
+    refusals: Vec<MigrationNote>,
     /// Lexical scopes for `let` insertion: each maps a name to the last literal shape we saw it
     /// bound to, so a type-changing rebind can be called out.
     scopes: Vec<HashMap<String, LitKind>>,
+    /// User-defined function names, which shadow Python builtins during refusal analysis.
+    user_defs: HashSet<String>,
+    /// Whole-program conservative type inference for signatures/locals.
+    signatures: infer::Signatures,
+    /// Stable inferred types of the locals in the function currently being emitted.
+    current_locals: HashMap<String, Type>,
 }
 
 impl Migrator {
@@ -125,6 +179,28 @@ impl Migrator {
             col: expr_span.col,
             message: message.into(),
         });
+    }
+
+    fn refuse(&mut self, span: crate::diag::Span, message: impl Into<String>) {
+        self.refusals.push(MigrationNote {
+            line: span.line,
+            col: span.col,
+            message: message.into(),
+        });
+    }
+
+    /// Record a construct the native dialect cannot express. Deduplicated by (line, col, message)
+    /// so a construct reached through a rewrite is reported once.
+    fn refuse_call(&mut self, name: &str, span: crate::diag::Span) {
+        if !UNTRANSLATABLE_CALLS.contains(&name) || self.user_defs.contains(name) {
+            return;
+        }
+        self.refuse(
+            span,
+            format!(
+                "`{name}(...)` has no native equivalent (E0502); rewrite it before migrating or keep the module compat"
+            ),
+        );
     }
 
     fn push_scope(&mut self) {
@@ -192,7 +268,7 @@ impl Migrator {
 
         for c in &program.consts {
             sep(&mut out, &mut first);
-            let ty = c.ty.as_ref().map(|t| type_native(t));
+            let ty = c.ty.as_ref().map(type_native);
             match ty {
                 Some(t) => out.push_str(&format!("{}: {} = {}\n", c.name, t, self.expr(&c.value))),
                 None => out.push_str(&format!("{} = {}\n", c.name, self.expr(&c.value))),
@@ -211,12 +287,19 @@ impl Migrator {
             if f.name == "main" && has_user_main {
                 // Script wrapper: emit the body at module level.
                 self.push_scope();
+                let prev_locals = std::mem::take(&mut self.current_locals);
+                self.current_locals = self
+                    .signatures
+                    .locals("main")
+                    .cloned()
+                    .unwrap_or_default();
                 for stmt in &f.body {
                     self.emit_stmt(&mut out, stmt, 0);
                 }
+                self.current_locals = prev_locals;
                 self.pop_scope();
             } else {
-                self.emit_func(&mut out, f, None);
+                self.emit_func(&mut out, f, None, true);
             }
         }
         self.pop_scope();
@@ -250,28 +333,47 @@ impl Migrator {
                 continue; // the field list above already says everything
             }
             out.push('\n');
-            self.emit_func(out, m, Some(&s.name));
+            self.emit_func(out, m, Some(&s.name), true);
         }
     }
 
-    fn emit_func(&mut self, out: &mut String, f: &Func, struct_name: Option<&str>) {
+    fn emit_func(
+        &mut self,
+        out: &mut String,
+        f: &Func,
+        struct_name: Option<&str>,
+        allow_infer: bool,
+    ) {
+        let key = allow_infer.then(|| infer::func_key(struct_name, &f.name));
+        let inferred_params: Vec<Option<Type>> = match &key {
+            Some(k) => (0..f.params.len())
+                .map(|i| self.signatures.param(k, i).cloned())
+                .collect(),
+            None => vec![None; f.params.len()],
+        };
+        let params = f
+            .params
+            .iter()
+            .enumerate()
+            .map(|(i, p)| self.param(p, inferred_params.get(i).and_then(|t| t.as_ref())))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let inferred_ret = key.as_ref().and_then(|k| self.signatures.ret(k).cloned());
+        let ret_ty: Option<Type> = match &f.ret {
+            Some(t) if *t != Type::Any => Some(t.clone()),
+            Some(_) => inferred_ret.or(Some(Type::Any)),
+            None => inferred_ret,
+        };
+        let ret = ret_ty
+            .as_ref()
+            .map(|t| format!(" -> {}", type_native(t)))
+            .unwrap_or_default();
         let name = if f.name == "__archx_user_main" {
             "main"
         } else {
             f.name.as_str()
         };
-        let params = f
-            .params
-            .iter()
-            .map(|p| self.param(p))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let ret = f
-            .ret
-            .as_ref()
-            .map(|t| format!(" -> {}", type_native(t)))
-            .unwrap_or_default();
-        let header = format!("func {name}({params}){ret}:");
+        let header = format!("fn {name}({params}){ret}:");
         if struct_name.is_some() {
             out.push_str(&indent_block(&header, 1));
         } else {
@@ -283,6 +385,11 @@ impl Migrator {
         for p in &f.params {
             self.bind_name(&p.name);
         }
+        let prev_locals = std::mem::take(&mut self.current_locals);
+        self.current_locals = key
+            .as_ref()
+            .and_then(|k| self.signatures.locals(k).cloned())
+            .unwrap_or_default();
         let level = if struct_name.is_some() { 2 } else { 1 };
         if f.body.is_empty() {
             out.push_str(&indent_block("pass", level));
@@ -291,14 +398,25 @@ impl Migrator {
         for stmt in &f.body {
             self.emit_stmt(out, stmt, level);
         }
+        self.current_locals = prev_locals;
         self.pop_scope();
     }
 
-    fn param(&mut self, p: &Param) -> String {
+    fn param(&mut self, p: &Param, inferred: Option<&Type>) -> String {
         if p.name == "self" {
             return "self".to_string();
         }
-        let mut s = format!("{}: {}", p.name, type_native(&p.ty));
+        let prefix = match p.kind {
+            ParamKind::VarArgs => "*",
+            ParamKind::KwArgs => "**",
+            ParamKind::Normal | ParamKind::KwOnly => "",
+        };
+        let ty = if p.ty == Type::Any {
+            inferred.unwrap_or(&p.ty)
+        } else {
+            &p.ty
+        };
+        let mut s = format!("{prefix}{}: {}", p.name, type_native(ty));
         if let Some(default) = &p.default {
             s.push_str(&format!(" = {}", self.expr(default)));
         }
@@ -318,7 +436,17 @@ impl Migrator {
                         type_native(t),
                         self.expr(value)
                     )),
-                    None => out.push_str(&format!("{pad}let {name} = {}\n", self.expr(value))),
+                    None => {
+                        let inferred = self.current_locals.get(name).cloned();
+                        let v = self.expr(value);
+                        match inferred {
+                            Some(t) => out.push_str(&format!(
+                                "{pad}let {name}: {} = {v}\n",
+                                type_native(&t)
+                            )),
+                            None => out.push_str(&format!("{pad}let {name} = {v}\n")),
+                        }
+                    }
                 }
             }
             StmtKind::Assign { target, op, value } => {
@@ -328,7 +456,13 @@ impl Migrator {
                         if let Some(op) = op {
                             out.push_str(&format!("{pad}{name} {}= {v}\n", op.symbol()));
                         } else if self.bind(name, value, stmt.span) {
-                            out.push_str(&format!("{pad}let {name} = {v}\n"));
+                            match self.current_locals.get(name).cloned() {
+                                Some(t) => out.push_str(&format!(
+                                    "{pad}let {name}: {} = {v}\n",
+                                    type_native(&t)
+                                )),
+                                None => out.push_str(&format!("{pad}let {name} = {v}\n")),
+                            }
                         } else {
                             out.push_str(&format!("{pad}{name} = {v}\n"));
                         }
@@ -455,6 +589,7 @@ impl Migrator {
                 iter,
                 start,
                 body,
+                else_body,
             } => {
                 match start {
                     Some(s) => out.push_str(&format!(
@@ -472,12 +607,14 @@ impl Migrator {
                 self.bind_name(elem_var);
                 self.emit_block_scoped(out, body, level);
                 self.pop_scope();
+                self.emit_else_chain(out, else_body, level);
             }
             StmtKind::ForDictItems {
                 key_var,
                 val_var,
                 dict,
                 body,
+                else_body,
             } => {
                 out.push_str(&format!(
                     "{pad}for {key_var}, {val_var} in {}.items():\n",
@@ -488,8 +625,14 @@ impl Migrator {
                 self.bind_name(val_var);
                 self.emit_block_scoped(out, body, level);
                 self.pop_scope();
+                self.emit_else_chain(out, else_body, level);
             }
-            StmtKind::ForZip { vars, iters, body } => {
+            StmtKind::ForZip {
+                vars,
+                iters,
+                body,
+                else_body,
+            } => {
                 let its = iters
                     .iter()
                     .map(|i| self.expr(i))
@@ -502,8 +645,14 @@ impl Migrator {
                 }
                 self.emit_block_scoped(out, body, level);
                 self.pop_scope();
+                self.emit_else_chain(out, else_body, level);
             }
-            StmtKind::ForTupleUnpack { vars, iter, body } => {
+            StmtKind::ForTupleUnpack {
+                vars,
+                iter,
+                body,
+                else_body,
+            } => {
                 out.push_str(&format!(
                     "{pad}for {} in {}:\n",
                     vars.join(", "),
@@ -515,6 +664,7 @@ impl Migrator {
                 }
                 self.emit_block_scoped(out, body, level);
                 self.pop_scope();
+                self.emit_else_chain(out, else_body, level);
             }
             StmtKind::Match { subject, cases } => {
                 out.push_str(&format!("{pad}match {}:\n", self.expr(subject)));
@@ -525,6 +675,54 @@ impl Migrator {
             StmtKind::Region { body } => {
                 out.push_str(&format!("{pad}with region:\n"));
                 self.emit_block(out, body, level);
+            }
+            StmtKind::Raise { exc } => {
+                self.refuse(
+                    stmt.span,
+                    "`raise` is compat-only and has no native translation (E0801); native reports failures with `Result[T, E]` or traps",
+                );
+                match exc {
+                    Some(e) => out.push_str(&format!("{pad}raise {}\n", self.expr(e))),
+                    None => out.push_str(&format!("{pad}raise\n")),
+                }
+            }
+            StmtKind::Try {
+                body,
+                handlers,
+                else_body,
+                finally_body,
+            } => {
+                let tuple_handler = handlers.iter().any(|h| h.types.len() > 1);
+                let message = if tuple_handler {
+                    "`try`/`except (A, B)` uses a tuple exception handler and is compat-only (E0801); native reports failures with `Result[T, E]` or traps"
+                } else {
+                    "`try`/`except`/`finally` is compat-only and has no native translation (E0801); native reports failures with `Result[T, E]` or traps"
+                };
+                self.refuse(stmt.span, message);
+                out.push_str(&format!("{pad}try:\n"));
+                self.emit_block(out, body, level);
+                for h in handlers {
+                    // Python 3 requires parentheses around a tuple of exception types.
+                    let head = match h.types.len() {
+                        0 => String::new(),
+                        1 => format!(" {}", h.types[0]),
+                        _ => format!(" ({})", h.types.join(", ")),
+                    };
+                    let bind = match &h.name {
+                        Some(n) => format!(" as {n}"),
+                        None => String::new(),
+                    };
+                    out.push_str(&format!("{pad}except{head}{bind}:\n"));
+                    self.emit_block(out, &h.body, level);
+                }
+                if let Some(eb) = else_body {
+                    out.push_str(&format!("{pad}else:\n"));
+                    self.emit_block(out, eb, level);
+                }
+                if let Some(fb) = finally_body {
+                    out.push_str(&format!("{pad}finally:\n"));
+                    self.emit_block(out, fb, level);
+                }
             }
             StmtKind::Assert { cond, msg } => match msg {
                 Some(m) => out.push_str(&format!(
@@ -543,6 +741,17 @@ impl Migrator {
             StmtKind::Global { .. } | StmtKind::Pass => out.push_str(&format!("{pad}pass\n")),
             StmtKind::Break => out.push_str(&format!("{pad}break\n")),
             StmtKind::Continue => out.push_str(&format!("{pad}continue\n")),
+            StmtKind::LocalFunc(func) => {
+                self.bind_name(&func.name);
+                self.user_defs.insert(func.name.clone());
+                let mut rendered = String::new();
+                self.emit_func(&mut rendered, func, None, false);
+                for line in rendered.lines() {
+                    out.push_str(&pad);
+                    out.push_str(line);
+                    out.push('\n');
+                }
+            }
         }
     }
 
@@ -653,11 +862,38 @@ impl Migrator {
                             s.push_str(&self.expr(e));
                             s.push('}');
                         }
-                        FStrPart::Spec { expr: e, spec } => {
+                        FStrPart::Formatted {
+                            expr: e,
+                            conversion,
+                            spec,
+                            debug,
+                        } => {
                             s.push('{');
                             s.push_str(&self.expr(e));
-                            s.push(':');
-                            s.push_str(spec);
+                            if debug.is_some() {
+                                s.push('=');
+                            }
+                            if let Some(conv) = conversion {
+                                s.push('!');
+                                s.push(match conv {
+                                    FStrConv::Repr => 'r',
+                                    FStrConv::Str => 's',
+                                    FStrConv::Ascii => 'a',
+                                });
+                            }
+                            if let Some(sparts) = spec {
+                                s.push(':');
+                                for sp in sparts {
+                                    match sp {
+                                        FStrSpecPart::Lit(text) => s.push_str(text),
+                                        FStrSpecPart::Expr(e) => {
+                                            s.push('{');
+                                            s.push_str(&self.expr(e));
+                                            s.push('}');
+                                        }
+                                    }
+                                }
+                            }
                             s.push('}');
                         }
                     }
@@ -716,6 +952,10 @@ impl Migrator {
             }
             ExprKind::GenExpr { elt, clauses } => {
                 format!("{} {}", self.expr(elt), self.comp_clauses(clauses))
+            }
+            ExprKind::Closure { .. } => {
+                // Compiler-synthesized closure values never come from user source.
+                "None".to_string()
             }
             ExprKind::Lambda { params, body } => {
                 let names = params
@@ -784,13 +1024,17 @@ impl Migrator {
                 name,
                 pos_args,
                 kw_args,
-            } => format!("{}({})", name, self.kw_args(pos_args, kw_args)),
+            } => {
+                self.refuse_call(name, expr.span);
+                format!("{}({})", name, self.kw_args(pos_args, kw_args))
+            }
             ExprKind::CallGeneric {
                 name,
                 type_args,
                 pos_args,
                 kw_args,
             } => {
+                self.refuse_call(name, expr.span);
                 let tys = type_args
                     .iter()
                     .map(type_native)
@@ -801,6 +1045,10 @@ impl Migrator {
             ExprKind::CallExpr { callee, args } => {
                 format!("{}({})", self.expr_prec(callee, PREC_ATOM), self.args(args))
             }
+            ExprKind::Try { expr: inner } => {
+                format!("{}?", self.expr_prec(inner, PREC_ATOM))
+            }
+            ExprKind::Starred(inner) => format!("*{}", self.expr(inner)),
             ExprKind::IfExpr {
                 then_expr,
                 cond,
@@ -850,7 +1098,11 @@ impl Migrator {
     fn kw_args(&mut self, pos: &[Expr], kw: &[(String, Expr, crate::diag::Span)]) -> String {
         let mut parts = pos.iter().map(|a| self.expr(a)).collect::<Vec<_>>();
         for (name, value, _) in kw {
-            parts.push(format!("{name}={}", self.expr(value)));
+            if name == "**" {
+                parts.push(format!("**{}", self.expr(value)));
+            } else {
+                parts.push(format!("{name}={}", self.expr(value)));
+            }
         }
         parts.join(", ")
     }
@@ -861,6 +1113,7 @@ impl Migrator {
         if name == "__archx_user_main" {
             return format!("main({})", self.args(args));
         }
+        self.refuse_call(name, span);
         // `list(range(...))` is the canonical compat materialization; emit the comprehension
         // directly instead of `list([i for i in range(...)])`.
         if name == "list" && args.len() == 1 {
@@ -1039,16 +1292,27 @@ fn type_native(ty: &Type) -> String {
         Type::Dict(k, v) => format!("dict[{}, {}]", type_native(k), type_native(v)),
         Type::Set(elem) => format!("set[{}]", type_native(elem)),
         Type::Optional(inner) => format!("{} | None", type_native(inner)),
+        Type::Result { ok, err } => {
+            format!("Result[{}, {}]", type_native(ok), type_native(err))
+        }
         Type::Int | Type::BigInt => "int".to_string(),
         Type::Float => "float".to_string(),
         Type::Bool => "bool".to_string(),
         Type::Str => "str".to_string(),
+        Type::Ptr => "ptr".to_string(),
+        Type::CStr => "cstr".to_string(),
+        Type::Exception => "Exception".to_string(),
         Type::Void => "None".to_string(),
         Type::Any => "any".to_string(),
         Type::Struct(name) | Type::Enum(name) => name.clone(),
         Type::GenericInst { name, args } => format!(
             "{name}[{}]",
             args.iter().map(type_native).collect::<Vec<_>>().join(", ")
+        ),
+        Type::Fn { params, ret } => format!(
+            "Fn[[{}], {}]",
+            params.iter().map(type_native).collect::<Vec<_>>().join(", "),
+            type_native(ret)
         ),
     }
 }

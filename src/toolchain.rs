@@ -10,6 +10,382 @@ use std::sync::atomic::Ordering;
 
 use super::*;
 
+/// AX-101: the five built-in build profiles, in `--help` order.
+pub(super) const BUILTIN_PROFILES: [&str; 5] = ["debug", "release", "hardened", "pgo", "bolt"];
+
+/// AX-101: whether `name` names one of the built-in profiles (plus AX-098 sanitizer profiles).
+pub(super) fn is_builtin_profile(name: &str) -> bool {
+    BUILTIN_PROFILES.contains(&name) || crate::sanitizer::Sanitizer::is_profile_name(name)
+}
+
+/// AX-101: the validated toolchain defaults a built-in profile contributes to a build.
+///
+/// Flags are chosen per target because a flag accepted by clang for one architecture is a hard
+/// error on another (`-fcf-protection=full` is x86-only) and because the ELF link hardening
+/// (`-pie`, RELRO) is meaningless or rejected on PE/Mach-O. Unsafe optimization flags
+/// (`-ffast-math`, `-Ofast`, `-march=native`, ...) are deliberately absent.
+pub(super) struct BuiltinProfile {
+    /// Default optimisation level; a manifest `[profile.<name>] opt` or CLI `-O` may override it.
+    pub opt_level: &'static str,
+    /// Extra flags passed to every clang compile step (object, temp object, single-file).
+    pub compile_flags: Vec<String>,
+    /// Extra flags passed to every clang link step.
+    pub link_flags: Vec<String>,
+    /// Needs instrumented PGO profile data (resolved per target by `--pgo=use`, AX-090).
+    pub requires_pgo: bool,
+    /// Needs a post-link `llvm-bolt` pass (`-Wl,--emit-relocs` + BOLT).
+    pub requires_bolt: bool,
+    /// AX-097: IR-level hardening properties emitted by codegen (clang attributes/module flags).
+    pub hardening: codegen::Hardening,
+}
+
+/// AX-101/AX-097: the default flag set for a built-in profile on `target`.
+pub(super) fn builtin_profile(name: &str, target: target::Target) -> Option<BuiltinProfile> {
+    match name {
+        "debug" => Some(BuiltinProfile {
+            opt_level: "-O0",
+            // DWARF line info is only emitted once codegen carries debug metadata (AX-105);
+            // passing `-g` now is still the right debug default for clang and never changes
+            // observable program behaviour.
+            compile_flags: vec!["-g".to_string()],
+            link_flags: Vec::new(),
+            requires_pgo: false,
+            requires_bolt: false,
+            hardening: codegen::Hardening::default(),
+        }),
+        "release" => Some(BuiltinProfile {
+            // -O2 is the measured safe baseline (docs/OPTIMIZATION_AB.md); -O3 and LTO stay
+            // explicit opt-ins (`-O3`, `--lto=thin|full`).
+            opt_level: "-O2",
+            compile_flags: Vec::new(),
+            link_flags: Vec::new(),
+            requires_pgo: false,
+            requires_bolt: false,
+            hardening: codegen::Hardening::default(),
+        }),
+        "hardened" => {
+            // AX-097: the hardened profile is opt-in and target-aware. The IR-visible switches
+            // (`sspstrong`, `cf-protection-*`, `probe-stack`, `hidden`, branch protection) are
+            // emitted by codegen::Hardening from the same `target`; the clang flags below record
+            // the intent in every compile/link command and keep the driver honest about which
+            // mechanisms apply where.
+            //
+            // Deliberately absent:
+            // * `-fsanitize=*` / `-fsanitize-minimal-runtime`: Clang's UBSan is a C/C++ frontend
+            //   pass; on textual `.ll` input these flags instrument nothing (verified: identical
+            //   output with and without them) and the minimal runtime is not available in every
+            //   toolchain (the zig wrapper cannot link it on Windows). Archx already lowers every
+            //   language `int` operation to trapping checks (AX-002); `Hardening::integer_traps`
+            //   records that contract and the proof registry keeps any elided op proven.
+            // * `-fstack-protector-strong` / `-fcf-protection=full` / `-fstack-clash-protection`
+            //   are accepted on the targets below but do not reach `.ll` input; codegen emits the
+            //   effective IR attributes/module flags. They stay on the command line for
+            //   diagnostics/toolchain parity.
+            // * `-fcf-protection=full` is x86-only and not used by macOS; `-fstack-clash-protection`
+            //   is ELF/Linux-only (zig warns it is unused on Windows/macOS); `-mbranch-protection`
+            //   is the AArch64 Linux equivalent; `-pie`/RELRO are ELF link properties; Windows PE
+            //   defaults to ASLR/NX and macOS defaults to PIE.
+            let hardening = codegen::Hardening::hardened(target);
+            let mut compile_flags = Vec::new();
+            let mut link_flags = Vec::new();
+            if hardening.stack_protector {
+                compile_flags.push("-fstack-protector-strong".to_string());
+            }
+            if hardening.cf_protection {
+                compile_flags.push("-fcf-protection=full".to_string());
+            }
+            if hardening.branch_protection {
+                compile_flags.push("-mbranch-protection=standard".to_string());
+            }
+            if hardening.stack_clash {
+                compile_flags.push("-fstack-clash-protection".to_string());
+            }
+            if hardening.fortify_source {
+                // C-header fortification is a no-op for hand-written IR (Archx has its own
+                // bounds checks); kept where glibc defines it so linked C helpers/tooling share
+                // the expected macro contract.
+                compile_flags.push("-D_FORTIFY_SOURCE=2".to_string());
+            }
+            if hardening.hidden_visibility && target.os != crate::target::Os::Windows {
+                // PE/COFF has no ELF-style default visibility; codegen's `hidden` linkage still
+                // keeps Archx-internal symbols non-exported on every target.
+                compile_flags.push("-fvisibility=hidden".to_string());
+            }
+            if hardening.pie {
+                compile_flags.push("-fPIE".to_string());
+                link_flags.push("-pie".to_string());
+                link_flags.push("-Wl,-z,relro,-z,now".to_string());
+            }
+            Some(BuiltinProfile {
+                opt_level: "-O2",
+                compile_flags,
+                link_flags,
+                requires_pgo: false,
+                requires_bolt: false,
+                hardening,
+            })
+        }
+        "pgo" => Some(BuiltinProfile {
+            opt_level: "-O2",
+            compile_flags: Vec::new(),
+            link_flags: Vec::new(),
+            requires_pgo: true,
+            requires_bolt: false,
+            hardening: codegen::Hardening::default(),
+        }),
+        "bolt" => Some(BuiltinProfile {
+            opt_level: "-O2",
+            compile_flags: Vec::new(),
+            // BOLT rewrites a linked ELF and needs relocation entries preserved for the pass.
+            link_flags: if target.os == crate::target::Os::Linux {
+                vec!["-Wl,--emit-relocs".to_string()]
+            } else {
+                Vec::new()
+            },
+            requires_pgo: false,
+            requires_bolt: true,
+            hardening: codegen::Hardening::default(),
+        }),
+        _ => None,
+    }
+}
+
+/// AX-101: the external post-link optimizer and profile data a `bolt` build needs.
+#[derive(Debug, Clone)]
+pub(super) struct BoltConfig {
+    pub tool: PathBuf,
+    pub profile: PathBuf,
+}
+
+/// AX-101: finds `llvm-bolt` (`ARCHX_BOLT`, then PATH candidates).
+pub(super) fn find_bolt() -> Option<PathBuf> {
+    if let Ok(path) = env::var("ARCHX_BOLT") {
+        if !path.is_empty() {
+            return Some(PathBuf::from(path));
+        }
+    }
+    for name in [
+        "llvm-bolt",
+        "llvm-bolt-21",
+        "llvm-bolt-20",
+        "llvm-bolt-19",
+        "llvm-bolt-18",
+        "llvm-bolt-17",
+        "llvm-bolt-16",
+        "llvm-bolt-15",
+    ] {
+        if let Ok(output) = Command::new(name).arg("--version").output() {
+            if output.status.success() {
+                return Some(PathBuf::from(name));
+            }
+        }
+    }
+    None
+}
+
+/// AX-101: runs the `bolt` post-link pass, replacing `output` atomically on success.
+///
+/// No shell is involved, every argument is a separate `Command` argument, ICF is never enabled,
+/// and the temporary file is removed on failure so a failed pass never leaves a half-written
+/// executable behind.
+pub(super) fn apply_bolt(output: &Path, bolt: &BoltConfig) -> DriverResult<()> {
+    let file_name = output
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_else(|| "archx-bolt".to_string());
+    let temp = output.with_file_name(format!("{file_name}.bolt.tmp"));
+    let _ = fs::remove_file(&temp);
+    let status = Command::new(&bolt.tool)
+        .arg(output)
+        .arg("-o")
+        .arg(&temp)
+        .arg(format!("-data={}", bolt.profile.display()))
+        .arg("-reorder-blocks=ext-tsp")
+        .arg("-reorder-functions=hfsort+")
+        .status();
+    match status {
+        Ok(status) if status.success() && temp.is_file() => {}
+        Ok(status) if status.success() => {
+            let _ = fs::remove_file(&temp);
+            return Err(DriverError::new(
+                error_codes::Code::ToolchainFailed,
+                format!(
+                    "`{}` reported success but wrote no BOLT output for `{}`",
+                    bolt.tool.display(),
+                    output.display()
+                ),
+            ));
+        }
+        Ok(_) => {
+            let _ = fs::remove_file(&temp);
+            return Err(DriverError::new(
+                error_codes::Code::ToolchainFailed,
+                format!(
+                    "`{}` failed to optimize `{}` with profile `{}`",
+                    bolt.tool.display(),
+                    output.display(),
+                    bolt.profile.display()
+                ),
+            ));
+        }
+        Err(error) => {
+            let _ = fs::remove_file(&temp);
+            return Err(DriverError::new(
+                error_codes::Code::ToolchainFailed,
+                format!("failed to run `{}`: {error}", bolt.tool.display()),
+            ));
+        }
+    }
+    #[cfg(unix)]
+    if let Ok(metadata) = fs::metadata(output) {
+        let _ = fs::set_permissions(&temp, metadata.permissions());
+    }
+    if let Err(error) = fs::rename(&temp, output) {
+        let _ = fs::remove_file(&temp);
+        return Err(DriverError::new(
+            error_codes::Code::TemporaryFileFailed,
+            format!(
+                "cannot replace `{}` with the BOLT-optimized binary: {error}",
+                output.display()
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// AX-101/AX-090: the object-cache component for profile/PGO flags, keeping e.g. a hardened
+/// object, an instrumented PGO object, and a plain `-O2` object from sharing a cache slot. The
+/// PGO profile content fingerprint is part of the salt, so re-merging a profile at the same path
+/// invalidates cached objects. Empty for the default flag set so existing `O2`/`O2-lto-thin`
+/// cache layout stays unchanged.
+fn compile_flag_suffix(options: &CompileOptions) -> String {
+    let pgo_salt = options
+        .pgo
+        .as_ref()
+        .map(|plan| plan.cache_salt.as_str())
+        .unwrap_or("");
+    if options.compile_flags.is_empty() && !options.hardening.is_hardened() && pgo_salt.is_empty() {
+        return String::new();
+    }
+    let joined = format!(
+        "{}\0{}\0{pgo_salt}",
+        options.compile_flags.join("\0"),
+        options.hardening.summary()
+    );
+    format!("-p{:016x}", interface::fnv1a64(&joined))
+}
+
+/// Adds the profile's compile flags to a clang invocation.
+fn add_compile_flags(cmd: &mut Command, options: &CompileOptions) {
+    for flag in &options.compile_flags {
+        cmd.arg(flag);
+    }
+}
+
+/// Adds the profile's link flags to a clang invocation.
+fn add_link_flags(cmd: &mut Command, options: &CompileOptions) {
+    for flag in &options.link_flags {
+        cmd.arg(flag);
+    }
+}
+
+/// AX-097: prints the exact clang argv when `ARCHX_TRACE=1` so CI/users can audit which
+/// hardening flags reached the toolchain (no shell, one argument per token).
+fn trace_clang_command(cmd: &Command) {
+    let enabled = matches!(
+        env::var("ARCHX_TRACE").as_deref(),
+        Ok("1") | Ok("true") | Ok("yes")
+    );
+    if !enabled {
+        return;
+    }
+    let mut line = format!("[archx] clang: {}", cmd.get_program().to_string_lossy());
+    for arg in cmd.get_args() {
+        line.push(' ');
+        line.push_str(&arg.to_string_lossy());
+    }
+    eprintln!("{line}");
+}
+
+/// AX-097: runs a clang command while capturing stderr, forwarding it to the user, and turning a
+/// failure into a profile/target-aware diagnostic instead of a bare "clang failed".
+///
+/// This is what makes an unsupported hardening flag diagnose honestly: the user sees clang's
+/// own error plus which profile flags/target were requested and the supported fallback
+/// (`--profile release`), rather than a silent no-op or an unexplained E0007.
+pub(super) fn run_clang_command(
+    cmd: &mut Command,
+    options: &CompileOptions,
+    what: &str,
+) -> Result<(), String> {
+    trace_clang_command(cmd);
+    let program = cmd.get_program().to_string_lossy().to_string();
+    let output = cmd.output().map_err(|error| {
+        let mut msg = format!("failed to run `{program}`: {error}");
+        if options.hardening.is_hardened() {
+            msg.push_str("; the `hardened` profile needs a working clang/LLVM (or use `--profile release`)");
+        }
+        msg
+    })?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if !stdout.is_empty() {
+        print!("{stdout}");
+    }
+    if !stderr.is_empty() {
+        eprint!("{stderr}");
+        if !stderr.ends_with('\n') {
+            eprintln!();
+        }
+    }
+    if output.status.success() {
+        return Ok(());
+    }
+    let mut msg = format!("{what} failed for target `{}`", options.target.name());
+    let mut flags: Vec<&str> = options.compile_flags.iter().map(String::as_str).collect();
+    flags.extend(options.link_flags.iter().map(String::as_str));
+    if !flags.is_empty() {
+        msg.push_str(&format!(" with profile flags [{}]", flags.join(" ")));
+    }
+    if options.hardening.is_hardened() {
+        msg.push_str(
+            "; the `hardened` profile needs a clang/LLVM that accepts its hardening flags and \
+             IR attributes (sspstrong, CET/BTI/probe-stack module flags, PIE). If this toolchain \
+             cannot apply them, build with `--profile release` instead",
+        );
+    }
+    let tail = stderr
+        .lines()
+        .rev()
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or("")
+        .trim();
+    if !tail.is_empty() {
+        let short: String = tail.chars().take(240).collect();
+        msg.push_str(&format!(" — clang: {short}"));
+    }
+    Err(msg)
+}
+
+/// AX-090: adds the PGO link-step arguments (runtime linking for generate, LTO profile use,
+/// and the optional explicit `ARCHX_PGO_RUNTIME` archive) to a separate link command.
+fn add_pgo_link_args(cmd: &mut Command, options: &CompileOptions) {
+    let Some(plan) = &options.pgo else {
+        return;
+    };
+    if let Some(flag) = &plan.generate_flag {
+        // clang's driver adds compiler-rt's profile runtime when linking with the generate flag.
+        cmd.arg(flag);
+    } else if options.lto.enabled() {
+        if let Some(flag) = &plan.use_flag {
+            cmd.arg(flag);
+        }
+    }
+    if let Some(runtime) = &plan.runtime_lib {
+        cmd.arg(runtime);
+    }
+}
+
 /// Compiles one module's IR to an object file in the cache — or reuses the cached object when
 /// the key (transitive-closure source hash + opt level) already has one (AX-012: a rebuild is
 /// byte-stable, so a cache hit is safe). A failed compile never leaves a partial object behind.
@@ -29,9 +405,20 @@ pub(super) fn compile_object(
         // AX-035: the LTO mode joins the opt level in the cache path — a bitcode object and a
         // finished object for the same source must never be mistaken for one another.
         .join(format!(
-            "{}{}",
+            "{}{}{}{}{}",
             options.opt_level.trim_start_matches('-'),
-            options.lto.cache_suffix()
+            options.lto.cache_suffix(),
+            if options.crate_type == library::CrateType::Cdylib {
+                "-pic"
+            } else {
+                ""
+            },
+            if options.target != crate::target::Target::host() {
+                format!("-{}", options.target.name())
+            } else {
+                String::new()
+            },
+            compile_flag_suffix(options)
         ));
     fs::create_dir_all(&cache_dir).map_err(|error| {
         DriverError::new(
@@ -58,73 +445,314 @@ pub(super) fn compile_object(
     let ir_path = write_exclusive_temp_ir(ir)
         .map_err(|message| DriverError::new(error_codes::Code::TemporaryFileFailed, message))?;
     let mut compile = Command::new(&clang);
+    for arg in crate::target::clang_target_args(options.target, options.sysroot.as_ref()) {
+        compile.arg(arg);
+    }
     compile
         .arg(&ir_path)
         .arg(&options.opt_level)
         .arg("-ffp-contract=off")
         .arg("-Wno-override-module");
+    add_compile_flags(&mut compile, options);
     if options.lto.enabled() {
         // AX-035: emit a bitcode object so the link step's LTO pipeline can see this module.
         compile.arg(options.lto.clang_flag());
     }
-    let status = compile.arg("-c").arg("-o").arg(&object).status();
+    if options.crate_type == library::CrateType::Cdylib && !options.target.is_windows() {
+        // AX-045: a shared-library object must be position independent on ELF/Mach-O.
+        compile.arg("-fPIC");
+    }
+    let status = run_clang_command(
+        compile.arg("-c").arg("-o").arg(&object),
+        options,
+        &format!("clang failed to compile module `{}`", module.dotted),
+    );
     let _ = fs::remove_file(&ir_path);
     match status {
-        Ok(status) if status.success() => Ok(object),
-        Ok(_) => {
+        Ok(()) => Ok(object),
+        Err(detail) => {
             let _ = fs::remove_file(&object); // never cache a partial object
             Err(DriverError::new(
                 error_codes::Code::ToolchainFailed,
-                format!("clang failed to compile module `{}`", module.dotted),
+                format!(
+                    "{detail}{}",
+                    pgo::compile_failure_hint(options.pgo.as_ref())
+                ),
             ))
         }
-        Err(error) => Err(DriverError::new(
-            error_codes::Code::ToolchainFailed,
-            format!("failed to run `{}`: {error}", clang.display()),
-        )),
     }
+}
+
+/// AX-012: normalises the non-deterministic fields of a linked PE/COFF image.
+///
+/// LLVM/zig's COFF pipeline stamps the PE header with a hash derived from the input/output paths
+/// and writes a `.buildid` section holding the CodeView RSDS record (GUID + PDB path + repeated
+/// timestamp). Two identical builds from different temp/IR paths or output names therefore differ
+/// even though every instruction and datum is identical. Zeroing the header timestamp and the
+/// `.buildid` payload (and clearing its debug-directory entry) makes the artifact byte-stable; the
+/// compiler does not emit source-level debug metadata yet (AX-105), so no useful debugger payload
+/// is lost. On MSVC-targeted hosts `-Wl,/Brepro` makes the linker do the same natively; this pass
+/// also covers the zig-clang/MinGW linkers that ignore that switch.
+pub(super) fn normalize_windows_pe(path: &Path) -> std::io::Result<()> {
+    let mut data = fs::read(path)?;
+    if data.len() < 0x40 || &data[..2] != b"MZ" {
+        return Ok(());
+    }
+    let e_lfanew = u32::from_le_bytes([data[0x3c], data[0x3d], data[0x3e], data[0x3f]]) as usize;
+    if e_lfanew + 24 > data.len() || &data[e_lfanew..e_lfanew + 4] != b"PE\0\0" {
+        return Ok(());
+    }
+    let mut changed = false;
+    // COFF TimeDateStamp.
+    if data[e_lfanew + 8..e_lfanew + 12] != [0, 0, 0, 0] {
+        data[e_lfanew + 8..e_lfanew + 12].copy_from_slice(&[0, 0, 0, 0]);
+        changed = true;
+    }
+    let nsec = u16::from_le_bytes([data[e_lfanew + 6], data[e_lfanew + 7]]) as usize;
+    let opt_size = u16::from_le_bytes([data[e_lfanew + 20], data[e_lfanew + 21]]) as usize;
+    let opt_start = e_lfanew + 24;
+    let sec_start = opt_start + opt_size;
+    if sec_start + nsec * 40 > data.len() || opt_size < 2 {
+        fs::write(path, &data)?;
+        return Ok(());
+    }
+    let magic = u16::from_le_bytes([data[opt_start], data[opt_start + 1]]);
+    let data_dir_off = match magic {
+        0x20b => opt_start + 112, // PE32+
+        0x10b => opt_start + 96,  // PE32
+        _ => usize::MAX,
+    };
+    let mut zeroed_buildid = false;
+    for i in 0..nsec {
+        let off = sec_start + i * 40;
+        let name = &data[off..off + 8];
+        if name.starts_with(b".buildid") {
+            let vsize = u32::from_le_bytes([data[off + 8], data[off + 9], data[off + 10], data[off + 11]]);
+            let raw_size = u32::from_le_bytes([data[off + 16], data[off + 17], data[off + 18], data[off + 19]]) as usize;
+            let raw_ptr = u32::from_le_bytes([data[off + 20], data[off + 21], data[off + 22], data[off + 23]]) as usize;
+            if raw_ptr.saturating_add(raw_size) <= data.len() && raw_size > 0 {
+                if data[raw_ptr..raw_ptr + raw_size].iter().any(|b| *b != 0) {
+                    data[raw_ptr..raw_ptr + raw_size].fill(0);
+                    changed = true;
+                }
+                // The original VirtualSize also encodes the output/PDB path length; pin it to
+                // the fixed raw section size so differing output names produce identical headers.
+                let pinned = raw_size as u32;
+                if vsize != pinned {
+                    data[off + 8..off + 12].copy_from_slice(&pinned.to_le_bytes());
+                    changed = true;
+                }
+                zeroed_buildid = true;
+            }
+        }
+    }
+    // Clear the debug data directory entry only when its target section was normalized.
+    if zeroed_buildid && data_dir_off + 7 * 8 <= e_lfanew + 24 + opt_size {
+        let debug_rva_off = data_dir_off + 6 * 8;
+        if data[debug_rva_off..debug_rva_off + 8] != [0; 8] {
+            data[debug_rva_off..debug_rva_off + 8].fill(0);
+            changed = true;
+        }
+    }
+    if changed {
+        fs::write(path, &data)?;
+    }
+    Ok(())
 }
 
 /// One link step for the graph's objects — the same flags the single-file path passes, with the
 /// objects in topological order (AX-012). Under `--lto` (AX-035) the objects are bitcode and the
 /// flag goes to the link too: clang then drives the linker through its LTO pipeline. That needs a
 /// bitcode-aware linker — `lld` on ELF and COFF (`-fuse-ld=lld`); Apple's ld64 does LTO natively.
-pub(super) fn link_objects(objects: &[PathBuf], output: &Path, options: &CompileOptions) -> Result<(), ()> {
-    let clang = find_clang().ok_or(())?;
+pub(super) fn link_objects(objects: &[PathBuf], output: &Path, options: &CompileOptions) -> Result<(), String> {
+    let clang = find_clang().ok_or_else(|| {
+        "no `clang` found to link the objects (install clang or set ARCHX_CC)".to_string()
+    })?;
     let mut cmd = Command::new(&clang);
+    for arg in crate::target::clang_target_args(options.target, options.sysroot.as_ref()) {
+        cmd.arg(arg);
+    }
     for object in objects {
         cmd.arg(object);
     }
     cmd.arg(&options.opt_level)
         .arg("-ffp-contract=off")
         .arg("-Wno-override-module");
+    add_link_flags(&mut cmd, options);
+    add_pgo_link_args(&mut cmd, options);
     if options.lto.enabled() {
         cmd.arg(options.lto.clang_flag());
-        if !cfg!(target_os = "macos") {
+        if !options.target.is_macos() {
             cmd.arg("-fuse-ld=lld");
         }
     }
     cmd.arg("-o").arg(output);
-    if cfg!(windows) && clang_uses_msvc_target(&clang) {
+    if options.target.is_windows() && clang_uses_msvc_target(&clang) {
+        cmd.arg("-Wl,/Brepro");
         cmd.arg("-llegacy_stdio_definitions");
-    } else if !cfg!(windows) {
+    } else if !options.target.is_windows() {
         cmd.arg("-lm");
     }
-    match cmd.status() {
-        Ok(status) if status.success() => Ok(()),
-        _ => Err(()),
+    // AX-045: manifest `[package] lib_dirs` search paths precede the `-l` flags.
+    for dir in &options.link_dirs {
+        cmd.arg(format!("-L{dir}"));
+    }
+    // AX-044: manifest `[package] libs` link flags.
+    for lib in &options.link_libs {
+        cmd.arg(format!("-l{lib}"));
+    }
+    run_clang_command(&mut cmd, options, "clang failed to link the module objects")?;
+    if options.target.is_windows() {
+        normalize_windows_pe(output).map_err(|error| {
+            format!(
+                "failed to normalise the Windows PE output `{}` for reproducibility: {error}",
+                output.display()
+            )
+        })?;
+    }
+    Ok(())
+}
+
+/// AX-045: compiles textual IR to a temporary finished object (used by single-file library builds).
+pub(super) fn compile_ir_to_temp_object(
+    clang: &Path,
+    ir: &str,
+    options: &CompileOptions,
+) -> DriverResult<PathBuf> {
+    let ir_path = write_exclusive_temp_ir(ir)
+        .map_err(|message| DriverError::new(error_codes::Code::TemporaryFileFailed, message))?;
+    let object = fresh_temp_path("o");
+    let mut compile = Command::new(clang);
+    for arg in crate::target::clang_target_args(options.target, options.sysroot.as_ref()) {
+        compile.arg(arg);
+    }
+    compile
+        .arg(&ir_path)
+        .arg(&options.opt_level)
+        .arg("-ffp-contract=off")
+        .arg("-Wno-override-module");
+    add_compile_flags(&mut compile, options);
+    if options.crate_type == library::CrateType::Cdylib && !options.target.is_windows() {
+        compile.arg("-fPIC");
+    }
+    let status = run_clang_command(
+        compile.arg("-c").arg("-o").arg(&object),
+        options,
+        "clang failed to compile generated LLVM IR",
+    );
+    let _ = fs::remove_file(&ir_path);
+    match status {
+        Ok(()) => Ok(object),
+        Err(detail) => {
+            let _ = fs::remove_file(&object);
+            Err(DriverError::new(
+                error_codes::Code::ToolchainFailed,
+                format!(
+                    "{detail}{}",
+                    pgo::compile_failure_hint(options.pgo.as_ref())
+                ),
+            ))
+        }
     }
 }
 
-/// The message for a failed link, with the one remedy a missing-LTO-linker failure needs (AX-035).
+/// AX-045: links object files into a shared library (`cdylib`). On ELF and Mach-O an export
+/// list restricts the dynamic symbol table to the C-ABI wrapper symbols; on Windows the wrappers
+/// carry `dllexport` themselves.
+pub(super) fn link_shared(
+    objects: &[PathBuf],
+    output: &Path,
+    options: &CompileOptions,
+    export_symbols: &[String],
+) -> Result<(), String> {
+    let clang = find_clang().ok_or_else(|| {
+        "no `clang` found to link the shared library (install clang or set ARCHX_CC)".to_string()
+    })?;
+    let mut cmd = Command::new(&clang);
+    for arg in crate::target::clang_target_args(options.target, options.sysroot.as_ref()) {
+        cmd.arg(arg);
+    }
+    for object in objects {
+        cmd.arg(object);
+    }
+    cmd.arg(&options.opt_level)
+        .arg("-ffp-contract=off")
+        .arg("-Wno-override-module");
+    add_link_flags(&mut cmd, options);
+    add_pgo_link_args(&mut cmd, options);
+    if options.target.is_macos() {
+        cmd.arg("-dynamiclib");
+    } else {
+        cmd.arg("-shared");
+    }
+    cmd.arg("-o").arg(output);
+    if options.target.is_windows() && clang_uses_msvc_target(&clang) {
+        cmd.arg("-Wl,/Brepro");
+        cmd.arg("-llegacy_stdio_definitions");
+    } else if !options.target.is_windows() {
+        cmd.arg("-lm");
+    }
+    for dir in &options.link_dirs {
+        cmd.arg(format!("-L{dir}"));
+    }
+    for lib in &options.link_libs {
+        cmd.arg(format!("-l{lib}"));
+    }
+    let export_file = if !options.target.is_windows() && !export_symbols.is_empty() {
+        let path = fresh_temp_path(if options.target.is_macos() { "exp" } else { "map" });
+        let contents = if options.target.is_macos() {
+            export_symbols
+                .iter()
+                .map(|sym| format!("_{sym}\n"))
+                .collect::<String>()
+        } else {
+            let mut text = String::from("{\n  global:\n");
+            for sym in export_symbols {
+                text.push_str(&format!("    {sym};\n"));
+            }
+            text.push_str("  local:\n    *;\n};\n");
+            text
+        };
+        if fs::write(&path, contents).is_err() {
+            return Err("cannot write the shared-library symbol export file".to_string());
+        }
+        if options.target.is_macos() {
+            cmd.arg(format!("-Wl,-exported_symbols_list,{}", path.display()));
+        } else {
+            cmd.arg(format!("-Wl,--version-script={}", path.display()));
+        }
+        Some(path)
+    } else {
+        None
+    };
+    let status = run_clang_command(&mut cmd, options, "clang failed to link the shared library");
+    if let Some(path) = export_file {
+        let _ = fs::remove_file(path);
+    }
+    status?;
+    if options.target.is_windows() {
+        normalize_windows_pe(output).map_err(|error| {
+            format!(
+                "failed to normalise the Windows PE output `{}` for reproducibility: {error}",
+                output.display()
+            )
+        })?;
+    }
+    Ok(())
+}
+
+/// The message for a failed link, with the one remedy a missing-LTO-linker failure needs (AX-035)
+/// and the runtime/profile remedy an active PGO build needs (AX-090).
 pub(super) fn link_failure_message(options: &CompileOptions, base: &str) -> String {
-    if options.lto.enabled() {
+    let mut message = if options.lto.enabled() {
         format!(
             "{base} — an LTO link needs a bitcode-aware linker: install `lld` (Linux) or LLVM's `lld-link` (Windows), or build with --lto=off"
         )
     } else {
         base.to_string()
-    }
+    };
+    message.push_str(&pgo::failure_hint(options.pgo.as_ref()));
+    message
 }
 
 /// A fresh, almost-certainly-unique temp path with the given extension (the extension matters:
@@ -147,30 +775,37 @@ pub(super) fn compile_ir_to_temp_lto_object(
     let ir_path = write_exclusive_temp_ir(ir)
         .map_err(|message| DriverError::new(error_codes::Code::TemporaryFileFailed, message))?;
     let object = fresh_temp_path("o");
-    let status = Command::new(clang)
-        .arg(&ir_path)
-        .arg(&options.opt_level)
-        .arg(options.lto.clang_flag())
-        .arg("-ffp-contract=off")
-        .arg("-Wno-override-module")
-        .arg("-c")
-        .arg("-o")
-        .arg(&object)
-        .status();
+    let mut compile = Command::new(clang);
+    for arg in crate::target::clang_target_args(options.target, options.sysroot.as_ref()) {
+        compile.arg(arg);
+    }
+    add_compile_flags(&mut compile, options);
+    let status = run_clang_command(
+        compile
+            .arg(&ir_path)
+            .arg(&options.opt_level)
+            .arg(options.lto.clang_flag())
+            .arg("-ffp-contract=off")
+            .arg("-Wno-override-module")
+            .arg("-c")
+            .arg("-o")
+            .arg(&object),
+        options,
+        "clang failed to compile generated LLVM IR",
+    );
     let _ = fs::remove_file(&ir_path);
     match status {
-        Ok(status) if status.success() => Ok(object),
-        Ok(_) => {
+        Ok(()) => Ok(object),
+        Err(detail) => {
             let _ = fs::remove_file(&object);
             Err(DriverError::new(
                 error_codes::Code::ToolchainFailed,
-                "clang failed to compile generated LLVM IR",
+                format!(
+                    "{detail}{}",
+                    pgo::compile_failure_hint(options.pgo.as_ref())
+                ),
             ))
         }
-        Err(error) => Err(DriverError::new(
-            error_codes::Code::ToolchainFailed,
-            format!("failed to run `{}`: {error}", clang.display()),
-        )),
     }
 }
 
@@ -244,15 +879,22 @@ pub(super) fn write_opt_ll(
     }
 }
 
-/// Runs a freshly compiled binary (`--run`), exactly like the single-file path.
-pub(super) fn run_compiled_output(input: &Path, output: &Path, run: bool) -> DriverResult<i32> {
+/// Runs a freshly compiled binary (`--run`), forwarding any program arguments after `--`.
+pub(super) fn run_compiled_output(
+    input: &Path,
+    output: &Path,
+    run: bool,
+    run_args: &[String],
+    quiet: bool,
+) -> DriverResult<i32> {
     if run {
-        let run_path = if output.parent().map_or(true, |p| p.as_os_str().is_empty()) {
+        let run_path = if output.parent().is_none_or(|p| p.as_os_str().is_empty()) {
             PathBuf::from(".").join(output)
         } else {
             output.to_path_buf()
         };
         let status = Command::new(&run_path)
+            .args(run_args)
             .status()
             .map_err(|error| {
                 DriverError::new(
@@ -262,7 +904,9 @@ pub(super) fn run_compiled_output(input: &Path, output: &Path, run: bool) -> Dri
             })?;
         return Ok(status.code().unwrap_or(0));
     }
-    println!("compiled `{}` -> `{}`", input.display(), output.display());
+    if !quiet {
+        println!("compiled `{}` -> `{}`", input.display(), output.display());
+    }
     Ok(0)
 }
 

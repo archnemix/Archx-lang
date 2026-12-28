@@ -5,7 +5,7 @@
 
 use crate::ast::*;
 use crate::diag::{Diagnostic, Result, Span};
-use crate::token::{Token, TokenKind};
+use crate::token::{FStrTokenPart, Token, TokenKind};
 
 const MAX_NESTING: usize = 128;
 
@@ -16,6 +16,18 @@ pub struct Parser {
     /// The contract every parsed node is tagged with (AX-013). The directive is read before parsing,
     /// so the parser never has to guess.
     dialect: crate::dialect::Dialect,
+    /// AX-067: the static value of `__name__` for this module. `"__main__"` for a program's root
+    /// entry module, the canonical dotted module name for an imported module, and the module's own
+    /// name when a source file is built as a library crate (there is no program entry then).
+    module_name: String,
+    /// AX-067: true only for the root module of a `bin` build. A non-entry module's
+    /// `if __name__ == "__main__":` guard is statically false, so it is pruned at parse time: the
+    /// module's script body then contains only its real top-level initialization (and a
+    /// guard-only module synthesizes no init function at all).
+    is_program_entry: bool,
+    /// AX-067: spans of expressions that were spelled `__name__` in source. Guard folding uses
+    /// this to distinguish `__name__ == "__main__"` from an unrelated comparison of two literals.
+    name_refs: std::collections::HashSet<(usize, usize)>,
 }
 
 mod expr;
@@ -30,13 +42,34 @@ impl Parser {
             pos: 0,
             dialect,
             depth: 0,
+            module_name: "__main__".to_string(),
+            is_program_entry: true,
+            name_refs: std::collections::HashSet::new(),
+        }
+    }
+
+    /// AX-067: parse a module whose `__name__` is known statically. Imported modules pass their
+    /// canonical dotted name and `is_program_entry = false`; a `bin` root passes `"__main__"`
+    /// and `true`; a library crate root passes its own module name and `false`.
+    pub fn for_module(
+        tokens: Vec<Token>,
+        dialect: crate::dialect::Dialect,
+        module_name: impl Into<String>,
+        is_program_entry: bool,
+    ) -> Self {
+        Self {
+            module_name: module_name.into(),
+            is_program_entry,
+            ..Self::new(tokens, dialect)
         }
     }
 
     pub fn parse_program(&mut self) -> Result<Program> {
         let mut structs = Vec::new();
+        let mut traits = Vec::new();
         let mut enums = Vec::new();
         let mut funcs = Vec::new();
+        let mut externs: Vec<ExternDecl> = Vec::new();
         let mut top_stmts = Vec::new();
         let mut consts: Vec<GlobalConst> = Vec::new();
         let mut module_entries: Vec<ModuleEntry> = Vec::new();
@@ -49,7 +82,19 @@ impl Parser {
             // `enum`, and a module constant — and everywhere else `pub` stays an ordinary
             // identifier, so each guard looks one token past it before committing.
             let pub_struct = matches!(&self.peek().kind, TokenKind::Ident(k) if k == "pub")
-                && self.peek_at(1).kind == TokenKind::Struct;
+                && matches!(self.peek_at(1).kind, TokenKind::Struct | TokenKind::Class);
+            // AX-052: `trait Name:` / `protocol Name:` are contextual declaration heads so
+            // `trait` remains an ordinary identifier elsewhere.
+            let is_trait_head = |p: &Parser, off: usize| {
+                matches!(&p.peek_at(off).kind, TokenKind::Ident(k) if k == "trait" || k == "protocol" || k == "interface")
+                    && matches!(&p.peek_at(off + 1).kind, TokenKind::Ident(_))
+                    && matches!(
+                        p.peek_at(off + 2).kind,
+                        TokenKind::Colon | TokenKind::LParen
+                    )
+            };
+            let pub_trait = matches!(&self.peek().kind, TokenKind::Ident(k) if k == "pub")
+                && is_trait_head(self, 1);
             let pub_enum = matches!(&self.peek().kind, TokenKind::Ident(k) if k == "pub")
                 && matches!(&self.peek_at(1).kind, TokenKind::Ident(k) if k == "enum")
                 && matches!(&self.peek_at(2).kind, TokenKind::Ident(_))
@@ -73,6 +118,9 @@ impl Parser {
             } else if pub_struct {
                 self.bump(); // `pub`
                 structs.push(self.parse_struct(true)?);
+            } else if pub_trait {
+                self.bump(); // `pub`
+                traits.push(self.parse_trait(true)?);
             } else if pub_enum {
                 self.bump(); // `pub`
                 enums.push(self.parse_enum(true)?);
@@ -82,13 +130,13 @@ impl Parser {
                 let stmt = self.parse_stmt()?;
                 match script_binding_kind(&stmt) {
                     Some((name, ty, value, span)) => {
-                        module_entries.push(ModuleEntry::Const(GlobalConst {
+                        module_entries.push(ModuleEntry::Const(Box::new(GlobalConst {
                             name,
                             ty,
                             value,
                             is_pub: true,
                             span,
-                        }));
+                        })));
                     }
                     None => {
                         // `pub x = f()` would be a runtime binding with no stable layout to
@@ -99,8 +147,10 @@ impl Parser {
                         ));
                     }
                 }
-            } else if self.check(&TokenKind::Struct) {
+            } else if self.check(&TokenKind::Struct) || self.check(&TokenKind::Class) {
                 structs.push(self.parse_struct(false)?);
+            } else if is_trait_head(self, 0) {
+                traits.push(self.parse_trait(false)?);
             } else if matches!(&self.peek().kind, TokenKind::Ident(k) if k == "enum")
                 && matches!(&self.peek_at(1).kind, TokenKind::Ident(_))
                 && self.peek_at(2).kind == TokenKind::Colon
@@ -108,10 +158,18 @@ impl Parser {
                 enums.push(self.parse_enum(false)?);
             } else if self.is_import_decl() {
                 imports.push(self.parse_import()?);
+            } else if self.is_extern_decl() || self.check(&TokenKind::At) {
+                // AX-044: decorators precede either a function/method or an `extern "C"`
+                // declaration; parse them once, then branch on what follows.
+                let safety = self.parse_decorators()?;
+                if self.is_extern_decl() {
+                    externs.push(self.parse_extern(safety)?);
+                } else {
+                    funcs.push(self.parse_func_after_decorators(safety)?);
+                }
             } else if self.is_pub_fn()
                 || self.check(&TokenKind::Func)
                 || self.check(&TokenKind::NativeFn)
-                || self.check(&TokenKind::At)
             {
                 funcs.push(self.parse_func()?);
             } else {
@@ -123,15 +181,15 @@ impl Parser {
                 let binding = script_binding_kind(&stmt);
                 match binding {
                     Some((name, ty, value, span)) => {
-                        module_entries.push(ModuleEntry::Const(GlobalConst {
+                        module_entries.push(ModuleEntry::Const(Box::new(GlobalConst {
                             name,
                             ty,
                             value,
                             is_pub: false,
                             span,
-                        }));
+                        })));
                     }
-                    None => module_entries.push(ModuleEntry::Stmt(stmt)),
+                    None => module_entries.push(ModuleEntry::Stmt(Box::new(stmt))),
                 }
             }
             self.skip_newlines();
@@ -154,7 +212,7 @@ impl Parser {
             // fold, so it stays part of the script and its captures resolve as before.
             let is_lambda = matches!(c.value.kind, ExprKind::Lambda { .. });
             if before_first_stmt && !rebound_later && !is_lambda {
-                consts.push(c.clone());
+                consts.push((**c).clone());
             } else if c.is_pub {
                 // `pub` is a promise other modules compile against; a binding that keeps a
                 // runtime value cannot keep that promise, so this is a hard error, not a
@@ -188,12 +246,13 @@ impl Parser {
                     {
                         bound.insert(name.clone());
                     }
-                    top_stmts.push(st);
+                    top_stmts.push(*st);
                 }
                 ModuleEntry::Const(c) => {
                     if consts.iter().any(|f| f.name == c.name) {
                         continue;
                     }
+                    let c = *c;
                     let span = c.span;
                     let kind = if bound.insert(c.name.clone()) {
                         StmtKind::Let {
@@ -213,7 +272,23 @@ impl Parser {
             }
         }
 
+        // AX-067: an imported module's (or library module's) `if __name__ == "__main__":` guard
+        // is statically false. Pruning it here means the module's script body is exactly its real
+        // top-level initialization: a dependency with only definitions + a main guard synthesizes
+        // no `__archx_init_*` call at all, and its user-written `main` remains an ordinary
+        // function instead of being renamed by the script-`main` wrapper. The root `bin` module is
+        // left untouched (its guard is true and the parser/migrator keeps the original shape).
+        if !self.is_program_entry {
+            top_stmts = simplify_entry_guards(top_stmts, &self.name_refs);
+        }
+
         if !top_stmts.is_empty() {
+            if crate::ast::stmts_contain_yield(&top_stmts) {
+                return Err(Diagnostic::new(
+                    "`yield` is only allowed inside a function body",
+                    top_stmts[0].span,
+                ));
+            }
             let script_span = top_stmts[0].span;
             if funcs.iter().any(|f| f.name == "main") {
                 for f in &mut funcs {
@@ -258,8 +333,10 @@ impl Parser {
             },
             imports,
             structs,
+            traits,
             enums,
             funcs,
+            externs,
             consts,
         })
     }
@@ -341,10 +418,80 @@ impl Parser {
         }
     }
 }
+/// AX-067: evaluate a statically-known entry guard (`__name__ == "__main__"` / `!=`, either
+/// operand order, optionally negated) to its boolean value. Returns `None` for any other
+/// condition — those stay ordinary runtime `if` statements.
+fn entry_guard_value(
+    cond: &Expr,
+    name_refs: &std::collections::HashSet<(usize, usize)>,
+) -> Option<bool> {
+    match &cond.kind {
+        ExprKind::Unary {
+            op: UnOp::Not,
+            expr,
+        } => entry_guard_value(expr, name_refs).map(|value| !value),
+        ExprKind::Binary {
+            op: op @ (BinOp::Eq | BinOp::Ne),
+            lhs,
+            rhs,
+        } => {
+            let is_name = |expr: &Expr| {
+                name_refs.contains(&(expr.span.line, expr.span.col))
+                    && matches!(&expr.kind, ExprKind::Str(_))
+            };
+            let (name, other) = if is_name(lhs) {
+                (lhs, rhs)
+            } else if is_name(rhs) {
+                (rhs, lhs)
+            } else {
+                return None;
+            };
+            let (ExprKind::Str(module_name), ExprKind::Str(literal)) = (&name.kind, &other.kind)
+            else {
+                return None;
+            };
+            let equal = module_name == literal;
+            Some(if *op == BinOp::Eq { equal } else { !equal })
+        }
+        _ => None,
+    }
+}
+
+/// AX-067: replace statically-decided top-level entry guards with the branch that actually runs.
+/// Only called for non-entry modules, where a `__name__ == "__main__"` guard is false and its
+/// body (the module's demo/entry block) must never execute when the module is imported.
+fn simplify_entry_guards(
+    stmts: Vec<Stmt>,
+    name_refs: &std::collections::HashSet<(usize, usize)>,
+) -> Vec<Stmt> {
+    let mut out = Vec::with_capacity(stmts.len());
+    for stmt in stmts {
+        if let StmtKind::If {
+            cond,
+            then_body,
+            else_body,
+        } = &stmt.kind
+        {
+            if let Some(value) = entry_guard_value(cond, name_refs) {
+                let branch = if value {
+                    then_body.clone()
+                } else {
+                    else_body.clone().unwrap_or_default()
+                };
+                out.extend(simplify_entry_guards(branch, name_refs));
+                continue;
+            }
+        }
+        out.push(stmt);
+    }
+    out
+}
+
 fn rewrite_main_calls_in_stmts(stmts: &mut [Stmt]) {
     for s in stmts {
         match &mut s.kind {
             StmtKind::Let { value, .. } => rewrite_main_calls_in_expr(value),
+            StmtKind::LocalFunc(func) => rewrite_main_calls_in_stmts(&mut func.body),
             StmtKind::Assign { target, value, .. } => {
                 match target {
                     AssignTarget::Var(_) => {}
@@ -465,6 +612,28 @@ fn rewrite_main_calls_in_stmts(stmts: &mut [Stmt]) {
                 }
             }
             StmtKind::Region { body } => rewrite_main_calls_in_stmts(body),
+            StmtKind::Try {
+                body,
+                handlers,
+                else_body,
+                finally_body,
+            } => {
+                rewrite_main_calls_in_stmts(body);
+                for h in handlers {
+                    rewrite_main_calls_in_stmts(&mut h.body);
+                }
+                if let Some(eb) = else_body {
+                    rewrite_main_calls_in_stmts(eb);
+                }
+                if let Some(fb) = finally_body {
+                    rewrite_main_calls_in_stmts(fb);
+                }
+            }
+            StmtKind::Raise { exc } => {
+                if let Some(e) = exc {
+                    rewrite_main_calls_in_expr(e);
+                }
+            }
             StmtKind::Return(None) | StmtKind::Pass | StmtKind::Break | StmtKind::Continue => {}
         }
     }
@@ -520,6 +689,26 @@ fn stmts_have_value_return(stmts: &[Stmt]) -> bool {
                     }
                 }
             }
+            StmtKind::Try {
+                body,
+                handlers,
+                else_body,
+                finally_body,
+            } => {
+                if stmts_have_value_return(body)
+                    || handlers.iter().any(|h| stmts_have_value_return(&h.body))
+                    || else_body
+                        .as_ref()
+                        .is_some_and(|b| stmts_have_value_return(b))
+                    || finally_body
+                        .as_ref()
+                        .is_some_and(|b| stmts_have_value_return(b))
+                {
+                    return true;
+                }
+            }
+            StmtKind::LocalFunc(_) => {}
+            StmtKind::Raise { .. } => {}
             _ => {}
         }
     }
@@ -534,6 +723,8 @@ fn rewrite_main_calls_in_expr(expr: &mut Expr) {
             }
         }
         ExprKind::PercentFormat { args, .. } => rewrite_main_calls_in_expr(args),
+        ExprKind::Try { expr } => rewrite_main_calls_in_expr(expr),
+        ExprKind::Starred(inner) => rewrite_main_calls_in_expr(inner),
         ExprKind::Call { name, args } => {
             if name == "main" {
                 *name = "__archx_user_main".to_string();
@@ -577,6 +768,11 @@ fn rewrite_main_calls_in_expr(expr: &mut Expr) {
             rewrite_main_calls_in_expr(callee);
             for a in args {
                 rewrite_main_calls_in_expr(a);
+            }
+        }
+        ExprKind::Closure { captures, .. } => {
+            for c in captures {
+                rewrite_main_calls_in_expr(c);
             }
         }
         ExprKind::MethodCall { target, args, .. } => {
@@ -625,8 +821,18 @@ fn rewrite_main_calls_in_expr(expr: &mut Expr) {
         }
         ExprKind::FString(parts) => {
             for p in parts {
-                if let FStrPart::Expr(e) = p {
-                    rewrite_main_calls_in_expr(e);
+                match p {
+                    FStrPart::Expr(e) | FStrPart::Formatted { expr: e, .. } => {
+                        rewrite_main_calls_in_expr(e);
+                        if let FStrPart::Formatted { spec: Some(parts), .. } = p {
+                            for sp in parts {
+                                if let FStrSpecPart::Expr(e) = sp {
+                                    rewrite_main_calls_in_expr(e);
+                                }
+                            }
+                        }
+                    }
+                    FStrPart::Lit(_) => {}
                 }
             }
         }
@@ -721,11 +927,153 @@ fn infer_fields_from_init(init_fn: &Func) -> Vec<Param> {
                     name: field.clone(),
                     ty,
                     default: None,
+                    kind: ParamKind::Normal,
                 });
             }
         }
     }
     fields
+}
+
+
+/// One module-level entry in source order: a foldable constant or an ordinary script statement.
+enum ModuleEntry {
+    Const(Box<GlobalConst>),
+    Stmt(Box<Stmt>),
+}
+
+/// Collects `global name` declarations so codegen can resolve those names to module-level
+/// constants. The declaration itself is a no-op statement (see `StmtKind::Global`).
+/// Parses a module-level literal binding (``NAME = 10``) into a constant so it does not run as part
+/// of the script `main`. Module statements and their bindings keep their source order, so a name is
+/// only constant-folded once nothing later depends on the in-order value.
+fn script_binding_kind(stmt: &Stmt) -> Option<(String, Option<Type>, Expr, Span)> {
+    fn is_literal(e: &Expr) -> bool {
+        matches!(
+            e.kind,
+            ExprKind::Int(_)
+                | ExprKind::Float(_)
+                | ExprKind::Bool(_)
+                | ExprKind::Str(_)
+                | ExprKind::NoneLit
+        )
+    }
+    match &stmt.kind {
+        StmtKind::Let { name, ty, value } if is_literal(value) => {
+            Some((name.clone(), ty.clone(), value.clone(), stmt.span))
+        }
+        StmtKind::Assign {
+            target: AssignTarget::Var(name),
+            op: None,
+            value,
+        } if is_literal(value) => Some((name.clone(), None, value.clone(), stmt.span)),
+        _ => None,
+    }
+}
+
+/// Conservative "could this statement bind `name`" check used to decide whether a module-level
+/// literal can be constant-folded.
+fn stmt_binds_name(stmt: &Stmt, name: &str) -> bool {
+    match &stmt.kind {
+        StmtKind::Let { name: n, .. } | StmtKind::Del { name: n } => n == name,
+        StmtKind::LocalFunc(func) => func.name == name,
+        StmtKind::Assign { target, .. } => matches!(target, AssignTarget::Var(n) if n == name),
+        StmtKind::TupleAssign { targets, .. } => targets.iter().any(|t| t == name),
+        StmtKind::Global { names } => names.iter().any(|n| n == name),
+        StmtKind::If {
+            then_body,
+            else_body,
+            ..
+        } => {
+            then_body.iter().any(|s| stmt_binds_name(s, name))
+                || else_body
+                    .as_ref()
+                    .is_some_and(|b| b.iter().any(|s| stmt_binds_name(s, name)))
+        }
+        StmtKind::While { body, .. }
+        | StmtKind::For { body, .. }
+        | StmtKind::ForEach { body, .. }
+        | StmtKind::ForEnumerate { body, .. }
+        | StmtKind::ForDictItems { body, .. }
+        | StmtKind::ForZip { body, .. }
+        | StmtKind::ForTupleUnpack { body, .. }
+        | StmtKind::Region { body } => body.iter().any(|s| stmt_binds_name(s, name)),
+        StmtKind::Match { cases, .. } => cases
+            .iter()
+            .any(|c| c.body.iter().any(|s| stmt_binds_name(s, name))),
+        StmtKind::Try {
+            body,
+            handlers,
+            else_body,
+            finally_body,
+        } => {
+            body.iter().any(|s| stmt_binds_name(s, name))
+                || handlers.iter().any(|h| {
+                    h.name.as_deref() == Some(name)
+                        || h.body.iter().any(|s| stmt_binds_name(s, name))
+                })
+                || else_body
+                    .as_ref()
+                    .is_some_and(|b| b.iter().any(|s| stmt_binds_name(s, name)))
+                || finally_body
+                    .as_ref()
+                    .is_some_and(|b| b.iter().any(|s| stmt_binds_name(s, name)))
+        }
+        _ => false,
+    }
+}
+
+fn collect_global_decls(stmts: &[Stmt]) -> Vec<String> {
+    let mut out = Vec::new();
+    for s in stmts {
+        match &s.kind {
+            StmtKind::Global { names } => {
+                for n in names {
+                    if !out.contains(n) {
+                        out.push(n.clone());
+                    }
+                }
+            }
+            StmtKind::If {
+                then_body,
+                else_body,
+                ..
+            } => {
+                out.extend(collect_global_decls(then_body));
+                if let Some(eb) = else_body {
+                    out.extend(collect_global_decls(eb));
+                }
+            }
+            StmtKind::LocalFunc(_) => {}
+            StmtKind::While { body, .. }
+            | StmtKind::For { body, .. }
+            | StmtKind::ForEach { body, .. }
+            | StmtKind::ForEnumerate { body, .. }
+            | StmtKind::ForDictItems { body, .. }
+            | StmtKind::ForZip { body, .. }
+            | StmtKind::ForTupleUnpack { body, .. }
+            | StmtKind::Region { body } => out.extend(collect_global_decls(body)),
+            StmtKind::Try {
+                body,
+                handlers,
+                else_body,
+                finally_body,
+            } => {
+                out.extend(collect_global_decls(body));
+                for h in handlers {
+                    out.extend(collect_global_decls(&h.body));
+                }
+                if let Some(eb) = else_body {
+                    out.extend(collect_global_decls(eb));
+                }
+                if let Some(fb) = finally_body {
+                    out.extend(collect_global_decls(fb));
+                }
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -736,6 +1084,43 @@ mod tests {
     fn parse(src: &str) -> Program {
         let tokens = Lexer::new(src).tokenize().unwrap();
         Parser::new(tokens, crate::dialect::Dialect::Native).parse_program().unwrap()
+    }
+
+    #[test]
+    fn ax067_imported_module_gets_its_name_and_prunes_the_main_guard() {
+        // The dependency's `main` stays an ordinary function (not renamed, not a script init)
+        // and the false `__main__` guard is dropped; its `__name__` folds to its dotted name.
+        let src = "def main():\n    return __name__\nif __name__ == \"__main__\":\n    print(\"bad\")\n";
+        let tokens = Lexer::new(src).tokenize().unwrap();
+        let program = Parser::for_module(tokens, crate::dialect::Dialect::Compat, "pkg.util", false)
+            .parse_program()
+            .unwrap();
+        assert_eq!(program.funcs.len(), 1, "guard-only script must not synthesize main");
+        assert_eq!(program.funcs[0].name, "main");
+        assert!(!program.funcs[0].is_script_main);
+        match &program.funcs[0].body[0].kind {
+            StmtKind::Return(Some(value)) => {
+                assert!(matches!(&value.kind, ExprKind::Str(name) if name == "pkg.util"));
+            }
+            other => panic!("expected `return __name__`, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn ax067_root_keeps_its_main_guard_and_script_entry() {
+        let src = "def main():\n    print(__name__)\nif __name__ == \"__main__\":\n    main()\n";
+        let tokens = Lexer::new(src).tokenize().unwrap();
+        let program = Parser::for_module(tokens, crate::dialect::Dialect::Compat, "__main__", true)
+            .parse_program()
+            .unwrap();
+        assert!(program.funcs.iter().any(|f| f.name == "__archx_user_main"));
+        let script = program
+            .funcs
+            .iter()
+            .find(|f| f.is_script_main)
+            .expect("root script entry");
+        assert_eq!(script.name, "main");
+        assert!(matches!(script.body[0].kind, StmtKind::If { .. }));
     }
 
     /// AX-013 snapshot: every node carries its `NodeOrigin` — the dialect it was parsed under and
@@ -1103,108 +1488,50 @@ def run(ev: Event) -> (int, int) | None:
         assert_eq!(program.structs[0].fields.len(), 2);
         assert_eq!(program.funcs.len(), 1);
     }
-}
 
-
-/// One module-level entry in source order: a foldable constant or an ordinary script statement.
-enum ModuleEntry {
-    Const(GlobalConst),
-    Stmt(Stmt),
-}
-
-/// Collects `global name` declarations so codegen can resolve those names to module-level
-/// constants. The declaration itself is a no-op statement (see `StmtKind::Global`).
-/// Parses a module-level literal binding (``NAME = 10``) into a constant so it does not run as part
-/// of the script `main`. Module statements and their bindings keep their source order, so a name is
-/// only constant-folded once nothing later depends on the in-order value.
-fn script_binding_kind(stmt: &Stmt) -> Option<(String, Option<Type>, Expr, Span)> {
-    fn is_literal(e: &Expr) -> bool {
-        matches!(
-            e.kind,
-            ExprKind::Int(_)
-                | ExprKind::Float(_)
-                | ExprKind::Bool(_)
-                | ExprKind::Str(_)
-                | ExprKind::NoneLit
-        )
-    }
-    match &stmt.kind {
-        StmtKind::Let { name, ty, value } if is_literal(value) => {
-            Some((name.clone(), ty.clone(), value.clone(), stmt.span))
-        }
-        StmtKind::Assign {
-            target: AssignTarget::Var(name),
-            op: None,
-            value,
-        } if is_literal(value) => Some((name.clone(), None, value.clone(), stmt.span)),
-        _ => None,
-    }
-}
-
-/// Conservative "could this statement bind `name`" check used to decide whether a module-level
-/// literal can be constant-folded.
-fn stmt_binds_name(stmt: &Stmt, name: &str) -> bool {
-    match &stmt.kind {
-        StmtKind::Let { name: n, .. } | StmtKind::Del { name: n } => n == name,
-        StmtKind::Assign { target, .. } => matches!(target, AssignTarget::Var(n) if n == name),
-        StmtKind::TupleAssign { targets, .. } => targets.iter().any(|t| t == name),
-        StmtKind::Global { names } => names.iter().any(|n| n == name),
-        StmtKind::If {
-            then_body,
-            else_body,
-            ..
-        } => {
-            then_body.iter().any(|s| stmt_binds_name(s, name))
-                || else_body
-                    .as_ref()
-                    .map_or(false, |b| b.iter().any(|s| stmt_binds_name(s, name)))
-        }
-        StmtKind::While { body, .. }
-        | StmtKind::For { body, .. }
-        | StmtKind::ForEach { body, .. }
-        | StmtKind::ForEnumerate { body, .. }
-        | StmtKind::ForDictItems { body, .. }
-        | StmtKind::ForZip { body, .. }
-        | StmtKind::ForTupleUnpack { body, .. }
-        | StmtKind::Region { body } => body.iter().any(|s| stmt_binds_name(s, name)),
-        StmtKind::Match { cases, .. } => cases
-            .iter()
-            .any(|c| c.body.iter().any(|s| stmt_binds_name(s, name))),
-        _ => false,
-    }
-}
-
-fn collect_global_decls(stmts: &[Stmt]) -> Vec<String> {
-    let mut out = Vec::new();
-    for s in stmts {
-        match &s.kind {
-            StmtKind::Global { names } => {
-                for n in names {
-                    if !out.contains(n) {
-                        out.push(n.clone());
-                    }
+    #[test]
+    fn parses_result_propagation_and_compat_exceptions() {
+        let program = parse(
+            "fn f() -> Result[int, str]:\n    let r: Result[int, str] = Ok(1)\n    let v = r?\n    return Err(\"x\")\n",
+        );
+        assert_eq!(program.funcs.len(), 1);
+        let ret = program.funcs[0].ret.as_ref().expect("return type");
+        assert!(matches!(ret, Type::Result { .. }), "ret was {:?}", ret);
+        let mut saw_try = false;
+        for stmt in &program.funcs[0].body {
+            if let StmtKind::Let { value, .. } = &stmt.kind {
+                if matches!(value.kind, ExprKind::Try { .. }) {
+                    saw_try = true;
                 }
             }
-            StmtKind::If {
-                then_body,
-                else_body,
-                ..
-            } => {
-                out.extend(collect_global_decls(then_body));
-                if let Some(eb) = else_body {
-                    out.extend(collect_global_decls(eb));
-                }
-            }
-            StmtKind::While { body, .. }
-            | StmtKind::For { body, .. }
-            | StmtKind::ForEach { body, .. }
-            | StmtKind::ForEnumerate { body, .. }
-            | StmtKind::ForDictItems { body, .. }
-            | StmtKind::ForZip { body, .. }
-            | StmtKind::ForTupleUnpack { body, .. }
-            | StmtKind::Region { body } => out.extend(collect_global_decls(body)),
-            _ => {}
         }
+        assert!(saw_try, "`r?` must parse as ExprKind::Try");
+
+        // Compat exception statements parse only in compat modules.
+        let compat_src = "try:\n    pass\nexcept ValueError as e:\n    raise\nelse:\n    pass\nfinally:\n    pass\n";
+        let tokens = Lexer::new(compat_src).tokenize().unwrap();
+        let compat = Parser::new(tokens, crate::dialect::Dialect::Compat)
+            .parse_program()
+            .unwrap();
+        assert!(matches!(compat.funcs[0].body[0].kind, StmtKind::Try { .. }));
+
+        let tokens = Lexer::new(compat_src).tokenize().unwrap();
+        let err = Parser::new(tokens, crate::dialect::Dialect::Native)
+            .parse_program()
+            .unwrap_err();
+        assert!(
+            err.message.contains("compat-dialect feature"),
+            "native `try` must be rejected as compat-only, got: {}",
+            err.message
+        );
+
+        // `Result[T, E]` is native-only, and compat rejects the type annotation.
+        let tokens = Lexer::new("def f() -> Result[int, str]:\n    return 1\n")
+            .tokenize()
+            .unwrap();
+        let err = Parser::new(tokens, crate::dialect::Dialect::Compat)
+            .parse_program()
+            .unwrap_err();
+        assert!(err.message.contains("native-only"), "got: {}", err.message);
     }
-    out
 }
