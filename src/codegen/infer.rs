@@ -34,7 +34,7 @@ pub(super) fn bind_comp_vars(
                 Type::Tuple(ts) if ts.len() == clause.vars.len() => ts.clone(),
                 _ => vec![Type::Any; clause.vars.len()],
             };
-            for (v, t) in clause.vars.iter().zip(parts.into_iter()) {
+            for (v, t) in clause.vars.iter().zip(parts) {
                 scope.insert(v.clone(), t);
             }
         }
@@ -82,6 +82,8 @@ pub(super) fn quick_infer(
         ExprKind::NoneLit => Some(Type::Any),
         ExprKind::Str(_) | ExprKind::FString(_) => Some(Type::Str),
         ExprKind::Var(name) => env.get(name).cloned(),
+        ExprKind::Starred(inner) => quick_infer(inner, env, structs, sigs),
+        ExprKind::Try { .. } => None,
         ExprKind::CompareChain(_) => Some(Type::Bool),
         ExprKind::PercentFormat { .. } => Some(Type::Str),
         ExprKind::ArrayLit(es) => {
@@ -161,6 +163,10 @@ pub(super) fn quick_infer(
             Some(Type::Dict(Box::new(kt), Box::new(vt)))
         }
         ExprKind::Lambda { .. } => Some(Type::Any),
+        ExprKind::Closure { params, ret, .. } => Some(Type::Fn {
+            params: params.clone(),
+            ret: Box::new(ret.clone()),
+        }),
         ExprKind::CallGeneric { name, .. } => {
             if structs.contains_key(name) {
                 return Some(Type::Struct(name.clone()));

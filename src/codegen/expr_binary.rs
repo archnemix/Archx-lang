@@ -86,11 +86,13 @@ impl Codegen {
                 Type::Any => {
                     let la = self.eval_expr_as_any(lhs, out)?;
                     self.used_any_rt = true;
+                    self.emit_any_loc(span, out);
                     let fnd = self.next_tmp();
                     let _ = writeln!(
                         out,
                         "  {fnd} = call fastcc i1 @archx_any_in(%ArchxAny {la}, %ArchxAny {rhs_val})"
                     );
+                    self.emit_exc_check(span.line, out);
                     if op == BinOp::In {
                         return Ok((Type::Bool, fnd));
                     }
@@ -123,7 +125,7 @@ impl Codegen {
             }
         }
         if matches!(&lhs.kind, ExprKind::NoneLit) || matches!(&rhs.kind, ExprKind::NoneLit) {
-            return self.eval_any_binary(op, lhs, rhs, out);
+            return self.eval_any_binary(op, lhs, rhs, span, out);
         }
 
         let (lhs_ty, lhs_val) = self.eval_expr(lhs, out)?;
@@ -156,10 +158,10 @@ impl Codegen {
                 // AX-023: comparisons and plain arithmetic get a guarded monomorphic fast path;
                 // a tag miss deopts to the generic runtime helper, which defines the semantics.
                 BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Gt | BinOp::Le | BinOp::Ge => Ok(self
-                    .gen_any_cmp_guarded(op, &la, &ra, out)
+                    .gen_any_cmp_guarded(op, &la, &ra, span, out)
                     .expect("comparison ops always have a guarded form")),
                 _ => {
-                    if let Some((ty, fast)) = self.gen_any_arith_guarded(op, &la, &ra, out) {
+                    if let Some((ty, fast)) = self.gen_any_arith_guarded(op, &la, &ra, span, out) {
                         self.stmt_temps.push(TempDrop {
                             val: fast.clone(),
                             ty: Type::Any,
@@ -182,11 +184,13 @@ impl Codegen {
                         _ => unreachable!(),
                     };
                     let rarg = self.active_region_arg();
+                    self.emit_any_loc(span, out);
                     let res = self.next_tmp();
                     let _ = writeln!(
                         out,
                         "  {res} = call fastcc %ArchxAny @archx_any_binop(%ArchxAny {la}, %ArchxAny {ra}, i64 {code}, ptr {rarg})"
                     );
+                    self.emit_exc_check(span.line, out);
                     self.stmt_temps.push(TempDrop {
                         val: res.clone(),
                         ty: Type::Any,
@@ -240,7 +244,7 @@ impl Codegen {
                     (&rhs_val, &lhs_val)
                 };
                 self.used_str_repeat = true;
-                let reg_arg = self.active_region_arg();
+                let reg_arg = self.alloc_region_arg();
                 let res = self.next_tmp();
                 let _ = writeln!(
                     out,
@@ -317,21 +321,17 @@ impl Codegen {
                     _ => self.neg_int_literal(&rhs_val),
                 };
                 if op == BinOp::Pow
-                    && lhs_ty == Type::Int
+                    && matches!(lhs_ty, Type::Int | Type::BigInt)
                     && rhs_ty == Type::Int
                     && rhs_is_neg_lit
                 {
-                    // `int ** negative int` is a float in Python (`2 ** -1 == 0.5`).
-                    let lb = self.next_tmp();
-                    let _ = writeln!(out, "  {lb} = sitofp i64 {lhs_val} to double");
-                    self.used_pow_f64 = true;
+                    // `int ** negative int` is a float in Python (`2 ** -1 == 0.5`,
+                    // `(10**30) ** -1` converts the base to double first). Route through the
+                    // float path so the compat zero-base and overflow guards apply uniformly.
+                    let lb = self.emit_numeric_as_double(&lhs_ty, &lhs_val, span, out)?;
                     let ex = self.next_tmp();
                     let _ = writeln!(out, "  {ex} = sitofp i64 {rhs_val} to double");
-                    let r = self.next_tmp();
-                    let _ = writeln!(
-                        out,
-                        "  {r} = call double @llvm.pow.f64(double {lb}, double {ex})"
-                    );
+                    let r = self.emit_float_arith(BinOp::Pow, &lb, &ex, out);
                     return Ok((Type::Float, r));
                 }
                 // Compat bigint growth (AX-027): a `big int` operand — or `int ** int` under the
@@ -391,17 +391,37 @@ impl Codegen {
                 // per-iteration overflow branch from scalar loops such as `sum_squares` / primes.
                 if matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul)
                     && self.cur_safety.overflow_assume.is_none()
-                    && self.prove_int_arith_no_overflow(op, lhs, rhs)
                 {
-                    let instr = match op {
-                        BinOp::Add => "add",
-                        BinOp::Sub => "sub",
-                        BinOp::Mul => "mul",
-                        _ => unreachable!(),
-                    };
-                    let res = self.next_tmp();
-                    let _ = writeln!(out, "  {res} = {instr} nsw i64 {lhs_val}, {rhs_val}");
-                    return Ok((Type::Int, res));
+                    if let Some(proof) = self.prove_int_arith_no_overflow(op, lhs, rhs) {
+                        let instr = match op {
+                            BinOp::Add => "add",
+                            BinOp::Sub => "sub",
+                            BinOp::Mul => "mul",
+                            _ => unreachable!(),
+                        };
+                        let res = self.next_tmp();
+                        let detail = format!(
+                            "{}: [{}, {}] {} [{}, {}] => [{}, {}] fits i64",
+                            op.symbol(),
+                            proof.lhs.0,
+                            proof.lhs.1,
+                            op.symbol(),
+                            proof.rhs.0,
+                            proof.rhs.1,
+                            proof.result.0,
+                            proof.result.1
+                        );
+                        self.emit_proven_inst(
+                            out,
+                            &res,
+                            &format!("{res} = {instr} nsw i64 {lhs_val}, {rhs_val}"),
+                            Proof::NoOverflow,
+                            "arithmetic",
+                            &detail,
+                            Some(lhs.span),
+                        );
+                        return Ok((Type::Int, res));
+                    }
                 }
 
                 let val = self.emit_int_arith(op, &lhs_val, &rhs_val, out);
@@ -523,20 +543,17 @@ impl Codegen {
                     let _ = writeln!(out, "  {reg} = fcmp {pred} double {lhs_val}, {rhs_val}");
                     return Ok((Type::Bool, reg));
                 }
-                // Mixed `int`/`float` comparison: widen the integer side.
-                if let Some((l, r)) =
-                    self.coerce_numeric_pair(&lhs_ty, &rhs_ty, &lhs_val, &rhs_val, out)
-                {
-                    let pred = match op {
-                        BinOp::Lt => "olt",
-                        BinOp::Gt => "ogt",
-                        BinOp::Le => "ole",
-                        BinOp::Ge => "oge",
-                        _ => unreachable!(),
-                    };
-                    let reg = self.next_tmp();
-                    let _ = writeln!(out, "  {reg} = fcmp {pred} double {l}, {r}");
-                    return Ok((Type::Bool, reg));
+                // AX-069: mixed `int`/`float` ordering compares the exact mathematical values
+                // (no lossy widening: `2**53 + 1 > float(2**53)` must be true).
+                if lhs_ty == Type::Int && rhs_ty == Type::Float {
+                    let c = self.emit_i64_f64_cmp(&lhs_val, &rhs_val, out);
+                    let pred = self.emit_cmp_pred(op, &c, true, out);
+                    return Ok((Type::Bool, pred));
+                }
+                if lhs_ty == Type::Float && rhs_ty == Type::Int {
+                    let c = self.emit_i64_f64_cmp(&rhs_val, &lhs_val, out);
+                    let pred = self.emit_cmp_pred(op, &c, false, out);
+                    return Ok((Type::Bool, pred));
                 }
                 if lhs_ty == Type::BigInt || rhs_ty == Type::BigInt {
                     return self.emit_bigint_order(op, &lhs_ty, &lhs_val, &rhs_ty, &rhs_val, span, out);

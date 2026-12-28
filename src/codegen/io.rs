@@ -43,6 +43,17 @@ impl Codegen {
                     );
                     return Ok((Type::Void, String::new()));
                 }
+                Type::Exception => {
+                    let s = self.emit_exc_msg_str(&val, out);
+                    self.used_str_print = true;
+                    self.used_str_drop = true;
+                    let _ = writeln!(
+                        out,
+                        "  call fastcc void @archx_str_print(%ArchxStr {s}, i1 true)"
+                    );
+                    let _ = writeln!(out, "  call fastcc void @archx_str_drop(%ArchxStr {s})");
+                    return Ok((Type::Void, String::new()));
+                }
                 Type::BigInt => {
                     self.used_bigint = true;
                     let s = self.emit_value_to_str(&Type::BigInt, &val, args[0].span, out)?;
@@ -108,7 +119,7 @@ impl Codegen {
                     self.used_any_rt = true;
                     let _ = writeln!(
                         out,
-                        "  call fastcc void @archx_any_print(%ArchxAny {val}, i1 true)"
+                        "  call fastcc void @archx_any_print(%ArchxAny {val}, i1 true, i1 false)"
                     );
                     return Ok((Type::Void, String::new()));
                 }
@@ -132,6 +143,34 @@ impl Codegen {
                         ),
                         span,
                     ));
+                }
+                Type::Result { .. } => {
+                    return Err(Diagnostic::new(
+                        format!(
+                            "`print` does not format `{}` automatically; match on `Ok`/`Err` and print the payload",
+                            ty.name()
+                        ),
+                        span,
+                    ));
+                }
+                Type::Ptr | Type::CStr => {
+                    return Err(Diagnostic::new(
+                        format!(
+                            "`print` does not format raw `{}` values automatically; convert a `cstr` with `str(...)` first",
+                            ty.name()
+                        ),
+                        span,
+                    ));
+                }
+                Type::Fn { .. } => {
+                    // CPython prints `<function ... at 0x...>`; keep a stable short form.
+                    let sym = self.strings.intern("<function>");
+                    let reg = self.next_tmp();
+                    let _ = writeln!(
+                        out,
+                        "  {reg} = call i32 (ptr, ...) @printf(ptr @.fmt.str, ptr {sym})"
+                    );
+                    return Ok((Type::Void, reg));
                 }
             }
         }
@@ -262,6 +301,7 @@ impl Codegen {
                 if in_container && self.dialect.container_repr() {
                     self.used_str_print = true;
                     self.used_str_print_repr = true;
+                    self.mark_str_repr_needed();
                     let _ = writeln!(
                         out,
                         "  call fastcc void @archx_str_print_repr(%ArchxStr {val})"
@@ -288,7 +328,7 @@ impl Codegen {
                 self.used_bigint = true;
                 self.used_str_print = true;
                 self.used_str_drop = true;
-                let reg_arg = self.active_region_arg();
+                let reg_arg = self.alloc_region_arg();
                 let s = self.next_tmp();
                 let _ = writeln!(
                     out,
@@ -327,6 +367,16 @@ impl Codegen {
                     "  {r} = call i32 (ptr, ...) @printf(ptr @.fmt.str.elem, ptr @.str.none)"
                 );
             }
+            Type::Exception => {
+                let s = self.emit_exc_msg_str(val, out);
+                self.used_str_print = true;
+                self.used_str_drop = true;
+                let _ = writeln!(
+                    out,
+                    "  call fastcc void @archx_str_print(%ArchxStr {s}, i1 false)"
+                );
+                let _ = writeln!(out, "  call fastcc void @archx_str_drop(%ArchxStr {s})");
+            }
             Type::Array(elem_ty) => {
                 self.emit_print_array(elem_ty, val, false, span, out)?;
             }
@@ -339,9 +389,10 @@ impl Codegen {
             Type::Any => {
                 self.mark_runtime_type(&Type::Any);
                 self.used_any_rt = true;
+                let cont = if in_container { "true" } else { "false" };
                 let _ = writeln!(
                     out,
-                    "  call fastcc void @archx_any_print(%ArchxAny {val}, i1 false)"
+                    "  call fastcc void @archx_any_print(%ArchxAny {val}, i1 false, i1 {cont})"
                 );
             }
             Type::Tuple(_) | Type::Optional(_) | Type::Enum(_) => {
@@ -363,6 +414,32 @@ impl Codegen {
                     ),
                     span,
                 ));
+            }
+            Type::Result { .. } => {
+                return Err(Diagnostic::new(
+                    format!(
+                        "`print` does not format `{}` automatically; match on `Ok`/`Err` and print the payload",
+                        ty.name()
+                    ),
+                    span,
+                ));
+            }
+            Type::Ptr | Type::CStr => {
+                return Err(Diagnostic::new(
+                    format!(
+                        "`print` does not format raw `{}` values automatically; convert a `cstr` with `str(...)` first",
+                        ty.name()
+                    ),
+                    span,
+                ));
+            }
+            Type::Fn { .. } => {
+                let sym = self.strings.intern("<function>");
+                let r = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "  {r} = call i32 (ptr, ...) @printf(ptr @.fmt.str.elem, ptr {sym})"
+                );
             }
         }
         Ok(())
@@ -430,7 +507,11 @@ impl Codegen {
         let elem_val = self.emit_elem_load(elem_ty, &ep, out);
         self.emit_print_inline_val(elem_ty, &elem_val, true, span, out)?;
         let pnext = self.next_tmp();
-        let _ = writeln!(out, "  {pnext} = add nsw i64 {pi}, 1");
+        self.emit_proven_arith(
+            out, &pnext, "add", "nsw", &pi, "1",
+            Proof::loop_bound("print.index", "len <= MAX_ARRAY_LEN"),
+            "list print loop index is guarded by pi < len and live list lengths are <= MAX_ARRAY_LEN (2^47); pi + 1 fits i64",
+        );
         let _ = writeln!(out, "  store i64 {pnext}, ptr {idx_slot}, align 8");
         self.emit_br(&cond_lbl, out);
 
@@ -470,8 +551,7 @@ impl Codegen {
         self.used_print_inline = true;
         self.used_dict_type = true;
 
-        let open = self.next_tmp();
-        let _ = writeln!(out, "  {open} = call i32 (ptr, ...) @printf(ptr @.fmt.lbrace)");
+        let is_compat_set = v_ty.is_none() && self.dialect.container_repr();
         let len = self.emit_dict_len(d_val, out);
         let non_empty = self.next_tmp();
         let _ = writeln!(out, "  {non_empty} = icmp sgt i64 {len}, 0");
@@ -482,7 +562,33 @@ impl Codegen {
         let sep_lbl = self.fresh_label("pdict.sep");
         let item_lbl = self.fresh_label("pdict.item");
         let end_lbl = self.fresh_label("pdict.end");
-        self.emit_cond_br(&non_empty, &init_lbl, &end_lbl, out);
+        let set_done_lbl = if is_compat_set {
+            Some(self.fresh_label("pdict.setdone"))
+        } else {
+            None
+        };
+        if is_compat_set {
+            // CPython prints an empty set as `set()`, not `{}` (which is an empty dict).
+            let nonempty_lbl = self.fresh_label("pdict.setnonempty");
+            let empty_lbl = self.fresh_label("pdict.setempty");
+            self.emit_cond_br(&non_empty, &nonempty_lbl, &empty_lbl, out);
+            self.start_block(&empty_lbl, out);
+            let es = self.next_tmp();
+            let _ = writeln!(out, "  {es} = call i32 (ptr, ...) @printf(ptr @.fmt.setempty)");
+            if newline {
+                let nl = self.next_tmp();
+                let _ = writeln!(out, "  {nl} = call i32 (ptr, ...) @printf(ptr @.fmt.nl)");
+            }
+            self.emit_br(set_done_lbl.as_ref().unwrap(), out);
+            self.start_block(&nonempty_lbl, out);
+            let open = self.next_tmp();
+            let _ = writeln!(out, "  {open} = call i32 (ptr, ...) @printf(ptr @.fmt.lbrace)");
+            self.emit_br(&init_lbl, out);
+        } else {
+            let open = self.next_tmp();
+            let _ = writeln!(out, "  {open} = call i32 (ptr, ...) @printf(ptr @.fmt.lbrace)");
+            self.emit_cond_br(&non_empty, &init_lbl, &end_lbl, out);
+        }
 
         let idx_slot = self.next_slot("pdict.idx");
         let _ = writeln!(self.allocas, "  {idx_slot} = alloca i64, align 8");
@@ -544,7 +650,11 @@ impl Codegen {
         }
 
         let pnext = self.next_tmp();
-        let _ = writeln!(out, "  {pnext} = add nuw nsw i64 {pi}, 1");
+        self.emit_proven_arith(
+            out, &pnext, "add", "nuw nsw", &pi, "1",
+            Proof::loop_bound("print.index", "len <= MAX_ARRAY_LEN"),
+            "dict print loop index is guarded by pi < len and live dict dense lengths are <= MAX_ARRAY_LEN (2^47); pi + 1 fits i64",
+        );
         let _ = writeln!(out, "  store i64 {pnext}, ptr {idx_slot}, align 8");
         self.emit_br(&cond_lbl, out);
 
@@ -554,6 +664,10 @@ impl Codegen {
         if newline {
             let nl = self.next_tmp();
             let _ = writeln!(out, "  {nl} = call i32 (ptr, ...) @printf(ptr @.fmt.nl)");
+        }
+        if let Some(done) = set_done_lbl {
+            self.emit_br(&done, out);
+            self.start_block(&done, out);
         }
         Ok(())
     }
@@ -573,7 +687,7 @@ impl Codegen {
             ));
         }
         self.used_input = true;
-        let reg_arg = self.active_region_arg();
+        let reg_arg = self.alloc_region_arg();
         let res = self.next_tmp();
         if args.len() == 1 {
             self.used_str_print = true;
@@ -634,18 +748,108 @@ impl Codegen {
         span: Span,
         out: &mut String,
     ) -> Result<String> {
-        let (fill, align, width, prec, kind) = parse_format_spec(spec)
+        let parsed = parse_spec_template(spec.as_bytes(), &[])
             .ok_or_else(|| Diagnostic::new(format!("unsupported format spec `{{:{spec}}}`"), span))?;
+        self.emit_value_to_str_parsed(ty, val, &parsed, span, out)
+    }
 
+    /// Resolves a parsed f-string format spec (which may contain nested replacement-field
+    /// expressions such as `f"{x:>{width}}"`) and formats `val`.
+    pub(super) fn emit_value_to_str_spec_parts(
+        &mut self,
+        ty: &Type,
+        val: &str,
+        parts: &[FStrSpecPart],
+        span: Span,
+        out: &mut String,
+    ) -> Result<String> {
+        let all_lit = parts.iter().all(|p| matches!(p, FStrSpecPart::Lit(_)));
+        if all_lit {
+            let raw: String = parts
+                .iter()
+                .map(|p| match p {
+                    FStrSpecPart::Lit(text) => text.as_str(),
+                    FStrSpecPart::Expr(_) => unreachable!(),
+                })
+                .collect();
+            return self.emit_value_to_str_spec(ty, val, &raw, span, out);
+        }
+        let mut template: Vec<u8> = Vec::new();
+        let mut dyn_vals: Vec<String> = Vec::new();
+        let mut display = String::new();
+        for part in parts {
+            match part {
+                FStrSpecPart::Lit(text) => {
+                    template.extend_from_slice(text.as_bytes());
+                    display.push_str(text);
+                }
+                FStrSpecPart::Expr(expr) => {
+                    let (ety, eval) = self.eval_expr(expr, out)?;
+                    let ssa = match ety {
+                        Type::Int => eval,
+                        Type::Bool => {
+                            let z = self.next_tmp();
+                            let _ = writeln!(out, "  {z} = zext i1 {eval} to i64");
+                            z
+                        }
+                        other => {
+                            return Err(Diagnostic::new(
+                                format!(
+                                    "nested format spec expression must be `int`, found `{}`",
+                                    other.name()
+                                ),
+                                expr.span,
+                            ))
+                        }
+                    };
+                    template.push(2u8);
+                    dyn_vals.push(ssa);
+                    display.push_str("{}");
+                }
+            }
+        }
+        let parsed = parse_spec_template(&template, &dyn_vals).ok_or_else(|| {
+            Diagnostic::new(format!("unsupported format spec `{{:{display}}}`"), span)
+        })?;
+        self.emit_value_to_str_parsed(ty, val, &parsed, span, out)
+    }
+
+    /// Formats one value according to a parsed spec whose width/precision may be runtime values.
+    fn emit_value_to_str_parsed(
+        &mut self,
+        ty: &Type,
+        val: &str,
+        spec: &ParsedFmtSpec,
+        span: Span,
+        out: &mut String,
+    ) -> Result<String> {
+        let fill = spec.fill;
+        let align = spec.align;
+        let kind = spec.kind;
         let is_int_ty = *ty == Type::Int;
         let is_float_ty = *ty == Type::Float;
         let is_str_ty = *ty == Type::Str;
+
+        // Dynamic (`any`) values have no static numeric kind here: render the value with the
+        // runtime `str` formatter, then apply the positional part (fill/align/width/precision)
+        // as a string spec.
+        if *ty == Type::Any {
+            let s = self.emit_value_to_str(ty, val, span, out)?;
+            let norm = ParsedFmtSpec {
+                fill,
+                align,
+                width: spec.width.clone(),
+                prec: spec.prec.clone(),
+                kind: None,
+            };
+            return self.emit_value_to_str_parsed(&Type::Str, &s, &norm, span, out);
+        }
 
         // --- build the number body through sprintf so rounding matches C's `%f` (== Python) ---
         let mut body: String = match kind {
             Some('d') if is_int_ty => {
                 self.used_str_from_int = true;
-                let reg = self.active_region_arg();
+                let reg = self.alloc_region_arg();
                 let r = self.next_tmp();
                 let _ = writeln!(
                     out,
@@ -656,7 +860,7 @@ impl Codegen {
             Some('x') | Some('X') | Some('o') | Some('b') if is_int_ty => {
                 // Format specs use the *unprefixed* form (`{255:x}` is `ff`, not `0xff`).
                 self.used_int_to_base_raw = true;
-                let reg = self.active_region_arg();
+                let reg = self.alloc_region_arg();
                 let base = if kind == Some('o') {
                     8
                 } else if kind == Some('b') {
@@ -682,9 +886,12 @@ impl Codegen {
                 } else {
                     val.to_string()
                 };
-                let precision = prec.unwrap_or(6);
+                let precision = match &spec.prec {
+                    Some(n) => n.as_ssa(),
+                    None => "6".to_string(),
+                };
                 self.used_sprintf_fmt = true;
-                let reg = self.active_region_arg();
+                let reg = self.alloc_region_arg();
                 let dval = if kind == Some('%') {
                     // `{x:.1%}` multiplies by 100 and appends a percent sign.
                     let scaled = self.next_tmp();
@@ -715,7 +922,7 @@ impl Codegen {
             }
             None if is_float_ty => {
                 self.used_str_from_float = true;
-                let reg = self.active_region_arg();
+                let reg = self.alloc_region_arg();
                 let r = self.next_tmp();
                 let _ = writeln!(
                     out,
@@ -725,7 +932,7 @@ impl Codegen {
             }
             None if is_int_ty => {
                 self.used_str_from_int = true;
-                let reg = self.active_region_arg();
+                let reg = self.alloc_region_arg();
                 let r = self.next_tmp();
                 let _ = writeln!(
                     out,
@@ -734,22 +941,37 @@ impl Codegen {
                 r
             }
             None if is_str_ty => val.to_string(),
+            Some('s') if is_str_ty => val.to_string(),
             _ => {
-                // Fall back to the unspecialised conversion (`bool`, `None`, nested types).
-                return self.emit_value_to_str(ty, val, span, out);
+                // Fall back to the unspecialised conversion (`bool`, `None`, nested types), then
+                // apply the positional fill/align/width/precision as a string spec.
+                let s = self.emit_value_to_str(ty, val, span, out)?;
+                let norm = ParsedFmtSpec {
+                    fill,
+                    align,
+                    width: spec.width.clone(),
+                    prec: spec.prec.clone(),
+                    kind: None,
+                };
+                return self.emit_value_to_str_parsed(&Type::Str, &s, &norm, span, out);
             }
         };
-        self.stmt_temps.push(TempDrop {
-            val: body.clone(),
-            ty: Type::Str,
-        });
+        // Non-string branches construct a fresh string here; the string branches borrow the input
+        // (or receive an already-tracked temporary), so they must not add a duplicate drop.
+        if !is_str_ty {
+            self.stmt_temps.push(TempDrop {
+                val: body.clone(),
+                ty: Type::Str,
+            });
+        }
 
         // Truncate for strings: `{s:.3}` keeps at most three characters.
         if is_str_ty {
-            if let Some(p) = prec {
+            if let Some(p) = &spec.prec {
                 self.used_slice_rt = true;
-                let reg = self.active_region_arg();
+                let reg = self.alloc_region_arg();
                 let r = self.next_tmp();
+                let p = p.as_ssa();
                 // AX-028: compat precision counts code points.
                 if self.dialect.str_code_points() {
                     self.used_str_cp = true;
@@ -765,17 +987,20 @@ impl Codegen {
                     );
                 }
                 body = r;
+                self.stmt_temps.push(TempDrop {
+                    val: body.clone(),
+                    ty: Type::Str,
+                });
             }
         }
 
-        let Some(width) = width else {
+        let Some(width_val) = &spec.width else {
             return Ok(body);
         };
-
-        // --- padding ---
-        if width == 0 {
+        if matches!(width_val, SpecNum::Const(0)) {
             return Ok(body);
         }
+        let width = width_val.as_ssa();
         // AX-028: compat measures the pad width in code points (CPython), native in bytes.
         let cp_pad = self.dialect.str_code_points();
         if cp_pad {
@@ -783,17 +1008,16 @@ impl Codegen {
         } else {
             self.used_str_pad = true;
         }
-        let (fillb, left_align) = match align {
-            Some('<') => (fill, true),
-            Some('>') => (fill, false),
-            Some('^') => (fill, false), // centred is approximated as right-aligned
+        let align_code: i64 = match align {
+            Some('<') => 0,
+            Some('>') => 1,
+            Some('^') => 2,
             _ => match ty {
-                Type::Int | Type::Float => (fill, false),
-                _ => (fill, true),
+                Type::Int | Type::Float => 1,
+                _ => 0,
             },
         };
-        let align_code = if left_align { 0 } else { 1 };
-        let reg = self.active_region_arg();
+        let reg = self.alloc_region_arg();
         let r = self.next_tmp();
         let helper = if cp_pad {
             "@archx_str_pad_cp"
@@ -802,8 +1026,14 @@ impl Codegen {
         };
         let _ = writeln!(
             out,
-            "  {r} = call fastcc %ArchxStr {helper}(%ArchxStr {body}, i64 {width}, i8 {fillb}, i64 {align_code}, ptr {reg})"
+            "  {r} = call fastcc %ArchxStr {helper}(%ArchxStr {body}, i64 {width}, i8 {fill}, i64 {align_code}, ptr {reg})"
         );
+        // Both pad helpers always return an owned copy (the fits-without-padding path clones),
+        // so the formatted result is tracked here regardless of whether it changed.
+        self.stmt_temps.push(TempDrop {
+            val: r.clone(),
+            ty: Type::Str,
+        });
         Ok(r)
     }
 
@@ -819,7 +1049,7 @@ impl Codegen {
             Type::Str => Ok(val.to_string()),
             Type::Int => {
                 self.used_str_from_int = true;
-                let reg_arg = self.active_region_arg();
+                let reg_arg = self.alloc_region_arg();
                 let r = self.next_tmp();
                 let _ = writeln!(
                     out,
@@ -833,7 +1063,7 @@ impl Codegen {
             }
             Type::BigInt => {
                 self.used_bigint = true;
-                let reg_arg = self.active_region_arg();
+                let reg_arg = self.alloc_region_arg();
                 let r = self.next_tmp();
                 let _ = writeln!(
                     out,
@@ -847,7 +1077,7 @@ impl Codegen {
             }
             Type::Float => {
                 self.used_str_from_float = true;
-                let reg_arg = self.active_region_arg();
+                let reg_arg = self.alloc_region_arg();
                 let r = self.next_tmp();
                 let _ = writeln!(
                     out,
@@ -875,6 +1105,14 @@ impl Codegen {
             Type::Void => {
                 let (nw0, nw1) = pack_sso_str_words(b"None");
                 Ok(format!("{{ i64 {nw0}, i64 {nw1} }}"))
+            }
+            Type::Exception => {
+                let r = self.emit_exc_msg_str(val, out);
+                self.stmt_temps.push(TempDrop {
+                    val: r.clone(),
+                    ty: Type::Str,
+                });
+                Ok(r)
             }
             Type::Optional(inner) => {
                 let opt_ir = ir_type(ty);
@@ -935,7 +1173,7 @@ impl Codegen {
             Type::Any => {
                 self.mark_runtime_type(&Type::Any);
                 self.used_any_rt = true;
-                let reg_arg = self.active_region_arg();
+                let reg_arg = self.alloc_region_arg();
                 let r = self.next_tmp();
                 let _ = writeln!(
                     out,
@@ -952,6 +1190,26 @@ impl Codegen {
                 self.emit_dict_or_set_to_str(k_ty, Some(v_ty), val, span, out)
             }
             Type::Set(elem_ty) => self.emit_dict_or_set_to_str(elem_ty, None, val, span, out),
+            Type::Fn { .. } => {
+                let (w0, w1) = pack_sso_str_words(b"<function>");
+                Ok(format!("{{ i64 {w0}, i64 {w1} }}"))
+            }
+            Type::CStr => {
+                // AX-044: `str(c)` reads a NUL-terminated C string into an owned Archx `str`
+                // (heap-allocated, so the result outlives the C buffer and drops normally).
+                self.used_str_from_cstr = true;
+                let reg_arg = self.alloc_region_arg();
+                let r = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "  {r} = call fastcc %ArchxStr @archx_str_from_cstr(ptr {val}, ptr {reg_arg})"
+                );
+                self.stmt_temps.push(TempDrop {
+                    val: r.clone(),
+                    ty: Type::Str,
+                });
+                Ok(r)
+            }
             other => Err(Diagnostic::new(
                 format!("cannot convert `{}` to `str`", other.name()),
                 span,
@@ -969,17 +1227,18 @@ impl Codegen {
         span: Span,
         out: &mut String,
     ) -> Result<String> {
-        let es = self.emit_value_to_str(ty, val, span, out)?;
         if matches!(ty, Type::Str) && self.dialect.container_repr() {
-            let (q0, q1) = pack_sso_str_words(b"'");
-            let q = format!("{{ i64 {q0}, i64 {q1} }}");
-            let quoted = self.emit_str_concat_call(&q, &es, out);
-            self.claim_stmt_temp(&es);
-            let quoted2 = self.emit_str_concat_call(&quoted, &q, out);
-            self.claim_stmt_temp(&quoted);
-            return Ok(quoted2);
+            // AX-024: CPython-quoted/escaped repr via the shared runtime helper.
+            self.mark_str_repr_needed();
+            let reg = self.alloc_region_arg();
+            let r = self.next_tmp();
+            let _ = writeln!(
+                out,
+                "  {r} = call fastcc %ArchxStr @archx_str_repr(%ArchxStr {val}, ptr {reg})"
+            );
+            return Ok(r);
         }
-        Ok(es)
+        self.emit_value_to_str(ty, val, span, out)
     }
 
     /// `str(list)` / `f"{list}"` — builds `[e0, e1, ...]` as a string, mirroring
@@ -1214,6 +1473,33 @@ impl Codegen {
         Ok(done)
     }
 
+    /// `repr(x)` spelling for f-string conversions and debug fields (`{x=}` / `{x!r}`).
+    /// Compat quotes strings (matching container element repr); native keeps its raw string form.
+    pub(super) fn emit_value_to_repr(
+        &mut self,
+        ty: &Type,
+        val: &str,
+        span: Span,
+        out: &mut String,
+    ) -> Result<String> {
+        if matches!(ty, Type::Str) {
+            return self.emit_elem_to_repr_str(ty, val, span, out);
+        }
+        self.emit_value_to_str(ty, val, span, out)
+    }
+
+    /// `!a` (ascii) conversion. For ASCII strings this equals repr; non-ASCII escaping is a
+    /// documented future refinement, so the current spelling matches `!r` in both dialects.
+    pub(super) fn emit_value_to_ascii(
+        &mut self,
+        ty: &Type,
+        val: &str,
+        span: Span,
+        out: &mut String,
+    ) -> Result<String> {
+        self.emit_value_to_repr(ty, val, span, out)
+    }
+
     pub(super) fn gen_fstring(
         &mut self,
         parts: &[FStrPart],
@@ -1238,9 +1524,47 @@ impl Codegen {
                     let (ty, val) = self.eval_expr(expr, out)?;
                     self.emit_value_to_str(&ty, &val, expr.span, out)?
                 }
-                FStrPart::Spec { expr, spec } => {
+                FStrPart::Formatted {
+                    expr,
+                    conversion,
+                    spec,
+                    debug,
+                } => {
                     let (ty, val) = self.eval_expr(expr, out)?;
-                    self.emit_value_to_str_spec(&ty, &val, spec, expr.span, out)?
+                    // Python's debug `=` uses repr when there is no format spec; with a spec
+                    // (even an empty one) the value is formatted directly unless `!conv` is given.
+                    let eff_conv = match conversion {
+                        Some(c) => Some(*c),
+                        None if debug.is_some() && spec.is_none() => Some(FStrConv::Repr),
+                        None => None,
+                    };
+                    let mut rendered = if let Some(conv) = eff_conv {
+                        let s = match conv {
+                            FStrConv::Str => self.emit_value_to_str(&ty, &val, expr.span, out)?,
+                            FStrConv::Repr => self.emit_value_to_repr(&ty, &val, expr.span, out)?,
+                            FStrConv::Ascii => {
+                                self.emit_value_to_ascii(&ty, &val, expr.span, out)?
+                            }
+                        };
+                        if let Some(sp) = spec {
+                            self.emit_value_to_str_spec_parts(&Type::Str, &s, sp, expr.span, out)?
+                        } else {
+                            s
+                        }
+                    } else if let Some(sp) = spec {
+                        self.emit_value_to_str_spec_parts(&ty, &val, sp, expr.span, out)?
+                    } else {
+                        self.emit_value_to_str(&ty, &val, expr.span, out)?
+                    };
+                    if let Some(prefix) = debug {
+                        let prefix_expr = Expr {
+                            kind: ExprKind::Str(prefix.clone()),
+                            origin: crate::ast::NodeOrigin::new(self.dialect, Span::new(1, 1)),
+                        };
+                        let pre = self.eval_expr(&prefix_expr, out)?.1;
+                        rendered = self.emit_str_concat_call(&pre, &rendered, out);
+                    }
+                    rendered
                 }
             };
             acc = Some(match acc {
@@ -1252,14 +1576,42 @@ impl Codegen {
     }
 }
 
-/// `[[fill]align][0][width][.precision][type]` -> decomposed parts.
-fn parse_format_spec(spec: &str) -> Option<(u8, Option<char>, Option<i64>, Option<i64>, Option<char>)> {
-    let bytes = spec.as_bytes();
+/// A width/precision value: compile-time constant or runtime SSA integer (nested spec field).
+#[derive(Debug, Clone)]
+enum SpecNum {
+    Const(i64),
+    Dyn(String),
+}
+
+impl SpecNum {
+    fn as_ssa(&self) -> String {
+        match self {
+            SpecNum::Const(n) => n.to_string(),
+            SpecNum::Dyn(s) => s.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct ParsedFmtSpec {
+    fill: u8,
+    align: Option<char>,
+    width: Option<SpecNum>,
+    prec: Option<SpecNum>,
+    kind: Option<char>,
+}
+
+/// Parses `[[fill]align][0][width][.precision][type]`; a byte `2` marks a nested replacement-field
+/// hold whose SSA integer value is supplied in `dyn_vals` in order.
+fn parse_spec_template(bytes: &[u8], dyn_vals: &[String]) -> Option<ParsedFmtSpec> {
     let mut i = 0usize;
+    let mut dyn_i = 0usize;
     let mut fill = b' ';
     let mut align: Option<char> = None;
-    // `fill+align` is a two-character prefix; `align` alone is one character.
     if bytes.len() >= 2 && matches!(bytes[1] as char, '<' | '>' | '^') {
+        if bytes[0] == 2 {
+            return None;
+        }
         fill = bytes[0];
         align = Some(bytes[1] as char);
         i = 2;
@@ -1271,41 +1623,88 @@ fn parse_format_spec(spec: &str) -> Option<(u8, Option<char>, Option<i64>, Optio
         align = Some('>');
         i = 1;
     }
-    let start = i;
-    while i < bytes.len() && bytes[i].is_ascii_digit() {
+    let mut width_digits = String::new();
+    let mut width_hole: Option<String> = None;
+    while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == 2) {
+        if bytes[i] == 2 {
+            if width_hole.is_some() || !width_digits.is_empty() {
+                return None;
+            }
+            let v = dyn_vals.get(dyn_i)?.clone();
+            dyn_i += 1;
+            width_hole = Some(v);
+        } else {
+            if width_hole.is_some() {
+                return None;
+            }
+            width_digits.push(bytes[i] as char);
+        }
         i += 1;
     }
-    let width = if i > start {
-        spec[start..i].parse::<i64>().ok()
+    let width = if let Some(h) = width_hole {
+        Some(SpecNum::Dyn(h))
+    } else if !width_digits.is_empty() {
+        Some(SpecNum::Const(width_digits.parse::<i64>().ok()?))
     } else {
         None
     };
     let mut prec = None;
     if i < bytes.len() && bytes[i] == b'.' {
         i += 1;
-        let pstart = i;
-        while i < bytes.len() && bytes[i].is_ascii_digit() {
+        let mut pdigits = String::new();
+        let mut phole: Option<String> = None;
+        while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == 2) {
+            if bytes[i] == 2 {
+                if phole.is_some() || !pdigits.is_empty() {
+                    return None;
+                }
+                let v = dyn_vals.get(dyn_i)?.clone();
+                dyn_i += 1;
+                phole = Some(v);
+            } else {
+                if phole.is_some() {
+                    return None;
+                }
+                pdigits.push(bytes[i] as char);
+            }
             i += 1;
         }
-        if i == pstart {
+        if pdigits.is_empty() && phole.is_none() {
             return None;
         }
-        prec = spec[pstart..i].parse::<i64>().ok();
+        prec = Some(match phole {
+            Some(h) => SpecNum::Dyn(h),
+            None => SpecNum::Const(pdigits.parse::<i64>().ok()?),
+        });
     }
     let kind = if i < bytes.len() {
-        let c = spec[i..].chars().next()?;
+        let b = bytes[i];
+        if b == 2 {
+            return None;
+        }
+        let c = b as char;
         if !matches!(c, 'f' | 'F' | 'e' | 'E' | 'g' | 'G' | 'd' | 'x' | 'X' | 'o' | 'b' | '%' | 's')
         {
             return None;
         }
-        if spec[i..].chars().count() != 1 {
+        if i + 1 != bytes.len() {
             return None;
         }
+        i += 1;
         Some(c)
     } else {
         None
     };
-    Some((fill, align, width, prec, kind))
+    if i != bytes.len() || dyn_i != dyn_vals.len() {
+        return None;
+    }
+    Some(ParsedFmtSpec {
+        fill,
+        align,
+        width,
+        prec,
+        kind,
+    })
 }
 
 fn fmt_label_id(kind: char) -> &'static str {

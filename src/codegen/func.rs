@@ -11,18 +11,47 @@ use super::*;
 
 impl Codegen {
     pub(super) fn gen_func(&mut self, func: &Func, out: &mut String) -> Result<()> {
+        let is_generator = crate::ast::stmts_contain_yield(&func.body);
+        if is_generator && (func.is_script_main || func.name == "main") {
+            return Err(Diagnostic::new(
+                "`yield` is only allowed inside a non-main function body",
+                func.span,
+            ));
+        }
         self.cur_safety = func.safety.clone();
         self.scopes = vec![Scope::default()];
         self.stmt_temps.clear();
+        // AX-054: physical parameters in canonical ABI order: fixed positional-or-keyword
+        // parameters, keyword-only parameters, then the packed `*args` and `**kwargs` containers.
+        // The body-binding, adaptive hints and mutation analysis all see the lowered container
+        // types (`any`/`dict[str,any]` in compat; `list[T]`/`dict[str,T]` in native).
+        let mut lowered_params: Vec<Param> = Vec::with_capacity(func.params.len());
+        for want in [
+            ParamKind::Normal,
+            ParamKind::KwOnly,
+            ParamKind::VarArgs,
+            ParamKind::KwArgs,
+        ] {
+            for param in &func.params {
+                if param.kind == want {
+                    lowered_params.push(Param {
+                        name: param.name.clone(),
+                        ty: self.lowered_param_type(param.kind, &param.ty),
+                        default: None,
+                        kind: ParamKind::Normal,
+                    });
+                }
+            }
+        }
         self.adaptive_hints = compute_adaptive_hints(
-            &func.params,
+            &lowered_params,
             &func.body,
             &self.structs,
             &self.enums,
             &self.sigs,
         );
         let mut mutated =
-            collect_mutated_vars(&func.params, &func.body, &self.mutating_method_names);
+            collect_mutated_vars(&lowered_params, &func.body, &self.mutating_method_names);
         for dvar in &self.adaptive_hints.dynamic_vars {
             mutated.insert(dvar.clone());
         }
@@ -35,23 +64,62 @@ impl Codegen {
         }
         self.returned_vars = collect_returned_vars(&func.body);
         self.mutated_vars = mutated;
+        self.escape_plan = analyze_escape(&lowered_params, &func.body, &self.mutating_method_names);
         self.loop_stack.clear();
         self.loop_bounds.clear();
         self.region_stack.clear();
         self.func_region_slot = None;
+        self.promo_region_slot = None;
+        self.promo_region_active = false;
+        self.stack_list_request = false;
+        self.promoted_vector_data.clear();
+        self.function_has_promotion = false;
+        self.promo_region_alloc_count = 0;
         self.break_count = 0;
         self.depth = 0;
         self.next_tmp = 0;
         self.next_label = 0;
         self.terminated = false;
-        self.is_main = func.name == "main";
+        // AX-067: only a root `bin` module's script-`main` or user `main` is an entry point.
+        // A dependency's user-written `def main()` is an ordinary library function (mangled and
+        // callable) — only its synthesized script `main` becomes `__archx_init_<module>`.
+        self.is_script_main = func.is_script_main;
+        self.is_main = if self.requires_main {
+            func.name == "main"
+        } else {
+            func.is_script_main
+        };
+        self.current_func_name = if self.is_main {
+            "<module>".to_string()
+        } else {
+            func.name.clone()
+        };
+        self.current_line = 0;
+        self.exc_targets.clear();
+        self.finally_stack.clear();
+        self.exc_targets.push(ExcTarget {
+            kind: ExcTargetKind::Function,
+            scope_depth: 0,
+            region_depth: 0,
+            finally_depth: 0,
+        });
         self.declared_globals = func.globals.iter().cloned().collect();
         self.allocas.clear();
         // The 16-byte sort scratch slot is per function (it lives in `allocas`).
         self.sort_tmp_slot = None;
         self.sort_tmp_bytes = 0;
+        self.gen_ctx = None;
+        let gen_ctx = if is_generator {
+            Some(self.begin_generator_function())
+        } else {
+            None
+        };
 
-        let ir_ret = if self.is_main && self.requires_main {
+        let ir_ret = if is_generator {
+            // AX-051: the physical ramp returns the raw coroutine frame handle; call sites wrap
+            // it in a refcounted tag-13 `%ArchxAny` generator object.
+            "ptr".to_string()
+        } else if self.is_main && self.requires_main {
             "i32".to_string()
         } else if self.is_main {
             "void".to_string() // a dependency's script-`main` is `__archx_init_<module>` (AX-033)
@@ -59,7 +127,9 @@ impl Codegen {
             ir_ret_type(func.ret.as_ref())
         };
 
-        self.current_ret = if self.is_main && self.requires_main {
+        self.current_ret = if is_generator {
+            Some(Type::Any)
+        } else if self.is_main && self.requires_main {
             Some(Type::Int)
         } else if self.is_main {
             None
@@ -103,41 +173,57 @@ impl Codegen {
             );
         }
         if !main_takes_argv {
-            for (i, param) in func.params.iter().enumerate() {
+            for (i, param) in lowered_params.iter().enumerate() {
                 if i > 0 {
                     header.push_str(", ");
                 }
                 let _ = write!(header, "{} %arg.{}", ir_type(&param.ty), param.name);
             }
-            header.push_str(") {");
+            if is_generator {
+                // AX-051: marks the function for LLVM's coroutine splitting passes.
+                header.push_str(") #0 {");
+            } else {
+                header.push_str(") {");
+            }
         }
 
-        let mut body = String::new();
+        let mut setup_body = String::new();
         if stmts_use_region(&func.body) {
             self.used_region = true;
             let rslot = "%func.region".to_string();
             let _ = writeln!(self.allocas, "  {rslot} = alloca %ArchxRegion, align 8");
             let _ = writeln!(
-                body,
+                setup_body,
                 "  store %ArchxRegion zeroinitializer, ptr {rslot}, align 8"
             );
             self.func_region_slot = Some(rslot);
         }
 
-        for param in &func.params {
+        self.setup_cell_vars(&func.params, &func.body, &mut setup_body)?;
+
+        for param in &lowered_params {
+            if self.cell_vars.contains_key(&param.name) {
+                continue;
+            }
             let arg_ssa = format!("%arg.{}", param.name);
-            let is_mut = self.mutated_vars.contains(&param.name);
+            // AX-051: generator parameters are owned by the coroutine frame (cloned into slots
+            // before the initial suspend) because the generator body runs after the call returns
+            // and the caller's argument temporaries may already be gone.
+            let is_mut = self.mutated_vars.contains(&param.name) || is_generator;
             let storage = if is_mut {
                 let ty_ir = ir_type(&param.ty);
                 let align = ir_align(&param.ty);
                 let ptr = self.next_slot(&format!("param.{}", param.name));
                 let _ = writeln!(self.allocas, "  {ptr} = alloca {ty_ir}, align {align}");
                 let init_val = if self.type_needs_drop(&param.ty) {
-                    self.emit_clone_value(&param.ty, &arg_ssa, &mut body)
+                    self.emit_clone_value(&param.ty, &arg_ssa, &mut setup_body)
                 } else {
                     arg_ssa
                 };
-                let _ = writeln!(body, "  store {ty_ir} {init_val}, ptr {ptr}, align {align}");
+                let _ = writeln!(
+                    setup_body,
+                    "  store {ty_ir} {init_val}, ptr {ptr}, align {align}"
+                );
                 if self.type_needs_drop(&param.ty) {
                     self.scopes[0].owned_buffers.push(DropTarget::TypedSlot {
                         ptr: ptr.clone(),
@@ -168,22 +254,94 @@ impl Codegen {
             // program actually links that module (see `uses_sys`); the matching `declare` is seeded
             // alongside the dependency-init declares.
             if self.requires_main && self.uses_sys {
-                body.push_str(
+                setup_body.push_str(
                     "  %argc64 = sext i32 %argc to i64\n  call fastcc void @__archx_sys_init(i64 %argc64, ptr %argv)\n",
                 );
             }
-            self.gen_module_globals_init(&mut body)?;
+            self.gen_module_globals_init(&mut setup_body)?;
             // AX-033: a dependency's top-level statements are its initialization. The root's
             // `main` runs every imported module's `__archx_init_*` once, dependencies first —
             // Python's import-execution order.
-            for init in &self.graph_inits {
-                let _ = writeln!(body, "  call fastcc void {init}()");
+            let graph_inits = self.graph_inits.clone();
+            for init in &graph_inits {
+                let _ = writeln!(setup_body, "  call fastcc void {init}()");
+                self.emit_exc_check(1, &mut setup_body);
             }
+        }
+
+        let mut body = String::new();
+        if let Some(ctx) = &gen_ctx {
+            let alloc_do = self.fresh_label("gen.alloc.do");
+            let after_alloc = self.fresh_label("gen.after.alloc");
+            let init_destroy = self.fresh_label("gen.init.destroy");
+            let start_lbl = self.fresh_label("gen.start");
+            let alloc = self.next_tmp();
+            let sz = self.next_tmp();
+            let mem = self.next_tmp();
+            let frame0 = self.next_tmp();
+            let _ = writeln!(
+                body,
+                "  {} = call token @llvm.coro.id(i32 16, ptr {}, ptr null, ptr null)",
+                ctx.id, ctx.promise
+            );
+            let _ = writeln!(body, "  {alloc} = call i1 @llvm.coro.alloc(token {})", ctx.id);
+            let _ = writeln!(
+                body,
+                "  br i1 {alloc}, label %{alloc_do}, label %{after_alloc}"
+            );
+            self.terminated = true;
+            self.start_block(&alloc_do, &mut body);
+            let _ = writeln!(body, "  {sz} = call i64 @llvm.coro.size.i64()");
+            let _ = writeln!(body, "  {mem} = call ptr @malloc(i64 {sz})");
+            self.emit_br(&after_alloc, &mut body);
+            self.start_block(&after_alloc, &mut body);
+            let _ = writeln!(
+                body,
+                "  {frame0} = phi ptr [ null, %entry ], [ {mem}, %{alloc_do} ]"
+            );
+            let _ = writeln!(
+                body,
+                "  {} = call ptr @llvm.coro.begin(token {}, ptr {frame0})",
+                ctx.hdl, ctx.id
+            );
+            let _ = writeln!(
+                body,
+                "  store {{ %ArchxAny, %ArchxAny, %ArchxAny }} zeroinitializer, ptr {}, align 16",
+                ctx.promise
+            );
+            body.push_str(&setup_body);
+            let save = self.next_tmp();
+            let s = self.next_tmp();
+            let _ = writeln!(body, "  {save} = call token @llvm.coro.save(ptr null)");
+            let _ = writeln!(
+                body,
+                "  {s} = call i8 @llvm.coro.suspend(token {save}, i1 false)"
+            );
+            let _ = writeln!(
+                body,
+                "  switch i8 {s}, label %{} [ i8 0, label %{start_lbl} i8 1, label %{init_destroy} ]",
+                ctx.ramp_label
+            );
+            self.terminated = true;
+            self.start_block(&init_destroy, &mut body);
+            self.emit_gen_destroy_cleanup(&mut body);
+            self.emit_br(&ctx.free_label, &mut body);
+            self.start_block(&start_lbl, &mut body);
+        } else {
+            body.push_str(&setup_body);
         }
 
         self.gen_block(&func.body, &mut body)?;
 
-        if !self.terminated {
+        if let Some(ctx) = &gen_ctx {
+            if !self.terminated {
+                self.flush_stmt_temps(&mut body);
+                self.emit_func_exit_cleanup(None, &mut body);
+                self.emit_br(&ctx.finish_label, &mut body);
+            }
+            self.emit_generator_epilogue(&mut body, ctx)?;
+            self.gen_ctx = None;
+        } else if !self.terminated {
             if self.is_main && self.requires_main {
                 self.emit_func_exit_cleanup(None, &mut body);
                 body.push_str("  ret i32 0\n");
@@ -264,6 +422,7 @@ impl Codegen {
                 "  call fastcc void @archx_region_release_from(ptr {head})"
             );
         }
+        self.emit_promo_region_release(out);
     }
 
 }

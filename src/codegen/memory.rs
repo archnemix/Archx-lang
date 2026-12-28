@@ -9,6 +9,13 @@ use crate::diag::{Diagnostic, Result};
 use super::analysis::*;
 use super::*;
 
+/// Ranges (inclusive `[lo, hi]`) justifying a `prove_int_arith_no_overflow` decision.
+pub(super) struct NoOverflowProof {
+    pub(super) lhs: (i64, i64),
+    pub(super) rhs: (i64, i64),
+    pub(super) result: (i64, i64),
+}
+
 impl Codegen {
     // ---------------- Array & Memory Helpers ---------------------------------
 
@@ -25,7 +32,14 @@ impl Codegen {
     pub(super) fn emit_elem_sizeof(&mut self, elem_ty: &Type, out: &mut String) -> String {
         match elem_ty {
             Type::Bool => "1".to_string(),
-            Type::Int | Type::Float | Type::Dict(_, _) | Type::Set(_) => "8".to_string(),
+            Type::Int
+            | Type::Float
+            | Type::Dict(_, _)
+            | Type::Set(_)
+            | Type::Ptr
+            | Type::CStr
+            | Type::Exception
+            | Type::Fn { .. } => "8".to_string(),
             Type::BigInt => "16".to_string(),
             Type::Str => "16".to_string(),
             Type::Array(_) | Type::Any => "24".to_string(),
@@ -33,6 +47,7 @@ impl Codegen {
             | Type::Enum(_)
             | Type::GenericInst { .. }
             | Type::Tuple(_)
+            | Type::Result { .. }
             | Type::Optional(_) => {
                 let mem_ty = elem_mem_ir_type(elem_ty);
                 let gp = self.next_tmp();
@@ -45,6 +60,83 @@ impl Codegen {
                 sz
             }
             Type::Void => "0".to_string(),
+        }
+    }
+
+    pub(super) fn static_type_size(&self, ty: &Type) -> Option<i64> {
+        self.static_type_layout(ty, 0).map(|(_, size)| size)
+    }
+
+    fn static_type_layout(&self, ty: &Type, depth: usize) -> Option<(i64, i64)> {
+        if depth > 64 {
+            return None;
+        }
+        let align_up = |value: i64, align: i64| (value + align - 1) / align * align;
+        match ty {
+            Type::Bool => Some((1, 1)),
+            Type::Int
+            | Type::Float
+            | Type::Dict(_, _)
+            | Type::Set(_)
+            | Type::Ptr
+            | Type::CStr
+            | Type::Exception
+            | Type::Fn { .. } => Some((8, 8)),
+            Type::Str | Type::BigInt => Some((8, 16)),
+            Type::Array(_) | Type::Any => Some((8, 24)),
+            Type::GenericInst { .. } => None,
+            Type::Optional(inner) => {
+                let (ia, is) = self.static_type_layout(inner, depth + 1)?;
+                let align = ia.max(1);
+                let off = align_up(1, align);
+                let size = align_up(off + is, align);
+                Some((align, size))
+            }
+            Type::Result { ok, err } => {
+                let words = self.type_slot_words(ok).max(self.type_slot_words(err)).max(1) as i64;
+                Some((8, 8 + 8 * words))
+            }
+            Type::Tuple(items) => {
+                if items.is_empty() {
+                    return Some((1, 1));
+                }
+                let mut off = 0i64;
+                let mut align = 1i64;
+                for item in items {
+                    let (a, s) = self.static_type_layout(item, depth + 1)?;
+                    align = align.max(a);
+                    off = align_up(off, a) + s;
+                }
+                Some((align, align_up(off, align)))
+            }
+            Type::Struct(sname) => {
+                // AX-052: boxed classes/traits are a one-pointer handle (`%ArchxStruct_X = { ptr }`),
+                // not the inline field aggregate; their heap object layout lives in `%ArchxObj_X`.
+                if self.hierarchy.is_boxed(sname) || self.hierarchy.is_trait(sname) {
+                    return Some((8, 8));
+                }
+                let fields = self.structs.get(sname)?;
+                if fields.is_empty() {
+                    return Some((1, 1));
+                }
+                let mut off = 0i64;
+                let mut align = 1i64;
+                for field in fields {
+                    let (a, s) = self.static_type_layout(&field.ty, depth + 1)?;
+                    align = align.max(a);
+                    off = align_up(off, a) + s;
+                }
+                Some((align, align_up(off, align)))
+            }
+            Type::Enum(ename) => {
+                let words = self
+                    .enums
+                    .get(ename)
+                    .map(|info| info.payload_words as i64)
+                    .unwrap_or(0);
+                Some((8, 8 + 8 * words))
+            }
+            Type::Void => Some((1, 0)),
         }
     }
 
@@ -100,7 +192,21 @@ impl Codegen {
             count.to_string()
         } else {
             let r = self.next_tmp();
-            let _ = writeln!(out, "  {r} = mul nuw nsw i64 {count}, {elem_size}");
+            let detail = format!(
+                "allocation element count is bounded by MAX_ARRAY_LEN (2^47) and constant element size {elem_size} <= 24; product fits i64"
+            );
+            self.emit_proven_binop(
+                out,
+                &r,
+                "mul",
+                "nuw nsw",
+                count,
+                &elem_size.to_string(),
+                Proof::NoOverflow,
+                "allocation",
+                &detail,
+                None,
+            );
             r
         };
         let z = self.next_tmp();
@@ -114,7 +220,18 @@ impl Codegen {
         self.used_malloc = true;
         self.used_oom_fail = true;
         let ptr = self.next_tmp();
-        let _ = writeln!(out, "  {ptr} = call noalias align 16 ptr @malloc(i64 {bytes})");
+        let inst = format!(
+            "{ptr} = call noalias align 16 ptr @malloc(i64 {bytes})"
+        );
+        self.emit_proven_inst(
+            out,
+            &ptr,
+            &inst,
+            Proof::Aligned { bytes: 16 },
+            "allocation",
+            "malloc allocations are 16-byte aligned at the Archx ABI boundary (declared align 16)",
+            None,
+        );
         let is_null = self.next_tmp();
         let _ = writeln!(out, "  {is_null} = icmp eq ptr {ptr}, null");
         let ok_lbl = self.fresh_label("alloc.ok");
@@ -127,6 +244,22 @@ impl Codegen {
         self.terminated = true;
 
         self.start_block(&ok_lbl, out);
+        self.emit_proof_comment(
+            out,
+            &ptr,
+            Proof::NoAlias { other: String::new() },
+            "allocation",
+            "the malloc declaration carries noalias: a fresh allocation does not alias any other live object",
+            None,
+        );
+        self.emit_proof_comment(
+            out,
+            &ptr,
+            Proof::NonNull,
+            "allocation",
+            "the null-check branch (`ptr != null`) dominates this block; ptr is nonnull",
+            None,
+        );
         ptr
     }
 
@@ -143,9 +276,17 @@ impl Codegen {
             s
         };
         let ptr = self.next_tmp();
-        let _ = writeln!(
+        let inst = format!(
+            "{ptr} = call noalias align 16 ptr @calloc(i64 {safe_count}, i64 {elem_size})"
+        );
+        self.emit_proven_inst(
             out,
-            "  {ptr} = call noalias align 16 ptr @calloc(i64 {safe_count}, i64 {elem_size})"
+            &ptr,
+            &inst,
+            Proof::Aligned { bytes: 16 },
+            "allocation",
+            "calloc allocations are 16-byte aligned at the Archx ABI boundary (declared align 16)",
+            None,
         );
         let is_null = self.next_tmp();
         let _ = writeln!(out, "  {is_null} = icmp eq ptr {ptr}, null");
@@ -159,6 +300,22 @@ impl Codegen {
         self.terminated = true;
 
         self.start_block(&ok_lbl, out);
+        self.emit_proof_comment(
+            out,
+            &ptr,
+            Proof::NoAlias { other: String::new() },
+            "allocation",
+            "the calloc declaration carries noalias: a fresh allocation does not alias any other live object",
+            None,
+        );
+        self.emit_proof_comment(
+            out,
+            &ptr,
+            Proof::NonNull,
+            "allocation",
+            "the null-check branch (`ptr != null`) dominates this block; ptr is nonnull",
+            None,
+        );
         ptr
     }
 
@@ -166,7 +323,18 @@ impl Codegen {
         self.used_realloc = true;
         self.used_oom_fail = true;
         let ptr = self.next_tmp();
-        let _ = writeln!(out, "  {ptr} = call align 16 ptr @realloc(ptr {old_ptr}, i64 {bytes})");
+        let inst = format!(
+            "{ptr} = call align 16 ptr @realloc(ptr {old_ptr}, i64 {bytes})"
+        );
+        self.emit_proven_inst(
+            out,
+            &ptr,
+            &inst,
+            Proof::Aligned { bytes: 16 },
+            "allocation",
+            "realloc preserves the 16-byte Archx allocation alignment (declared align 16)",
+            None,
+        );
         let is_null = self.next_tmp();
         let _ = writeln!(out, "  {is_null} = icmp eq ptr {ptr}, null");
         let ok_lbl = self.fresh_label("realloc.ok");
@@ -179,6 +347,14 @@ impl Codegen {
         self.terminated = true;
 
         self.start_block(&ok_lbl, out);
+        self.emit_proof_comment(
+            out,
+            &ptr,
+            Proof::NonNull,
+            "allocation",
+            "the null-check branch (`ptr != null`) dominates this block; ptr is nonnull",
+            None,
+        );
         ptr
     }
 
@@ -205,7 +381,19 @@ impl Codegen {
         {
             self.used_memset = true;
             let bytes = self.next_tmp();
-            let _ = writeln!(out, "  {bytes} = shl nuw nsw i64 {count_val}, 3");
+            let detail = "fill count is validated by emit_repeat_count_check in [0, MAX_ARRAY_LEN] (2^47); count << 3 fits i64".to_string();
+            self.emit_proven_binop(
+                out,
+                &bytes,
+                "shl",
+                "nuw nsw",
+                count_val,
+                "3",
+                Proof::NoOverflow,
+                "allocation",
+                &detail,
+                None,
+            );
             let _ = writeln!(
                 out,
                 "  call void @llvm.memset.p0.i64(ptr nonnull align 16 {data_ptr}, i8 0, i64 {bytes}, i1 false)"
@@ -237,7 +425,21 @@ impl Codegen {
             "  {ep} = getelementptr inbounds {sc_ir}, ptr {data_ptr}, i64 {fi}"
         );
         let _ = writeln!(out, "  store {sc_ir} {init_val}, ptr {ep}, align 8");
-        let _ = writeln!(out, "  {fnext} = add nuw nsw i64 {fi}, 1");
+        let detail = format!(
+            "fill loop index fi is in [0, {count_val}) and count <= MAX_ARRAY_LEN (2^47); fi + 1 fits i64"
+        );
+        self.emit_proven_binop(
+            out,
+            &fnext,
+            "add",
+            "nuw nsw",
+            &fi,
+            "1",
+            Proof::loop_bound("fi", format!("{count_val} <= MAX_ARRAY_LEN")),
+            "loop-step",
+            &detail,
+            None,
+        );
         let more = self.next_tmp();
         let _ = writeln!(out, "  {more} = icmp slt i64 {fnext}, {count_val}");
         self.emit_cond_br(&more, &body_lbl, &end_lbl, out);
@@ -294,7 +496,21 @@ impl Codegen {
         self.emit_br(&latch_lbl, out);
 
         self.start_block(&latch_lbl, out);
-        let _ = writeln!(out, "  {fnext} = add nuw nsw i64 {fi}, 1");
+        let detail = format!(
+            "general fill loop index fi is in [0, {count_val}) and count <= MAX_ARRAY_LEN (2^47); fi + 1 fits i64"
+        );
+        self.emit_proven_binop(
+            out,
+            &fnext,
+            "add",
+            "nuw nsw",
+            &fi,
+            "1",
+            Proof::loop_bound("fi", format!("{count_val} <= MAX_ARRAY_LEN")),
+            "loop-step",
+            &detail,
+            None,
+        );
         let more = self.next_tmp();
         let _ = writeln!(out, "  {more} = icmp slt i64 {fnext}, {count_val}");
         self.emit_cond_br(&more, &body_lbl, &end_lbl, out);
@@ -358,11 +574,27 @@ impl Codegen {
                     count_expr.span,
                 ));
             }
+            self.emit_proof_comment(
+                out,
+                &format!("repeat_count:{c}"),
+                Proof::range(c, c),
+                "repeat-check-elided",
+                &format!("constant repeat count {c} lies in [0, MAX_ARRAY_LEN]"),
+                Some(count_expr.span),
+            );
             return Ok(());
         }
 
         if let ExprKind::Call { name, args } = &count_expr.kind {
             if name == "len" && args.len() == 1 {
+                self.emit_proof_comment(
+                    out,
+                    "repeat_count:len",
+                    Proof::range(0, MAX_ARRAY_LEN),
+                    "repeat-check-elided",
+                    "len(...) is a live container size; allocation bounds hold it in [0, MAX_ARRAY_LEN]",
+                    Some(count_expr.span),
+                );
                 return Ok(());
             }
         }
@@ -418,12 +650,33 @@ impl Codegen {
                             idx_expr.span,
                         ));
                     }
+                    let detail = format!(
+                        "constant index {c} lies in [0, {len_c}) of known-length array `{name}`"
+                    );
+                    self.emit_proof_comment(
+                        out,
+                        &format!("bounds:{name}[{c}]"),
+                        Proof::range(c, c),
+                        "bounds-elided",
+                        &detail,
+                        Some(idx_expr.span),
+                    );
                     return Ok(());
                 }
             }
         }
 
-        if self.can_elide_bounds_check(arr_expr, idx_expr) {
+        if let Some((proof, detail)) = self.bounds_elision_proof(arr_expr, idx_expr) {
+            if let (ExprKind::Var(a), ExprKind::Var(i)) = (&arr_expr.kind, &idx_expr.kind) {
+                self.emit_proof_comment(
+                    out,
+                    &format!("bounds:{a}[{i}]"),
+                    proof,
+                    "bounds-elided",
+                    &detail,
+                    Some(idx_expr.span),
+                );
+            }
             return Ok(());
         }
 
@@ -432,6 +685,7 @@ impl Codegen {
         // optimizer could exploit, it is a plain out-of-allocation access. (Compile-time
         // constant OOB above is a proof, not a check, and still errors.)
         if self.cur_safety.boundscheck_off.is_some() {
+            self.emit_safety_opt_out_comment(out, "boundscheck", "emit_bounds_check_if_needed");
             return Ok(());
         }
 
@@ -445,12 +699,16 @@ impl Codegen {
         self.emit_cond_br(&oob, &fail_lbl, &ok_lbl, out);
 
         self.start_block(&fail_lbl, out);
-        let _ = writeln!(
-            out,
-            "  call void @archx_bounds_fail(i64 {idx_val}, i64 {len_val})"
-        );
-        let _ = writeln!(out, "  unreachable");
-        self.terminated = true;
+        if self.is_compat() {
+            self.emit_raise_builtin(crate::exceptions::INDEX_ERROR, "list index out of range", out);
+        } else {
+            let _ = writeln!(
+                out,
+                "  call void @archx_bounds_fail(i64 {idx_val}, i64 {len_val})"
+            );
+            let _ = writeln!(out, "  unreachable");
+            self.terminated = true;
+        }
 
         self.start_block(&ok_lbl, out);
         Ok(())
@@ -479,15 +737,37 @@ impl Codegen {
                             idx_expr.span,
                         ));
                     }
+                    let detail = format!(
+                        "constant index {c} lies in [0, {len_c}) of known-length array `{name}`"
+                    );
+                    self.emit_proof_comment(
+                        out,
+                        &format!("bounds:{name}[{c}]"),
+                        Proof::range(c, c),
+                        "bounds-elided",
+                        &detail,
+                        Some(idx_expr.span),
+                    );
                     return Ok(());
                 }
             }
         }
-        if self.can_elide_bounds_check(arr_expr, idx_expr) {
+        if let Some((proof, detail)) = self.bounds_elision_proof(arr_expr, idx_expr) {
+            if let (ExprKind::Var(a), ExprKind::Var(i)) = (&arr_expr.kind, &idx_expr.kind) {
+                self.emit_proof_comment(
+                    out,
+                    &format!("bounds:{a}[{i}]"),
+                    proof,
+                    "bounds-elided",
+                    &detail,
+                    Some(idx_expr.span),
+                );
+            }
             return Ok(());
         }
         // AX-022: `@archx.boundscheck(False)` — see the note in `emit_bounds_check_if_needed`.
         if self.cur_safety.boundscheck_off.is_some() {
+            self.emit_safety_opt_out_comment(out, "boundscheck", "emit_raw_len_bounds_check");
             return Ok(());
         }
         self.used_bounds_fail = true;
@@ -497,22 +777,35 @@ impl Codegen {
         let fail_lbl = self.fresh_label("idx.oob");
         self.emit_cond_br(&oob, &fail_lbl, &ok_lbl, out);
         self.start_block(&fail_lbl, out);
-        let _ = writeln!(
-            out,
-            "  call void @archx_bounds_fail(i64 {idx_val}, i64 {len_val})"
-        );
-        let _ = writeln!(out, "  unreachable");
-        self.terminated = true;
+        if self.is_compat() {
+            self.emit_raise_builtin(crate::exceptions::INDEX_ERROR, "list index out of range", out);
+        } else {
+            let _ = writeln!(
+                out,
+                "  call void @archx_bounds_fail(i64 {idx_val}, i64 {len_val})"
+            );
+            let _ = writeln!(out, "  unreachable");
+            self.terminated = true;
+        }
         self.start_block(&ok_lbl, out);
         Ok(())
     }
 
-    pub(super) fn can_elide_bounds_check(&self, arr_expr: &Expr, idx_expr: &Expr) -> bool {
+    /// Returns the proof that makes `arr_expr[idx_expr]` in bounds, or `None` if no
+    /// compile-time proof exists (the caller must keep the runtime check). Every true result
+    /// is immediately recorded by the caller as an `archx.proof ... site=bounds-elided`
+    /// entry for that array access; `can_elide_bounds_check` is only the read-only predicate
+    /// used by loop planning scans.
+    pub(super) fn bounds_elision_proof(
+        &self,
+        arr_expr: &Expr,
+        idx_expr: &Expr,
+    ) -> Option<(Proof, String)> {
         let ExprKind::Var(arr_name) = &arr_expr.kind else {
-            return false;
+            return None;
         };
         let ExprKind::Var(idx_name) = &idx_expr.kind else {
-            return false;
+            return None;
         };
 
         let known_len = self.lookup_known_len(arr_name);
@@ -522,14 +815,50 @@ impl Codegen {
                 continue;
             }
             match (&bound.upper, known_len) {
-                (UpperBound::LenOf(a), _) if a == arr_name => return true,
-                (UpperBound::Const(n), Some(KnownLen::Const(m))) if *n <= *m => return true,
-                (UpperBound::Var(v), Some(KnownLen::SameAsVar(w))) if v == w => return true,
-                (UpperBound::LenOf(a), Some(KnownLen::SameAsArray(b))) if a == b => return true,
+                (UpperBound::LenOf(a), _) if a == arr_name => {
+                    let detail = format!(
+                        "for-loop induction variable `{idx_name}` is bounded by `len({arr_name})`; the array length does not change in the loop body"
+                    );
+                    return Some((
+                        Proof::loop_bound(idx_name.clone(), format!("len({arr_name})")),
+                        detail,
+                    ));
+                }
+                (UpperBound::Const(n), Some(KnownLen::Const(m))) if *n <= *m => {
+                    let detail = format!(
+                        "for-loop induction variable `{idx_name}` lies in [0, {n}) and the known array length {m} satisfies {n} <= {m}"
+                    );
+                    return Some((
+                        Proof::loop_bound(idx_name.clone(), format!("{n}")),
+                        detail,
+                    ));
+                }
+                (UpperBound::Var(v), Some(KnownLen::SameAsVar(w))) if v == w => {
+                    let detail = format!(
+                        "for-loop induction variable `{idx_name}` lies in [0, {v}) and array `{arr_name}` has length `{v}`"
+                    );
+                    return Some((
+                        Proof::loop_bound(idx_name.clone(), v.to_string()),
+                        detail,
+                    ));
+                }
+                (UpperBound::LenOf(a), Some(KnownLen::SameAsArray(b))) if a == b => {
+                    let detail = format!(
+                        "for-loop induction variable `{idx_name}` is bounded by `len({a})` and array `{arr_name}` has the same length as `{b}`"
+                    );
+                    return Some((
+                        Proof::loop_bound(idx_name.clone(), format!("len({a})")),
+                        detail,
+                    ));
+                }
                 _ => {}
             }
         }
-        false
+        None
+    }
+
+    pub(super) fn can_elide_bounds_check(&self, arr_expr: &Expr, idx_expr: &Expr) -> bool {
+        self.bounds_elision_proof(arr_expr, idx_expr).is_some()
     }
 
     /// A *conservative* compile-time range `[lo, hi]` for an integer expression, used only to
@@ -576,20 +905,20 @@ impl Codegen {
     }
 
     /// True when `lhs (op) rhs` is *provably* free of signed-`i64` overflow, computed from the
-    /// conservative ranges of both operands. Only `Add`/`Sub`/`Mul` are considered (the ops the
-    /// trapping path covers); anything without a proven range on both sides is `false`.
-    pub(super) fn prove_int_arith_no_overflow(&self, op: BinOp, lhs: &Expr, rhs: &Expr) -> bool {
-        let (llo, lhi) = match self.proven_int_range(lhs) {
-            Some(r) => r,
-            None => return false,
-        };
-        let (rlo, rhi) = match self.proven_int_range(rhs) {
-            Some(r) => r,
-            None => return false,
-        };
+    /// conservative ranges of both operands. Returns the operand and result ranges so the
+    /// caller can attach a `no-overflow` proof carrying the exact interval witness to the
+    /// emitted `nsw` instruction. Anything without a proven range on both sides is `None`.
+    pub(super) fn prove_int_arith_no_overflow(
+        &self,
+        op: BinOp,
+        lhs: &Expr,
+        rhs: &Expr,
+    ) -> Option<NoOverflowProof> {
+        let (llo, lhi) = self.proven_int_range(lhs)?;
+        let (rlo, rhi) = self.proven_int_range(rhs)?;
         // Compute the four extreme corner results with checked arithmetic. If any corner itself
         // overflows i64, the range is too wide to prove safety — conservatively keep the trap by
-        // returning false. If every corner fits, the true result (which lies between the min and
+        // returning None. If every corner fits, the true result (which lies between the min and
         // max corner) also fits, so the op cannot overflow.
         let corners: [Option<i64>; 4] = match op {
             BinOp::Add => [
@@ -610,9 +939,20 @@ impl Codegen {
                 lhi.checked_mul(rlo),
                 lhi.checked_mul(rhi),
             ],
-            _ => return false,
+            _ => return None,
         };
-        corners.iter().all(|c| c.is_some())
+        let mut min = i64::MAX;
+        let mut max = i64::MIN;
+        for corner in corners {
+            let value = corner?;
+            min = min.min(value);
+            max = max.max(value);
+        }
+        Some(NoOverflowProof {
+            lhs: (llo, lhi),
+            rhs: (rlo, rhi),
+            result: (min, max),
+        })
     }
 
     pub(super) fn infer_known_array_len(&self, expr: &Expr) -> Option<KnownLen> {
@@ -790,6 +1130,12 @@ impl Codegen {
                 self.scan_expr_for_iv_arrays(iv, loop_body, target, out);
                 self.scan_expr_for_iv_arrays(iv, loop_body, index, out);
             }
+            ExprKind::Try { expr } => {
+                self.scan_expr_for_iv_arrays(iv, loop_body, expr, out);
+            }
+            ExprKind::Starred(inner) => {
+                self.scan_expr_for_iv_arrays(iv, loop_body, inner, out);
+            }
             ExprKind::Field { target, .. } => {
                 self.scan_expr_for_iv_arrays(iv, loop_body, target, out);
             }
@@ -813,6 +1159,11 @@ impl Codegen {
             | ExprKind::SetLit(args)
             | ExprKind::TupleLit(args) => {
                 for a in args {
+                    self.scan_expr_for_iv_arrays(iv, loop_body, a, out);
+                }
+            }
+            ExprKind::Closure { captures, .. } => {
+                for a in captures {
                     self.scan_expr_for_iv_arrays(iv, loop_body, a, out);
                 }
             }
@@ -857,8 +1208,15 @@ impl Codegen {
             }
             ExprKind::FString(parts) => {
                 for p in parts {
-                    if let FStrPart::Expr(e) = p {
+                    if let FStrPart::Expr(e) | FStrPart::Formatted { expr: e, .. } = p {
                         self.scan_expr_for_iv_arrays(iv, loop_body, e, out);
+                        if let FStrPart::Formatted { spec: Some(parts), .. } = p {
+                            for sp in parts {
+                                if let FStrSpecPart::Expr(e) = sp {
+                                    self.scan_expr_for_iv_arrays(iv, loop_body, e, out);
+                                }
+                            }
+                        }
                     }
                 }
             }

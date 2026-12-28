@@ -205,7 +205,49 @@ impl Codegen {
         Ok(())
     }
 
-    /// `for i in start..end: ... else: ...` — the `else` body runs only when the loop ran to
+    /// Shared `else` runner for the fused loop forms (`enumerate`, `dict.items`,
+    /// `zip`, tuple unpack): runs `run_loop` and executes `else_body` only when no `break`
+    /// cleared the completion flag. Mirrors `gen_for_else`.
+    pub(super) fn gen_fused_loop_else(
+        &mut self,
+        body: &[Stmt],
+        else_body: &[Stmt],
+        out: &mut String,
+        run_loop: impl FnOnce(&mut Self, &mut String) -> Result<()>,
+    ) -> Result<()> {
+        let needs_flag = stmts_contain_break(body);
+        let flag = if needs_flag {
+            let f = self.next_slot("loopelse.flag");
+            let _ = writeln!(self.allocas, "  {f} = alloca i1, align 8");
+            let _ = writeln!(out, "  store i1 true, ptr {f}, align 8");
+            self.pending_break_flag = Some(f.clone());
+            Some(f)
+        } else {
+            None
+        };
+        run_loop(self, out)?;
+        match &flag {
+            Some(f) => {
+                let ok = self.next_tmp();
+                let _ = writeln!(out, "  {ok} = load i1, ptr {f}, align 8");
+                let else_lbl = self.fresh_label("loopelse.then");
+                let done_lbl = self.fresh_label("loopelse.done");
+                self.emit_cond_br(&ok, &else_lbl, &done_lbl, out);
+                self.start_block(&else_lbl, out);
+                self.gen_block(else_body, out)?;
+                if !self.terminated {
+                    self.emit_br(&done_lbl, out);
+                }
+                self.start_block(&done_lbl, out);
+            }
+            None => {
+                self.gen_block(else_body, out)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// `for i in start..end: ... else: ...` - the `else` body runs only when the loop ran to
     /// completion without a `break`.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn gen_for_else(
@@ -363,9 +405,13 @@ impl Codegen {
                 let bad_lbl = self.fresh_label("step.bad");
                 self.emit_cond_br(&is_zero, &bad_lbl, &ok_lbl, out);
                 self.start_block(&bad_lbl, out);
-                let _ = writeln!(out, "  call void @archx_zero_step_fail()");
-                let _ = writeln!(out, "  unreachable");
-                self.terminated = true;
+                if self.is_compat() {
+                    self.emit_raise_builtin(crate::exceptions::VALUE_ERROR, "range() arg 3 must not be zero", out);
+                } else {
+                    let _ = writeln!(out, "  call void @archx_zero_step_fail()");
+                    let _ = writeln!(out, "  unreachable");
+                    self.terminated = true;
+                }
                 self.start_block(&ok_lbl, out);
                 let is_pos = self.next_tmp();
                 let _ = writeln!(out, "  {is_pos} = icmp sgt i64 {sval}, 0");
@@ -379,7 +425,7 @@ impl Codegen {
 
         let is_pos_const = matches!(step_dir, StepDir::PosConst);
         let iv_reassigned = stmts_assign_var(body, var);
-        let bounded_end = eval_const_int(end).map_or(false, |e| e <= MAX_ARRAY_LEN)
+        let bounded_end = eval_const_int(end).is_some_and(|e| e <= MAX_ARRAY_LEN)
             || matches!(&end.kind, ExprKind::Var(v) if self.is_bounded_var(v) && !stmts_assign_var(body, v))
             || matches!(&end.kind, ExprKind::Call { name, args } if name == "len" && args.len() == 1);
         let can_nsw =
@@ -393,7 +439,7 @@ impl Codegen {
         let extra_arrays = if is_pos_const
             && !iv_reassigned
             && step_val == "1"
-            && eval_const_int(start).map_or(false, |s| s >= 0)
+            && eval_const_int(start).is_some_and(|s| s >= 0)
             && !stmts_contain_loop(body)
         {
             if let Some(b) = &proven_bound {
@@ -490,7 +536,21 @@ impl Codegen {
             let fi2 = self.next_tmp();
             let _ = writeln!(out, "  {fi2} = load i64, ptr {slot}, align 8");
             let fnext = self.next_tmp();
-            let _ = writeln!(out, "  {fnext} = add nsw i64 {fi2}, 1");
+            let detail = format!(
+                "for-loop step: induction variable `{var}` is guarded by `i < end` with step 1, so i + 1 <= end <= i64::MAX; step counter increments are non-negative"
+            );
+            self.emit_proven_binop(
+                out,
+                &fnext,
+                "add",
+                "nsw",
+                &fi2,
+                "1",
+                Proof::loop_bound(var, "end"),
+                "loop-step",
+                &detail,
+                None,
+            );
             let _ = writeln!(out, "  store i64 {fnext}, ptr {slot}, align 8");
             self.emit_br(&fast_cond, out);
 
@@ -532,7 +592,21 @@ impl Codegen {
             let si2 = self.next_tmp();
             let _ = writeln!(out, "  {si2} = load i64, ptr {slot}, align 8");
             let snext = self.next_tmp();
-            let _ = writeln!(out, "  {snext} = add nsw i64 {si2}, 1");
+            let detail = format!(
+                "for-loop slow-path step: induction variable `{var}` is guarded by `i < end` with step 1; i + 1 fits i64"
+            );
+            self.emit_proven_binop(
+                out,
+                &snext,
+                "add",
+                "nsw",
+                &si2,
+                "1",
+                Proof::loop_bound(var, "end"),
+                "loop-step",
+                &detail,
+                None,
+            );
             let _ = writeln!(out, "  store i64 {snext}, ptr {slot}, align 8");
             self.emit_br(&slow_cond, out);
 
@@ -606,7 +680,21 @@ impl Codegen {
         let _ = writeln!(out, "  {i2} = load i64, ptr {slot}, align 8");
         let next = self.next_tmp();
         if can_nsw {
-            let _ = writeln!(out, "  {next} = add nsw i64 {i2}, {step_val}");
+            let detail = format!(
+                "for-loop step for `{var}`: positive constant step {step_val} with i < end and bounded end keeps i + step within i64"
+            );
+            self.emit_proven_binop(
+                out,
+                &next,
+                "add",
+                "nsw",
+                &i2,
+                &step_val,
+                Proof::loop_bound(var, "end * step"),
+                "loop-step",
+                &detail,
+                None,
+            );
         } else {
             let _ = writeln!(out, "  {next} = add i64 {i2}, {step_val}");
         }
@@ -693,7 +781,19 @@ impl Codegen {
                     let cur2 = self.next_tmp();
                     let _ = writeln!(out, "  {cur2} = load i64, ptr {idx_slot}, align 8");
                     let next = self.next_tmp();
-                    let _ = writeln!(out, "  {next} = add nsw i64 {cur2}, 1");
+                    let detail = "SoA foreach index is guarded by `index < len` and len <= MAX_ARRAY_LEN (2^47); index + 1 fits i64";
+                    self.emit_proven_binop(
+                        out,
+                        &next,
+                        "add",
+                        "nsw",
+                        &cur2,
+                        "1",
+                        Proof::loop_bound("foreach.index", "len <= MAX_ARRAY_LEN"),
+                        "loop-step",
+                        detail,
+                        None,
+                    );
                     let _ = writeln!(out, "  store i64 {next}, ptr {idx_slot}, align 8");
                     self.emit_br(&cond_lbl, out);
 
@@ -711,7 +811,7 @@ impl Codegen {
             return self.gen_foreach_dict_keys(var, &iter_ty, &k_ty.clone(), &iter_val, body, out);
         }
         if iter_ty == Type::Any {
-            return self.gen_foreach_any(var, &iter_val, body, out);
+            return self.gen_foreach_any(var, &iter_val, body, iter.span, out);
         }
         let Type::Array(elem_ty) = iter_ty.clone() else {
             return Err(Diagnostic::new(
@@ -860,7 +960,19 @@ impl Codegen {
         let cur2 = self.next_tmp();
         let _ = writeln!(out, "  {cur2} = load i64, ptr {idx_slot}, align 8");
         let next = self.next_tmp();
-        let _ = writeln!(out, "  {next} = add nsw i64 {cur2}, 1");
+        let detail = "foreach index is guarded by `index < len(iterable)` with length <= MAX_ARRAY_LEN (2^47); index + 1 fits i64";
+        self.emit_proven_binop(
+            out,
+            &next,
+            "add",
+            "nsw",
+            &cur2,
+            "1",
+            Proof::loop_bound("foreach.index", "len(iterable) <= MAX_ARRAY_LEN"),
+            "loop-step",
+            detail,
+            None,
+        );
         let _ = writeln!(out, "  store i64 {next}, ptr {idx_slot}, align 8");
         self.emit_br(&cond_lbl, out);
 
@@ -1050,7 +1162,19 @@ impl Codegen {
         let cur2 = self.next_tmp();
         let _ = writeln!(out, "  {cur2} = load i64, ptr {idx_slot}, align 8");
         let next = self.next_tmp();
-        let _ = writeln!(out, "  {next} = add nsw i64 {cur2}, 1");
+        let detail = "foreach index is guarded by `index < len(iterable)` with length <= MAX_ARRAY_LEN (2^47); index + 1 fits i64";
+        self.emit_proven_binop(
+            out,
+            &next,
+            "add",
+            "nsw",
+            &cur2,
+            "1",
+            Proof::loop_bound("foreach.index", "len(iterable) <= MAX_ARRAY_LEN"),
+            "loop-step",
+            detail,
+            None,
+        );
         let _ = writeln!(out, "  store i64 {next}, ptr {idx_slot}, align 8");
         self.emit_br(&cond_lbl, out);
 
@@ -1061,6 +1185,7 @@ impl Codegen {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn gen_for_enumerate(
         &mut self,
         idx_var: &str,
@@ -1193,7 +1318,19 @@ impl Codegen {
                     let cur2 = self.next_tmp();
                     let _ = writeln!(out, "  {cur2} = load i64, ptr {pos_slot}, align 8");
                     let next = self.next_tmp();
-                    let _ = writeln!(out, "  {next} = add nsw i64 {cur2}, 1");
+                    let detail = "enumerate-style loop index is guarded by `index < len` with length <= MAX_ARRAY_LEN (2^47); index + 1 fits i64";
+                    self.emit_proven_binop(
+                        out,
+                        &next,
+                        "add",
+                        "nsw",
+                        &cur2,
+                        "1",
+                        Proof::loop_bound("enumerate.index", "len <= MAX_ARRAY_LEN"),
+                        "loop-step",
+                        detail,
+                        None,
+                    );
                     let _ = writeln!(out, "  store i64 {next}, ptr {pos_slot}, align 8");
                     self.emit_br(&cond_lbl, out);
 
@@ -1271,6 +1408,34 @@ impl Codegen {
             (lv, dp)
         };
 
+        // Function-scoped loop variables persist after the loop (Python semantics), so owning
+        // values live in a slot owned by the function scope, are zero-initialized before the
+        // first iteration's drop, and release the previous iteration's payload before each
+        // store. Element slots for `str` sources are also required because the element SSA is
+        // defined inside the loop body and must remain readable after the loop.
+        let idx_mut = self.mutated_vars.contains(idx_var);
+        let elem_mut = self.mutated_vars.contains(elem_var);
+        let elem_owns = self.type_needs_drop(&elem_ty);
+        let elem_slot = if elem_mut || is_str {
+            let eslot = self.next_slot(&format!("var.{elem_var}"));
+            let ty_ir = ir_type(&elem_ty);
+            let align = ir_align(&elem_ty);
+            let _ = writeln!(self.allocas, "  {eslot} = alloca {ty_ir}, align {align}");
+            if elem_owns {
+                let _ = writeln!(
+                    out,
+                    "  store {ty_ir} zeroinitializer, ptr {eslot}, align {align}"
+                );
+                self.scopes[0].owned_buffers.push(DropTarget::TypedSlot {
+                    ptr: eslot.clone(),
+                    ty: elem_ty.clone(),
+                });
+            }
+            Some(eslot)
+        } else {
+            None
+        };
+
         let pos_slot = self.next_slot("enum.pos");
         let _ = writeln!(self.allocas, "  {pos_slot} = alloca i64, align 8");
         let _ = writeln!(out, "  store i64 0, ptr {pos_slot}, align 8");
@@ -1327,33 +1492,31 @@ impl Codegen {
         self.push_scope();
         // The index is always slotted: it is function-scoped, and `user_idx` is defined inside
         // this block, so binding the SSA value directly would not dominate post-loop code.
-        let idx_mut = self.mutated_vars.contains(idx_var);
         let islot = self.next_slot(&format!("var.{idx_var}"));
         let _ = writeln!(self.allocas, "  {islot} = alloca i64, align 8");
         let _ = writeln!(out, "  store i64 {user_idx}, ptr {islot}, align 8");
         let idx_storage = VarStorage::Slot(islot);
-        let elem_mut = self.mutated_vars.contains(elem_var);
-        let elem_storage = if elem_mut {
-            let init_elem = if !is_str && self.type_needs_drop(&elem_ty) {
+        let elem_storage = if let Some(eslot) = elem_slot.clone() {
+            let ty_ir = ir_type(&elem_ty);
+            let align = ir_align(&elem_ty);
+            if elem_owns {
+                // Release the payload the previous iteration bound to this variable.
+                let prev = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "  {prev} = load {ty_ir}, ptr {eslot}, align {align}"
+                );
+                self.emit_drop_value(&elem_ty, &prev, out);
+            }
+            let init_elem = if !is_str && elem_owns {
                 self.emit_clone_value(&elem_ty, &raw_elem, out)
             } else {
                 raw_elem
             };
-            let eslot = self.next_slot(&format!("var.{elem_var}"));
-            let ty_ir = ir_type(&elem_ty);
-            let align = ir_align(&elem_ty);
-            let _ = writeln!(self.allocas, "  {eslot} = alloca {ty_ir}, align {align}");
-            let _ = writeln!(out, "  store {ty_ir} {init_elem}, ptr {eslot}, align {align}");
-            if self.type_needs_drop(&elem_ty) {
-                self.scopes
-                    .last_mut()
-                    .unwrap()
-                    .owned_buffers
-                    .push(DropTarget::TypedSlot {
-                        ptr: eslot.clone(),
-                        ty: elem_ty.clone(),
-                    });
-            }
+            let _ = writeln!(
+                out,
+                "  store {ty_ir} {init_elem}, ptr {eslot}, align {align}"
+            );
             VarStorage::Slot(eslot)
         } else {
             VarStorage::Imm(raw_elem)
@@ -1368,21 +1531,6 @@ impl Codegen {
                 region_depth: outer_rdepth,
             },
         );
-        // String elements are SSA values defined inside the loop, so they always need a slot
-        // once they are function-scoped (`for i, ch in enumerate(s)` keeps `ch` afterwards).
-        let elem_storage = if is_str {
-            match elem_storage {
-                VarStorage::Imm(v) => {
-                    let eslot = self.next_slot(&format!("var.{elem_var}"));
-                    let _ = writeln!(self.allocas, "  {eslot} = alloca %ArchxStr, align 8");
-                    let _ = writeln!(out, "  store %ArchxStr {v}, ptr {eslot}, align 8");
-                    VarStorage::Slot(eslot)
-                }
-                other => other,
-            }
-        } else {
-            elem_storage
-        };
         bind_fn_scope(self, 
             elem_var.to_string(),
             VarEntry {
@@ -1432,7 +1580,19 @@ impl Codegen {
         let cur2 = self.next_tmp();
         let _ = writeln!(out, "  {cur2} = load i64, ptr {pos_slot}, align 8");
         let next = self.next_tmp();
-        let _ = writeln!(out, "  {next} = add nsw i64 {cur2}, 1");
+        let detail = "foreach index is guarded by `index < len(iterable)` with length <= MAX_ARRAY_LEN (2^47); index + 1 fits i64";
+        self.emit_proven_binop(
+            out,
+            &next,
+            "add",
+            "nsw",
+            &cur2,
+            "1",
+            Proof::loop_bound("foreach.index", "len(iterable) <= MAX_ARRAY_LEN"),
+            "loop-step",
+            detail,
+            None,
+        );
         let _ = writeln!(out, "  store i64 {next}, ptr {pos_slot}, align 8");
         self.emit_br(&cond_lbl, out);
 
@@ -1530,7 +1690,19 @@ impl Codegen {
         let c2 = self.next_tmp();
         let _ = writeln!(out, "  {c2} = load i64, ptr {idx_slot}, align 8");
         let nxt = self.next_tmp();
-        let _ = writeln!(out, "  {nxt} = add nuw nsw i64 {c2}, 1");
+        let detail = "container iteration index is guarded by `index < len` with len <= MAX_ARRAY_LEN (2^47); index + 1 is non-negative and fits i64";
+        self.emit_proven_binop(
+            out,
+            &nxt,
+            "add",
+            "nuw nsw",
+            &c2,
+            "1",
+            Proof::loop_bound("iteration.index", "len <= MAX_ARRAY_LEN"),
+            "loop-step",
+            detail,
+            None,
+        );
         let _ = writeln!(out, "  store i64 {nxt}, ptr {idx_slot}, align 8");
         self.emit_br(&cond_lbl, out);
 
@@ -1546,6 +1718,7 @@ impl Codegen {
         var: &str,
         any_val: &str,
         body: &[Stmt],
+        span: Span,
         out: &mut String,
     ) -> Result<()> {
         self.mark_runtime_type(&Type::Any);
@@ -1567,11 +1740,55 @@ impl Codegen {
                 });
         }
 
+        // AX-051: dynamic iterables may be generator objects (tag 13); branch to the
+        // resume-driven loop, otherwise keep the existing index-driven container loop. Both
+        // branches share one function-scoped loop variable slot (Python loop variables persist
+        // after the loop).
+        self.note_generator_runtime();
+        let shared_var_slot = self.next_slot(&format!("var.{var}"));
+        let _ = writeln!(self.allocas, "  {shared_var_slot} = alloca %ArchxAny, align 8");
+        // The loop body drops the previous loop-variable value before storing the next element,
+        // and function-scope cleanup drops the final value too. Both dialects must start from a
+        // valid empty `%ArchxAny` (tag 0 = None), otherwise the first drop/cleanup reads an
+        // uninitialized stack slot (AX-119: native std.json `for k in v` over an `any` dict
+        // corrupted the heap at -O1+ when nested calls reused that stack slot).
+        let _ = writeln!(
+            self.allocas,
+            "  store %ArchxAny zeroinitializer, ptr {shared_var_slot}, align 8"
+        );
+        let shared_rdepth = self.region_stack.len();
+        self.scopes[0].vars.insert(
+            var.to_string(),
+            VarEntry {
+                ty: Type::Any,
+                storage: VarStorage::Slot(shared_var_slot.clone()),
+                is_param: false,
+                region_depth: shared_rdepth,
+            },
+        );
+        self.scopes[0].owned_buffers.push(DropTarget::TypedSlot {
+            ptr: shared_var_slot.clone(),
+            ty: Type::Any,
+        });
+        let gtag = self.next_tmp();
+        let _ = writeln!(out, "  {gtag} = extractvalue %ArchxAny {any_val}, 0");
+        let is_gen_iter = self.next_tmp();
+        let _ = writeln!(out, "  {is_gen_iter} = icmp eq i64 {gtag}, 13");
+        let gen_lbl = self.fresh_label("foreach.any.gen");
+        let cont_lbl = self.fresh_label("foreach.any.cont");
+        let end_lbl = self.fresh_label("foreach.any.end");
+        self.emit_cond_br(&is_gen_iter, &gen_lbl, &cont_lbl, out);
+        self.start_block(&gen_lbl, out);
+        self.gen_foreach_generator_any(any_val, body, span, &end_lbl, &shared_var_slot, out)?;
+        self.start_block(&cont_lbl, out);
+
+        self.emit_any_loc(span, out);
         let len_val = self.next_tmp();
         let _ = writeln!(
             out,
             "  {len_val} = call fastcc i64 @archx_any_len(%ArchxAny {any_val})"
         );
+        self.emit_exc_check(span.line, out);
         let idx_slot = self.next_slot("foreach.any.idx");
         let _ = writeln!(self.allocas, "  {idx_slot} = alloca i64, align 8");
         let _ = writeln!(out, "  store i64 0, ptr {idx_slot}, align 8");
@@ -1579,7 +1796,6 @@ impl Codegen {
         let cond_lbl = self.fresh_label("foreach.any.cond");
         let body_lbl = self.fresh_label("foreach.any.body");
         let step_lbl = self.fresh_label("foreach.any.step");
-        let end_lbl = self.fresh_label("foreach.any.end");
 
         self.emit_br(&cond_lbl, out);
         self.start_block(&cond_lbl, out);
@@ -1598,8 +1814,12 @@ impl Codegen {
         // `%ArchxVec` inline — load the element directly instead of calling @archx_any_get_idx
         // per iteration. Dicts/sets (tag >= 6) keep their direct key-array path; strings and
         // anything else keep the generic call.
+        let is_list5 = self.next_tmp();
+        let _ = writeln!(out, "  {is_list5} = icmp eq i64 {tag}, 5");
+        let is_list10 = self.next_tmp();
+        let _ = writeln!(out, "  {is_list10} = icmp eq i64 {tag}, 10");
         let is_list = self.next_tmp();
-        let _ = writeln!(out, "  {is_list} = icmp eq i64 {tag}, 5");
+        let _ = writeln!(out, "  {is_list} = or i1 {is_list5}, {is_list10}");
         let list_lbl = self.fresh_label("foreach.any.list");
         let nl_lbl = self.fresh_label("foreach.any.nl");
         let ds_lbl = self.fresh_label("foreach.any.ds");
@@ -1632,8 +1852,12 @@ impl Codegen {
         self.emit_br(&got_lbl, out);
 
         self.start_block(&nl_lbl, out);
+        let is_dict = self.next_tmp();
+        let _ = writeln!(out, "  {is_dict} = icmp eq i64 {tag}, 6");
+        let is_set = self.next_tmp();
+        let _ = writeln!(out, "  {is_set} = icmp eq i64 {tag}, 7");
         let is_ds = self.next_tmp();
-        let _ = writeln!(out, "  {is_ds} = icmp uge i64 {tag}, 6");
+        let _ = writeln!(out, "  {is_ds} = or i1 {is_dict}, {is_set}");
         self.emit_cond_br(&is_ds, &ds_lbl, &ls_lbl, out);
 
         self.start_block(&ds_lbl, out);
@@ -1667,42 +1891,37 @@ impl Codegen {
             out,
             "  {idx_a} = insertvalue %ArchxAny {{ i64 2, i64 0, i64 0 }}, i64 {cur}, 1"
         );
+        self.emit_any_loc(span, out);
         let lv = self.next_tmp();
         let _ = writeln!(
             out,
             "  {lv} = call fastcc %ArchxAny @archx_any_get_idx(%ArchxAny {any_val}, %ArchxAny {idx_a})"
         );
+        self.emit_exc_check(span.line, out);
+        let ls_done_lbl = self.fresh_label("foreach.any.ls.done");
+        self.emit_br(&ls_done_lbl, out);
+        self.start_block(&ls_done_lbl, out);
         self.emit_br(&got_lbl, out);
 
         self.start_block(&got_lbl, out);
         let elem_any = self.next_tmp();
         let _ = writeln!(
             out,
-            "  {elem_any} = phi %ArchxAny [ {evc}, %{list_done_lbl} ], [ {kc}, %{ds_done_lbl} ], [ {lv}, %{ls_lbl} ]"
+            "  {elem_any} = phi %ArchxAny [ {evc}, %{list_done_lbl} ], [ {kc}, %{ds_done_lbl} ], [ {lv}, %{ls_done_lbl} ]"
         );
 
         let outer_depth = self.scopes.len();
         let outer_rdepth = self.region_stack.len();
         self.push_scope();
-        let sptr = self.next_slot(&format!("var.{var}"));
-        let _ = writeln!(self.allocas, "  {sptr} = alloca %ArchxAny, align 8");
-        let _ = writeln!(out, "  store %ArchxAny {elem_any}, ptr {sptr}, align 8");
-        self.scopes
-            .last_mut()
-            .unwrap()
-            .owned_buffers
-            .push(DropTarget::TypedSlot {
-                ptr: sptr.clone(),
-                ty: Type::Any,
-            });
-        bind_fn_scope(self, 
-            var.to_string(),
-            VarEntry {
-                ty: Type::Any,
-                storage: VarStorage::Slot(sptr),
-                is_param: false,
-                region_depth: outer_rdepth,
-            },
+        let prev_elem = self.next_tmp();
+        let _ = writeln!(
+            out,
+            "  {prev_elem} = load %ArchxAny, ptr {shared_var_slot}, align 8"
+        );
+        self.emit_drop_value(&Type::Any, &prev_elem, out);
+        let _ = writeln!(
+            out,
+            "  store %ArchxAny {elem_any}, ptr {shared_var_slot}, align 8"
         );
 
         self.loop_stack.push(LoopLabels {
@@ -1723,7 +1942,19 @@ impl Codegen {
         let c2 = self.next_tmp();
         let _ = writeln!(out, "  {c2} = load i64, ptr {idx_slot}, align 8");
         let nxt = self.next_tmp();
-        let _ = writeln!(out, "  {nxt} = add nuw nsw i64 {c2}, 1");
+        let detail = "container iteration index is guarded by `index < len` with len <= MAX_ARRAY_LEN (2^47); index + 1 is non-negative and fits i64";
+        self.emit_proven_binop(
+            out,
+            &nxt,
+            "add",
+            "nuw nsw",
+            &c2,
+            "1",
+            Proof::loop_bound("iteration.index", "len <= MAX_ARRAY_LEN"),
+            "loop-step",
+            detail,
+            None,
+        );
         let _ = writeln!(out, "  store i64 {nxt}, ptr {idx_slot}, align 8");
         self.emit_br(&cond_lbl, out);
 
@@ -1781,7 +2012,7 @@ impl Codegen {
                 let _ = writeln!(out, "  {tag} = extractvalue %ArchxAny {raw_d}, 0");
                 let ok = self.next_tmp();
                 let _ = writeln!(out, "  {ok} = icmp eq i64 {tag}, 6");
-                self.emit_type_guard(&ok, "`.items()` requires a `dict` value", out);
+                self.emit_type_guard(&ok, "`.items()` requires a `dict` value", span, out);
                 let w1 = self.next_tmp();
                 let _ = writeln!(out, "  {w1} = extractvalue %ArchxAny {raw_d}, 1");
                 (Type::Any, Type::Any, w1, Type::Any, raw_d)
@@ -1891,7 +2122,19 @@ impl Codegen {
         let c2 = self.next_tmp();
         let _ = writeln!(out, "  {c2} = load i64, ptr {idx_slot}, align 8");
         let nxt = self.next_tmp();
-        let _ = writeln!(out, "  {nxt} = add nuw nsw i64 {c2}, 1");
+        let detail = "container iteration index is guarded by `index < len` with len <= MAX_ARRAY_LEN (2^47); index + 1 is non-negative and fits i64";
+        self.emit_proven_binop(
+            out,
+            &nxt,
+            "add",
+            "nuw nsw",
+            &c2,
+            "1",
+            Proof::loop_bound("iteration.index", "len <= MAX_ARRAY_LEN"),
+            "loop-step",
+            detail,
+            None,
+        );
         let _ = writeln!(out, "  store i64 {nxt}, ptr {idx_slot}, align 8");
         self.emit_br(&cond_lbl, out);
 
@@ -2031,7 +2274,19 @@ impl Codegen {
         let c2 = self.next_tmp();
         let _ = writeln!(out, "  {c2} = load i64, ptr {islot}, align 8");
         let nxt = self.next_tmp();
-        let _ = writeln!(out, "  {nxt} = add nuw nsw i64 {c2}, 1");
+        let detail = "tuple-unpack iteration index is guarded by `index < len` with len <= MAX_ARRAY_LEN (2^47); index + 1 is non-negative and fits i64";
+        self.emit_proven_binop(
+            out,
+            &nxt,
+            "add",
+            "nuw nsw",
+            &c2,
+            "1",
+            Proof::loop_bound("iteration.index", "len <= MAX_ARRAY_LEN"),
+            "loop-step",
+            detail,
+            None,
+        );
         let _ = writeln!(out, "  store i64 {nxt}, ptr {islot}, align 8");
         self.emit_br(&cond_lbl, out);
 

@@ -59,7 +59,11 @@ impl Codegen {
             let old_e = self.emit_elem_load(elem_ty, &ep, out);
             self.emit_drop_value(elem_ty, &old_e, out);
             let ni = self.next_tmp();
-            let _ = writeln!(out, "  {ni} = add nuw nsw i64 {ci}, 1");
+            self.emit_proven_arith(
+                out, &ni, "add", "nuw nsw", &ci, "1",
+                Proof::loop_bound("clear.index", "len <= MAX_ARRAY_LEN"),
+                "list clear loop index is guarded by ci < len and live list lengths are <= MAX_ARRAY_LEN (2^47); ci + 1 fits i64",
+            );
             let _ = writeln!(out, "  store i64 {ni}, ptr {islot}, align 8");
             self.emit_br(&cl, out);
             self.start_block(&el, out);
@@ -120,13 +124,29 @@ impl Codegen {
         self.emit_cond_br(&more, &body, &done, out);
         self.start_block(&body, out);
         let j = self.next_tmp();
-        let _ = writeln!(out, "  {j} = sub nsw i64 {len}, 1");
+        self.emit_proven_arith(
+            out, &j, "sub", "nsw", &len, "1",
+            Proof::range(1, MAX_ARRAY_LEN),
+            "reverse loop body runs only when i < len/2, so len >= 1; len - 1 fits i64",
+        );
         let j2 = self.next_tmp();
-        let _ = writeln!(out, "  {j2} = sub nsw i64 {j}, {i}");
+        self.emit_proven_arith(
+            out, &j2, "sub", "nsw", &j, &i,
+            Proof::range(0, MAX_ARRAY_LEN),
+            "reverse partner j - i with i < len/2 and j = len - 1 is in [0, len) <= MAX_ARRAY_LEN; subtraction fits i64",
+        );
         let bi = self.next_tmp();
-        let _ = writeln!(out, "  {bi} = mul nuw nsw i64 {i}, {sz}");
+        self.emit_proven_arith(
+            out, &bi, "mul", "nuw nsw", &i, &sz,
+            Proof::NoOverflow,
+            "reverse index i < len and the live array allocation holds len*elem_size <= i64::MAX; byte offset fits i64",
+        );
         let bj = self.next_tmp();
-        let _ = writeln!(out, "  {bj} = mul nuw nsw i64 {j2}, {sz}");
+        self.emit_proven_arith(
+            out, &bj, "mul", "nuw nsw", &j2, &sz,
+            Proof::NoOverflow,
+            "reverse partner index j2 < len and the live array allocation holds len*elem_size <= i64::MAX; byte offset fits i64",
+        );
         let pi = self.next_tmp();
         let _ = writeln!(out, "  {pi} = getelementptr inbounds i8, ptr {data}, i64 {bi}");
         let pj = self.next_tmp();
@@ -136,7 +156,11 @@ impl Codegen {
         let _ = writeln!(out, "  call void @llvm.memcpy.p0.p0.i64(ptr align 8 {pi}, ptr align 8 {pj}, i64 {sz}, i1 false)");
         let _ = writeln!(out, "  call void @llvm.memcpy.p0.p0.i64(ptr align 8 {pj}, ptr align 8 {tmp}, i64 {sz}, i1 false)");
         let ni = self.next_tmp();
-        let _ = writeln!(out, "  {ni} = add nuw nsw i64 {i}, 1");
+        self.emit_proven_arith(
+            out, &ni, "add", "nuw nsw", &i, "1",
+            Proof::loop_bound("list.index", "len <= MAX_ARRAY_LEN"),
+            "list traversal loop index is guarded by i < len and live list lengths are <= MAX_ARRAY_LEN (2^47); i + 1 fits i64",
+        );
         let _ = writeln!(out, "  store i64 {ni}, ptr {i_slot}, align 8");
         self.emit_br(&cond, out);
         self.start_block(&done, out);
@@ -190,7 +214,11 @@ impl Codegen {
         self.emit_cond_br(&more, &body, &done, out);
         self.start_block(&body, out);
         let off = self.next_tmp();
-        let _ = writeln!(out, "  {off} = mul nuw nsw i64 {i}, {sz}");
+        self.emit_proven_arith(
+            out, &off, "mul", "nuw nsw", &i, &sz,
+            Proof::NoOverflow,
+            "loop index i < len and the live array allocation established len*elem_size <= i64::MAX; byte offset fits i64",
+        );
         let ep = self.next_tmp();
         let _ = writeln!(out, "  {ep} = getelementptr inbounds i8, ptr {sdata}, i64 {off}");
         let loaded = self.emit_elem_load(elem_ty, &ep, out);
@@ -205,7 +233,11 @@ impl Codegen {
         };
         self.emit_list_push_raw(&slot_ptr, elem_ty, &owned, out)?;
         let ni = self.next_tmp();
-        let _ = writeln!(out, "  {ni} = add nuw nsw i64 {i}, 1");
+        self.emit_proven_arith(
+            out, &ni, "add", "nuw nsw", &i, "1",
+            Proof::loop_bound("list.index", "len <= MAX_ARRAY_LEN"),
+            "list traversal loop index is guarded by i < len and live list lengths are <= MAX_ARRAY_LEN (2^47); i + 1 fits i64",
+        );
         let _ = writeln!(out, "  store i64 {ni}, ptr {i_slot}, align 8");
         self.emit_br(&cond, out);
         self.start_block(&done, out);
@@ -213,6 +245,7 @@ impl Codegen {
     }
 
     /// `xs.insert(i, v)` — Python clamps the index to `[0, len]` and shifts the tail right.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn emit_list_insert_var(
         &mut self,
         arr_name: &str,
@@ -252,7 +285,10 @@ impl Codegen {
         let neg = self.next_tmp();
         let _ = writeln!(out, "  {neg} = icmp slt i64 {ival}, 0");
         let shifted_i = self.next_tmp();
-        let _ = writeln!(out, "  {shifted_i} = add nsw i64 {ival}, {len}");
+        // `ival` is an arbitrary runtime i64; no compile-time range proves `ival + len` cannot
+        // overflow. Use a defined wrapping add (the value is only consumed when `ival < 0`,
+        // where adding a non-negative length cannot underflow).
+        let _ = writeln!(out, "  {shifted_i} = add i64 {ival}, {len}");
         let from_end = self.next_tmp();
         let _ = writeln!(out, "  {from_end} = select i1 {neg}, i64 {shifted_i}, i64 {ival}");
         let too_low = self.next_tmp();
@@ -315,11 +351,23 @@ impl Codegen {
         self.emit_cond_br(&more, &body, &done, out);
         self.start_block(&body, out);
         let dst_off = self.next_tmp();
-        let _ = writeln!(out, "  {dst_off} = mul nuw nsw i64 {j}, {sz}");
+        self.emit_proven_arith(
+            out, &dst_off, "mul", "nuw nsw", &j, &sz,
+            Proof::NoOverflow,
+            "insert shift index j is in [pos, len] with len <= MAX_ARRAY_LEN and live allocation len*elem_size <= i64::MAX; byte offset fits i64",
+        );
         let src_i = self.next_tmp();
-        let _ = writeln!(out, "  {src_i} = sub nsw i64 {j}, 1");
+        self.emit_proven_arith(
+            out, &src_i, "sub", "nsw", &j, "1",
+            Proof::range(1, MAX_ARRAY_LEN),
+            "insert shift loop body has j > pos >= 0, so j >= 1; j - 1 fits i64",
+        );
         let src_off = self.next_tmp();
-        let _ = writeln!(out, "  {src_off} = mul nuw nsw i64 {src_i}, {sz}");
+        self.emit_proven_arith(
+            out, &src_off, "mul", "nuw nsw", &src_i, &sz,
+            Proof::NoOverflow,
+            "insert source index j-1 is in [0, len) with live allocation len*elem_size <= i64::MAX; byte offset fits i64",
+        );
         let dp = self.next_tmp();
         let _ = writeln!(out, "  {dp} = getelementptr inbounds i8, ptr {data}, i64 {dst_off}");
         let sp = self.next_tmp();
@@ -327,12 +375,20 @@ impl Codegen {
         self.used_memcpy = true;
         let _ = writeln!(out, "  call void @llvm.memcpy.p0.p0.i64(ptr align 8 {dp}, ptr align 8 {sp}, i64 {sz}, i1 false)");
         let nj = self.next_tmp();
-        let _ = writeln!(out, "  {nj} = sub nsw i64 {j}, 1");
+        self.emit_proven_arith(
+            out, &nj, "sub", "nsw", &j, "1",
+            Proof::range(1, MAX_ARRAY_LEN),
+            "insert shift loop body has j > pos >= 0, so j >= 1; j - 1 fits i64",
+        );
         let _ = writeln!(out, "  store i64 {nj}, ptr {j_slot}, align 8");
         self.emit_br(&cond, out);
         self.start_block(&done, out);
         let dst_off2 = self.next_tmp();
-        let _ = writeln!(out, "  {dst_off2} = mul nuw nsw i64 {pos}, {sz}");
+        self.emit_proven_arith(
+            out, &dst_off2, "mul", "nuw nsw", &pos, &sz,
+            Proof::NoOverflow,
+            "clamped insert position pos is in [0, len] <= MAX_ARRAY_LEN and live allocation len*elem_size <= i64::MAX; byte offset fits i64",
+        );
         let store_p = self.next_tmp();
         let _ = writeln!(out, "  {store_p} = getelementptr inbounds i8, ptr {data}, i64 {dst_off2}");
         self.emit_elem_store(elem_ty, &owned, &store_p, out);
@@ -398,13 +454,21 @@ impl Codegen {
         self.emit_cond_br(&more, &body, &after, out);
         self.start_block(&body, out);
         let off = self.next_tmp();
-        let _ = writeln!(out, "  {off} = mul nuw nsw i64 {i}, {sz}");
+        self.emit_proven_arith(
+            out, &off, "mul", "nuw nsw", &i, &sz,
+            Proof::NoOverflow,
+            "loop index i < len and the live array allocation established len*elem_size <= i64::MAX; byte offset fits i64",
+        );
         let ep = self.next_tmp();
         let _ = writeln!(out, "  {ep} = getelementptr inbounds i8, ptr {data}, i64 {off}");
         let cur = self.emit_elem_load(elem_ty, &ep, out);
         let eq = self.emit_equality(elem_ty, &cur, elem_ty, &vval, span, out)?;
         let ni = self.next_tmp();
-        let _ = writeln!(out, "  {ni} = add nuw nsw i64 {i}, 1");
+        self.emit_proven_arith(
+            out, &ni, "add", "nuw nsw", &i, "1",
+            Proof::loop_bound("list.index", "len <= MAX_ARRAY_LEN"),
+            "list traversal loop index is guarded by i < len and live list lengths are <= MAX_ARRAY_LEN (2^47); i + 1 fits i64",
+        );
         let _ = writeln!(out, "  store i64 {ni}, ptr {i_slot}, align 8");
         let hit = self.fresh_label("rem.hit");
         let miss = self.fresh_label("rem.miss");
@@ -425,17 +489,29 @@ impl Codegen {
         self.emit_cond_br(&none, &fail_lbl, &ok_lbl, out);
         self.start_block(&fail_lbl, out);
         // `list.remove(x)` on a missing value is a ValueError in Python.
-        self.used_value_missing_fail = true;
-        let _ = writeln!(out, "  call void @archx_value_missing_fail()");
-        let _ = writeln!(out, "  unreachable");
-        self.terminated = true;
+        if self.is_compat() {
+            self.emit_raise_builtin(
+                crate::exceptions::VALUE_ERROR,
+                "list.remove(x): x not in list",
+                out,
+            );
+        } else {
+            self.used_value_missing_fail = true;
+            let _ = writeln!(out, "  call void @archx_value_missing_fail()");
+            let _ = writeln!(out, "  unreachable");
+            self.terminated = true;
+        }
         self.start_block(&ok_lbl, out);
 
         // Shift [found + 1, len) left by one slot, then shrink the length.
         let k_slot = self.next_slot("rem.k");
         let _ = writeln!(self.allocas, "  {k_slot} = alloca i64, align 8");
         let k0 = self.next_tmp();
-        let _ = writeln!(out, "  {k0} = add nsw i64 {found}, 1");
+        self.emit_proven_arith(
+            out, &k0, "add", "nsw", &found, "1",
+            Proof::range(0, MAX_ARRAY_LEN),
+            "remove's ok branch proves found is a hit index in [0, len-1] <= MAX_ARRAY_LEN; found + 1 fits i64",
+        );
         let _ = writeln!(out, "  store i64 {k0}, ptr {k_slot}, align 8");
         let scond = self.fresh_label("rem.scond");
         let sbody = self.fresh_label("rem.sbody");
@@ -450,11 +526,23 @@ impl Codegen {
         self.start_block(&sbody, out);
         // Compact leftwards: `data[k - 1] = data[k]` for k in (found, len).
         let km1 = self.next_tmp();
-        let _ = writeln!(out, "  {km1} = sub nsw i64 {k}, 1");
+        self.emit_proven_arith(
+            out, &km1, "sub", "nsw", &k, "1",
+            Proof::range(1, MAX_ARRAY_LEN),
+            "remove compaction loop starts at found+1 >= 1 and k >= 1; k - 1 fits i64",
+        );
         let doff = self.next_tmp();
-        let _ = writeln!(out, "  {doff} = mul nuw nsw i64 {km1}, {sz}");
+        self.emit_proven_arith(
+            out, &doff, "mul", "nuw nsw", &km1, &sz,
+            Proof::NoOverflow,
+            "remove destination index k-1 < len and live allocation len*elem_size <= i64::MAX; byte offset fits i64",
+        );
         let soff = self.next_tmp();
-        let _ = writeln!(out, "  {soff} = mul nuw nsw i64 {k}, {sz}");
+        self.emit_proven_arith(
+            out, &soff, "mul", "nuw nsw", &k, &sz,
+            Proof::NoOverflow,
+            "remove source index k < len and live allocation len*elem_size <= i64::MAX; byte offset fits i64",
+        );
         let dp = self.next_tmp();
         let _ = writeln!(out, "  {dp} = getelementptr inbounds i8, ptr {data}, i64 {doff}");
         let sp = self.next_tmp();
@@ -462,13 +550,21 @@ impl Codegen {
         self.used_memcpy = true;
         let _ = writeln!(out, "  call void @llvm.memcpy.p0.p0.i64(ptr align 8 {dp}, ptr align 8 {sp}, i64 {sz}, i1 false)");
         let nk = self.next_tmp();
-        let _ = writeln!(out, "  {nk} = add nuw nsw i64 {k}, 1");
+        self.emit_proven_arith(
+            out, &nk, "add", "nuw nsw", &k, "1",
+            Proof::loop_bound("remove.k", "len <= MAX_ARRAY_LEN"),
+            "remove compaction loop index is guarded by k < len and live list lengths are <= MAX_ARRAY_LEN (2^47); k + 1 fits i64",
+        );
         let _ = writeln!(out, "  store i64 {nk}, ptr {k_slot}, align 8");
         self.emit_br(&scond, out);
         self.start_block(&sdone, out);
 
         let nlen = self.next_tmp();
-        let _ = writeln!(out, "  {nlen} = sub nsw i64 {len}, 1");
+        self.emit_proven_arith(
+            out, &nlen, "sub", "nsw", &len, "1",
+            Proof::range(1, MAX_ARRAY_LEN),
+            "remove's ok branch found an element, so len >= 1 and len <= MAX_ARRAY_LEN; len - 1 fits i64",
+        );
         let cap = self.next_tmp();
         let _ = writeln!(out, "  {cap} = extractvalue %ArchxVec {vec}, 1");
         let nvec = self.build_vec_val(&nlen, &cap, &data, out);
@@ -532,13 +628,21 @@ impl Codegen {
         self.emit_cond_br(&more, &body, &done, out);
         self.start_block(&body, out);
         let off = self.next_tmp();
-        let _ = writeln!(out, "  {off} = mul nuw nsw i64 {i}, {sz}");
+        self.emit_proven_arith(
+            out, &off, "mul", "nuw nsw", &i, &sz,
+            Proof::NoOverflow,
+            "loop index i < len and the live array allocation established len*elem_size <= i64::MAX; byte offset fits i64",
+        );
         let ep = self.next_tmp();
         let _ = writeln!(out, "  {ep} = getelementptr inbounds i8, ptr {data}, i64 {off}");
         let cur = self.emit_elem_load(elem_ty, &ep, out);
         let eq = self.emit_equality(elem_ty, &cur, elem_ty, &vval, span, out)?;
         let ni = self.next_tmp();
-        let _ = writeln!(out, "  {ni} = add nuw nsw i64 {i}, 1");
+        self.emit_proven_arith(
+            out, &ni, "add", "nuw nsw", &i, "1",
+            Proof::loop_bound("list.index", "len <= MAX_ARRAY_LEN"),
+            "list traversal loop index is guarded by i < len and live list lengths are <= MAX_ARRAY_LEN (2^47); i + 1 fits i64",
+        );
         let _ = writeln!(out, "  store i64 {ni}, ptr {i_slot}, align 8");
         let hit = self.fresh_label("scan.hit");
         let miss = self.fresh_label("scan.miss");
@@ -552,7 +656,11 @@ impl Codegen {
             let c = self.next_tmp();
             let _ = writeln!(out, "  {c} = load i64, ptr {acc_slot}, align 8");
             let c1 = self.next_tmp();
-            let _ = writeln!(out, "  {c1} = add nuw nsw i64 {c}, 1");
+            self.emit_proven_arith(
+                out, &c1, "add", "nuw nsw", &c, "1",
+                Proof::loop_bound("count", "len <= MAX_ARRAY_LEN"),
+                "count() accumulator counts at most one hit per scanned element, so c <= i < len <= MAX_ARRAY_LEN (2^47); c + 1 fits i64",
+            );
             let _ = writeln!(out, "  store i64 {c1}, ptr {acc_slot}, align 8");
             self.emit_br(&after, out);
             self.start_block(&after, out);
