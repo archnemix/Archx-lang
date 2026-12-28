@@ -173,8 +173,12 @@ impl Codegen {
                     let miss_lbl = self.fresh_label("dpop.miss");
                     self.emit_cond_br(&ok, &hit_lbl, &miss_lbl, out);
                     self.start_block(&miss_lbl, out);
-                    let _ = writeln!(out, "  call void @archx_key_fail()");
-                    let _ = writeln!(out, "  unreachable");
+                    if self.is_compat() {
+                        self.emit_raise_key_error(k_ty, &kval, out)?;
+                    } else {
+                        let _ = writeln!(out, "  call void @archx_key_fail()");
+                        let _ = writeln!(out, "  unreachable");
+                    }
                     self.start_block(&hit_lbl, out);
                     let popped_v = self.emit_pop_dict_entry_at(k_ty, v_ty, d_val, &didx, &sp_slot, out);
                     if self.type_needs_drop(v_ty) {
@@ -239,6 +243,16 @@ impl Codegen {
                 self.emit_extract_dict_plane(v_ty, d_val, false, out)
             }
 
+            "items" => {
+                if !args.is_empty() {
+                    return Err(Diagnostic::new(
+                        format!("`dict.items` expects 0 arguments, found {}", args.len()),
+                        span,
+                    ));
+                }
+                self.emit_extract_dict_items(k_ty, v_ty, d_val, out)
+            }
+
             "clear" => {
                 if !args.is_empty() {
                     return Err(Diagnostic::new(
@@ -252,7 +266,7 @@ impl Codegen {
 
             _ => Err(Diagnostic::new(
                 format!(
-                    "`{}` has no method `{method}` (supported: `get`, `pop`, `keys`, `values`, `clear`)",
+                    "`{}` has no method `{method}` (supported: `get`, `pop`, `keys`, `values`, `items`, `clear`)",
                     Type::Dict(Box::new(k_ty.clone()), Box::new(v_ty.clone())).name()
                 ),
                 span,
@@ -410,8 +424,12 @@ impl Codegen {
                 let bad_lbl = self.fresh_label("deli.bad");
                 self.emit_cond_br(&bad, &bad_lbl, &ok_lbl, out);
                 self.start_block(&bad_lbl, out);
-                let _ = writeln!(out, "  call void @archx_bounds_fail(i64 {idx_val}, i64 {len})");
-                let _ = writeln!(out, "  unreachable");
+                if self.is_compat() {
+                    self.emit_raise_builtin(crate::exceptions::INDEX_ERROR, "list index out of range", out);
+                } else {
+                    let _ = writeln!(out, "  call void @archx_bounds_fail(i64 {idx_val}, i64 {len})");
+                    let _ = writeln!(out, "  unreachable");
+                }
                 self.terminated = true;
                 self.start_block(&ok_lbl, out);
 
@@ -496,9 +514,13 @@ impl Codegen {
                 let miss_lbl = self.fresh_label("deld.miss");
                 self.emit_cond_br(&ok, &hit_lbl, &miss_lbl, out);
                 self.start_block(&miss_lbl, out);
-                let _ = writeln!(out, "  call void @archx_key_fail()");
-                let _ = writeln!(out, "  unreachable");
-                self.terminated = true;
+                if self.is_compat() {
+                    self.emit_raise_key_error(&k_ty, &kval, out)?;
+                } else {
+                    let _ = writeln!(out, "  call void @archx_key_fail()");
+                    let _ = writeln!(out, "  unreachable");
+                    self.terminated = true;
+                }
                 self.start_block(&hit_lbl, out);
                 let popped_v = self.emit_pop_dict_entry_at(&k_ty, &v_ty, &d_val, &didx, &sp_slot, out);
                 if self.type_needs_drop(&v_ty) {
@@ -617,13 +639,163 @@ impl Codegen {
         );
         self.emit_elem_store(elem_ty, &cloned, &dp, out);
         let inext = self.next_tmp();
-        let _ = writeln!(out, "  {inext} = add nuw nsw i64 {i}, 1");
+        self.emit_proven_arith(
+            out, &inext, "add", "nuw nsw", &i, "1",
+            Proof::loop_bound("i", "len <= MAX_ARRAY_LEN"),
+            "collection conversion loop index is guarded by i < len and len <= MAX_ARRAY_LEN (2^47); i + 1 fits i64",
+        );
         let _ = writeln!(out, "  store i64 {inext}, ptr {i_slot}, align 8");
         self.emit_br(&cond_lbl, out);
 
         self.start_block(&done_lbl, out);
         let vec = self.build_vec_val(&len, &cap_val, &dst_data, out);
         let res_ty = Type::Array(Box::new(elem_ty.clone()));
+        self.stmt_temps.push(TempDrop {
+            val: vec.clone(),
+            ty: res_ty.clone(),
+        });
+        Ok((res_ty, vec))
+    }
+
+    /// `d.items()` — materialise the dictionary as a `list[tuple[K, V]]` in insertion order.
+    ///
+    /// This is the Python view `dict.items()` collapsed to a list, which is what the stdlib needs
+    /// to iterate a dictionary without a heap-allocated iterator object: the key plane and the
+    /// value plane are walked together, each entry is cloned into a fresh tuple, and the tuples
+    /// are written into one pre-sized vector. Insertion order is the plane order, so the result
+    /// matches CPython's ordering exactly.
+    fn emit_extract_dict_items(
+        &mut self,
+        k_ty: &Type,
+        v_ty: &Type,
+        d_val: &str,
+        out: &mut String,
+    ) -> Result<(Type, String)> {
+        self.used_vec_type = true;
+        self.mark_runtime_type(k_ty);
+        self.mark_runtime_type(v_ty);
+        let pair_ty = Type::Tuple(vec![k_ty.clone(), v_ty.clone()]);
+        let pair_ir = ir_type(&pair_ty);
+        let len = self.emit_dict_len(d_val, out);
+        let esz = self.emit_elem_sizeof(&pair_ty, out);
+        let bytes = self.emit_elem_bytes_val_mul(&len, &esz, out);
+        let (dst_data, cap_val) = if !self.region_stack.is_empty() {
+            let rslot = self.func_region_slot.clone().unwrap();
+            let p = self.next_tmp();
+            let _ = writeln!(
+                out,
+                "  {p} = call fastcc nonnull align 16 ptr @archx_region_alloc(ptr {rslot}, i64 {bytes})"
+            );
+            (p, "-1".to_string())
+        } else {
+            let p = self.emit_checked_malloc(&bytes, out);
+            let z = self.next_tmp();
+            let _ = writeln!(out, "  {z} = icmp eq i64 {len}, 0");
+            let c = self.next_tmp();
+            let _ = writeln!(out, "  {c} = select i1 {z}, i64 1, i64 {len}");
+            (p, c)
+        };
+
+        let non_empty = self.next_tmp();
+        let _ = writeln!(out, "  {non_empty} = icmp sgt i64 {len}, 0");
+        let copy_lbl = self.fresh_label("ditems.copy");
+        let cond_lbl = self.fresh_label("ditems.cond");
+        let body_lbl = self.fresh_label("ditems.body");
+        let done_lbl = self.fresh_label("ditems.done");
+        self.emit_cond_br(&non_empty, &copy_lbl, &done_lbl, out);
+
+        let i_slot = self.next_slot("ditems.i");
+        let _ = writeln!(self.allocas, "  {i_slot} = alloca i64, align 8");
+        let ksrc_slot = self.next_slot("ditems.ksrc");
+        let _ = writeln!(self.allocas, "  {ksrc_slot} = alloca ptr, align 8");
+        let vsrc_slot = self.next_slot("ditems.vsrc");
+        let _ = writeln!(self.allocas, "  {vsrc_slot} = alloca ptr, align 8");
+
+        self.start_block(&copy_lbl, out);
+        let raw = self.next_tmp();
+        let _ = writeln!(out, "  {raw} = and i64 {d_val}, -4");
+        let hdr = self.next_tmp();
+        let _ = writeln!(out, "  {hdr} = inttoptr i64 {raw} to ptr");
+        let kg = self.next_tmp();
+        let _ = writeln!(
+            out,
+            "  {kg} = getelementptr inbounds %ArchxDictHdr, ptr {hdr}, i32 0, i32 5"
+        );
+        let kp = self.next_tmp();
+        let _ = writeln!(out, "  {kp} = load ptr, ptr {kg}, align 8");
+        let vg = self.next_tmp();
+        let _ = writeln!(
+            out,
+            "  {vg} = getelementptr inbounds %ArchxDictHdr, ptr {hdr}, i32 0, i32 6"
+        );
+        let vp = self.next_tmp();
+        let _ = writeln!(out, "  {vp} = load ptr, ptr {vg}, align 8");
+        let _ = writeln!(out, "  store i64 0, ptr {i_slot}, align 8");
+        let _ = writeln!(out, "  store ptr {kp}, ptr {ksrc_slot}, align 8");
+        let _ = writeln!(out, "  store ptr {vp}, ptr {vsrc_slot}, align 8");
+        self.emit_br(&cond_lbl, out);
+
+        self.start_block(&cond_lbl, out);
+        let i = self.next_tmp();
+        let _ = writeln!(out, "  {i} = load i64, ptr {i_slot}, align 8");
+        let more = self.next_tmp();
+        let _ = writeln!(out, "  {more} = icmp slt i64 {i}, {len}");
+        self.emit_cond_br(&more, &body_lbl, &done_lbl, out);
+
+        self.start_block(&body_lbl, out);
+        let kbase = self.next_tmp();
+        let _ = writeln!(out, "  {kbase} = load ptr, ptr {ksrc_slot}, align 8");
+        let kstore = Self::dict_key_storage_ir(k_ty);
+        let kep = self.next_tmp();
+        let _ = writeln!(
+            out,
+            "  {kep} = getelementptr inbounds {kstore}, ptr {kbase}, i64 {i}"
+        );
+        let kv = self.emit_load_dict_key(k_ty, &kep, out);
+        let kv = if self.type_needs_drop(k_ty) {
+            self.emit_clone_value(k_ty, &kv, out)
+        } else {
+            kv
+        };
+        let vbase = self.next_tmp();
+        let _ = writeln!(out, "  {vbase} = load ptr, ptr {vsrc_slot}, align 8");
+        let vmem = elem_mem_ir_type(v_ty);
+        let vep = self.next_tmp();
+        let _ = writeln!(
+            out,
+            "  {vep} = getelementptr inbounds {vmem}, ptr {vbase}, i64 {i}"
+        );
+        let vv = self.emit_elem_load(v_ty, &vep, out);
+        let vv = if self.type_needs_drop(v_ty) {
+            self.emit_clone_value(v_ty, &vv, out)
+        } else {
+            vv
+        };
+
+        let pair0 = self.next_tmp();
+        let _ = writeln!(out, "  {pair0} = insertvalue {pair_ir} undef, {} {kv}, 0", ir_type(k_ty));
+        let pair = self.next_tmp();
+        let _ = writeln!(out, "  {pair} = insertvalue {pair_ir} {pair0}, {} {vv}, 1", ir_type(v_ty));
+
+        let dmem = elem_mem_ir_type(&pair_ty);
+        let dp = self.next_tmp();
+        let _ = writeln!(
+            out,
+            "  {dp} = getelementptr inbounds {dmem}, ptr {dst_data}, i64 {i}"
+        );
+        self.emit_elem_store(&pair_ty, &pair, &dp, out);
+        let inext = self.next_tmp();
+        self.emit_proven_arith(
+            out, &inext, "add", "nuw nsw", &i, "1",
+            Proof::loop_bound("i", "len <= MAX_ARRAY_LEN"),
+            "collection conversion loop index is guarded by i < len and len <= MAX_ARRAY_LEN (2^47); i + 1 fits i64",
+        );
+        let _ = writeln!(out, "  store i64 {inext}, ptr {i_slot}, align 8");
+        self.emit_br(&cond_lbl, out);
+
+        self.start_block(&done_lbl, out);
+        let vec = self.build_vec_val(&len, &cap_val, &dst_data, out);
+        let res_ty = Type::Array(Box::new(pair_ty));
         self.stmt_temps.push(TempDrop {
             val: vec.clone(),
             ty: res_ty.clone(),
@@ -673,7 +845,7 @@ impl Codegen {
         let vp = self.next_tmp();
         let _ = writeln!(out, "  {vp} = load ptr, ptr {vg}, align 8");
         let _ = writeln!(out, "  store i64 0, ptr {i_slot}, align 8");
-        if self.type_needs_drop(k_ty) || v_ty.map_or(false, |vt| self.type_needs_drop(vt)) {
+        if self.type_needs_drop(k_ty) || v_ty.is_some_and(|vt| self.type_needs_drop(vt)) {
             self.emit_br(&cond_lbl, out);
             self.start_block(&cond_lbl, out);
             let i = self.next_tmp();
@@ -700,7 +872,11 @@ impl Codegen {
                 }
             }
             let inext = self.next_tmp();
-            let _ = writeln!(out, "  {inext} = add nuw nsw i64 {i}, 1");
+            self.emit_proven_arith(
+                out, &inext, "add", "nuw nsw", &i, "1",
+                Proof::loop_bound("i", "len <= MAX_ARRAY_LEN"),
+                "collection reset loop index is guarded by i < len and len <= MAX_ARRAY_LEN (2^47); i + 1 fits i64",
+            );
             let _ = writeln!(out, "  store i64 {inext}, ptr {i_slot}, align 8");
             self.emit_br(&cond_lbl, out);
         } else {

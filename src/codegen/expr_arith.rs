@@ -43,6 +43,72 @@ impl Codegen {
         Some((l, r))
     }
 
+    /// AX-069: exact `int` vs `float` comparison code (see `@archx_cmp_i64_f64`). Returns the
+    /// runtime helper's i64: -1 (int<f), 0 (=), 1 (int>f), 2 (unordered/NaN).
+    pub(super) fn emit_i64_f64_cmp(&mut self, int_val: &str, f_val: &str, out: &mut String) -> String {
+        self.used_cmp_i64_f64 = true;
+        let c = self.next_tmp();
+        let _ = writeln!(
+            out,
+            "  {c} = call fastcc i64 @archx_cmp_i64_f64(i64 {int_val}, double {f_val})"
+        );
+        c
+    }
+
+    /// AX-069: exact `big int` vs `float` comparison code (same result encoding as above).
+    pub(super) fn emit_bigint_f64_cmp(&mut self, big_val: &str, f_val: &str, out: &mut String) -> String {
+        self.used_bigint = true;
+        self.used_cmp_i64_f64 = true;
+        let c = self.next_tmp();
+        let _ = writeln!(
+            out,
+            "  {c} = call fastcc i64 @archx_bigint_cmp_f64(%ArchxBig {big_val}, double {f_val})"
+        );
+        c
+    }
+
+    /// Turns the comparison code into a boolean predicate. `int_on_left` is true when the helper
+    /// compared `int <op> float` directly; false when the code was computed as `float <op> int`
+    /// (inverted). Unordered (code 2) is never equal to -1/0/1, so only `==`/`!=` are true for NaN.
+    pub(super) fn emit_cmp_pred(
+        &mut self,
+        op: BinOp,
+        c: &str,
+        int_on_left: bool,
+        out: &mut String,
+    ) -> String {
+        let (lt_code, gt_code) = if int_on_left { ("-1", "1") } else { ("1", "-1") };
+        match op {
+            BinOp::Eq => {
+                let r = self.next_tmp();
+                let _ = writeln!(out, "  {r} = icmp eq i64 {c}, 0");
+                r
+            }
+            BinOp::Ne => {
+                let r = self.next_tmp();
+                let _ = writeln!(out, "  {r} = icmp ne i64 {c}, 0");
+                r
+            }
+            BinOp::Lt | BinOp::Gt => {
+                let target = if matches!(op, BinOp::Lt) { lt_code } else { gt_code };
+                let r = self.next_tmp();
+                let _ = writeln!(out, "  {r} = icmp eq i64 {c}, {target}");
+                r
+            }
+            BinOp::Le | BinOp::Ge => {
+                let target = if matches!(op, BinOp::Le) { lt_code } else { gt_code };
+                let a = self.next_tmp();
+                let _ = writeln!(out, "  {a} = icmp eq i64 {c}, {target}");
+                let b = self.next_tmp();
+                let _ = writeln!(out, "  {b} = icmp eq i64 {c}, 0");
+                let r = self.next_tmp();
+                let _ = writeln!(out, "  {r} = or i1 {a}, {b}");
+                r
+            }
+            _ => unreachable!("comparison helper called for non-comparison op"),
+        }
+    }
+
     pub(super) fn emit_equality(
         &mut self,
         lhs_ty: &Type,
@@ -64,14 +130,22 @@ impl Codegen {
                 return self.emit_structural_eq(rhs_ty, &wrapped_l, rhs_val, span, out);
             }
         }
-        // `1 == 1.0` is legal Python: the int operand is widened to float first.
-        if let Some((pl, pr)) = self.coerce_numeric_pair(lhs_ty, rhs_ty, lhs_val, rhs_val, out) {
+        // AX-069: `1 == 1.0` compares the exact mathematical values. Widening the int to double
+        // would make `2**53 + 1 == float(2**53)` true, which CPython says is false.
+        if *lhs_ty == Type::Int && *rhs_ty == Type::Float {
+            let c = self.emit_i64_f64_cmp(lhs_val, rhs_val, out);
             let eq = self.next_tmp();
-            let _ = writeln!(out, "  {eq} = fcmp oeq double {pl}, {pr}");
+            let _ = writeln!(out, "  {eq} = icmp eq i64 {c}, 0");
             return Ok(eq);
         }
-        // Compat bigint equality (AX-027): compare in the bigint domain; a float side widens
-        // both operands to double like CPython's numeric tower.
+        if *lhs_ty == Type::Float && *rhs_ty == Type::Int {
+            let c = self.emit_i64_f64_cmp(rhs_val, lhs_val, out);
+            let eq = self.next_tmp();
+            let _ = writeln!(out, "  {eq} = icmp eq i64 {c}, 0");
+            return Ok(eq);
+        }
+        // Compat bigint equality (AX-027/AX-069): compare in the bigint domain; a float side
+        // compares exactly via `@archx_bigint_cmp_f64` (never by rounding the bigint to double).
         if matches!(lhs_ty, Type::BigInt) || matches!(rhs_ty, Type::BigInt) {
             return self.emit_bigint_eq(lhs_ty, lhs_val, rhs_ty, rhs_val, span, out);
         }
@@ -103,6 +177,11 @@ impl Codegen {
                 Ok(reg)
             }
             Type::Void => Ok("true".to_string()),
+            Type::Exception | Type::Fn { .. } => {
+                let reg = self.next_tmp();
+                let _ = writeln!(out, "  {reg} = icmp eq ptr {lhs_val}, {rhs_val}");
+                Ok(reg)
+            }
             Type::Str => {
                 self.used_str_eq = true;
                 let reg = self.next_tmp();
@@ -135,6 +214,13 @@ impl Codegen {
                 Ok(reg)
             }
             Type::Struct(sname) => {
+                if self.hierarchy.is_boxed(sname) {
+                    let lp = self.emit_handle_to_obj(sname, lhs_val, out);
+                    let rp = self.emit_handle_to_obj(sname, rhs_val, out);
+                    let reg = self.next_tmp();
+                    let _ = writeln!(out, "  {reg} = icmp eq ptr {lp}, {rp}");
+                    return Ok(reg);
+                }
                 let fields = self.structs[sname].clone();
                 let mut acc: Option<String> = None;
                 for (i, f) in fields.iter().enumerate() {
@@ -167,16 +253,24 @@ impl Codegen {
                 ),
                 span,
             )),
+            Type::Ptr | Type::CStr => {
+                let reg = self.next_tmp();
+                let _ = writeln!(out, "  {reg} = icmp eq ptr {lhs_val}, {rhs_val}");
+                Ok(reg)
+            }
+            Type::Result { .. } => Err(Diagnostic::new(
+                format!(
+                    "equality `==` / `!=` is not supported for `{}`; match on `Ok`/`Err` instead",
+                    lhs_ty.name()
+                ),
+                span,
+            )),
         }
     }
 
     pub(super) fn emit_str_concat_call(&mut self, lhs_val: &str, rhs_val: &str, out: &mut String) -> String {
         self.used_str_concat = true;
-        let reg_arg = if !self.region_stack.is_empty() {
-            self.func_region_slot.clone().unwrap()
-        } else {
-            "null".to_string()
-        };
+        let reg_arg = self.alloc_region_arg();
         let res = self.next_tmp();
         let _ = writeln!(
             out,
@@ -196,6 +290,42 @@ impl Codegen {
         rhs_val: &str,
         out: &mut String,
     ) -> String {
+        if self.is_compat()
+            && matches!(op, BinOp::Div | BinOp::Mod | BinOp::FloorDiv)
+        {
+            let z = self.next_tmp();
+            let _ = writeln!(out, "  {z} = fcmp oeq double {rhs_val}, 0.0");
+            let bad_lbl = self.fresh_label("fdivzero.bad");
+            let ok_lbl = self.fresh_label("fdivzero.ok");
+            self.emit_cond_br(&z, &bad_lbl, &ok_lbl, out);
+            self.start_block(&bad_lbl, out);
+            self.emit_raise_builtin(
+                crate::exceptions::ZERO_DIVISION_ERROR,
+                "division by zero",
+                out,
+            );
+            self.start_block(&ok_lbl, out);
+        }
+        if self.is_compat() && op == BinOp::Pow {
+            // AX-069: CPython raises ZeroDivisionError for `0.0 ** negative` (including -0.0);
+            // the libm pow would return infinite. Native keeps the IEEE result (`inf`).
+            let z = self.next_tmp();
+            let _ = writeln!(out, "  {z} = fcmp oeq double {lhs_val}, 0.0");
+            let n = self.next_tmp();
+            let _ = writeln!(out, "  {n} = fcmp olt double {rhs_val}, 0.0");
+            let zneg = self.next_tmp();
+            let _ = writeln!(out, "  {zneg} = and i1 {z}, {n}");
+            let bad_lbl = self.fresh_label("fpow.zero");
+            let ok_lbl = self.fresh_label("fpow.ok");
+            self.emit_cond_br(&zneg, &bad_lbl, &ok_lbl, out);
+            self.start_block(&bad_lbl, out);
+            self.emit_raise_builtin(
+                crate::exceptions::ZERO_DIVISION_ERROR,
+                "zero to a negative power",
+                out,
+            );
+            self.start_block(&ok_lbl, out);
+        }
         match op {
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {
                 if op == BinOp::Mod && self.dialect == crate::dialect::Dialect::Compat {
@@ -218,7 +348,25 @@ impl Codegen {
                     let _ = writeln!(out, "  {adj} = select i1 {need}, double {rhs_val}, double 0.0");
                     let res = self.next_tmp();
                     let _ = writeln!(out, "  {res} = fadd double {r0}, {adj}");
-                    return res;
+                    // CPython's remainder zero has the divisor's sign (`6.0 % -3.0 == -0.0`),
+                    // while fmod's zero has the dividend's sign; a NaN remainder stays NaN.
+                    let iszero = self.next_tmp();
+                    let _ = writeln!(out, "  {iszero} = fcmp oeq double {r0}, 0.0");
+                    let bbits = self.next_tmp();
+                    let _ = writeln!(out, "  {bbits} = bitcast double {rhs_val} to i64");
+                    let bsignb = self.next_tmp();
+                    let _ = writeln!(
+                        out,
+                        "  {bsignb} = and i64 {bbits}, -9223372036854775808"
+                    );
+                    let zsign = self.next_tmp();
+                    let _ = writeln!(out, "  {zsign} = bitcast i64 {bsignb} to double");
+                    let fres = self.next_tmp();
+                    let _ = writeln!(
+                        out,
+                        "  {fres} = select i1 {iszero}, double {zsign}, double {res}"
+                    );
+                    return fres;
                 }
                 let instr = match op {
                     BinOp::Add => "fadd",
@@ -234,6 +382,69 @@ impl Codegen {
             }
             BinOp::FloorDiv => {
                 self.used_floor_f64 = true;
+                if self.is_compat() {
+                    // AX-069: CPython computes `a // b` through float_divmod: take fmod, fix
+                    // its sign, derive `div = (a - mod)/b` (minus 1 if mod wrapped), floor it,
+                    // and correct a quotient within 0.5 of the next integer. This differs from
+                    // naive `floor(a/b)` for underflowing tiny ratios and infinite divisors.
+                    let r0 = self.next_tmp();
+                    let _ = writeln!(out, "  {r0} = frem double {lhs_val}, {rhs_val}");
+                    let nz = self.next_tmp();
+                    let _ = writeln!(out, "  {nz} = fcmp one double {r0}, 0.0");
+                    let rsign = self.next_tmp();
+                    let _ = writeln!(out, "  {rsign} = fcmp olt double {r0}, 0.0");
+                    let bsign = self.next_tmp();
+                    let _ = writeln!(out, "  {bsign} = fcmp olt double {rhs_val}, 0.0");
+                    let differ = self.next_tmp();
+                    let _ = writeln!(out, "  {differ} = xor i1 {rsign}, {bsign}");
+                    let need = self.next_tmp();
+                    let _ = writeln!(out, "  {need} = and i1 {nz}, {differ}");
+                    let diff = self.next_tmp();
+                    let _ = writeln!(out, "  {diff} = fsub double {lhs_val}, {r0}");
+                    let divraw = self.next_tmp();
+                    let _ = writeln!(out, "  {divraw} = fdiv double {diff}, {rhs_val}");
+                    let divm1 = self.next_tmp();
+                    let _ = writeln!(out, "  {divm1} = fsub double {divraw}, 1.0");
+                    let div = self.next_tmp();
+                    let _ = writeln!(
+                        out,
+                        "  {div} = select i1 {need}, double {divm1}, double {divraw}"
+                    );
+                    let fl = self.next_tmp();
+                    let _ = writeln!(out, "  {fl} = call double @llvm.floor.f64(double {div})");
+                    let frac = self.next_tmp();
+                    let _ = writeln!(out, "  {frac} = fsub double {div}, {fl}");
+                    let nearup = self.next_tmp();
+                    let _ = writeln!(out, "  {nearup} = fcmp ogt double {frac}, 0.5");
+                    let fl1 = self.next_tmp();
+                    let _ = writeln!(out, "  {fl1} = fadd double {fl}, 1.0");
+                    let fladj = self.next_tmp();
+                    let _ = writeln!(
+                        out,
+                        "  {fladj} = select i1 {nearup}, double {fl1}, double {fl}"
+                    );
+                    let divzero = self.next_tmp();
+                    let _ = writeln!(out, "  {divzero} = fcmp oeq double {div}, 0.0");
+                    let lb = self.next_tmp();
+                    let _ = writeln!(out, "  {lb} = bitcast double {lhs_val} to i64");
+                    let rb = self.next_tmp();
+                    let _ = writeln!(out, "  {rb} = bitcast double {rhs_val} to i64");
+                    let sbits = self.next_tmp();
+                    let _ = writeln!(out, "  {sbits} = xor i64 {lb}, {rb}");
+                    let sz = self.next_tmp();
+                    let _ = writeln!(
+                        out,
+                        "  {sz} = and i64 {sbits}, -9223372036854775808"
+                    );
+                    let qzero = self.next_tmp();
+                    let _ = writeln!(out, "  {qzero} = bitcast i64 {sz} to double");
+                    let res = self.next_tmp();
+                    let _ = writeln!(
+                        out,
+                        "  {res} = select i1 {divzero}, double {qzero}, double {fladj}"
+                    );
+                    return res;
+                }
                 let q = self.next_tmp();
                 let _ = writeln!(out, "  {q} = fdiv double {lhs_val}, {rhs_val}");
                 let fl = self.next_tmp();
@@ -247,6 +458,46 @@ impl Codegen {
                     out,
                     "  {r} = call double @llvm.pow.f64(double {lhs_val}, double {rhs_val})"
                 );
+                if self.is_compat() {
+                    // AX-069: CPython raises OverflowError when finite operands overflow the
+                    // double range; libm pow returns +-inf instead. inf/nan operands keep their
+                    // IEEE results (inf ** 2 is inf, 2 ** inf is inf).
+                    let lb = self.next_tmp();
+                    let _ = writeln!(out, "  {lb} = bitcast double {lhs_val} to i64");
+                    let la = self.next_tmp();
+                    let _ = writeln!(out, "  {la} = and i64 {lb}, 9223372036854775807");
+                    let lf = self.next_tmp();
+                    let _ = writeln!(out, "  {lf} = icmp ult i64 {la}, 9218868437227405312");
+                    let rb = self.next_tmp();
+                    let _ = writeln!(out, "  {rb} = bitcast double {rhs_val} to i64");
+                    let ra = self.next_tmp();
+                    let _ = writeln!(out, "  {ra} = and i64 {rb}, 9223372036854775807");
+                    let rf = self.next_tmp();
+                    let _ = writeln!(out, "  {rf} = icmp ult i64 {ra}, 9218868437227405312");
+                    let resb = self.next_tmp();
+                    let _ = writeln!(out, "  {resb} = bitcast double {r} to i64");
+                    let resa = self.next_tmp();
+                    let _ = writeln!(out, "  {resa} = and i64 {resb}, 9223372036854775807");
+                    let rinf = self.next_tmp();
+                    let _ = writeln!(
+                        out,
+                        "  {rinf} = icmp eq i64 {resa}, 9218868437227405312"
+                    );
+                    let fin = self.next_tmp();
+                    let _ = writeln!(out, "  {fin} = and i1 {lf}, {rf}");
+                    let bad = self.next_tmp();
+                    let _ = writeln!(out, "  {bad} = and i1 {rinf}, {fin}");
+                    let bad_lbl = self.fresh_label("fpow.ovf");
+                    let ok_lbl = self.fresh_label("fpow.result");
+                    self.emit_cond_br(&bad, &bad_lbl, &ok_lbl, out);
+                    self.start_block(&bad_lbl, out);
+                    self.emit_raise_builtin(
+                        crate::exceptions::OVERFLOW_ERROR,
+                        "Result too large",
+                        out,
+                    );
+                    self.start_block(&ok_lbl, out);
+                }
                 r
             }
             _ => unreachable!(),
@@ -258,7 +509,7 @@ impl Codegen {
     /// before the divide sees them, so the remainder is folded back in (`a/b == q + r/b` with
     /// `q = a sdiv b` exact), which is the classic "two-step correctly rounded division".
     pub(super) fn emit_int_true_div(&mut self, lhs_val: &str, rhs_val: &str, out: &mut String) -> String {
-        self.used_div_zero_fail = true;
+        if !self.is_compat() { self.used_div_zero_fail = true; }
         let dz = self.next_tmp();
         let _ = writeln!(out, "  {dz} = icmp eq i64 {rhs_val}, 0");
         let dz_lbl = self.fresh_label("tdiv.zero");
@@ -266,69 +517,46 @@ impl Codegen {
         self.emit_cond_br(&dz, &dz_lbl, &ok_lbl, out);
 
         self.start_block(&dz_lbl, out);
-        let _ = writeln!(out, "  call void @archx_div_zero_fail()");
-        let _ = writeln!(out, "  unreachable");
-        self.terminated = true;
+        if self.is_compat() {
+            self.emit_raise_builtin(
+                crate::exceptions::ZERO_DIVISION_ERROR,
+                "division by zero",
+                out,
+            );
+        } else {
+            let _ = writeln!(out, "  call void @archx_div_zero_fail()");
+            let _ = writeln!(out, "  unreachable");
+            self.terminated = true;
+        }
 
         self.start_block(&ok_lbl, out);
 
-        // sdiv overflows only for i64::MIN / -1, which is exactly 2^63 — representable as a float.
-        let is_min = self.next_tmp();
-        let _ = writeln!(out, "  {is_min} = icmp eq i64 {lhs_val}, {}", i64::MIN);
-        let is_neg1 = self.next_tmp();
-        let _ = writeln!(out, "  {is_neg1} = icmp eq i64 {rhs_val}, -1");
-        let ovf = self.next_tmp();
-        let _ = writeln!(out, "  {ovf} = and i1 {is_min}, {is_neg1}");
-        let safe_rhs = self.next_tmp();
-        let _ = writeln!(out, "  {safe_rhs} = select i1 {ovf}, i64 1, i64 {rhs_val}");
-        let q = self.next_tmp();
-        let _ = writeln!(out, "  {q} = sdiv i64 {lhs_val}, {safe_rhs}");
-        let r = self.next_tmp();
-        let _ = writeln!(out, "  {r} = srem i64 {lhs_val}, {safe_rhs}");
-
-        let fast = self.next_tmp();
-        let _ = writeln!(out, "  {fast} = sitofp i64 {q} to double");
-        let fr = self.next_tmp();
-        let _ = writeln!(out, "  {fr} = sitofp i64 {r} to double");
-        let fd = self.next_tmp();
-        let _ = writeln!(out, "  {fd} = sitofp i64 {safe_rhs} to double");
-        let frac = self.next_tmp();
-        let _ = writeln!(out, "  {frac} = fdiv double {fr}, {fd}");
-        let slow = self.next_tmp();
-        let _ = writeln!(out, "  {slow} = fadd double {fast}, {frac}");
-
-        // Small magnitudes (both |a| < 2^53) need no correction; use the plain `a / b` there so
-        // the common case stays a single `sitofp` pair plus one `fdiv`.
+        // Fast path: when both operands are exact in double (|x| <= 2^53), one correctly
+        // rounded `fdiv` is already CPython's answer. Above that the old two-step `q + r/b`
+        // could double-round, so the big path calls `@archx_i64_div_to_f64`, which computes
+        // the 53-bit quotient and guard/sticky from an exact 64-bit long division.
         let cast_l = self.next_tmp();
         let _ = writeln!(out, "  {cast_l} = sitofp i64 {lhs_val} to double");
         let cast_r = self.next_tmp();
-        let _ = writeln!(out, "  {cast_r} = sitofp i64 {safe_rhs} to double");
+        let _ = writeln!(out, "  {cast_r} = sitofp i64 {rhs_val} to double");
         let plain = self.next_tmp();
         let _ = writeln!(out, "  {plain} = fdiv double {cast_l}, {cast_r}");
 
-        // "Is |value| > 2^53?" decides whether the correction term is needed, but computing |x| by
-        // negating is unsafe: `x = i64::MIN` has no positive counterpart, so `sub nsw i64 0, x` is
-        // poison — and poison is exactly what LLVM may exploit by deleting the branch that reads it,
-        // which would be the wrong answer (`i64::MIN / 3` would lose its correction term). The test
-        // below is total instead: it splits on sign and compares against +2^53 and -2^53, so no
-        // negation is ever formed and no `nsw` is needed.
         let limit: i64 = 1 << 53;
         let neg_limit: i64 = -limit;
         let lhs_big = self.exceeds_2_53(lhs_val, limit, neg_limit, out);
-        let rhs_big = self.exceeds_2_53(&safe_rhs, limit, neg_limit, out);
+        let rhs_big = self.exceeds_2_53(rhs_val, limit, neg_limit, out);
         let big = self.next_tmp();
         let _ = writeln!(out, "  {big} = or i1 {lhs_big}, {rhs_big}");
-        let res = self.next_tmp();
-        let _ = writeln!(out, "  {res} = select i1 {big}, double {slow}, double {plain}");
-        // i64::MIN / -1 takes the fold above with safe_rhs = 1, where every path reads -2^63;
-        // the true quotient is exactly +2^63 (representable as a double), so select it last.
-        // 0x43E0000000000000 is the exact double bit pattern of 2^63.
-        let fixed = self.next_tmp();
+        self.used_int_div_exact = true;
+        let slow = self.next_tmp();
         let _ = writeln!(
             out,
-            "  {fixed} = select i1 {ovf}, double 0x43E0000000000000, double {res}"
+            "  {slow} = call fastcc double @archx_i64_div_to_f64(i64 {lhs_val}, i64 {rhs_val})"
         );
-        fixed
+        let res = self.next_tmp();
+        let _ = writeln!(out, "  {res} = select i1 {big}, double {slow}, double {plain}");
+        res
     }
 
     /// True when an already-emitted integer operand is a negative literal (so its SSA name is
@@ -381,7 +609,16 @@ impl Codegen {
                     })
                 }
                 BinOp::Pow if (0..=62).contains(&b) => ipow_checked(a, b as u64),
-                BinOp::Mod if b != 0 => Some(a.wrapping_rem(b)),
+                BinOp::Mod if b != 0 => {
+                    // Floor modulus, not truncating `srem`: the sign follows the divisor
+                    // (`-7 % 3 == 2`, `7 % -3 == -2`). `wrapping_rem` handles MIN % -1 as 0.
+                    let r = a.wrapping_rem(b);
+                    Some(if r != 0 && (a ^ b) < 0 {
+                        r.wrapping_add(b)
+                    } else {
+                        r
+                    })
+                }
                 _ => None,
             };
             if let Some(res) = folded {
@@ -401,9 +638,17 @@ impl Codegen {
             self.emit_cond_br(&neg, &bad_lbl, &pre_lbl, out);
 
             self.start_block(&bad_lbl, out);
-            let _ = writeln!(out, "  call void @archx_neg_exp_fail()");
-            let _ = writeln!(out, "  unreachable");
-            self.terminated = true;
+            if self.is_compat() {
+                self.emit_raise_builtin(
+                    crate::exceptions::VALUE_ERROR,
+                    "negative exponent in integer `**`",
+                    out,
+                );
+            } else {
+                let _ = writeln!(out, "  call void @archx_neg_exp_fail()");
+                let _ = writeln!(out, "  unreachable");
+                self.terminated = true;
+            }
 
             self.start_block(&pre_lbl, out);
             let acc_slot = self.next_slot("pow.acc");
@@ -505,9 +750,13 @@ impl Codegen {
                 let step_lbl = self.fresh_label("pow.step");
                 self.emit_cond_br(&ovf, &ovf_lbl, &step_lbl, out);
                 self.start_block(&ovf_lbl, out);
-                let _ = writeln!(out, "  call void @archx_int_overflow_fail()");
-                let _ = writeln!(out, "  unreachable");
-                self.terminated = true;
+                if self.is_compat() {
+                    self.emit_raise_builtin(crate::exceptions::OVERFLOW_ERROR, "integer overflow", out);
+                } else {
+                    let _ = writeln!(out, "  call void @archx_int_overflow_fail()");
+                    let _ = writeln!(out, "  unreachable");
+                    self.terminated = true;
+                }
                 self.start_block(&step_lbl, out);
             }
             let _ = writeln!(out, "  store i64 {e2}, ptr {exp_slot}, align 8");
@@ -520,7 +769,7 @@ impl Codegen {
         }
 
         if op == BinOp::FloorDiv {
-            self.used_div_zero_fail = true;
+            if !self.is_compat() { self.used_div_zero_fail = true; }
             let dz = self.next_tmp();
             let _ = writeln!(out, "  {dz} = icmp eq i64 {rhs_val}, 0");
             let dz_lbl = self.fresh_label("fdiv.zero");
@@ -528,9 +777,17 @@ impl Codegen {
             self.emit_cond_br(&dz, &dz_lbl, &ok_lbl, out);
 
             self.start_block(&dz_lbl, out);
-            let _ = writeln!(out, "  call void @archx_div_zero_fail()");
-            let _ = writeln!(out, "  unreachable");
-            self.terminated = true;
+            if self.is_compat() {
+                self.emit_raise_builtin(
+                    crate::exceptions::ZERO_DIVISION_ERROR,
+                    "division by zero",
+                    out,
+                );
+            } else {
+                let _ = writeln!(out, "  call void @archx_div_zero_fail()");
+                let _ = writeln!(out, "  unreachable");
+                self.terminated = true;
+            }
 
             self.start_block(&ok_lbl, out);
             let is_min = self.next_tmp();
@@ -547,10 +804,14 @@ impl Codegen {
             let noovf_lbl = self.fresh_label("fdiv.noovf");
             self.emit_cond_br(&ovf, &ovf_lbl, &noovf_lbl, out);
             self.start_block(&ovf_lbl, out);
-            self.used_int_overflow_fail = true;
-            let _ = writeln!(out, "  call void @archx_int_overflow_fail()");
-            let _ = writeln!(out, "  unreachable");
-            self.terminated = true;
+            if self.is_compat() {
+                self.emit_raise_builtin(crate::exceptions::OVERFLOW_ERROR, "integer division result too large for a 64-bit integer", out);
+            } else {
+                self.used_int_overflow_fail = true;
+                let _ = writeln!(out, "  call void @archx_int_overflow_fail()");
+                let _ = writeln!(out, "  unreachable");
+                self.terminated = true;
+            }
             self.start_block(&noovf_lbl, out);
             let raw_q = self.next_tmp();
             let _ = writeln!(out, "  {raw_q} = sdiv i64 {lhs_val}, {safe_rhs}");
@@ -575,7 +836,7 @@ impl Codegen {
         if op == BinOp::Mod {
             // Python's `%` is the *floor* modulus: the result takes the sign of the divisor
             // (`-7 % 3 == 2`, `7 % -3 == -2`), unlike LLVM's truncating `srem`.
-            self.used_div_zero_fail = true;
+            if !self.is_compat() { self.used_div_zero_fail = true; }
             let dz = self.next_tmp();
             let _ = writeln!(out, "  {dz} = icmp eq i64 {rhs_val}, 0");
             let dz_lbl = self.fresh_label("mod.zero");
@@ -583,9 +844,17 @@ impl Codegen {
             self.emit_cond_br(&dz, &dz_lbl, &ok_lbl, out);
 
             self.start_block(&dz_lbl, out);
-            let _ = writeln!(out, "  call void @archx_div_zero_fail()");
-            let _ = writeln!(out, "  unreachable");
-            self.terminated = true;
+            if self.is_compat() {
+                self.emit_raise_builtin(
+                    crate::exceptions::ZERO_DIVISION_ERROR,
+                    "division by zero",
+                    out,
+                );
+            } else {
+                let _ = writeln!(out, "  call void @archx_div_zero_fail()");
+                let _ = writeln!(out, "  unreachable");
+                self.terminated = true;
+            }
 
             self.start_block(&ok_lbl, out);
             // `i64::MIN % -1` traps in `srem`, but its true remainder is 0.
@@ -620,11 +889,19 @@ impl Codegen {
             let instr = "sdiv";
             if let Ok(b) = rhs_val.parse::<i64>() {
                 if b == 0 {
-                    self.used_div_zero_fail = true;
                     let ok_lbl = self.fresh_label("div.after");
-                    let _ = writeln!(out, "  call void @archx_div_zero_fail()");
-                    let _ = writeln!(out, "  unreachable");
-                    self.terminated = true;
+                    if self.is_compat() {
+                        self.emit_raise_builtin(
+                            crate::exceptions::ZERO_DIVISION_ERROR,
+                            "division by zero",
+                            out,
+                        );
+                    } else {
+                        if !self.is_compat() { self.used_div_zero_fail = true; }
+                        let _ = writeln!(out, "  call void @archx_div_zero_fail()");
+                        let _ = writeln!(out, "  unreachable");
+                        self.terminated = true;
+                    }
                     self.start_block(&ok_lbl, out);
                     return "0".to_string();
                 }
@@ -638,7 +915,7 @@ impl Codegen {
                 return reg;
             }
 
-            self.used_div_zero_fail = true;
+            if !self.is_compat() { self.used_div_zero_fail = true; }
             let dz = self.next_tmp();
             let _ = writeln!(out, "  {dz} = icmp eq i64 {rhs_val}, 0");
             let dz_lbl = self.fresh_label("div.zero");
@@ -646,9 +923,17 @@ impl Codegen {
             self.emit_cond_br(&dz, &dz_lbl, &ok_lbl, out);
 
             self.start_block(&dz_lbl, out);
-            let _ = writeln!(out, "  call void @archx_div_zero_fail()");
-            let _ = writeln!(out, "  unreachable");
-            self.terminated = true;
+            if self.is_compat() {
+                self.emit_raise_builtin(
+                    crate::exceptions::ZERO_DIVISION_ERROR,
+                    "division by zero",
+                    out,
+                );
+            } else {
+                let _ = writeln!(out, "  call void @archx_div_zero_fail()");
+                let _ = writeln!(out, "  unreachable");
+                self.terminated = true;
+            }
 
             self.start_block(&ok_lbl, out);
             let is_min = self.next_tmp();
@@ -710,9 +995,13 @@ impl Codegen {
         self.emit_cond_br(&ovf, &bad_lbl, &ok_lbl, out);
 
         self.start_block(&bad_lbl, out);
-        let _ = writeln!(out, "  call void @archx_int_overflow_fail()");
-        let _ = writeln!(out, "  unreachable");
-        self.terminated = true;
+        if self.is_compat() {
+            self.emit_raise_builtin(crate::exceptions::OVERFLOW_ERROR, "integer overflow", out);
+        } else {
+            let _ = writeln!(out, "  call void @archx_int_overflow_fail()");
+            let _ = writeln!(out, "  unreachable");
+            self.terminated = true;
+        }
 
         self.start_block(&ok_lbl, out);
         res

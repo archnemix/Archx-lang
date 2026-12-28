@@ -85,11 +85,20 @@ impl Codegen {
                 }
                 Some(Type::Dict(Box::new(kt), Box::new(vt)))
             }
-            ExprKind::Index { target, .. } => match self.infer_ty(target)? {
+            ExprKind::Index { target, index } => match self.infer_ty(target)? {
                 Type::Array(inner) => Some(*inner),
                 Type::Dict(_, v) => Some(*v),
                 Type::Str => Some(Type::Str),
                 Type::Any => Some(Type::Any),
+                Type::Tuple(ts) => {
+                    let idx = super::analysis::eval_const_int(index)?;
+                    let adj = if idx < 0 { idx + ts.len() as i64 } else { idx };
+                    if adj >= 0 && (adj as usize) < ts.len() {
+                        Some(ts[adj as usize].clone())
+                    } else {
+                        None
+                    }
+                }
                 _ => None,
             },
             ExprKind::Slice { target, .. } => self.infer_ty(target),
@@ -102,7 +111,19 @@ impl Codegen {
                     .map(|f| f.ty.clone()),
                 _ => None,
             },
+            ExprKind::CallExpr { callee, .. } => match self.infer_ty(callee) {
+                Some(Type::Fn { ret, .. }) => Some(*ret),
+                Some(Type::Any) => Some(Type::Any),
+                _ => None,
+            },
             ExprKind::Call { name, args } => {
+                if let Some(entry) = self.lookup_var(name) {
+                    match &entry.ty {
+                        Type::Fn { ret, .. } => return Some((**ret).clone()),
+                        Type::Any => return Some(Type::Any),
+                        _ => {}
+                    }
+                }
                 if let Some(sig) = self.sigs.get(name) {
                     return sig.ret.clone();
                 }
@@ -259,7 +280,7 @@ impl Codegen {
                     Type::Tuple(ts) if ts.len() == clause.vars.len() => ts,
                     _ => vec![Type::Any; clause.vars.len()],
                 };
-                for (v, t) in clause.vars.iter().zip(parts.into_iter()) {
+                for (v, t) in clause.vars.iter().zip(parts) {
                     let prev = self.lookup_var(v).cloned();
                     saved.push((v.clone(), prev));
                     self.scopes.last_mut().unwrap().vars.insert(
@@ -325,7 +346,9 @@ impl Codegen {
         // keeps the common case on the pre-sized block (no growth, no leak) while still bounding
         // the allocation to O(n).
         let headroom = self.next_tmp();
-        let _ = writeln!(out, "  {headroom} = add nuw nsw i64 {capacity}, 1");
+        // No overflow proof: `probe_len` for a range is derived from arbitrary i64 bounds.
+        // Emit a plain wrapping add (defined LLVM semantics) rather than asserting `nsw/nuw`.
+        let _ = writeln!(out, "  {headroom} = add i64 {capacity}, 1");
         let bytes = self.emit_elem_bytes_val_mul(&headroom, &elem_sz, out);
         let (data, cap) = if !self.region_stack.is_empty() && !self.type_needs_drop(&elem_ty) {
             let rslot = self.func_region_slot.clone().unwrap();
@@ -335,7 +358,9 @@ impl Codegen {
                 "  {p} = call fastcc nonnull align 16 ptr @archx_region_alloc(ptr {rslot}, i64 {bytes})"
             );
             let nc = self.next_tmp();
-            let _ = writeln!(out, "  {nc} = sub nsw i64 0, {headroom}");
+            // `headroom` has no proven signed range here; keep the region-marker negation a
+            // plain defined sub rather than an unsound `nsw` claim.
+            let _ = writeln!(out, "  {nc} = sub i64 0, {headroom}");
             (p, nc)
         } else {
             (self.emit_checked_malloc(&bytes, out), headroom)
@@ -635,32 +660,82 @@ impl Codegen {
                     "str", "int", "float", "bool", "len", "abs", "ord", "chr", "sqrt", "type",
                     "isinstance",
                 ];
-                match self.sigs.get(f).cloned() {
-                    Some(sig) => {
-                        if sig.params.len() != 1 {
+                if let Some(entry) = self.lookup_var(f).cloned() {
+                    match &entry.ty {
+                        Type::Fn { params, .. } => {
+                            if params.len() != 1 {
+                                return Err(Diagnostic::new(
+                                    format!(
+                                        "`{which}()` passes 1 element, but `{f}` takes {} parameter(s)",
+                                        params.len()
+                                    ),
+                                    args[0].span,
+                                ));
+                            }
+                            Expr {
+                                kind: ExprKind::CallExpr {
+                                    callee: Box::new(Expr {
+                                        kind: ExprKind::Var(f.clone()),
+                                        origin: crate::ast::NodeOrigin::new(
+                                            self.dialect,
+                                            args[0].span,
+                                        ),
+                                    }),
+                                    args: vec![elem_var.clone()],
+                                },
+                                origin: crate::ast::NodeOrigin::new(self.dialect, args[0].span),
+                            }
+                        }
+                        Type::Any => Expr {
+                            kind: ExprKind::CallExpr {
+                                callee: Box::new(Expr {
+                                    kind: ExprKind::Var(f.clone()),
+                                    origin: crate::ast::NodeOrigin::new(
+                                        self.dialect,
+                                        args[0].span,
+                                    ),
+                                }),
+                                args: vec![elem_var.clone()],
+                            },
+                            origin: crate::ast::NodeOrigin::new(self.dialect, args[0].span),
+                        },
+                        _ => {
                             return Err(Diagnostic::new(
-                                format!(
-                                    "`{which}()` passes 1 element, but `{f}` takes {} parameter(s)",
-                                    sig.params.len()
-                                ),
+                                format!("`{which}()` expects a function value, found `{f}` of type `{}`", entry.ty.name()),
                                 args[0].span,
-                            ));
+                            ))
                         }
                     }
-                    None if SOFT_BUILTINS.contains(&f.as_str()) => {}
-                    None => {
-                        return Err(Diagnostic::new(
-                            format!("`{which}()` expects a top-level function name or a `lambda`"),
-                            args[0].span,
-                        ))
+                } else {
+                    match self.sigs.get(f).cloned() {
+                        Some(sig) => {
+                            if sig.params.len() != 1 {
+                                return Err(Diagnostic::new(
+                                    format!(
+                                        "`{which}()` passes 1 element, but `{f}` takes {} parameter(s)",
+                                        sig.params.len()
+                                    ),
+                                    args[0].span,
+                                ));
+                            }
+                        }
+                        None if SOFT_BUILTINS.contains(&f.as_str()) => {}
+                        None => {
+                            return Err(Diagnostic::new(
+                                format!(
+                                    "`{which}()` expects a top-level function name, a function value, or a `lambda`"
+                                ),
+                                args[0].span,
+                            ))
+                        }
                     }
-                }
-                Expr {
-                    kind: ExprKind::Call {
-                        name: f.clone(),
-                        args: vec![elem_var.clone()],
-                    },
-                    origin: crate::ast::NodeOrigin::new(self.dialect, args[0].span),
+                    Expr {
+                        kind: ExprKind::Call {
+                            name: f.clone(),
+                            args: vec![elem_var.clone()],
+                        },
+                        origin: crate::ast::NodeOrigin::new(self.dialect, args[0].span),
+                    }
                 }
             }
             ExprKind::Lambda { params, body } => {
@@ -678,7 +753,9 @@ impl Codegen {
             }
             _ => {
                 return Err(Diagnostic::new(
-                    format!("`{which}()` expects a top-level function name or a `lambda`"),
+                    format!(
+                        "`{which}()` expects a function value, a top-level function name, or a `lambda`"
+                    ),
                     args[0].span,
                 ))
             }
@@ -779,6 +856,7 @@ impl Codegen {
                     vars: clause.vars.clone(),
                     iter,
                     body: inner,
+                    else_body: None,
                 },
                 origin: crate::ast::NodeOrigin::new(self.dialect, span),
             }
@@ -955,7 +1033,9 @@ impl Codegen {
             _ => (vals[0].clone(), vals[1].clone(), vals[2].clone()),
         };
         let diff = self.next_tmp();
-        let _ = writeln!(out, "  {diff} = sub nsw i64 {stop}, {start}");
+        // `start`/`stop` are arbitrary runtime i64 values; their difference may overflow.
+        // Use plain sub (defined wrap) and keep the later sign test conservative.
+        let _ = writeln!(out, "  {diff} = sub i64 {stop}, {start}");
         let pos = self.next_tmp();
         let _ = writeln!(out, "  {pos} = icmp sgt i64 {diff}, 0");
         let mag = self.next_tmp();
@@ -1069,9 +1149,17 @@ impl Codegen {
         let ok_lbl = self.fresh_label("mm.ok");
         self.emit_cond_br(&empty, &bad_lbl, &ok_lbl, out);
         self.start_block(&bad_lbl, out);
-        let _ = writeln!(out, "  call void @archx_pop_empty_fail()");
-        let _ = writeln!(out, "  unreachable");
-        self.terminated = true;
+        if self.is_compat() {
+            self.emit_raise_builtin(
+                crate::exceptions::INDEX_ERROR,
+                "pop from empty list",
+                out,
+            );
+        } else {
+            let _ = writeln!(out, "  call void @archx_pop_empty_fail()");
+            let _ = writeln!(out, "  unreachable");
+            self.terminated = true;
+        }
         self.start_block(&ok_lbl, out);
 
         let ir = ir_type(elem_ty);
@@ -1119,7 +1207,11 @@ impl Codegen {
         let _ = writeln!(out, "  {sel} = select i1 {better}, {ir} {cur}, {ir} {prev}");
         let _ = writeln!(out, "  store {ir} {sel}, ptr {acc_slot}, align 8");
         let ni = self.next_tmp();
-        let _ = writeln!(out, "  {ni} = add nuw nsw i64 {i}, 1");
+        self.emit_proven_arith(
+            out, &ni, "add", "nuw nsw", &i, "1",
+            Proof::loop_bound("i", "len <= MAX_ARRAY_LEN"),
+            "comprehension fold index is guarded by i < len <= MAX_ARRAY_LEN (2^47); i + 1 is non-negative and fits i64",
+        );
         let _ = writeln!(out, "  store i64 {ni}, ptr {idx_slot}, align 8");
         self.emit_br(&cond_lbl, out);
 
@@ -1273,6 +1365,25 @@ enum FoldKind {
 /// Textually renames a variable inside an inlined `lambda` body (no shadowing analysis needed:
 /// the body came from a single-parameter lambda).
 fn rename_var(expr: &mut Expr, from: &str, to: &Expr) {
+    // A call `p(...)` where `p` is the inlined lambda's parameter becomes a call through the
+    // renamed function value (`__map_elem(...)`), not a call to a top-level function named `p`.
+    let is_param_call = matches!(&expr.kind, ExprKind::Call { name, .. } if name == from);
+    if is_param_call {
+        let origin = expr.origin;
+        if let ExprKind::Call { args, .. } = &mut expr.kind {
+            for a in args.iter_mut() {
+                rename_var(a, from, to);
+            }
+            let args_new = args.clone();
+            let mut callee = to.clone();
+            callee.origin = origin;
+            expr.kind = ExprKind::CallExpr {
+                callee: Box::new(callee),
+                args: args_new,
+            };
+            return;
+        }
+    }
     match &mut expr.kind {
         ExprKind::Var(n) if n == from => {
             let span = expr.span;
@@ -1305,6 +1416,12 @@ fn rename_var(expr: &mut Expr, from: &str, to: &Expr) {
             rename_var(else_expr, from, to);
         }
         ExprKind::Call { args, .. } => {
+            for a in args.iter_mut() {
+                rename_var(a, from, to);
+            }
+        }
+        ExprKind::CallExpr { callee, args } => {
+            rename_var(callee, from, to);
             for a in args.iter_mut() {
                 rename_var(a, from, to);
             }

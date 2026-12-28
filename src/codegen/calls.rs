@@ -8,6 +8,7 @@ use std::fmt::Write as _;
 use crate::ast::*;
 use crate::diag::{Diagnostic, Result, Span};
 
+use super::varargs::*;
 use super::*;
 
 impl Codegen {
@@ -18,6 +19,44 @@ impl Codegen {
         span: Span,
         out: &mut String,
     ) -> Result<(Type, String)> {
+        // AX-054: flatten literal `*[...]`/`*(...)` arguments once; a remaining `Starred` is a
+        // dynamic unpack handled by the call binder for user functions.
+        let (expanded_args, _) = expand_call_literals(args, &[]);
+        let args: &[Expr] = &expanded_args;
+        // AX-051: parser-lowered `yield` / `yield from` pseudo-calls.
+        if name == crate::ast::YIELD_CALL {
+            return self.gen_yield_expr(args, span, out);
+        }
+        if name == crate::ast::YIELD_FROM_CALL {
+            return self.gen_yield_from_expr(args, span, out);
+        }
+        // AX-049: a local variable holding a `Fn[...]` or dynamic `any` function value shadows
+        // the builtin/function name for calls (`f = sq; f(4)`).
+        if let Some(entry) = self.lookup_var(name).cloned() {
+            if matches!(entry.ty, Type::Fn { .. } | Type::Any) {
+                let origin = crate::ast::NodeOrigin::new(self.dialect, span);
+                let callee = Expr {
+                    kind: ExprKind::Var(name.to_string()),
+                    origin,
+                };
+                let (cty, cval) = self.eval_expr(&callee, out)?;
+                return self.emit_fn_call_value(
+                    &cty,
+                    &cval,
+                    args,
+                    span,
+                    &format!("`{name}`"),
+                    out,
+                );
+            }
+            return Err(Diagnostic::new(
+                format!(
+                    "`{name}` is not callable: a value of type `{}` is not a function",
+                    entry.ty.name()
+                ),
+                span,
+            ));
+        }
         // v0.9.0 — zero-allocation generator folds (`sum`/`any`/`all`/`len`/`min`/`max` over a
         // `GenExpr`) and inline `zip(...)` materialization, before any normal dispatch.
         if !self.sigs.contains_key(name) {
@@ -25,6 +64,14 @@ impl Codegen {
                 return Ok(v);
             }
             if name == "zip" {
+                // AX-025/AX-066 audit fix: native keeps `for a, b in zip(...)` fused; materializing
+                // zip in value position is compat-only like `range`/`enumerate`.
+                if !self.dialect.first_class_iterables() {
+                    return Err(Diagnostic::new(
+                        "`zip(...)` as a value is a compat-dialect feature; native keeps `for a, b in zip(...)` fused - materialize with a comprehension such as `[(a[i], b[i]) for i in range(len(a))]`",
+                        span,
+                    ));
+                }
                 return self.eval_zip_value(args, None, span, out);
             }
             // AX-025: compat materializes `range`/`enumerate` values; native rejects them here
@@ -39,6 +86,10 @@ impl Codegen {
                 return self.gen_sorted(args, &[], span, out);
             }
         }
+        // AX-054: `print(*xs)` with a dynamic iterable uses the runtime unpacking path.
+        if name == "print" && args.iter().any(|a| matches!(a.kind, ExprKind::Starred(_))) {
+            return self.emit_print_with_unpack(args, None, None, None, span, out);
+        }
         match name {
             "print" => return self.gen_builtin_print(args, None, None, None, span, out),
             "input" => return self.gen_builtin_input(args, span, out),
@@ -52,6 +103,23 @@ impl Codegen {
             _ => {}
         }
 
+        if self.is_compat() {
+            if let Some(kind) = crate::exceptions::kind_from_name(name) {
+                return self.gen_exc_construct(kind, args, span, out);
+            }
+        }
+
+        if self.structs.contains_key(name) {
+            if self.hierarchy.is_trait(name) {
+                return Err(Diagnostic::new(
+                    format!("trait `{name}` cannot be instantiated directly"),
+                    span,
+                ));
+            }
+            if self.hierarchy.is_boxed(name) {
+                return self.gen_boxed_construct(name, args, &[], span, out);
+            }
+        }
         if let Some(fields) = self.structs.get(name).cloned() {
             if let Some(init_sig) = self
                 .methods
@@ -103,6 +171,7 @@ impl Codegen {
                 }
                 call.push_str(")\n");
                 out.push_str(&call);
+                self.emit_exc_check(span.line, out);
                 let loaded = self.next_tmp();
                 let _ = writeln!(out, "  {loaded} = load {s_ir}, ptr {cslot}, align 8");
                 let sty = Type::Struct(name.to_string());
@@ -174,6 +243,12 @@ impl Codegen {
         }
 
         if let Some(sig) = self.sigs.get(name).cloned() {
+            if args.iter().any(|a| matches!(a.kind, ExprKind::Starred(_)))
+                || sig.is_variadic()
+                || sig.param_kinds.contains(&ParamKind::KwOnly)
+            {
+                return self.emit_user_call_bound(name, &sig, args, &[], span, out);
+            }
             return self.emit_user_fn_call(name, &sig, args, span, out);
         }
 
@@ -188,6 +263,8 @@ impl Codegen {
             "min" => return self.gen_builtin_minmax(args, true, span, out),
             "max" => return self.gen_builtin_minmax(args, false, span, out),
             "sum" => return self.gen_builtin_sum(args, span, out),
+            "next" => return self.gen_builtin_next(args, span, out),
+            "send" => return self.gen_builtin_send(args, span, out),
             "sqrt" => return self.gen_builtin_sqrt(args, span, out),
             "ord" => return self.gen_builtin_ord(args, span, out),
             "chr" => return self.gen_builtin_chr(args, span, out),
@@ -214,6 +291,10 @@ impl Codegen {
         span: Span,
         out: &mut String,
     ) -> Result<(Type, String)> {
+        // AX-054: expand literal `*[...]` / `**{...}` call unpacking before any target dispatch.
+        let (expanded_pos, expanded_kw) = expand_call_literals(pos_args, kw_args);
+        let pos_args: &[Expr] = &expanded_pos;
+        let kw_args: &[(String, Expr, Span)] = &expanded_kw;
         if name == "print" {
             let mut sep_expr: Option<&Expr> = None;
             let mut end_expr: Option<&Expr> = None;
@@ -255,9 +336,30 @@ impl Codegen {
                     }
                 }
             }
+            if pos_args.iter().any(|a| matches!(a.kind, ExprKind::Starred(_))) {
+                return self.emit_print_with_unpack(
+                    pos_args,
+                    sep_expr,
+                    end_expr,
+                    file_expr,
+                    span,
+                    out,
+                );
+            }
             return self.gen_builtin_print(pos_args, sep_expr, end_expr, file_expr, span, out);
         }
 
+        if self.structs.contains_key(name) {
+            if self.hierarchy.is_trait(name) {
+                return Err(Diagnostic::new(
+                    format!("trait `{name}` cannot be instantiated directly"),
+                    span,
+                ));
+            }
+            if self.hierarchy.is_boxed(name) {
+                return self.gen_boxed_construct(name, pos_args, kw_args, span, out);
+            }
+        }
         if let Some(fields) = self.structs.get(name).cloned() {
             let total_supplied = pos_args.len() + kw_args.len();
             if total_supplied != fields.len() {
@@ -372,6 +474,9 @@ impl Codegen {
         // User functions: match keywords to declared parameter names, then fill any remaining
         // slots from `def f(a: int, b: int = 3)` defaults (Python's call semantics).
         if let Some(sig) = self.sigs.get(name).cloned() {
+            if call_needs_binder(&sig, pos_args, kw_args) {
+                return self.emit_user_call_bound(name, &sig, pos_args, kw_args, span, out);
+            }
             if kw_args.is_empty() {
                 return self.emit_user_fn_call(name, &sig, pos_args, span, out);
             }
@@ -471,6 +576,11 @@ impl Codegen {
             ));
         }
 
+        // AX-044: `extern "C"` declarations cross the C ABI boundary, not the Archx `fastcc` one.
+        if sig.c_abi {
+            return self.emit_c_abi_call(name, sig, args, span, out);
+        }
+
         let mut arg_vals = Vec::new();
         for (i, arg) in args.iter().enumerate() {
             if sig.params[i] == Type::Any {
@@ -510,6 +620,30 @@ impl Codegen {
             .get(name)
             .cloned()
             .unwrap_or_else(|| mangle(&self.module, name));
+        if sig.is_generator {
+            self.note_generator_runtime();
+            let raw = self.next_tmp();
+            let mut call = format!("  {raw} = call fastcc ptr {symbol}(");
+            for (i, (ty, val)) in arg_vals.iter().enumerate() {
+                if i > 0 {
+                    call.push_str(", ");
+                }
+                let _ = write!(call, "{} {}", ir_type(ty), val);
+            }
+            call.push_str(")\n");
+            out.push_str(&call);
+            self.emit_exc_check(span.line, out);
+            let wrapped = self.next_tmp();
+            let _ = writeln!(
+                out,
+                "  {wrapped} = call fastcc %ArchxAny @archx_gen_wrap(ptr {raw})"
+            );
+            self.stmt_temps.push(TempDrop {
+                val: wrapped.clone(),
+                ty: Type::Any,
+            });
+            return Ok((Type::Any, wrapped));
+        }
         if sig.ret.is_none() {
             let mut call = format!("  call fastcc void {symbol}(");
             for (i, (ty, val)) in arg_vals.iter().enumerate() {
@@ -520,6 +654,7 @@ impl Codegen {
             }
             call.push_str(")\n");
             out.push_str(&call);
+            self.emit_exc_check(span.line, out);
             return Ok((Type::Void, String::new()));
         }
 
@@ -534,6 +669,7 @@ impl Codegen {
         }
         call.push_str(")\n");
         out.push_str(&call);
+        self.emit_exc_check(span.line, out);
 
         match &sig.ret {
             Some(ty) => {
@@ -617,8 +753,10 @@ impl Codegen {
             Type::Any => {
                 self.mark_runtime_type(&Type::Any);
                 self.used_any_rt = true;
+                self.emit_any_loc(span, out);
                 let reg = self.next_tmp();
                 let _ = writeln!(out, "  {reg} = call fastcc i64 @archx_any_len(%ArchxAny {val})");
+                self.emit_exc_check(span.line, out);
                 Ok((Type::Int, reg))
             }
             other => Err(Diagnostic::new(
@@ -714,7 +852,11 @@ impl Codegen {
         let is_reg = self.next_tmp();
         let _ = writeln!(out, "  {is_reg} = icmp slt i64 {cap}, 0");
         let neg_cap = self.next_tmp();
-        let _ = writeln!(out, "  {neg_cap} = sub nsw i64 0, {cap}");
+        self.emit_proven_arith(
+            out, &neg_cap, "sub", "nsw", "0", &cap,
+            Proof::range(-MAX_ARRAY_LEN, MAX_ARRAY_LEN),
+            "ArchxVec capacity is in [-MAX_ARRAY_LEN, MAX_ARRAY_LEN] (heap capacity or negative region marker); negation fits i64",
+        );
         let eff_cap = self.next_tmp();
         let _ = writeln!(
             out,
@@ -758,7 +900,7 @@ impl Codegen {
             "  {new_cap} = select i1 {over_max}, i64 {MAX_ARRAY_LEN}, i64 {cand_cap}"
         );
 
-        let elem_sz_val = self.emit_elem_sizeof(&elem_ty, out);
+        let elem_sz_val = self.emit_elem_sizeof(elem_ty, out);
         let bytes = self.emit_elem_bytes_val_mul(&new_cap, &elem_sz_val, out);
 
         let was_reg_lbl = self.fresh_label("push.grow.from_reg");
@@ -768,7 +910,7 @@ impl Codegen {
         self.start_block(&was_reg_lbl, out);
         let old_bytes = self.emit_elem_bytes_val_mul(&len, &elem_sz_val, out);
         let (reg_new_ptr, reg_new_cap) =
-            if !self.region_stack.is_empty() && !self.type_needs_drop(&elem_ty) {
+            if !self.region_stack.is_empty() && !self.type_needs_drop(elem_ty) {
                 let rslot = self.func_region_slot.clone().unwrap();
                 let rp = self.next_tmp();
                 let _ = writeln!(
@@ -776,7 +918,11 @@ impl Codegen {
                     "  {rp} = call fastcc nonnull align 16 ptr @archx_region_alloc(ptr {rslot}, i64 {bytes})"
                 );
                 let nc = self.next_tmp();
-                let _ = writeln!(out, "  {nc} = sub nsw i64 0, {new_cap}");
+                self.emit_proven_arith(
+                    out, &nc, "sub", "nsw", "0", &new_cap,
+                    Proof::range(0, MAX_ARRAY_LEN),
+                    "new_cap is clamped to [0, MAX_ARRAY_LEN] (2^47); -new_cap fits i64",
+                );
                 (rp, nc)
             } else {
                 let hp = self.emit_checked_malloc(&bytes, out);
@@ -810,15 +956,19 @@ impl Codegen {
         let _ = writeln!(out, "  {vec2} = load %ArchxVec, ptr {slot_ptr}, align 8");
         let data2 = self.next_tmp();
         let _ = writeln!(out, "  {data2} = extractvalue %ArchxVec {vec2}, 2");
-        let mem_ty = elem_mem_ir_type(&elem_ty);
+        let mem_ty = elem_mem_ir_type(elem_ty);
         let ep = self.next_tmp();
         let _ = writeln!(
             out,
             "  {ep} = getelementptr inbounds {mem_ty}, ptr {data2}, i64 {len}"
         );
-        self.emit_elem_store(&elem_ty, &val, &ep, out);
+        self.emit_elem_store(elem_ty, &val, &ep, out);
         let next_len = self.next_tmp();
-        let _ = writeln!(out, "  {next_len} = add nsw i64 {len}, 1");
+        self.emit_proven_arith(
+            out, &next_len, "add", "nsw", &len, "1",
+            Proof::loop_bound("vec.len", "MAX_ARRAY_LEN"),
+            "live ArchxVec length is bounded by MAX_ARRAY_LEN (2^47); len + 1 fits i64",
+        );
         let vec3 = self.next_tmp();
         let _ = writeln!(
             out,
@@ -893,13 +1043,25 @@ impl Codegen {
         self.emit_cond_br(&empty, &fail_lbl, &ok_lbl, out);
 
         self.start_block(&fail_lbl, out);
-        let _ = writeln!(out, "  call void @archx_pop_empty_fail()");
-        let _ = writeln!(out, "  unreachable");
-        self.terminated = true;
+        if self.is_compat() {
+            self.emit_raise_builtin(
+                crate::exceptions::INDEX_ERROR,
+                "pop from empty list",
+                out,
+            );
+        } else {
+            let _ = writeln!(out, "  call void @archx_pop_empty_fail()");
+            let _ = writeln!(out, "  unreachable");
+            self.terminated = true;
+        }
 
         self.start_block(&ok_lbl, out);
         let next_len = self.next_tmp();
-        let _ = writeln!(out, "  {next_len} = sub nsw i64 {len}, 1");
+        self.emit_proven_arith(
+            out, &next_len, "sub", "nsw", &len, "1",
+            Proof::range(1, MAX_ARRAY_LEN),
+            "pop's empty-check branch guarantees len > 0 and live lengths are <= MAX_ARRAY_LEN; len - 1 fits i64",
+        );
         let data = self.next_tmp();
         let _ = writeln!(out, "  {data} = extractvalue %ArchxVec {vec}, 2");
         let mem_ty = elem_mem_ir_type(&elem_ty);
@@ -1038,7 +1200,11 @@ impl Codegen {
                     "  {up} = call fastcc {{ i64, i1 }} @archx_dict_upsert_{fam}(i64 {s}, {kstore} {karg})"
                 );
                 let inext = self.next_tmp();
-                let _ = writeln!(out, "  {inext} = add nuw nsw i64 {i}, 1");
+                self.emit_proven_arith(
+                    out, &inext, "add", "nuw nsw", &i, "1",
+                    Proof::loop_bound("i", "len <= MAX_ARRAY_LEN"),
+                    "set-constructor loop index is guarded by i < len and len <= MAX_ARRAY_LEN (2^47); i + 1 is non-negative and fits i64",
+                );
                 let _ = writeln!(out, "  store i64 {inext}, ptr {i_slot}, align 8");
                 self.emit_br(&cond_lbl, out);
 
@@ -1068,6 +1234,15 @@ impl Codegen {
         }
         if args.len() == 1 {
             let (ty, val) = self.eval_expr(&args[0], out)?;
+            if ty == Type::Any {
+                let vec = self.emit_dyn_iter_to_any_list(&val, span, out)?;
+                let res_ty = Type::Array(Box::new(Type::Any));
+                self.stmt_temps.push(TempDrop {
+                    val: vec.clone(),
+                    ty: res_ty.clone(),
+                });
+                return Ok((res_ty, vec));
+            }
             match ty {
                 Type::Array(_) => {
                     let c = if self.claim_stmt_temp(&val) {

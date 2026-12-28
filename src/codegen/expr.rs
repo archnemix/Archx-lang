@@ -26,6 +26,13 @@ impl Codegen {
         span: Span,
         out: &mut String,
     ) -> Result<(Type, String)> {
+        // AX-094: consume a pending stack-promotion request at this list literal only; nested
+        // literals evaluate elements on the ordinary heap/region path.
+        let stack_req = if std::mem::replace(&mut self.stack_list_request, false) {
+            Some(span)
+        } else {
+            None
+        };
         self.used_vec_type = true;
         if elems.is_empty() {
             if expected == Some(&Type::Any) {
@@ -86,7 +93,7 @@ impl Codegen {
                     };
                     vals.push(owned_v);
                 }
-                return Ok(self.finish_array_lit_from_vals(target_t, vals, out));
+                return Ok(self.finish_array_lit_from_vals(target_t, vals, stack_req, span, out));
             }
         }
 
@@ -138,7 +145,7 @@ impl Codegen {
                 };
                 vals.push(owned);
             }
-            return Ok(self.finish_array_lit_from_vals(elem_t, vals, out));
+            return Ok(self.finish_array_lit_from_vals(elem_t, vals, stack_req, span, out));
         }
 
         // AX-027: `[1, 2**100]` is a homogeneous `list` of big ints — CPython has one `int`
@@ -161,7 +168,7 @@ impl Codegen {
                 };
                 vals.push(owned);
             }
-            return Ok(self.finish_array_lit_from_vals(Type::BigInt, vals, out));
+            return Ok(self.finish_array_lit_from_vals(Type::BigInt, vals, stack_req, span, out));
         }
 
         let _ = span;
@@ -171,7 +178,7 @@ impl Codegen {
         for (ty, v, ispan) in raw_items {
             any_vals.push(self.emit_box_any_owned(&ty, &v, ispan, out)?);
         }
-        let (_, vec) = self.finish_array_lit_from_vals(Type::Any, any_vals, out);
+        let (_, vec) = self.finish_array_lit_from_vals(Type::Any, any_vals, stack_req, span, out);
         if expected == Some(&Type::Any) {
             let _ = self.claim_stmt_temp(&vec);
             let cell = self.emit_wrap_any_vec_cell(&vec, out);
@@ -188,24 +195,46 @@ impl Codegen {
         &mut self,
         elem_ty: Type,
         vals: Vec<String>,
+        stack_req: Option<Span>,
+        span: Span,
         out: &mut String,
     ) -> (Type, String) {
         self.mark_runtime_type(&elem_ty);
         let elem_drops = self.type_needs_drop(&elem_ty);
         let count = vals.len() as i64;
         let count_str = count.to_string();
-        let bytes = self.emit_type_bytes_const_mul(&elem_ty, count, out);
-
-        let use_region = !self.region_stack.is_empty() && !elem_drops;
-        let (data_ptr, cap_str) = if use_region {
-            let rslot = self.func_region_slot.clone().unwrap();
-            let p = self.next_tmp();
-            let _ = writeln!(
+        let mut promoted = false;
+        let (data_ptr, cap_str) = if let Some(sp) = stack_req {
+            if let Some(p) = self.try_emit_stack_list_alloc(&elem_ty, count, sp, out) {
+                promoted = true;
+                (p, format!("-{count}"))
+            } else if self.alloc_region_active() && !elem_drops {
+                let bytes = self.emit_type_bytes_const_mul(&elem_ty, count, out);
+                let p = self.emit_promoted_region_alloc(
+                    &bytes,
+                    &format!("non-escaping list[{}] literal with {count} elements", elem_ty.name()),
+                    Some(sp),
+                    out,
+                );
+                promoted = true;
+                (p, format!("-{count}"))
+            } else {
+                let bytes = self.emit_type_bytes_const_mul(&elem_ty, count, out);
+                let p = self.emit_checked_malloc(&bytes, out);
+                (p, count_str.clone())
+            }
+        } else if self.alloc_region_active() && !elem_drops {
+            let bytes = self.emit_type_bytes_const_mul(&elem_ty, count, out);
+            let p = self.emit_promoted_region_alloc(
+                &bytes,
+                &format!("non-escaping list[{}] literal with {count} elements", elem_ty.name()),
+                Some(span),
                 out,
-                "  {p} = call fastcc nonnull align 16 ptr @archx_region_alloc(ptr {rslot}, i64 {bytes})"
             );
+            promoted = true;
             (p, format!("-{count}"))
         } else {
+            let bytes = self.emit_type_bytes_const_mul(&elem_ty, count, out);
             let p = self.emit_checked_malloc(&bytes, out);
             (p, count_str.clone())
         };
@@ -221,6 +250,9 @@ impl Codegen {
         }
 
         let vec = self.build_vec_val(&count_str, &cap_str, &data_ptr, out);
+        if promoted {
+            self.record_promoted_vector(&vec);
+        }
         let arr_ty = Type::Array(Box::new(elem_ty));
         self.stmt_temps.push(TempDrop {
             val: vec.clone(),
@@ -243,6 +275,16 @@ impl Codegen {
         let res = self.eval_expr_typed_inner(expr, expected, out);
         self.depth -= 1;
         let (ty, val) = res?;
+        // AX-052: implicit widening from a derived class to a base class or trait, and from a
+        // trait to its supertrait, at every context that supplies an expected type.
+        let coerce_to = |cg: &mut Codegen, ty: &Type, target: &Type, out: &mut String| {
+            if let (Type::Struct(a), Type::Struct(b)) = (ty, target) {
+                if a != b && cg.hierarchy.is_boxed(a) && cg.hierarchy.is_subtype(a, b) {
+                    return Some(cg.emit_subtype_coerce(a, b, &val, out));
+                }
+            }
+            None
+        };
         if let Some(Type::Optional(inner)) = expected {
             if ty == Type::Void && matches!(&expr.kind, ExprKind::NoneLit) {
                 return Ok((
@@ -250,8 +292,16 @@ impl Codegen {
                     "zeroinitializer".to_string(),
                 ));
             }
+            if let Some(conv) = coerce_to(self, &ty, inner, out) {
+                return Ok(self.wrap_optional_some(inner, &conv, out));
+            }
             if ty == **inner {
                 return Ok(self.wrap_optional_some(inner, &val, out));
+            }
+        }
+        if let Some(target) = expected {
+            if let Some(conv) = coerce_to(self, &ty, target, out) {
+                return Ok((target.clone(), conv));
             }
         }
         Ok((ty, val))
@@ -296,6 +346,19 @@ impl Codegen {
 
             ExprKind::FString(parts) => self.gen_fstring(parts, out),
 
+            ExprKind::Try { expr: inner } => self.gen_try_expr(inner, expr.span, out),
+
+            // AX-048: `Result.Ok(v)` / `Result.Err(e)` constructors.
+            ExprKind::MethodCall {
+                target,
+                method,
+                args,
+            } if matches!(method.as_str(), "Ok" | "Err")
+                && matches!(&target.kind, ExprKind::Var(n) if n == "Result") =>
+            {
+                self.gen_result_construct(method == "Ok", args, expected, None, expr.span, out)
+            }
+
             ExprKind::MethodCall {
                 target,
                 method,
@@ -330,9 +393,32 @@ impl Codegen {
                 self.eval_gen_expr(elt, clauses, expected, expr.span, out)
             }
 
+            ExprKind::Closure {
+                func,
+                captures,
+                capture_types,
+                capture_cells,
+                params,
+                ret,
+                self_param,
+            } => self.gen_closure_value(
+                func,
+                captures,
+                capture_types,
+                capture_cells,
+                params,
+                ret,
+                *self_param,
+                expr.span,
+                out,
+            ),
             ExprKind::Lambda { .. } => Err(Diagnostic::new(
                 "a `lambda` must be bound to a name (`f = lambda x: ...`) or used as \
                  `key=lambda ...`",
+                expr.span,
+            )),
+            ExprKind::Starred(_) => Err(Diagnostic::new(
+                "`*` unpacking is only valid directly inside a function call argument list",
                 expr.span,
             )),
 
@@ -345,15 +431,31 @@ impl Codegen {
 
             ExprKind::CallGeneric {
                 name,
+                type_args,
                 pos_args,
                 kw_args,
-                ..
-            } => self.gen_call_kw(name, pos_args, kw_args, expr.span, out),
+            } => {
+                if matches!(name.as_str(), "Ok" | "Err")
+                    && kw_args.is_empty()
+                    && self.lookup_var(name).is_none()
+                    && !self.sigs.contains_key(name)
+                {
+                    return self.gen_result_construct(
+                        name == "Ok",
+                        pos_args,
+                        expected,
+                        Some(type_args),
+                        expr.span,
+                        out,
+                    );
+                }
+                self.gen_call_kw(name, pos_args, kw_args, expr.span, out)
+            }
 
-            ExprKind::CallExpr { .. } => Err(Diagnostic::new(
-                "only named closures (`f = lambda ...` then `f(x)`) can be called",
-                expr.span,
-            )),
+            ExprKind::CallExpr { callee, args } => {
+                let (cty, cval) = self.eval_expr(callee, out)?;
+                self.emit_fn_call_value(&cty, &cval, args, expr.span, "callee", out)
+            }
 
             ExprKind::DictLit(pairs) => self.eval_dict_lit(pairs, expected, expr.span, out),
 
@@ -435,6 +537,11 @@ impl Codegen {
                                 }
                             }
                             None => {
+                                // AX-049: a top-level function name in value position is a
+                                // first-class function value (static closure environment).
+                                if self.sigs.contains_key(name) {
+                                    return self.gen_named_fn_value(name, expr.span, out);
+                                }
                                 return Err(Diagnostic::new(
                                     format!("undefined variable `{name}`"),
                                     expr.span,
@@ -521,6 +628,26 @@ impl Codegen {
                 }
 
                 let (base_ty, base_val) = self.eval_expr(target, out)?;
+                if base_ty == Type::Any {
+                    let (fty, fptr) =
+                        self.emit_any_field_ptr(&base_val, field, expr.span, out)?;
+                    let loaded = self.next_tmp();
+                    let _ = writeln!(
+                        out,
+                        "  {loaded} = load {}, ptr {fptr}, align {}",
+                        ir_type(&fty),
+                        ir_align(&fty)
+                    );
+                    if self.type_needs_drop(&fty) {
+                        let cloned = self.emit_clone_value(&fty, &loaded, out);
+                        self.stmt_temps.push(TempDrop {
+                            val: cloned.clone(),
+                            ty: fty.clone(),
+                        });
+                        return Ok((fty, cloned));
+                    }
+                    return Ok((fty, loaded));
+                }
                 let Type::Struct(sname) = base_ty else {
                     return Err(Diagnostic::new(
                         format!("cannot access field `{field}` on `{}`", base_ty.name()),
@@ -528,6 +655,31 @@ impl Codegen {
                     ));
                 };
                 let (fidx, fty) = self.lookup_struct_field(&sname, field, expr.span)?;
+                if self.hierarchy.is_boxed(&sname) {
+                    let obj = self.emit_handle_to_obj(&sname, &base_val, out);
+                    let fptr = self.next_tmp();
+                    let _ = writeln!(
+                        out,
+                        "  {fptr} = getelementptr inbounds %ArchxObj_{sname}, ptr {obj}, i32 0, i32 {}",
+                        fidx + 2
+                    );
+                    let loaded = self.next_tmp();
+                    let _ = writeln!(
+                        out,
+                        "  {loaded} = load {}, ptr {fptr}, align {}",
+                        ir_type(&fty),
+                        ir_align(&fty)
+                    );
+                    if self.type_needs_drop(&fty) {
+                        let cloned = self.emit_clone_value(&fty, &loaded, out);
+                        self.stmt_temps.push(TempDrop {
+                            val: cloned.clone(),
+                            ty: fty.clone(),
+                        });
+                        return Ok((fty, cloned));
+                    }
+                    return Ok((fty, loaded));
+                }
                 let extracted = self.next_tmp();
                 let _ = writeln!(
                     out,
@@ -549,6 +701,12 @@ impl Codegen {
             ExprKind::ArrayLit(elems) => self.eval_array_lit(elems, expected, expr.span, out),
 
             ExprKind::ArrayRepeat { value, count } => {
+                // AX-094: consume a stack request for this repeat expression.
+                let stack_req = if std::mem::replace(&mut self.stack_list_request, false) {
+                    Some(expr.span)
+                } else {
+                    None
+                };
                 self.used_vec_type = true;
                 let elem_hint = match expected {
                     Some(Type::Array(inner)) => Some(inner.as_ref()),
@@ -575,13 +733,24 @@ impl Codegen {
                 self.emit_repeat_count_check(count, &count_val, out)?;
 
                 let elem_drops = self.type_needs_drop(&elem_ty);
-                let use_region = !self.region_stack.is_empty() && !elem_drops;
-                let is_zero_fill = !use_region
+                let const_count = analysis::eval_const_int(count).filter(|c| *c >= 0);
+                let stack_data = match (stack_req, const_count) {
+                    (Some(sp), Some(n)) => self.try_emit_stack_list_alloc(&elem_ty, n, sp, out),
+                    _ => None,
+                };
+                let stack_promoted = stack_data.is_some();
+                let use_region = !stack_promoted && self.alloc_region_active() && !elem_drops;
+                let is_zero_fill = !stack_promoted
+                    && !use_region
                     && ((elem_ty == Type::Int && raw_init == "0")
                         || (elem_ty == Type::Float && raw_init == "0x0000000000000000")
                         || (elem_ty == Type::Bool && raw_init == "false"));
 
-                let (data_ptr, cap_val) = if is_zero_fill {
+                let (data_ptr, cap_val) = if let Some(p) = stack_data {
+                    let cap = format!("-{}", const_count.unwrap_or(0));
+                    self.emit_general_fill_loop(&elem_ty, &raw_init, &p, &count_val, out);
+                    (p, cap)
+                } else if is_zero_fill {
                     let elem_sz = if elem_ty == Type::Bool { 1 } else { 8 };
                     let p = self.emit_checked_calloc(&count_val, elem_sz, out);
                     (p, count_val.clone())
@@ -589,18 +758,33 @@ impl Codegen {
                     let elem_sz_val = self.emit_elem_sizeof(&elem_ty, out);
                     let bytes = self.emit_elem_bytes_val_mul(&count_val, &elem_sz_val, out);
                     let (p, cval) = if use_region {
-                        let rslot = self.func_region_slot.clone().unwrap();
-                        let pr = self.next_tmp();
-                        let _ = writeln!(
+                        let pr = self.emit_promoted_region_alloc(
+                            &bytes,
+                            &format!(
+                                "non-escaping list[{}] repeat with dynamic count",
+                                elem_ty.name()
+                            ),
+                            Some(count.span),
                             out,
-                            "  {pr} = call fastcc nonnull align 16 ptr @archx_region_alloc(ptr {rslot}, i64 {bytes})"
                         );
                         // `nsw` is sound here because `emit_repeat_count_check` (just above) already
                         // trapped unless `0 <= count <= MAX_ARRAY_LEN`, so the negation cannot
                         // overflow. It is written next to that check for that reason: an `nsw`
                         // separated from its proof is exactly the kind of claim that rots (AX-002).
                         let neg_c = self.next_tmp();
-                        let _ = writeln!(out, "  {neg_c} = sub nsw i64 0, {count_val}");
+                        let detail = "emit_repeat_count_check guarantees 0 <= count <= MAX_ARRAY_LEN (2^47), so -count fits i64".to_string();
+                        self.emit_proven_binop(
+                            out,
+                            &neg_c,
+                            "sub",
+                            "nsw",
+                            "0",
+                            &count_val,
+                            Proof::range(0, MAX_ARRAY_LEN),
+                            "arithmetic",
+                            &detail,
+                            Some(count.span),
+                        );
                         (pr, neg_c)
                     } else {
                         (self.emit_checked_malloc(&bytes, out), count_val.clone())
@@ -610,6 +794,9 @@ impl Codegen {
                 };
 
                 let vec = self.build_vec_val(&count_val, &cap_val, &data_ptr, out);
+                if stack_promoted || use_region {
+                    self.record_promoted_vector(&vec);
+                }
                 let arr_ty = Type::Array(Box::new(elem_ty));
                 self.stmt_temps.push(TempDrop {
                     val: vec.clone(),
@@ -661,11 +848,13 @@ impl Codegen {
                     self.mark_runtime_type(&Type::Any);
                     self.used_any_rt = true;
                     let idx_any = self.eval_expr_as_any(index, out)?;
+                    self.emit_any_loc(expr.span, out);
                     let res = self.next_tmp();
                     let _ = writeln!(
                         out,
                         "  {res} = call fastcc %ArchxAny @archx_any_get_idx(%ArchxAny {vec_val}, %ArchxAny {idx_any})"
                     );
+                    self.emit_exc_check(expr.span.line, out);
                     self.stmt_temps.push(TempDrop {
                         val: res.clone(),
                         ty: Type::Any,
@@ -690,6 +879,31 @@ impl Codegen {
                     // trap, in cp units, live inside @archx_str_cp_at).
                     if self.dialect.str_code_points() {
                         self.used_str_cp = true;
+                        if self.is_compat() {
+                            let n = self.next_tmp();
+                            let _ = writeln!(
+                                out,
+                                "  {n} = call fastcc i64 @archx_str_cp_len(%ArchxStr {vec_val})"
+                            );
+                            let neg = self.next_tmp();
+                            let _ = writeln!(out, "  {neg} = icmp slt i64 {idx_val}, 0");
+                            let adj = self.next_tmp();
+                            let _ = writeln!(out, "  {adj} = add i64 {idx_val}, {n}");
+                            let ei = self.next_tmp();
+                            let _ = writeln!(out, "  {ei} = select i1 {neg}, i64 {adj}, i64 {idx_val}");
+                            let oob = self.next_tmp();
+                            let _ = writeln!(out, "  {oob} = icmp uge i64 {ei}, {n}");
+                            let ok_lbl = self.fresh_label("sidx.cp.ok");
+                            let bad_lbl = self.fresh_label("sidx.cp.bad");
+                            self.emit_cond_br(&oob, &bad_lbl, &ok_lbl, out);
+                            self.start_block(&bad_lbl, out);
+                            self.emit_raise_builtin(
+                                crate::exceptions::INDEX_ERROR,
+                                "string index out of range",
+                                out,
+                            );
+                            self.start_block(&ok_lbl, out);
+                        }
                         let ch = self.next_tmp();
                         let _ = writeln!(
                             out,
@@ -698,7 +912,7 @@ impl Codegen {
                         return Ok((Type::Str, ch));
                     }
                     self.used_str_byte_at = true;
-                    let eff_idx = if analysis::eval_const_int(index).map_or(false, |c| c < 0) {
+                    let eff_idx = if analysis::eval_const_int(index).is_some_and(|c| c < 0) {
                         self.used_bounds_fail = true;
                         let w0 = self.next_tmp();
                         let _ = writeln!(out, "  {w0} = extractvalue %ArchxStr {vec_val}, 0");
@@ -771,33 +985,95 @@ impl Codegen {
                         let ok_lbl = self.fresh_label("aidx.ok");
                         self.emit_cond_br(&oob, &oob_lbl, &ok_lbl, out);
                         self.start_block(&oob_lbl, out);
-                        let _ =
-                            writeln!(out, "  call void @archx_bounds_fail(i64 {idx_val}, i64 {len})");
-                        let _ = writeln!(out, "  unreachable");
+                        if self.is_compat() {
+                            self.emit_raise_builtin(crate::exceptions::INDEX_ERROR, "list index out of range", out);
+                        } else {
+                            let _ = writeln!(out, "  call void @archx_bounds_fail(i64 {idx_val}, i64 {len})");
+                            let _ = writeln!(out, "  unreachable");
+                        }
                         self.start_block(&ok_lbl, out);
+                    } else {
+                        self.emit_safety_opt_out_comment(out, "boundscheck", "read-any-index");
                     }
                     eff
-                } else if analysis::eval_const_int(index).map_or(false, |c| c < 0)
-                    && self.cur_safety.negative_index_off.is_none()
-                {
-                    self.used_bounds_fail = true;
-                    let len = self.next_tmp();
-                    let _ = writeln!(out, "  {len} = extractvalue %ArchxVec {vec_val}, 0");
-                    let eff = self.next_tmp();
-                    let _ = writeln!(out, "  {eff} = add i64 {len}, {idx_val}");
-                    let oob = self.next_tmp();
-                    let _ = writeln!(out, "  {oob} = icmp uge i64 {eff}, {len}");
-                    let oob_lbl = self.fresh_label("nidx.oob");
-                    let ok_lbl = self.fresh_label("nidx.ok");
-                    self.emit_cond_br(&oob, &oob_lbl, &ok_lbl, out);
-                    self.start_block(&oob_lbl, out);
-                    let _ = writeln!(out, "  call void @archx_bounds_fail(i64 {idx_val}, i64 {len})");
-                    let _ = writeln!(out, "  unreachable");
-                    self.start_block(&ok_lbl, out);
-                    eff
                 } else {
-                    self.emit_bounds_check_if_needed(target, index, &vec_val, &idx_val, out)?;
-                    idx_val
+                    let const_neg = analysis::eval_const_int(index).is_some_and(|c| c < 0);
+                    if const_neg && self.cur_safety.negative_index_off.is_none() {
+                        self.used_bounds_fail = true;
+                        let len = self.next_tmp();
+                        let _ = writeln!(out, "  {len} = extractvalue %ArchxVec {vec_val}, 0");
+                        let eff = self.next_tmp();
+                        let _ = writeln!(out, "  {eff} = add i64 {len}, {idx_val}");
+                        let oob = self.next_tmp();
+                        let _ = writeln!(out, "  {oob} = icmp uge i64 {eff}, {len}");
+                        let oob_lbl = self.fresh_label("nidx.oob");
+                        let ok_lbl = self.fresh_label("nidx.ok");
+                        self.emit_cond_br(&oob, &oob_lbl, &ok_lbl, out);
+                        self.start_block(&oob_lbl, out);
+                        if self.is_compat() {
+                            self.emit_raise_builtin(crate::exceptions::INDEX_ERROR, "list index out of range", out);
+                        } else {
+                            let _ = writeln!(out, "  call void @archx_bounds_fail(i64 {idx_val}, i64 {len})");
+                            let _ = writeln!(out, "  unreachable");
+                        }
+                        self.start_block(&ok_lbl, out);
+                        eff
+                    } else if const_neg {
+                        // Wraparound is disabled and a statically-negative index is rejected by
+                        // the ordinary constant bounds check.
+                        self.emit_bounds_check_if_needed(target, index, &vec_val, &idx_val, out)?;
+                        idx_val
+                    } else if analysis::eval_const_int(index).is_some() {
+                        // A statically-known non-negative index keeps the compile-time bound
+                        // error/proof path (and never needs the dynamic wraparound select).
+                        if self.cur_safety.negative_index_off.is_some() {
+                            self.emit_safety_opt_out_comment(out, "negative_index", "read-index");
+                        }
+                        self.emit_bounds_check_if_needed(target, index, &vec_val, &idx_val, out)?;
+                        idx_val
+                    } else if self.bounds_elision_proof(target, index).is_some() {
+                        // A proven loop induction variable is non-negative and in range, so no
+                        // wraparound select is needed; the check helper records the proof.
+                        if self.cur_safety.negative_index_off.is_some() {
+                            self.emit_safety_opt_out_comment(out, "negative_index", "read-index");
+                        }
+                        self.emit_bounds_check_if_needed(target, index, &vec_val, &idx_val, out)?;
+                        idx_val
+                    } else if self.cur_safety.negative_index_off.is_some() {
+                        self.emit_safety_opt_out_comment(out, "negative_index", "read-index");
+                        self.emit_bounds_check_if_needed(target, index, &vec_val, &idx_val, out)?;
+                        idx_val
+                    } else {
+                        // Python semantics for a dynamic index on a typed list: a negative index
+                        // wraps once by adding the current length before the bounds check.
+                        let len = self.next_tmp();
+                        let _ = writeln!(out, "  {len} = extractvalue %ArchxVec {vec_val}, 0");
+                        let neg = self.next_tmp();
+                        let _ = writeln!(out, "  {neg} = icmp slt i64 {idx_val}, 0");
+                        let adj = self.next_tmp();
+                        let _ = writeln!(out, "  {adj} = add i64 {idx_val}, {len}");
+                        let eff = self.next_tmp();
+                        let _ = writeln!(out, "  {eff} = select i1 {neg}, i64 {adj}, i64 {idx_val}");
+                        if self.cur_safety.boundscheck_off.is_none() {
+                            self.used_bounds_fail = true;
+                            let oob = self.next_tmp();
+                            let _ = writeln!(out, "  {oob} = icmp uge i64 {eff}, {len}");
+                            let oob_lbl = self.fresh_label("nidx.oob");
+                            let ok_lbl = self.fresh_label("nidx.ok");
+                            self.emit_cond_br(&oob, &oob_lbl, &ok_lbl, out);
+                            self.start_block(&oob_lbl, out);
+                            if self.is_compat() {
+                                self.emit_raise_builtin(crate::exceptions::INDEX_ERROR, "list index out of range", out);
+                            } else {
+                                let _ = writeln!(out, "  call void @archx_bounds_fail(i64 {idx_val}, i64 {len})");
+                                let _ = writeln!(out, "  unreachable");
+                            }
+                            self.start_block(&ok_lbl, out);
+                        } else {
+                            self.emit_safety_opt_out_comment(out, "boundscheck", "read-typed-index");
+                        }
+                        eff
+                    }
                 };
 
                 let data_ptr = self.next_tmp();
@@ -832,11 +1108,13 @@ impl Codegen {
                         if ty == Type::Any {
                             self.mark_runtime_type(&Type::Any);
                             self.used_any_rt = true;
+                            self.emit_any_loc(expr.span, out);
                             let reg = self.next_tmp();
                             let _ = writeln!(
                                 out,
                                 "  {reg} = call fastcc %ArchxAny @archx_any_neg(%ArchxAny {val})"
                             );
+                            self.emit_exc_check(expr.span.line, out);
                             self.stmt_temps.push(TempDrop {
                                 val: reg.clone(),
                                 ty: Type::Any,
@@ -884,13 +1162,33 @@ impl Codegen {
                         let ok_lbl = self.fresh_label("overflow.ok");
                         self.emit_cond_br(&ovf, &bad_lbl, &ok_lbl, out);
                         self.start_block(&bad_lbl, out);
-                        let _ = writeln!(out, "  call void @archx_int_overflow_fail()");
-                        let _ = writeln!(out, "  unreachable");
-                        self.terminated = true;
+                        if self.is_compat() {
+                            self.emit_raise_builtin(crate::exceptions::OVERFLOW_ERROR, "integer overflow", out);
+                        } else {
+                            let _ = writeln!(out, "  call void @archx_int_overflow_fail()");
+                            let _ = writeln!(out, "  unreachable");
+                            self.terminated = true;
+                        }
                         self.start_block(&ok_lbl, out);
                         Ok((Type::Int, reg))
                     }
                     UnOp::BitNot => {
+                        if ty == Type::Any {
+                            self.mark_runtime_type(&Type::Any);
+                            self.used_any_rt = true;
+                            self.emit_any_loc(expr.span, out);
+                            let reg = self.next_tmp();
+                            let _ = writeln!(
+                                out,
+                                "  {reg} = call fastcc %ArchxAny @archx_any_bitnot(%ArchxAny {val})"
+                            );
+                            self.emit_exc_check(expr.span.line, out);
+                            self.stmt_temps.push(TempDrop {
+                                val: reg.clone(),
+                                ty: Type::Any,
+                            });
+                            return Ok((Type::Any, reg));
+                        }
                         if ty != Type::Int {
                             return Err(Diagnostic::new(
                                 "unary `~` requires an `int` operand",
@@ -940,6 +1238,20 @@ impl Codegen {
             }
 
             ExprKind::Call { name, args } => {
+                // AX-048: `Ok(v)` / `Err(e)` read their full `Result[T, E]` type from context.
+                if matches!(name.as_str(), "Ok" | "Err")
+                    && self.lookup_var(name).is_none()
+                    && !self.sigs.contains_key(name)
+                {
+                    return self.gen_result_construct(
+                        name == "Ok",
+                        args,
+                        expected,
+                        None,
+                        expr.span,
+                        out,
+                    );
+                }
                 if args.is_empty()
                     && self.lookup_var(name).is_none()
                     && !self.sigs.contains_key(name)
@@ -1304,7 +1616,7 @@ impl Codegen {
 
         let raw = acc.unwrap_or_else(|| "{ i64 0, i64 0 }".to_string());
         self.used_str_concat = true;
-        let reg = self.active_region_arg();
+        let reg = self.alloc_region_arg();
         let res = self.next_tmp();
         let _ = writeln!(
             out,

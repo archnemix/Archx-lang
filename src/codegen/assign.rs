@@ -65,7 +65,7 @@ impl Codegen {
                 let old_val = self.next_tmp();
                 let _ = writeln!(out, "  {old_val} = load %ArchxAny, ptr {sym}, align 8");
                 let ra = self.eval_expr_as_any(value, out)?;
-                let nv = self.gen_any_aug_binop(bin_op, code, &old_val, &ra, out);
+                let nv = self.gen_any_aug_binop(bin_op, code, &old_val, &ra, span, out);
                 self.emit_drop_value(&Type::Any, &old_val, out);
                 let _ = writeln!(out, "  store %ArchxAny {nv}, ptr {sym}, align 8");
                 self.flush_stmt_temps(out);
@@ -150,6 +150,17 @@ impl Codegen {
             self.flush_stmt_temps(out);
             return Ok(());
         }
+        if slot_ty == Type::Any {
+            // Dynamic module slot: box plain values into `%ArchxAny` as well as for augmented
+            // assignments, so a compat module global may hold any value.
+            let owned = self.eval_owned_for_slot(&Type::Any, value, out)?;
+            let old_val = self.next_tmp();
+            let _ = writeln!(out, "  {old_val} = load %ArchxAny, ptr {sym}, align 8");
+            self.emit_drop_value(&Type::Any, &old_val, out);
+            let _ = writeln!(out, "  store %ArchxAny {owned}, ptr {sym}, align 8");
+            self.flush_stmt_temps(out);
+            return Ok(());
+        }
         let (vty, val) = self.eval_expr(value, out)?;
         if vty != slot_ty {
             return Err(Diagnostic::new(
@@ -170,6 +181,17 @@ impl Codegen {
         } else {
             val
         };
+        if self.type_needs_drop(&slot_ty) {
+            // Replacing the module binding must release the previous value before overwriting it.
+            let old_val = self.next_tmp();
+            let _ = writeln!(
+                out,
+                "  {old_val} = load {}, ptr {sym}, align {}",
+                ir_type(&slot_ty),
+                ir_align(&slot_ty)
+            );
+            self.emit_drop_value(&slot_ty, &old_val, out);
+        }
         let _ = writeln!(
             out,
             "  store {} {owned}, ptr {sym}, align {}",
@@ -188,15 +210,25 @@ impl Codegen {
         span: Span,
         out: &mut String,
     ) -> Result<()> {
+        self.gen_assign_with_writeback(target, op, value, span, out)
+    }
+
+    pub(super) fn gen_assign_direct(
+        &mut self,
+        target: &AssignTarget,
+        op: Option<BinOp>,
+        value: &Expr,
+        span: Span,
+        out: &mut String,
+    ) -> Result<()> {
         match target {
             AssignTarget::Var(name) => {
                 // `global NAME` (or a name that is only a module-level binding) assigns the module
                 // slot; no local variable is introduced.
-                if self.global_slots.contains_key(name) {
-                    if self.lookup_var(name).is_none() || self.declared_globals.contains(name) {
+                if self.global_slots.contains_key(name)
+                    && (self.lookup_var(name).is_none() || self.declared_globals.contains(name)) {
                         return self.gen_global_store(name, op, value, span, out);
                     }
-                }
                 let entry = self.lookup_var(name).cloned().ok_or_else(|| {
                     Diagnostic::new(format!("undefined variable `{name}`"), span)
                 })?;
@@ -236,7 +268,7 @@ impl Codegen {
                         let old_val = self.next_tmp();
                         let _ = writeln!(out, "  {old_val} = load %ArchxAny, ptr {ptr}, align 8");
                         let ra = self.eval_expr_as_any(value, out)?;
-                        let nv = self.gen_any_aug_binop(bin_op, code, &old_val, &ra, out);
+                        let nv = self.gen_any_aug_binop(bin_op, code, &old_val, &ra, span, out);
                         self.emit_drop_value(&Type::Any, &old_val, out);
                         let _ = writeln!(out, "  store %ArchxAny {nv}, ptr {ptr}, align 8");
                         return Ok(());
@@ -400,7 +432,7 @@ impl Codegen {
                 stop,
                 step,
             } => {
-                return self.gen_slice_assign(target, start, stop, step, op, value, span, out);
+                self.gen_slice_assign(target, start, stop, step, op, value, span, out)
             }
             AssignTarget::Index {
                 target: arr_expr,
@@ -492,31 +524,37 @@ impl Codegen {
                                 ))
                             }
                         };
+                        self.emit_any_loc(span, out);
                         let cur = self.next_tmp();
                         let _ = writeln!(
                             out,
                             "  {cur} = call fastcc %ArchxAny @archx_any_get_idx(%ArchxAny {vec_val}, %ArchxAny {idx_any})"
                         );
+                        self.emit_exc_check(span.line, out);
                         self.stmt_temps.push(TempDrop {
                             val: cur.clone(),
                             ty: Type::Any,
                         });
                         let ra = self.eval_expr_as_any(value, out)?;
-                        let nv = self.gen_any_aug_binop(bin_op, code, &cur, &ra, out);
+                        let nv = self.gen_any_aug_binop(bin_op, code, &cur, &ra, span, out);
                         self.stmt_temps.push(TempDrop {
                             val: nv.clone(),
                             ty: Type::Any,
                         });
+                        self.emit_any_loc(span, out);
                         let _ = writeln!(
                             out,
                             "  call fastcc void @archx_any_set_idx(%ArchxAny {vec_val}, %ArchxAny {idx_any}, %ArchxAny {nv})"
                         );
+                        self.emit_exc_check(span.line, out);
                     } else {
                         let va = self.eval_expr_as_any(value, out)?;
+                        self.emit_any_loc(span, out);
                         let _ = writeln!(
                             out,
                             "  call fastcc void @archx_any_set_idx(%ArchxAny {vec_val}, %ArchxAny {idx_any}, %ArchxAny {va})"
                         );
+                        self.emit_exc_check(span.line, out);
                     }
                     return Ok(());
                 }
@@ -562,32 +600,87 @@ impl Codegen {
                         let ok_lbl = self.fresh_label("asgn.ok");
                         self.emit_cond_br(&oob, &oob_lbl, &ok_lbl, out);
                         self.start_block(&oob_lbl, out);
-                        let _ = writeln!(out, "  call void @archx_bounds_fail(i64 {idx_val}, i64 {len})");
-                        let _ = writeln!(out, "  unreachable");
+                        if self.is_compat() {
+                            self.emit_raise_builtin(crate::exceptions::INDEX_ERROR, "list index out of range", out);
+                        } else {
+                            let _ = writeln!(out, "  call void @archx_bounds_fail(i64 {idx_val}, i64 {len})");
+                            let _ = writeln!(out, "  unreachable");
+                        }
                         self.start_block(&ok_lbl, out);
+                    } else {
+                        self.emit_safety_opt_out_comment(out, "boundscheck", "assign-any-index");
                     }
                     eff
-                } else if eval_const_int(idx_expr).map_or(false, |c| c < 0)
-                    && self.cur_safety.negative_index_off.is_none()
-                {
-                    self.used_bounds_fail = true;
-                    let len = self.next_tmp();
-                    let _ = writeln!(out, "  {len} = extractvalue %ArchxVec {vec_val}, 0");
-                    let eff = self.next_tmp();
-                    let _ = writeln!(out, "  {eff} = add i64 {len}, {idx_val}");
-                    let oob = self.next_tmp();
-                    let _ = writeln!(out, "  {oob} = icmp uge i64 {eff}, {len}");
-                    let oob_lbl = self.fresh_label("nasgn.oob");
-                    let ok_lbl = self.fresh_label("nasgn.ok");
-                    self.emit_cond_br(&oob, &oob_lbl, &ok_lbl, out);
-                    self.start_block(&oob_lbl, out);
-                    let _ = writeln!(out, "  call void @archx_bounds_fail(i64 {idx_val}, i64 {len})");
-                    let _ = writeln!(out, "  unreachable");
-                    self.start_block(&ok_lbl, out);
-                    eff
                 } else {
-                    self.emit_bounds_check_if_needed(arr_expr, idx_expr, &vec_val, &idx_val, out)?;
-                    idx_val
+                    let const_neg = eval_const_int(idx_expr).is_some_and(|c| c < 0);
+                    if const_neg && self.cur_safety.negative_index_off.is_none() {
+                        self.used_bounds_fail = true;
+                        let len = self.next_tmp();
+                        let _ = writeln!(out, "  {len} = extractvalue %ArchxVec {vec_val}, 0");
+                        let eff = self.next_tmp();
+                        let _ = writeln!(out, "  {eff} = add i64 {len}, {idx_val}");
+                        let oob = self.next_tmp();
+                        let _ = writeln!(out, "  {oob} = icmp uge i64 {eff}, {len}");
+                        let oob_lbl = self.fresh_label("nasgn.oob");
+                        let ok_lbl = self.fresh_label("nasgn.ok");
+                        self.emit_cond_br(&oob, &oob_lbl, &ok_lbl, out);
+                        self.start_block(&oob_lbl, out);
+                        if self.is_compat() {
+                            self.emit_raise_builtin(crate::exceptions::INDEX_ERROR, "list index out of range", out);
+                        } else {
+                            let _ = writeln!(out, "  call void @archx_bounds_fail(i64 {idx_val}, i64 {len})");
+                            let _ = writeln!(out, "  unreachable");
+                        }
+                        self.start_block(&ok_lbl, out);
+                        eff
+                    } else if const_neg {
+                        self.emit_bounds_check_if_needed(arr_expr, idx_expr, &vec_val, &idx_val, out)?;
+                        idx_val
+                    } else if eval_const_int(idx_expr).is_some()
+                        || self.bounds_elision_proof(arr_expr, idx_expr).is_some()
+                    {
+                        // Statically-known non-negative indices keep compile-time bound
+                        // errors/proofs; a proven loop index needs no wraparound select either.
+                        if self.cur_safety.negative_index_off.is_some() {
+                            self.emit_safety_opt_out_comment(out, "negative_index", "assign-index");
+                        }
+                        self.emit_bounds_check_if_needed(arr_expr, idx_expr, &vec_val, &idx_val, out)?;
+                        idx_val
+                    } else if self.cur_safety.negative_index_off.is_some() {
+                        self.emit_safety_opt_out_comment(out, "negative_index", "assign-index");
+                        self.emit_bounds_check_if_needed(arr_expr, idx_expr, &vec_val, &idx_val, out)?;
+                        idx_val
+                    } else {
+                        // Python semantics for a dynamic typed-list assignment index: wrap a
+                        // negative index once by adding the length before bounds checking.
+                        let len = self.next_tmp();
+                        let _ = writeln!(out, "  {len} = extractvalue %ArchxVec {vec_val}, 0");
+                        let neg = self.next_tmp();
+                        let _ = writeln!(out, "  {neg} = icmp slt i64 {idx_val}, 0");
+                        let adj = self.next_tmp();
+                        let _ = writeln!(out, "  {adj} = add i64 {idx_val}, {len}");
+                        let eff = self.next_tmp();
+                        let _ = writeln!(out, "  {eff} = select i1 {neg}, i64 {adj}, i64 {idx_val}");
+                        if self.cur_safety.boundscheck_off.is_none() {
+                            self.used_bounds_fail = true;
+                            let oob = self.next_tmp();
+                            let _ = writeln!(out, "  {oob} = icmp uge i64 {eff}, {len}");
+                            let oob_lbl = self.fresh_label("nasgn.oob");
+                            let ok_lbl = self.fresh_label("nasgn.ok");
+                            self.emit_cond_br(&oob, &oob_lbl, &ok_lbl, out);
+                            self.start_block(&oob_lbl, out);
+                            if self.is_compat() {
+                                self.emit_raise_builtin(crate::exceptions::INDEX_ERROR, "list index out of range", out);
+                            } else {
+                                let _ = writeln!(out, "  call void @archx_bounds_fail(i64 {idx_val}, i64 {len})");
+                                let _ = writeln!(out, "  unreachable");
+                            }
+                            self.start_block(&ok_lbl, out);
+                        } else {
+                            self.emit_safety_opt_out_comment(out, "boundscheck", "assign-typed-index");
+                        }
+                        eff
+                    }
                 };
 
                 let data_ptr = self.next_tmp();
@@ -619,7 +712,7 @@ impl Codegen {
                         let old_val = self.next_tmp();
                         let _ = writeln!(out, "  {old_val} = load %ArchxAny, ptr {elem_ptr}, align 8");
                         let ra = self.eval_expr_as_any(value, out)?;
-                        let nv = self.gen_any_aug_binop(bin_op, code, &old_val, &ra, out);
+                        let nv = self.gen_any_aug_binop(bin_op, code, &old_val, &ra, span, out);
                         self.emit_drop_value(&Type::Any, &old_val, out);
                         let _ = writeln!(out, "  store %ArchxAny {nv}, ptr {elem_ptr}, align 8");
                         return Ok(());
@@ -755,10 +848,29 @@ impl Codegen {
             let data_ptr = self.next_tmp();
             let _ = writeln!(out, "  {data_ptr} = extractvalue %ArchxVec {vec_val}, 2");
             let fptr = self.next_tmp();
-            let _ = writeln!(
-                out,
-                "  {fptr} = getelementptr inbounds %ArchxStruct_{sname}, ptr {data_ptr}, i64 {idx_val}, i32 {fidx}"
-            );
+            if self.hierarchy.is_boxed(&sname) {
+                let elem_ptr = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "  {elem_ptr} = getelementptr inbounds %ArchxStruct_{sname}, ptr {data_ptr}, i64 {idx_val}"
+                );
+                let handle = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "  {handle} = load %ArchxStruct_{sname}, ptr {elem_ptr}, align 8"
+                );
+                let obj = self.emit_handle_to_obj(&sname, &handle, out);
+                let _ = writeln!(
+                    out,
+                    "  {fptr} = getelementptr inbounds %ArchxObj_{sname}, ptr {obj}, i32 0, i32 {}",
+                    fidx + 2
+                );
+            } else {
+                let _ = writeln!(
+                    out,
+                    "  {fptr} = getelementptr inbounds %ArchxStruct_{sname}, ptr {data_ptr}, i64 {idx_val}, i32 {fidx}"
+                );
+            }
             return self
                 .finish_scalar_or_typed_ptr_assign(&fty, &fptr, false, op, value, span, out);
         }
@@ -767,6 +879,28 @@ impl Codegen {
             let entry = self.lookup_var(vname).cloned().ok_or_else(|| {
                 Diagnostic::new(format!("undefined variable `{vname}`"), base_expr.span)
             })?;
+            if entry.ty == Type::Any {
+                let any_val = match &entry.storage {
+                    VarStorage::Imm(val) => val.clone(),
+                    VarStorage::Slot(ptr) => {
+                        let v = self.next_tmp();
+                        let _ = writeln!(
+                            out,
+                            "  {v} = load %ArchxAny, ptr {ptr}, align 8"
+                        );
+                        v
+                    }
+                    VarStorage::Soa { .. } => {
+                        return Err(Diagnostic::new(
+                            format!("internal error: dynamic value `{vname}` had SoA storage"),
+                            span,
+                        ))
+                    }
+                };
+                let (fty, fptr) = self.emit_any_field_ptr(&any_val, field, span, out)?;
+                return self
+                    .finish_scalar_or_typed_ptr_assign(&fty, &fptr, false, op, value, span, out);
+            }
             let Type::Struct(sname) = entry.ty else {
                 return Err(Diagnostic::new(
                     format!("cannot access field `{field}` on `{}`", entry.ty.name()),
@@ -775,6 +909,34 @@ impl Codegen {
             };
             let (fidx, fty) = self.lookup_struct_field(&sname, field, span)?;
             self.check_region_escape_target(vname, &fty, span)?;
+            if self.hierarchy.is_boxed(&sname) {
+                let handle = match &entry.storage {
+                    VarStorage::Imm(val) => val.clone(),
+                    VarStorage::Slot(ptr) => {
+                        let h = self.next_tmp();
+                        let _ = writeln!(
+                            out,
+                            "  {h} = load %ArchxStruct_{sname}, ptr {ptr}, align 8"
+                        );
+                        h
+                    }
+                    VarStorage::Soa { .. } => {
+                        return Err(Diagnostic::new(
+                            format!("internal error: boxed object `{vname}` had SoA storage"),
+                            span,
+                        ))
+                    }
+                };
+                let obj = self.emit_handle_to_obj(&sname, &handle, out);
+                let fptr = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "  {fptr} = getelementptr inbounds %ArchxObj_{sname}, ptr {obj}, i32 0, i32 {}",
+                    fidx + 2
+                );
+                return self
+                    .finish_scalar_or_typed_ptr_assign(&fty, &fptr, false, op, value, span, out);
+            }
             let VarStorage::Slot(slot_ptr) = entry.storage else {
                 return Err(Diagnostic::new(
                     format!("internal error: mutated struct `{vname}` lacked a slot"),
@@ -796,6 +958,7 @@ impl Codegen {
         ))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn finish_scalar_or_typed_ptr_assign(
         &mut self,
         fty: &Type,
@@ -853,6 +1016,15 @@ impl Codegen {
             return Ok(());
         }
 
+        if *fty == Type::Any {
+            // Pythonic/any fields accept any value and store it boxed.
+            let rhs_val = self.eval_owned_for_slot(&Type::Any, value, out)?;
+            let old_v = self.next_tmp();
+            let _ = writeln!(out, "  {old_v} = load %ArchxAny, ptr {fptr}, align 8");
+            self.emit_drop_value(&Type::Any, &old_v, out);
+            let _ = writeln!(out, "  store %ArchxAny {rhs_val}, ptr {fptr}, align 8");
+            return Ok(());
+        }
         let (rhs_ty, raw_rhs) = self.eval_expr_typed(value, Some(fty), out)?;
         if rhs_ty != *fty {
             return Err(Diagnostic::new(

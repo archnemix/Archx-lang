@@ -14,6 +14,8 @@ impl Codegen {
             Type::Int | Type::Bool => (0, 8),
             Type::Str => (1, 16),
             Type::Any => (2, 24),
+            // AX-027: arbitrary-precision keys get their own family (%ArchxBig key storage).
+            Type::BigInt => (3, 16),
             _ => unreachable!("unhashable dict key type: {:?}", k_ty),
         }
     }
@@ -25,6 +27,7 @@ impl Codegen {
         match Self::dict_family_suffix(k_ty) {
             "i64" => self.used_dict_i64_upsert = true,
             "str" => self.used_dict_str_upsert = true,
+            "big" => self.used_bigint = true,
             _ => {}
         }
     }
@@ -33,6 +36,7 @@ impl Codegen {
         match Self::dict_family_suffix(k_ty) {
             "i64" => self.used_dict_i64_lookup = true,
             "str" => self.used_dict_str_lookup = true,
+            "big" => self.used_bigint = true,
             _ => {}
         }
     }
@@ -41,6 +45,7 @@ impl Codegen {
         match Self::dict_family_suffix(k_ty) {
             "i64" => self.used_dict_i64_find = true,
             "str" => self.used_dict_str_find = true,
+            "big" => self.used_bigint = true,
             _ => {}
         }
     }
@@ -50,6 +55,7 @@ impl Codegen {
             Type::Int | Type::Bool => "i64",
             Type::Str => "str",
             Type::Any => "any",
+            Type::BigInt => "big",
             _ => unreachable!(),
         }
     }
@@ -59,6 +65,7 @@ impl Codegen {
             Type::Int | Type::Bool => "i64",
             Type::Str => "%ArchxStr",
             Type::Any => "%ArchxAny",
+            Type::BigInt => "%ArchxBig",
             _ => unreachable!(),
         }
     }
@@ -69,7 +76,7 @@ impl Codegen {
             None => 0,
             Some(Type::Bool) => 1,
             Some(Type::Int | Type::Float | Type::Dict(_, _) | Type::Set(_)) => 8,
-            Some(Type::Str) => 16,
+            Some(Type::Str | Type::BigInt) => 16,
             Some(Type::Array(_) | Type::Any) => 24,
             Some(_) => 0,
         };
@@ -135,6 +142,10 @@ impl Codegen {
             // AX-027: dict keys narrow like indices (a key that outgrows i64 traps
             // OverflowError-style; CPython would keep it big — documented gap).
             self.emit_bigint_narrow(&val, out)
+        } else if *k_ty == Type::BigInt && actual_ty == Type::Int {
+            // `d[8]` on a `dict[BigInt, V]`: widen the machine integer key into %ArchxBig.
+            self.used_bigint = true;
+            self.emit_bigint_pack_i64(&val, out)
         } else {
             return Err(Diagnostic::new(
                 format!(
@@ -162,6 +173,9 @@ impl Codegen {
     ) -> String {
         self.used_dict_rt = true;
         self.mark_runtime_type(k_ty);
+        if *k_ty == Type::BigInt || v_ty == Some(&Type::BigInt) {
+            self.used_bigint = true;
+        }
         if let Some(vt) = v_ty {
             self.mark_runtime_type(vt);
         }
@@ -264,7 +278,7 @@ impl Codegen {
         let _ = writeln!(h, "  %vals = load ptr, ptr %vals_p, align 8");
 
         let k_drop = self.type_needs_drop(k_ty);
-        let v_drop = v_ty.map_or(false, |vt| self.type_needs_drop(vt));
+        let v_drop = v_ty.is_some_and(|vt| self.type_needs_drop(vt));
         if k_drop || v_drop {
             let _ = writeln!(h, "  %i_slot = alloca i64, align 8");
             let _ = writeln!(h, "  store i64 0, ptr %i_slot, align 8");
@@ -297,7 +311,7 @@ impl Codegen {
                     self.emit_drop_value(vt, &vv, &mut h);
                 }
             }
-            let _ = writeln!(h, "  %inext = add nuw nsw i64 %i, 1");
+            let _ = writeln!(h, "  %inext = add nuw nsw i64 %i, 1 ; archx.proof kind=loop-bound value=%inext site=loop-step detail=dict helper loop index is guarded by i < len <= MAX_ARRAY_LEN (2^47); i + 1 fits i64");
             let _ = writeln!(h, "  store i64 %inext, ptr %i_slot, align 8");
             let _ = writeln!(h, "  br label %d_cond");
         } else {
@@ -439,7 +453,7 @@ impl Codegen {
             );
             self.emit_elem_store(vt, &cv, &dep, &mut h);
         }
-        let _ = writeln!(h, "  %inext = add nuw nsw i64 %i, 1");
+        let _ = writeln!(h, "  %inext = add nuw nsw i64 %i, 1 ; archx.proof kind=loop-bound value=%inext site=loop-step detail=dict helper loop index is guarded by i < len <= MAX_ARRAY_LEN (2^47); i + 1 fits i64");
         let _ = writeln!(h, "  store i64 %inext, ptr %i_slot, align 8");
         let _ = writeln!(h, "  br label %c_cond");
         let _ = writeln!(h, "done:");
@@ -573,7 +587,7 @@ impl Codegen {
         let kstore = Self::dict_key_storage_ir(&unified_k);
         let vmem = elem_mem_ir_type(&unified_v);
 
-        for ((kt, kv, kspan), (vt, vv, vspan)) in eval_ks.into_iter().zip(eval_vs.into_iter()) {
+        for ((kt, kv, kspan), (vt, vv, vspan)) in eval_ks.into_iter().zip(eval_vs) {
             let (k_arg, drop_temp_k_any) = if unified_k == Type::Any {
                 let ka = self.emit_box_any_owned(&kt, &kv, kspan, out)?;
                 (ka, true)
@@ -777,8 +791,12 @@ impl Codegen {
         self.emit_cond_br(&ok, &ok_lbl, &miss_lbl, out);
 
         self.start_block(&miss_lbl, out);
-        let _ = writeln!(out, "  call void @archx_key_fail()");
-        let _ = writeln!(out, "  unreachable");
+        if self.is_compat() {
+            self.emit_raise_key_error(k_ty, &kval, out)?;
+        } else {
+            let _ = writeln!(out, "  call void @archx_key_fail()");
+            let _ = writeln!(out, "  unreachable");
+        }
 
         self.start_block(&ok_lbl, out);
         let raw = self.next_tmp();
@@ -841,8 +859,12 @@ impl Codegen {
             let miss_lbl = self.fresh_label("dupd.miss");
             self.emit_cond_br(&ok, &ok_lbl, &miss_lbl, out);
             self.start_block(&miss_lbl, out);
-            let _ = writeln!(out, "  call void @archx_key_fail()");
-            let _ = writeln!(out, "  unreachable");
+            if self.is_compat() {
+                self.emit_raise_key_error(k_ty, &kval, out)?;
+            } else {
+                let _ = writeln!(out, "  call void @archx_key_fail()");
+                let _ = writeln!(out, "  unreachable");
+            }
             self.start_block(&ok_lbl, out);
 
             let raw = self.next_tmp();
@@ -935,7 +957,7 @@ impl Codegen {
                         }
                     };
                     let ra = self.eval_expr_as_any(value, out)?;
-                    let nv = self.gen_any_aug_binop(bin_op, code, &old_val, &ra, out);
+                    let nv = self.gen_any_aug_binop(bin_op, code, &old_val, &ra, span, out);
                     self.emit_drop_value(&Type::Any, &old_val, out);
                     let _ = writeln!(out, "  store %ArchxAny {nv}, ptr {vep}, align 8");
                 }

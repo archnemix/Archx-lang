@@ -28,63 +28,64 @@ pub(super) fn check_only_monotone_step(
 ) -> bool {
     for s in stmts {
         match &s.kind {
-            StmtKind::Assign { target, op, value } => {
-                if let AssignTarget::Var(name) = target {
-                    if name == idx {
-                        let add_rhs = match op {
-                            Some(BinOp::Add) => Some(value),
-                            None => match &value.kind {
-                                ExprKind::Binary {
-                                    op: BinOp::Add,
-                                    lhs,
-                                    rhs,
-                                } => {
-                                    if matches!(&lhs.kind, ExprKind::Var(v) if v == idx) {
-                                        Some(rhs.as_ref())
-                                    } else if matches!(&rhs.kind, ExprKind::Var(v) if v == idx) {
-                                        Some(lhs.as_ref())
-                                    } else {
-                                        None
-                                    }
-                                }
-                                _ => None,
-                            },
-                            _ => None,
-                        };
-                        let Some(step_expr) = add_rhs else {
-                            return false;
-                        };
-                        let this_stride = if let Some(c) = eval_const_int(step_expr) {
-                            if c <= 0 || c > MAX_ARRAY_LEN {
-                                return false;
+            StmtKind::Assign {
+                target: AssignTarget::Var(name),
+                op,
+                value,
+            } if name == idx => {
+                let add_rhs = match op {
+                    Some(BinOp::Add) => Some(value),
+                    None => match &value.kind {
+                        ExprKind::Binary {
+                            op: BinOp::Add,
+                            lhs,
+                            rhs,
+                        } => {
+                            if matches!(&lhs.kind, ExprKind::Var(v) if v == idx) {
+                                Some(rhs.as_ref())
+                            } else if matches!(&rhs.kind, ExprKind::Var(v) if v == idx) {
+                                Some(lhs.as_ref())
+                            } else {
+                                None
                             }
-                            StrideVal::Const
-                        } else if let ExprKind::Var(sname) = &step_expr.kind {
-                            if sname == idx || stmts_assign_var(full_body, sname) {
-                                return false;
-                            }
-                            let Some(s_entry) = cg.lookup_var(sname) else {
-                                return false;
-                            };
-                            if s_entry.ty != Type::Int {
-                                return false;
-                            }
-                            StrideVal::Var(sname.clone())
-                        } else {
-                            return false;
-                        };
-
-                        match stride_out {
-                            None => *stride_out = Some(this_stride),
-                            Some(prev) => match (&prev, &this_stride) {
-                                (StrideVal::Const, StrideVal::Const) => {}
-                                (StrideVal::Var(a), StrideVal::Var(b)) if a == b => {}
-                                _ => return false,
-                            },
                         }
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let Some(step_expr) = add_rhs else {
+                    return false;
+                };
+                let this_stride = if let Some(c) = eval_const_int(step_expr) {
+                    if c <= 0 || c > MAX_ARRAY_LEN {
+                        return false;
                     }
+                    StrideVal::Const
+                } else if let ExprKind::Var(sname) = &step_expr.kind {
+                    if sname == idx || stmts_assign_var(full_body, sname) {
+                        return false;
+                    }
+                    let Some(s_entry) = cg.lookup_var(sname) else {
+                        return false;
+                    };
+                    if s_entry.ty != Type::Int {
+                        return false;
+                    }
+                    StrideVal::Var(sname.clone())
+                } else {
+                    return false;
+                };
+
+                match stride_out {
+                    None => *stride_out = Some(this_stride),
+                    Some(prev) => match (&prev, &this_stride) {
+                        (StrideVal::Const, StrideVal::Const) => {}
+                        (StrideVal::Var(a), StrideVal::Var(b)) if a == b => {}
+                        _ => return false,
+                    },
                 }
             }
+            StmtKind::Assign { .. } => {}
             StmtKind::If {
                 then_body,
                 else_body,
@@ -114,6 +115,11 @@ pub(super) fn check_only_monotone_step(
                     }
                 }
             }
+            // Exceptions can branch out of the loop body at any point; never use a proven
+            // monotone stride across them without a dedicated proof.
+            StmtKind::Try { .. } | StmtKind::Raise { .. } => {
+                return false;
+            }
             StmtKind::While { .. }
             | StmtKind::For { .. }
             | StmtKind::ForEach { .. }
@@ -136,7 +142,7 @@ pub(super) fn stmts_use_region(stmts: &[Stmt]) -> bool {
             ..
         } => {
             stmts_use_region(then_body)
-                || else_body.as_ref().map_or(false, |b| stmts_use_region(b))
+                || else_body.as_ref().is_some_and(|b| stmts_use_region(b))
         }
         StmtKind::While { body, .. }
         | StmtKind::For { body, .. }
@@ -144,6 +150,17 @@ pub(super) fn stmts_use_region(stmts: &[Stmt]) -> bool {
         | StmtKind::ForEnumerate { body, .. }
         | StmtKind::ForDictItems { body, .. } => stmts_use_region(body),
         StmtKind::Match { cases, .. } => cases.iter().any(|c| stmts_use_region(&c.body)),
+        StmtKind::Try {
+            body,
+            handlers,
+            else_body,
+            finally_body,
+        } => {
+            stmts_use_region(body)
+                || handlers.iter().any(|h| stmts_use_region(&h.body))
+                || else_body.as_ref().is_some_and(|b| stmts_use_region(b))
+                || finally_body.as_ref().is_some_and(|b| stmts_use_region(b))
+        }
         _ => false,
     })
 }
@@ -161,20 +178,114 @@ pub(super) fn stmts_contain_loop(stmts: &[Stmt]) -> bool {
             ..
         } => {
             stmts_contain_loop(then_body)
-                || else_body.as_ref().map_or(false, |b| stmts_contain_loop(b))
+                || else_body.as_ref().is_some_and(|b| stmts_contain_loop(b))
         }
         StmtKind::Match { cases, .. } => cases.iter().any(|c| stmts_contain_loop(&c.body)),
         StmtKind::Region { body } => stmts_contain_loop(body),
+        StmtKind::Try {
+            body,
+            handlers,
+            else_body,
+            finally_body,
+        } => {
+            stmts_contain_loop(body)
+                || handlers.iter().any(|h| stmts_contain_loop(&h.body))
+                || else_body.as_ref().is_some_and(|b| stmts_contain_loop(b))
+                || finally_body.as_ref().is_some_and(|b| stmts_contain_loop(b))
+        }
         _ => false,
     })
 }
 
 pub(super) fn method_mutates_self(params: &[Param], stmts: &[Stmt]) -> bool {
-    let base: HashSet<String> = ["append", "pop", "clear", "add", "remove", "discard"]
-        .into_iter()
-        .map(String::from)
-        .collect();
+    let base: HashSet<String> =
+        ["append", "pop", "clear", "sort", "reverse", "extend", "insert", "remove", "add", "discard"]
+            .into_iter()
+            .map(String::from)
+            .collect();
     collect_mutated_vars(params, stmts, &base).contains("self")
+}
+
+/// Scans for writes that mutate the *contents* of a container without rebinding the variable
+/// (`xs[i] = v`, `self.items[i] = v`, `xs[i].field = v`). `walk_mutations` deliberately leaves
+/// indexed writes out so loop-length checks can tell resizing from element updates, but function
+/// parameters and `self` still need cloning whenever their contents can be modified (value
+/// semantics: a callee mutating `xs[0]` must not change the caller's list).
+fn collect_content_mutations(
+    stmts: &[Stmt],
+    params: &HashSet<String>,
+    out: &mut HashSet<String>,
+) {
+    for stmt in stmts {
+        match &stmt.kind {
+            StmtKind::Assign { target, .. } => match target {
+                AssignTarget::Index { target, .. }
+                | AssignTarget::Field { target, .. }
+                | AssignTarget::Slice { target, .. } => {
+                    if let Some(root) = root_var_of_expr(target) {
+                        if params.contains(root) {
+                            out.insert(root.to_string());
+                        }
+                    }
+                }
+                AssignTarget::Var(_) => {}
+            },
+            StmtKind::DelIndex { target, .. } => {
+                if let Some(root) = root_var_of_expr(target) {
+                    if params.contains(root) {
+                        out.insert(root.to_string());
+                    }
+                }
+            }
+            StmtKind::If {
+                then_body,
+                else_body,
+                ..
+            } => {
+                collect_content_mutations(then_body, params, out);
+                if let Some(eb) = else_body {
+                    collect_content_mutations(eb, params, out);
+                }
+            }
+            StmtKind::While { body, else_body, .. }
+            | StmtKind::For { body, else_body, .. }
+            | StmtKind::ForEach { body, else_body, .. }
+            | StmtKind::ForEnumerate { body, else_body, .. }
+            | StmtKind::ForDictItems { body, else_body, .. }
+            | StmtKind::ForZip { body, else_body, .. }
+            | StmtKind::ForTupleUnpack { body, else_body, .. } => {
+                collect_content_mutations(body, params, out);
+                if let Some(eb) = else_body {
+                    collect_content_mutations(eb, params, out);
+                }
+            }
+            StmtKind::Match { cases, .. } => {
+                for case in cases {
+                    collect_content_mutations(&case.body, params, out);
+                }
+            }
+            StmtKind::Try {
+                body,
+                handlers,
+                else_body,
+                finally_body,
+            } => {
+                collect_content_mutations(body, params, out);
+                for h in handlers {
+                    collect_content_mutations(&h.body, params, out);
+                }
+                if let Some(eb) = else_body {
+                    collect_content_mutations(eb, params, out);
+                }
+                if let Some(fb) = finally_body {
+                    collect_content_mutations(fb, params, out);
+                }
+            }
+            StmtKind::Region { body } => collect_content_mutations(body, params, out),
+            StmtKind::LocalFunc(f) => collect_content_mutations(&f.body, params, out),
+            _ => {}
+        }
+    }
 }
 
 pub(super) fn collect_mutated_vars(
@@ -182,9 +293,11 @@ pub(super) fn collect_mutated_vars(
     stmts: &[Stmt],
     mutating_methods: &HashSet<String>,
 ) -> HashSet<String> {
-    let mut bound: HashSet<String> = params.iter().map(|p| p.name.clone()).collect();
+    let param_names: HashSet<String> = params.iter().map(|p| p.name.clone()).collect();
+    let mut bound: HashSet<String> = param_names.clone();
     let mut mutated = HashSet::new();
     walk_mutations(stmts, &mut bound, &mut mutated, mutating_methods);
+    collect_content_mutations(stmts, &param_names, &mut mutated);
     mutated
 }
 
@@ -221,6 +334,23 @@ pub(super) fn walk_returns(stmts: &[Stmt], set: &mut HashSet<String>) {
             StmtKind::Match { cases, .. } => {
                 for c in cases {
                     walk_returns(&c.body, set);
+                }
+            }
+            StmtKind::Try {
+                body,
+                handlers,
+                else_body,
+                finally_body,
+            } => {
+                walk_returns(body, set);
+                for h in handlers {
+                    walk_returns(&h.body, set);
+                }
+                if let Some(eb) = else_body {
+                    walk_returns(eb, set);
+                }
+                if let Some(fb) = finally_body {
+                    walk_returns(fb, set);
                 }
             }
             _ => {}
@@ -265,14 +395,23 @@ pub(super) fn walk_mutations(
                         }
                     }
                     AssignTarget::Field { target: base, .. } => {
-                        if let Some(root) = root_var_of_expr(base) {
-                            if matches!(&base.kind, ExprKind::Var(_)) {
+                        let root_base = matches!(
+                            base.kind,
+                            ExprKind::Var(_) | ExprKind::Field { .. }
+                        );
+                        if root_base {
+                            if let Some(root) = root_var_of_expr(base) {
                                 mutated.insert(root.to_string());
                             }
                         }
                         walk_expr_mutations(base, mutated, mutating_methods);
                     }
                     AssignTarget::Index { target: t, index } => {
+                        if !matches!(t.kind, ExprKind::Var(_)) {
+                            if let Some(root) = root_var_of_expr(t) {
+                                mutated.insert(root.to_string());
+                            }
+                        }
                         walk_expr_mutations(t, mutated, mutating_methods);
                         walk_expr_mutations(index, mutated, mutating_methods);
                     }
@@ -304,6 +443,15 @@ pub(super) fn walk_mutations(
                 if let Some(m) = msg {
                     walk_expr_mutations(m, mutated, mutating_methods);
                 }
+            }
+            // Pre-lift forms only: the monomorphizer removes LocalFunc before codegen.
+            StmtKind::LocalFunc(func) => {
+                for p in &func.params {
+                    if let Some(d) = &p.default {
+                        walk_expr_mutations(d, mutated, mutating_methods);
+                    }
+                }
+                bound.insert(func.name.clone());
             }
             StmtKind::Del { name } => {
                 bound.remove(name);
@@ -388,6 +536,7 @@ pub(super) fn walk_mutations(
                     let mut eb_bound = inner.clone();
                     walk_mutations(e, &mut eb_bound, mutated, mutating_methods);
                 }
+                bound.insert(var.clone());
             }
             StmtKind::ForEnumerate {
                 idx_var,
@@ -395,6 +544,7 @@ pub(super) fn walk_mutations(
                 iter,
                 start,
                 body,
+                else_body,
             } => {
                 walk_expr_mutations(iter, mutated, mutating_methods);
                 if let Some(st) = start {
@@ -404,18 +554,31 @@ pub(super) fn walk_mutations(
                 inner.insert(idx_var.clone());
                 inner.insert(elem_var.clone());
                 walk_mutations(body, &mut inner, mutated, mutating_methods);
+                if let Some(e) = else_body {
+                    let mut eb_bound = inner.clone();
+                    walk_mutations(e, &mut eb_bound, mutated, mutating_methods);
+                }
+                bound.insert(idx_var.clone());
+                bound.insert(elem_var.clone());
             }
             StmtKind::ForDictItems {
                 key_var,
                 val_var,
                 dict,
                 body,
+                else_body,
             } => {
                 walk_expr_mutations(dict, mutated, mutating_methods);
                 let mut inner = bound.clone();
                 inner.insert(key_var.clone());
                 inner.insert(val_var.clone());
                 walk_mutations(body, &mut inner, mutated, mutating_methods);
+                if let Some(e) = else_body {
+                    let mut eb_bound = inner.clone();
+                    walk_mutations(e, &mut eb_bound, mutated, mutating_methods);
+                }
+                bound.insert(key_var.clone());
+                bound.insert(val_var.clone());
             }
             StmtKind::TupleAssign { targets, value } => {
                 walk_expr_mutations(value, mutated, mutating_methods);
@@ -443,7 +606,10 @@ pub(super) fn walk_mutations(
                 }
             }
             StmtKind::ForZip {
-                vars, iters, body, ..
+                vars,
+                iters,
+                body,
+                else_body,
             } => {
                 for it in iters {
                     walk_expr_mutations(it, mutated, mutating_methods);
@@ -453,18 +619,70 @@ pub(super) fn walk_mutations(
                     inner.insert(v.clone());
                 }
                 walk_mutations(body, &mut inner, mutated, mutating_methods);
+                if let Some(e) = else_body {
+                    let mut eb_bound = inner.clone();
+                    walk_mutations(e, &mut eb_bound, mutated, mutating_methods);
+                }
+                for v in vars {
+                    bound.insert(v.clone());
+                }
             }
-            StmtKind::ForTupleUnpack { vars, iter, body } => {
+            StmtKind::ForTupleUnpack {
+                vars,
+                iter,
+                body,
+                else_body,
+            } => {
                 walk_expr_mutations(iter, mutated, mutating_methods);
                 let mut inner = bound.clone();
                 for v in vars {
                     inner.insert(v.clone());
                 }
                 walk_mutations(body, &mut inner, mutated, mutating_methods);
+                if let Some(e) = else_body {
+                    let mut eb_bound = inner.clone();
+                    walk_mutations(e, &mut eb_bound, mutated, mutating_methods);
+                }
+                for v in vars {
+                    bound.insert(v.clone());
+                }
             }
             StmtKind::Region { body } => {
                 let mut inner = bound.clone();
                 walk_mutations(body, &mut inner, mutated, mutating_methods);
+            }
+            StmtKind::Raise { exc } => {
+                if let Some(e) = exc {
+                    walk_expr_mutations(e, mutated, mutating_methods);
+                }
+            }
+            StmtKind::Try {
+                body,
+                handlers,
+                else_body,
+                finally_body,
+            } => {
+                // Every clause can assign/mutate outer names; a new binding inside any clause is
+                // treated like an if-branch binding (conservative for slot/drop planning).
+                let mut inner = bound.clone();
+                walk_mutations(body, &mut inner, mutated, mutating_methods);
+                for h in handlers {
+                    let mut hb = bound.clone();
+                    if let Some(hn) = &h.name {
+                        hb.insert(hn.clone());
+                    }
+                    walk_mutations(&h.body, &mut hb, mutated, mutating_methods);
+                }
+                if let Some(eb) = else_body {
+                    let mut eb_bound = bound.clone();
+                    walk_mutations(eb, &mut eb_bound, mutated, mutating_methods);
+                }
+                if let Some(fb) = finally_body {
+                    let mut fb_bound = bound.clone();
+                    walk_mutations(fb, &mut fb_bound, mutated, mutating_methods);
+                }
+                // Names bound by `try`/`else`/`finally` remain function-scoped afterwards.
+                bound.extend(inner.difference(&bound.clone()).cloned());
             }
         }
     }
@@ -508,8 +726,8 @@ pub(super) fn walk_expr_mutations(
             args,
         } => {
             if mutating_methods.contains(method) {
-                if let ExprKind::Var(vname) = &target.kind {
-                    set.insert(vname.clone());
+                if let Some(root) = root_var_of_expr(target) {
+                    set.insert(root.to_string());
                 }
             }
             walk_expr_mutations(target, set, mutating_methods);
@@ -519,8 +737,18 @@ pub(super) fn walk_expr_mutations(
         }
         ExprKind::FString(parts) => {
             for p in parts {
-                if let FStrPart::Expr(e) = p {
-                    walk_expr_mutations(e, set, mutating_methods);
+                match p {
+                    FStrPart::Expr(e) | FStrPart::Formatted { expr: e, .. } => {
+                        walk_expr_mutations(e, set, mutating_methods);
+                        if let FStrPart::Formatted { spec: Some(parts), .. } = p {
+                            for sp in parts {
+                                if let FStrSpecPart::Expr(e) = sp {
+                                    walk_expr_mutations(e, set, mutating_methods);
+                                }
+                            }
+                        }
+                    }
+                    FStrPart::Lit(_) => {}
                 }
             }
         }
@@ -583,8 +811,8 @@ pub(super) fn walk_expr_mutations(
             kw_args,
         } => {
             if mutating_methods.contains(method) {
-                if let ExprKind::Var(vname) = &target.kind {
-                    set.insert(vname.clone());
+                if let Some(root) = root_var_of_expr(target) {
+                    set.insert(root.to_string());
                 }
             }
             walk_expr_mutations(target, set, mutating_methods);
@@ -623,6 +851,13 @@ pub(super) fn walk_expr_mutations(
             walk_comp_clause_mutations(clauses, set, mutating_methods);
         }
         ExprKind::Lambda { body, .. } => walk_expr_mutations(body, set, mutating_methods),
+        ExprKind::Closure { captures, .. } => {
+            for c in captures {
+                walk_expr_mutations(c, set, mutating_methods);
+            }
+        }
+        ExprKind::Try { expr } => walk_expr_mutations(expr, set, mutating_methods),
+        ExprKind::Starred(inner) => walk_expr_mutations(inner, set, mutating_methods),
         ExprKind::Int(_)
         | ExprKind::BigInt(_)
         | ExprKind::Float(_)
@@ -658,7 +893,7 @@ pub(super) fn stmts_assign_var(stmts: &[Stmt], name: &str) -> bool {
             ..
         } => {
             stmts_assign_var(then_body, name)
-                || else_body.as_ref().map_or(false, |b| stmts_assign_var(b, name))
+                || else_body.as_ref().is_some_and(|b| stmts_assign_var(b, name))
         }
         StmtKind::While { body, .. }
         | StmtKind::For { body, .. }
@@ -670,6 +905,17 @@ pub(super) fn stmts_assign_var(stmts: &[Stmt], name: &str) -> bool {
         | StmtKind::Region { body } => stmts_assign_var(body, name),
         StmtKind::TupleAssign { targets, .. } => targets.iter().any(|t| t == name),
         StmtKind::Match { cases, .. } => cases.iter().any(|c| stmts_assign_var(&c.body, name)),
+        StmtKind::Try {
+            body,
+            handlers,
+            else_body,
+            finally_body,
+        } => {
+            stmts_assign_var(body, name)
+                || handlers.iter().any(|h| stmts_assign_var(&h.body, name))
+                || else_body.as_ref().is_some_and(|b| stmts_assign_var(b, name))
+                || finally_body.as_ref().is_some_and(|b| stmts_assign_var(b, name))
+        }
         _ => false,
     })
 }
@@ -712,7 +958,7 @@ pub(super) fn eval_const_int(expr: &Expr) -> Option<i64> {
                         Some(q)
                     }
                 }
-                BinOp::Pow if b >= 0 && b <= 62 => a.checked_pow(b as u32),
+                BinOp::Pow if (0..=62).contains(&b) => a.checked_pow(b as u32),
                 BinOp::Mod if b != 0 => a.checked_rem(b),
                 _ => None,
             }
@@ -732,10 +978,10 @@ pub(super) fn stmts_contain_break(stmts: &[Stmt]) -> bool {
             ..
         } => {
             stmts_contain_break(then_body)
-                || else_body.as_ref().map_or(false, |b| stmts_contain_break(b))
+                || else_body.as_ref().is_some_and(|b| stmts_contain_break(b))
         }
         StmtKind::For { body, else_body, .. } | StmtKind::ForEach { body, else_body, .. } => {
-            else_body.as_ref().map_or(false, |b| stmts_contain_break(b)) && {
+            else_body.as_ref().is_some_and(|b| stmts_contain_break(b)) && {
                 let _ = body;
                 false
             }
@@ -750,6 +996,17 @@ pub(super) fn stmts_contain_break(stmts: &[Stmt]) -> bool {
         }
         StmtKind::Match { cases, .. } => cases.iter().any(|c| stmts_contain_break(&c.body)),
         StmtKind::Region { body } => stmts_contain_break(body),
+        StmtKind::Try {
+            body,
+            handlers,
+            else_body,
+            finally_body,
+        } => {
+            stmts_contain_break(body)
+                || handlers.iter().any(|h| stmts_contain_break(&h.body))
+                || else_body.as_ref().is_some_and(|b| stmts_contain_break(b))
+                || finally_body.as_ref().is_some_and(|b| stmts_contain_break(b))
+        }
         _ => false,
     })
 }
@@ -761,6 +1018,7 @@ pub(super) fn collect_deleted_vars(stmts: &[Stmt]) -> HashSet<String> {
     let mut out = HashSet::new();
     for s in stmts {
         match &s.kind {
+            StmtKind::LocalFunc(_) => {}
             StmtKind::Del { name } => {
                 out.insert(name.clone());
             }
@@ -786,6 +1044,23 @@ pub(super) fn collect_deleted_vars(stmts: &[Stmt]) -> HashSet<String> {
             StmtKind::Match { cases, .. } => {
                 for c in cases {
                     out.extend(collect_deleted_vars(&c.body));
+                }
+            }
+            StmtKind::Try {
+                body,
+                handlers,
+                else_body,
+                finally_body,
+            } => {
+                out.extend(collect_deleted_vars(body));
+                for h in handlers {
+                    out.extend(collect_deleted_vars(&h.body));
+                }
+                if let Some(eb) = else_body {
+                    out.extend(collect_deleted_vars(eb));
+                }
+                if let Some(fb) = finally_body {
+                    out.extend(collect_deleted_vars(fb));
                 }
             }
             _ => {}

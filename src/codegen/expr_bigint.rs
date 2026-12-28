@@ -58,15 +58,7 @@ impl Codegen {
                 let _ = writeln!(out, "  {t} = sitofp i64 {val} to double");
                 Ok(t)
             }
-            Type::BigInt => {
-                self.used_bigint = true;
-                let t = self.next_tmp();
-                let _ = writeln!(
-                    out,
-                    "  {t} = call fastcc double @archx_bigint_to_f64(%ArchxBig {val})"
-                );
-                Ok(t)
-            }
+            Type::BigInt => Ok(self.emit_bigint_to_f64_checked(val, out)),
             _ => Err(Diagnostic::new(
                 format!(
                     "operator requires `int` or `float` operands, found `{}`",
@@ -77,9 +69,43 @@ impl Codegen {
         }
     }
 
+    /// AX-069: convert a big int to double and check overflow (the runtime helper returns +inf
+    /// on overflow). Compat raises CPython's OverflowError; native traps.
+    pub(super) fn emit_bigint_to_f64_checked(&mut self, val: &str, out: &mut String) -> String {
+        self.used_bigint = true;
+        let t = self.next_tmp();
+        let _ = writeln!(
+            out,
+            "  {t} = call fastcc double @archx_bigint_to_f64(%ArchxBig {val})"
+        );
+        let b = self.next_tmp();
+        let _ = writeln!(out, "  {b} = bitcast double {t} to i64");
+        let a = self.next_tmp();
+        let _ = writeln!(out, "  {a} = and i64 {b}, 9223372036854775807");
+        let inf = self.next_tmp();
+        let _ = writeln!(out, "  {inf} = icmp eq i64 {a}, 9218868437227405312");
+        let bad_lbl = self.fresh_label("big.f64ovf");
+        let ok_lbl = self.fresh_label("big.f64ok");
+        self.emit_cond_br(&inf, &bad_lbl, &ok_lbl, out);
+        self.start_block(&bad_lbl, out);
+        if self.is_compat() {
+            self.emit_raise_builtin(
+                crate::exceptions::OVERFLOW_ERROR,
+                "int too large to convert to float",
+                out,
+            );
+        } else {
+            let _ = writeln!(out, "  call void @archx_bigint_float_overflow_fail()");
+            let _ = writeln!(out, "  unreachable");
+            self.terminated = true;
+        }
+        self.start_block(&ok_lbl, out);
+        t
+    }
+
     /// Zero-divisor guard for `int`/`big int` divisors (CPython raises ZeroDivisionError).
     pub(super) fn emit_bigint_divzero_check(&mut self, ty: &Type, val: &str, out: &mut String) {
-        self.used_div_zero_fail = true;
+        if !self.is_compat() { self.used_div_zero_fail = true; }
         let isz = self.next_tmp();
         match ty {
             Type::BigInt => {
@@ -98,9 +124,17 @@ impl Codegen {
         let ok_lbl = self.fresh_label("bigdiv.ok");
         self.emit_cond_br(&isz, &dz_lbl, &ok_lbl, out);
         self.start_block(&dz_lbl, out);
-        let _ = writeln!(out, "  call void @archx_div_zero_fail()");
-        let _ = writeln!(out, "  unreachable");
-        self.terminated = true;
+        if self.is_compat() {
+            self.emit_raise_builtin(
+                crate::exceptions::ZERO_DIVISION_ERROR,
+                "division by zero",
+                out,
+            );
+        } else {
+            let _ = writeln!(out, "  call void @archx_div_zero_fail()");
+            let _ = writeln!(out, "  unreachable");
+            self.terminated = true;
+        }
         self.start_block(&ok_lbl, out);
     }
 
@@ -119,6 +153,7 @@ impl Codegen {
 
     /// Compat `<<` / `>>`: the shift count narrows to i64 (negative counts trap like a negative
     /// exponent), then the value is multiplied / floor-divided by 2^count.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn emit_bigint_shift(
         &mut self,
         op: BinOp,
@@ -176,6 +211,7 @@ impl Codegen {
     /// Compat bigint arithmetic: at least one operand is a big int, or this is `int ** int`
     /// under the BigIntGrowth rule. A float operand (or `/`) moves the pair into the double
     /// domain like CPython's numeric tower; everything else stays arbitrary-precision.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn emit_bigint_arith(
         &mut self,
         op: BinOp,
@@ -268,10 +304,16 @@ impl Codegen {
     ) -> Result<String> {
         self.used_bigint = true;
         if *lhs_ty == Type::Float || *rhs_ty == Type::Float {
-            let l = self.emit_numeric_as_double(lhs_ty, lhs_val, span, out)?;
-            let r = self.emit_numeric_as_double(rhs_ty, rhs_val, span, out)?;
+            // AX-069: exact bigint-vs-double comparison. CPython never rounds the integer to a
+            // double here (`10**30 == 1e30` is False and `10**400 > float('inf')` is False).
+            let (big_val, f_val) = if *lhs_ty == Type::BigInt {
+                (lhs_val, rhs_val)
+            } else {
+                (rhs_val, lhs_val)
+            };
+            let c = self.emit_bigint_f64_cmp(big_val, f_val, out);
             let eq = self.next_tmp();
-            let _ = writeln!(out, "  {eq} = fcmp oeq double {l}, {r}");
+            let _ = writeln!(out, "  {eq} = icmp eq i64 {c}, 0");
             return Ok(eq);
         }
         let lb = self.emit_bigint_operand(lhs_ty, lhs_val, span, out)?;
@@ -287,6 +329,7 @@ impl Codegen {
     }
 
     /// Big-int ordering comparison, same promotion rules as equality.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn emit_bigint_order(
         &mut self,
         op: BinOp,
@@ -299,18 +342,14 @@ impl Codegen {
     ) -> Result<(Type, String)> {
         self.used_bigint = true;
         if *lhs_ty == Type::Float || *rhs_ty == Type::Float {
-            let l = self.emit_numeric_as_double(lhs_ty, lhs_val, span, out)?;
-            let r = self.emit_numeric_as_double(rhs_ty, rhs_val, span, out)?;
-            let pred = match op {
-                BinOp::Lt => "olt",
-                BinOp::Gt => "ogt",
-                BinOp::Le => "ole",
-                BinOp::Ge => "oge",
-                _ => unreachable!(),
+            let (big_val, f_val, int_on_left) = if *lhs_ty == Type::BigInt {
+                (lhs_val, rhs_val, true)
+            } else {
+                (rhs_val, lhs_val, false)
             };
-            let reg = self.next_tmp();
-            let _ = writeln!(out, "  {reg} = fcmp {pred} double {l}, {r}");
-            return Ok((Type::Bool, reg));
+            let c = self.emit_bigint_f64_cmp(big_val, f_val, out);
+            let pred = self.emit_cmp_pred(op, &c, int_on_left, out);
+            return Ok((Type::Bool, pred));
         }
         let lb = self.emit_bigint_operand(lhs_ty, lhs_val, span, out)?;
         let rb = self.emit_bigint_operand(rhs_ty, rhs_val, span, out)?;
