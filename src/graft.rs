@@ -128,7 +128,7 @@ pub(crate) fn prepare(
             for (member, span) in used {
                 check_namespace_member(module, modules, target, &ns, &member, span, json)?;
                 names.push(ImportName {
-                    alias: Some(format!("{ns}__{member}")),
+                    alias: Some(ns_member_alias(&ns, &member)),
                     name: member,
                     span,
                 });
@@ -164,16 +164,20 @@ pub(crate) fn prepare(
     })
 }
 
-/// The whole-module namespace bindings of a module: `import util` -> `("util", target, span)`.
-/// Multi-segment imports (`import a.b`) bind their top segment in Python, but member access
-/// through that chain is not rewritten in v1 — only single-segment bindings participate.
+/// Whole-module namespace bindings: `import util` binds `util`; `import pkg.util as pu` binds
+/// `pu`; unaliased `import pkg.util` binds the dotted path `pkg.util` so `pkg.util.f()` can be
+/// rewritten to a synthetic member import.
 fn ns_bindings(module: &ResolvedModule) -> BTreeMap<String, (usize, Span, Vec<String>)> {
     let mut out = BTreeMap::new();
     for (decl_index, decl) in module.program.imports.iter().enumerate() {
-        if decl.names.is_some() || decl.path.len() != 1 {
+        if decl.names.is_some() {
             continue;
         }
-        let local = decl.alias.clone().unwrap_or_else(|| decl.path[0].clone());
+        let local = match &decl.alias {
+            Some(alias) => alias.clone(),
+            None if decl.path.len() == 1 => decl.path[0].clone(),
+            None => decl.path.join("."),
+        };
         if let Some(&target) = module.import_targets.get(decl_index) {
             out.insert(local, (target, decl.span, decl.path.clone()));
         }
@@ -351,7 +355,13 @@ impl<'a> Planner<'a> {
                             params: f.params.iter().map(|p| p.ty.clone()).collect(),
                             param_names: f.params.iter().map(|p| p.name.clone()).collect(),
                             defaults: f.params.iter().map(|p| p.default.clone()).collect(),
+                            param_kinds: f.params.iter().map(|p| p.kind).collect(),
+                            defining_compat: matches!(
+                                self.modules[owner].program.dialect.dialect,
+                                crate::dialect::Dialect::Compat
+                            ),
                             ret: f.ret.clone(),
+                            is_generator: crate::ast::stmts_contain_yield(&f.body),
                         });
                         self.enqueue(owner, deps, item.span);
                     }
@@ -366,9 +376,10 @@ impl<'a> Planner<'a> {
                         let mut deps = BTreeSet::new();
                         let mut ns_names = BTreeSet::new();
                         let mut blocked = BTreeSet::new();
-                        let mut mode = self.detect_ns(owner, &mut ns_names, &mut blocked);
-                        walk_func(&mut g, &alias, &mut deps, &mut mode);
-                        drop(mode);
+                        {
+                            let mut mode = self.detect_ns(owner, &mut ns_names, &mut blocked);
+                            walk_func(&mut g, &alias, &mut deps, &mut mode);
+                        }
                         if let Some(ns) = blocked.iter().next() {
                             return Err(self.ns_in_graft(&local, ns, owner, item.span));
                         }
@@ -379,9 +390,10 @@ impl<'a> Planner<'a> {
                         self.claim(local.clone(), owner, &orig, item.span)?;
                         let mut ns_names = BTreeSet::new();
                         let mut blocked = BTreeSet::new();
-                        let mut mode = self.detect_ns(owner, &mut ns_names, &mut blocked);
-                        let (g, deps) = self.graft_struct(owner, s, &local, &mut mode);
-                        drop(mode);
+                        let (g, deps) = {
+                            let mut mode = self.detect_ns(owner, &mut ns_names, &mut blocked);
+                            self.graft_struct(owner, s, &local, &mut mode)
+                        };
                         if let Some(ns) = blocked.iter().next() {
                             return Err(self.ns_in_graft(&local, ns, owner, item.span));
                         }
@@ -485,7 +497,13 @@ impl<'a> Planner<'a> {
                         params: f.params.iter().map(|p| p.ty.clone()).collect(),
                         param_names: f.params.iter().map(|p| p.name.clone()).collect(),
                         defaults: f.params.iter().map(|p| p.default.clone()).collect(),
+                        param_kinds: f.params.iter().map(|p| p.kind).collect(),
+                        defining_compat: matches!(
+                            self.modules[owner].program.dialect.dialect,
+                            crate::dialect::Dialect::Compat
+                        ),
                         ret: f.ret.clone(),
+                        is_generator: crate::ast::stmts_contain_yield(&f.body),
                     });
                     self.claim(written, owner, &orig, span)?;
                     self.enqueue(owner, deps, span);
@@ -499,9 +517,10 @@ impl<'a> Planner<'a> {
                     let mut deps = BTreeSet::new();
                     let mut ns_names = BTreeSet::new();
                     let mut blocked = BTreeSet::new();
-                    let mut mode = self.detect_ns(owner, &mut ns_names, &mut blocked);
-                    walk_func(&mut g, &alias, &mut deps, &mut mode);
-                    drop(mode);
+                    {
+                        let mut mode = self.detect_ns(owner, &mut ns_names, &mut blocked);
+                        walk_func(&mut g, &alias, &mut deps, &mut mode);
+                    }
                     if let Some(ns) = blocked.iter().next() {
                         return Err(self.ns_in_graft(&written, ns, owner, span));
                     }
@@ -512,9 +531,10 @@ impl<'a> Planner<'a> {
                 Item::Struct(s) => {
                     let mut ns_names = BTreeSet::new();
                     let mut blocked = BTreeSet::new();
-                    let mut mode = self.detect_ns(owner, &mut ns_names, &mut blocked);
-                    let (g, deps) = self.graft_struct(owner, s, &written, &mut mode);
-                    drop(mode);
+                    let (g, deps) = {
+                        let mut mode = self.detect_ns(owner, &mut ns_names, &mut blocked);
+                        self.graft_struct(owner, s, &written, &mut mode)
+                    };
                     if let Some(ns) = blocked.iter().next() {
                         return Err(self.ns_in_graft(&written, ns, owner, span));
                     }
@@ -536,9 +556,10 @@ impl<'a> Planner<'a> {
                     let mut deps = BTreeSet::new();
                     let mut ns_names = BTreeSet::new();
                     let mut blocked = BTreeSet::new();
-                    let mut mode = self.detect_ns(owner, &mut ns_names, &mut blocked);
-                    walk_expr(&mut g.value, &alias, &mut deps, &BTreeSet::new(), &mut mode);
-                    drop(mode);
+                    {
+                        let mut mode = self.detect_ns(owner, &mut ns_names, &mut blocked);
+                        walk_expr(&mut g.value, &alias, &mut deps, &BTreeSet::new(), &mut mode);
+                    }
                     if let Some(ns) = blocked.iter().next() {
                         return Err(self.ns_in_graft(&written, ns, owner, span));
                     }

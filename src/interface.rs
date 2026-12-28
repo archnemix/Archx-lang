@@ -17,7 +17,7 @@
 //! cross-module codegen, AX-034), and a module's own imports are not recorded (cross-module types
 //! become meaningful when consumers link, AX-033/034).
 
-use crate::ast::{ExprKind, GlobalConst, Program, StructDef};
+use crate::ast::{ExprKind, GlobalConst, ParamKind, Program, StructDef};
 
 /// Renders the `.axi` interface for a parsed module. The `module` name is the resolver's dotted
 /// convention (`resolve::dotted_of`), so the interface names the module exactly the way importers
@@ -69,15 +69,24 @@ pub(crate) fn render_interface(program: &Program, module: &str) -> String {
         } else {
             format!("[{}]", f.type_params.join(", "))
         };
+        let mut runtime_default_params: Vec<&str> = Vec::new();
         let params = f
             .params
             .iter()
             .map(|p| {
-                let mut text = format!("{}: {}", p.name, p.ty.name());
+                let mut text = match p.kind {
+                    ParamKind::Normal => format!("{}: {}", p.name, p.ty.name()),
+                    ParamKind::KwOnly => format!("{}: {}", p.name, p.ty.name()),
+                    ParamKind::VarArgs => format!("*{}: {}", p.name, p.ty.name()),
+                    ParamKind::KwArgs => format!("**{}: {}", p.name, p.ty.name()),
+                };
                 if let Some(default) = &p.default {
                     match render_literal(&default.kind) {
                         Some(lit) => text.push_str(&format!(" = {lit}")),
-                        None => text.push_str(" # default is a runtime expression"),
+                        // AX-032: never put a `#` comment inline - it would swallow the closing
+                        // `)`, return type and later parameters. Record the omission on its own
+                        // comment line above the signature instead.
+                        None => runtime_default_params.push(&p.name),
                     }
                 }
                 text
@@ -88,6 +97,12 @@ pub(crate) fn render_interface(program: &Program, module: &str) -> String {
             Some(ty) => format!(" -> {}", ty.name()),
             None => String::new(),
         };
+        if !runtime_default_params.is_empty() {
+            body.push_str(&format!(
+                "# runtime default omitted for: {}\n",
+                runtime_default_params.join(", ")
+            ));
+        }
         body.push_str(&format!("pub fn {}{type_params}({params}){ret}\n", f.name));
     }
 
@@ -294,5 +309,22 @@ mod tests {
     fn rendering_is_deterministic() {
         let src = "pub fn f(x: int) -> int:\n    return x\n";
         assert_eq!(interface_of(src), interface_of(src));
+    }
+
+    #[test]
+    fn runtime_defaults_do_not_corrupt_the_signature_line() {
+        let axi = interface_of(concat!(
+            "pub fn greet(name: str = \"world\", runtime: int = 1 + 2, pi: float = 3.14) -> str:\n",
+            "    return name\n",
+        ));
+        let sig = axi
+            .lines()
+            .find(|line| line.starts_with("pub fn greet"))
+            .expect("signature line");
+        assert_eq!(
+            sig,
+            "pub fn greet(name: str = \"world\", runtime: int, pi: float = 3.14) -> str"
+        );
+        assert!(axi.contains("# runtime default omitted for: runtime"));
     }
 }

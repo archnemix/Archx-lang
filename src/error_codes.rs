@@ -79,6 +79,18 @@ pub enum Code {
     ManifestTypeMismatch,
     /// `E0208`: the manifest is valid but names a feature Archx does not implement yet.
     UnsupportedManifest,
+    /// `E0209`: a dependency package or version is not present in the local registry.
+    PackageNotFound,
+    /// `E0210`: a dependency requirement string is not valid semver.
+    InvalidRequirement,
+    /// `E0211`: no available version satisfies every constraint on a dependency.
+    PackageConflict,
+    /// `E0212`: packages depend on each other in a cycle.
+    PackageCycle,
+    /// `E0213`: `archx.lock` is missing, stale, or disagrees with `archx.toml`.
+    LockfileMismatch,
+    /// `E0214`: a vendored package tree failed its lockfile checksum.
+    VendorChecksumMismatch,
 
     // ---- E03xx: parsing ---------------------------------------------------------------------
     /// `E0301`: a token appeared where the grammar did not allow it.
@@ -181,6 +193,12 @@ impl Code {
             Code::UnknownManifestKey => "E0206",
             Code::ManifestTypeMismatch => "E0207",
             Code::UnsupportedManifest => "E0208",
+            Code::PackageNotFound => "E0209",
+            Code::InvalidRequirement => "E0210",
+            Code::PackageConflict => "E0211",
+            Code::PackageCycle => "E0212",
+            Code::LockfileMismatch => "E0213",
+            Code::VendorChecksumMismatch => "E0214",
             Code::UnexpectedToken => "E0301",
             Code::EmptyBlock => "E0302",
             Code::BadIndentation => "E0303",
@@ -238,6 +256,12 @@ impl Code {
             Code::UnknownManifestKey => "unknown manifest key",
             Code::ManifestTypeMismatch => "manifest value has the wrong type",
             Code::UnsupportedManifest => "manifest feature not supported yet",
+            Code::PackageNotFound => "package not found in registry",
+            Code::InvalidRequirement => "invalid dependency requirement",
+            Code::PackageConflict => "dependency version conflict",
+            Code::PackageCycle => "dependency cycle",
+            Code::LockfileMismatch => "`archx.lock` is out of date",
+            Code::VendorChecksumMismatch => "vendored package checksum mismatch",
             Code::UnexpectedToken => "unexpected token",
             Code::EmptyBlock => "empty block",
             Code::BadIndentation => "inconsistent indentation",
@@ -350,9 +374,41 @@ impl Code {
                  The message names the key and what it expects."
             }
             Code::UnsupportedManifest => {
-                "The manifest is valid but names a feature this compiler does not implement yet — \
-                 today that is a non-empty `[dependencies]` table, which waits on the \
-                 package-manager work order. Remove the entry to build now."
+                "The manifest is valid but names a feature this compiler does not implement yet. \
+                 `[dependencies]` is now supported through `archx add`; this code remains for \
+                 reserved manifest features that a future version may introduce."
+            }
+            Code::PackageNotFound => {
+                "`archx add` / the package resolver looked for the named package in the local \
+                 registry (`ARCHX_REGISTRY`, else `<project>/registry/`, else \
+                 `~/.archx/registry/`) and found no directory with a matching version and a valid \
+                 `archx.toml`. Publish the package tree into the registry first."
+            }
+            Code::InvalidRequirement => {
+                "A dependency requirement is not valid semver or is attached to an invalid package \
+                 name. Requirements are `*`, `^1.2`, `~1.2.3`, exact `1.2.3`, or comma-separated \
+                 comparators such as `>=1.0, <2.0`; package names use letters, digits, `.`, `_`, `-`."
+            }
+            Code::PackageConflict => {
+                "Several packages (or the project manifest and a dependency) constrain the same \
+                 dependency, and no single version in the registry satisfies every constraint at \
+                 once. Relax one of the requirements or publish a compatible version."
+            }
+            Code::PackageCycle => {
+                "The resolved dependency graph contains a cycle, so the packages depend on each \
+                 other directly or transitively. Remove the back edge."
+            }
+            Code::LockfileMismatch => {
+                "`archx build` never consults the registry: it verifies `archx.toml` against \
+                 `archx.lock` and compiles the trees vendored under `vendor/`. The lockfile is \
+                 missing, names a package that `archx.toml` does not require, pins a version that \
+                 does not satisfy the manifest, or omits a transitive dependency. Run `archx add` \
+                 to re-resolve and refresh `archx.lock` and `vendor/`."
+            }
+            Code::VendorChecksumMismatch => {
+                "A vendored package tree under `vendor/` failed the SHA-256 checksum recorded in \
+                 `archx.lock`. The tree was edited, truncated, or is incomplete; restore it or \
+                 re-run `archx add` to re-vendor the package."
             }
             Code::UnterminatedLiteral => {
                 "A string or f-string literal reached the end of the file (or of its line) without a \
@@ -563,6 +619,12 @@ impl Code {
             Code::UnknownManifestKey,
             Code::ManifestTypeMismatch,
             Code::UnsupportedManifest,
+            Code::PackageNotFound,
+            Code::InvalidRequirement,
+            Code::PackageConflict,
+            Code::PackageCycle,
+            Code::LockfileMismatch,
+            Code::VendorChecksumMismatch,
             Code::UnexpectedToken,
             Code::EmptyBlock,
             Code::BadIndentation,
@@ -645,8 +707,8 @@ impl Code {
         match self.as_str().as_bytes()[2] {
             b'0' => "Driver (E00xx)",
             b'1' => "Dialect contract (E01xx)",
-            // E0201–E0204 are source lexing; E0205+ are the project manifest (`src/manifest.rs`).
-            b'2' if self.as_str().as_bytes()[4] >= b'5' => "Manifest (E02xx)",
+            // E0201-E0204 are source lexing; E0205+ are the project manifest (`src/manifest.rs`).
+            b'2' if self.as_str() >= "E0205" => "Manifest (E02xx)",
             b'2' => "Lexing (E02xx)",
             b'3' => "Parsing (E03xx)",
             b'4' => "Types and calls (E04xx)",

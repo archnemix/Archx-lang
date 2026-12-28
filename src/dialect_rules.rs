@@ -47,10 +47,12 @@ pub enum Rule {
     MixedNumericArithmetic,
     /// How a runtime failure (division by zero, bad index, missing key) is reported.
     RuntimeFailure,
-    /// Whether `range(...)`/`enumerate(...)` may appear in value position (AX-025).
+    /// Whether `range(...)`/`enumerate(...)`/`zip(...)` may appear in value position (AX-025).
     FirstClassIterables,
     /// Whether an `int` result that outgrows 64 bits widens to a big int (AX-027).
     BigIntGrowth,
+    /// How `dict`/`set` iteration order behaves after a key/element is deleted (AX-066).
+    DeletionOrder,
 }
 
 /// The value of a rule for a dialect.
@@ -94,6 +96,10 @@ pub enum RuleValue {
     FusedOnly,
     /// The value widens to an arbitrary-precision big int.
     Grows,
+    /// Compat preserves insertion order by compacting the dense arrays on delete.
+    InsertionOrder,
+    /// Native keeps O(1) swap-remove: the last entry fills the deleted slot.
+    SwapRemoveOrder,
 }
 
 impl RuleValue {
@@ -117,6 +123,8 @@ impl RuleValue {
             RuleValue::Materialized => "materialized eagerly to a list (`list(range(3))` == `[0, 1, 2]`)",
             RuleValue::FusedOnly => "loop-position only; value use rejected (`E0801`)",
             RuleValue::Grows => "widens to a big int (`2**100` just works)",
+            RuleValue::InsertionOrder => "preserves insertion order (dense arrays compact on delete)",
+            RuleValue::SwapRemoveOrder => "O(1) swap-remove: the last entry fills the deleted slot",
         }
     }
 }
@@ -204,6 +212,7 @@ pub const ROWS: &[Row] = &[
         rule: Rule::RuntimeFailure,
         compat: RuleValue::Raises,
         native: RuleValue::TrapsProcess,
+        // AX-047: compat raises catchable exceptions; native keeps the exit-101 traps.
         enforced: true,
     },
     Row {
@@ -216,6 +225,12 @@ pub const ROWS: &[Row] = &[
         rule: Rule::BigIntGrowth,
         compat: RuleValue::Grows,
         native: RuleValue::Traps,
+        enforced: true,
+    },
+    Row {
+        rule: Rule::DeletionOrder,
+        compat: RuleValue::InsertionOrder,
+        native: RuleValue::SwapRemoveOrder,
         enforced: true,
     },
 ];
@@ -269,6 +284,7 @@ impl Rule {
             Rule::RuntimeFailure => "runtime failure",
             Rule::FirstClassIterables => "first-class iterables",
             Rule::BigIntGrowth => "big int growth",
+            Rule::DeletionOrder => "dict/set deletion order",
         }
     }
 
@@ -286,8 +302,9 @@ impl Rule {
             Rule::StrIndexUnit => "indexing or slicing a `str`",
             Rule::MixedNumericArithmetic => "an arithmetic operator with one `int` and one `float`",
             Rule::RuntimeFailure => "division by zero, an out-of-range index, or a missing dict key",
-            Rule::FirstClassIterables => "`range(...)` or `enumerate(...)` in value position",
+            Rule::FirstClassIterables => "`range(...)`, `enumerate(...)` or `zip(...)` in value position",
             Rule::BigIntGrowth => "`int ** int` or a literal whose value outgrows 64 bits",
+            Rule::DeletionOrder => "iterating a `dict`/`set` after deleting an entry",
         }
     }
 }
@@ -307,6 +324,58 @@ impl ForDialect for Dialect {
 /// True when the two dialects disagree about `rule`.
 pub fn diverges(rule: Rule) -> bool {
     value(rule, Dialect::Compat) != value(rule, Dialect::Native)
+}
+
+/// Renders the whole matrix as text: the body of `archx --dialect-matrix` and, through it,
+/// `docs/DIALECTS.md`.
+///
+/// Printed by the compiler rather than written by hand for the same reason `archx explain` is: a
+/// document that restates behaviour drifts, while a document rendered from the table cannot.
+pub fn render_matrix() -> String {
+    let mut out = String::new();
+    out.push_str("Dialect divergence matrix\n\n");
+    out.push_str(
+        "Each row is one decision where `compat` and `native` differ, or could. `enforced` means the\
+         \ncompiler currently implements the row; anything else is the intended contract for work not\
+         \nyet done.\n\n",
+    );
+    // Iterate the rules rather than the rows so `all()` and `is_enforced()` are what this output is
+    // actually built from — one definition, no chance of the printed order drifting from the table.
+    for rule in all() {
+        out.push_str(&format!("{} — {}\n", rule.name(), rule.governs()));
+        out.push_str(&format!(
+            "  compat: {}\n",
+            value(rule, Dialect::Compat).describe()
+        ));
+        out.push_str(&format!(
+            "  native: {}\n",
+            value(rule, Dialect::Native).describe()
+        ));
+        out.push_str(&format!(
+            "  status: {}\n\n",
+            if is_enforced(rule) {
+                "enforced"
+            } else {
+                "planned"
+            }
+        ));
+    }
+    let divergent = all().iter().filter(|rule| diverges(**rule)).count();
+    out.push_str(&format!(
+        "{} of {} rules differ between the contracts.\n",
+        divergent,
+        all().len()
+    ));
+    out.push_str(&format!(
+        "{}\n",
+        if all_enforced() {
+            "Every rule in this matrix is enforced."
+        } else {
+            "Some rules are documented but not enforced yet; they are marked `planned` above and \
+             listed in docs/LIMITATIONS.md."
+        }
+    ));
+    out
 }
 
 #[cfg(test)]
@@ -365,7 +434,7 @@ mod tests {
 
     #[test]
     fn the_matrix_is_complete_and_enforcement_flags_are_honest() {
-        assert_eq!(all().len(), 13, "update the docs generator when this changes");
+        assert_eq!(all().len(), 14, "update the docs generator when this changes");
         assert!(
             !all_enforced(),
             "if every row is now enforced, update the wording in render_matrix and docs/DIALECTS.md"
@@ -384,56 +453,4 @@ mod tests {
         assert_eq!(value(Rule::IntOverflow, Dialect::Compat), RuleValue::Traps);
         assert_eq!(value(Rule::WrappingOptOut, Dialect::Compat), RuleValue::Rejected);
     }
-}
-
-/// Renders the whole matrix as text: the body of `archx --dialect-matrix` and, through it,
-/// `docs/DIALECTS.md`.
-///
-/// Printed by the compiler rather than written by hand for the same reason `archx explain` is: a
-/// document that restates behaviour drifts, while a document rendered from the table cannot.
-pub fn render_matrix() -> String {
-    let mut out = String::new();
-    out.push_str("Dialect divergence matrix\n\n");
-    out.push_str(
-        "Each row is one decision where `compat` and `native` differ, or could. `enforced` means the\
-         \ncompiler currently implements the row; anything else is the intended contract for work not\
-         \nyet done.\n\n",
-    );
-    // Iterate the rules rather than the rows so `all()` and `is_enforced()` are what this output is
-    // actually built from — one definition, no chance of the printed order drifting from the table.
-    for rule in all() {
-        out.push_str(&format!("{} — {}\n", rule.name(), rule.governs()));
-        out.push_str(&format!(
-            "  compat: {}\n",
-            value(rule, Dialect::Compat).describe()
-        ));
-        out.push_str(&format!(
-            "  native: {}\n",
-            value(rule, Dialect::Native).describe()
-        ));
-        out.push_str(&format!(
-            "  status: {}\n\n",
-            if is_enforced(rule) {
-                "enforced"
-            } else {
-                "planned"
-            }
-        ));
-    }
-    let divergent = all().iter().filter(|rule| diverges(**rule)).count();
-    out.push_str(&format!(
-        "{} of {} rules differ between the contracts.\n",
-        divergent,
-        all().len()
-    ));
-    out.push_str(&format!(
-        "{}\n",
-        if all_enforced() {
-            "Every rule in this matrix is enforced."
-        } else {
-            "Some rules are documented but not enforced yet; they are marked `planned` above and \
-             listed in docs/LIMITATIONS.md."
-        }
-    ));
-    out
 }

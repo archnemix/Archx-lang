@@ -10,8 +10,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ast::{
-    AssignTarget, CompClause, EnumDef, Expr, ExprKind, FStrPart, Func, MatchCase, Param, Pattern,
-    Stmt, StmtKind, StructDef, Type,
+    AssignTarget, CompClause, EnumDef, Expr, ExprKind, FStrPart, FStrSpecPart, Func, MatchCase,
+    Param, Pattern, Stmt, StmtKind, StructDef, Type,
 };
 use crate::diag::Span;
 use crate::resolve::ResolvedModule;
@@ -39,19 +39,32 @@ pub(super) enum NsMode<'m> {
     },
 }
 
-/// `target` names a namespace member access base when it is a bare, non-local variable that a
-/// whole-module import bound.
+/// `target` names a namespace member access base when it is a non-local name/path bound by a
+/// whole-module import. Single-segment (`util`) and dotted chains (`pkg.util`) are both accepted;
+/// the full dotted path is the binding key for unaliased dotted imports.
 pub(super) fn ns_member_of(
     target: &Expr,
     locals: &BTreeSet<String>,
     bindings: &BTreeMap<String, (usize, Span, Vec<String>)>,
 ) -> Option<String> {
-    if let ExprKind::Var(name) = &target.kind {
-        if !locals.contains(name.as_str()) && bindings.contains_key(name) {
-            return Some(name.clone());
+    fn path_of(expr: &Expr, locals: &BTreeSet<String>) -> Option<String> {
+        match &expr.kind {
+            ExprKind::Var(name) if !locals.contains(name.as_str()) => Some(name.clone()),
+            ExprKind::Field { target, field } => {
+                let base = path_of(target, locals)?;
+                Some(format!("{base}.{field}"))
+            }
+            _ => None,
         }
     }
-    None
+    let path = path_of(target, locals)?;
+    bindings.contains_key(&path).then_some(path)
+}
+
+/// The synthetic local binding created for member `member` of namespace `ns`. Dots in a
+/// dotted-module namespace become `__` so the result stays a valid identifier.
+pub(super) fn ns_member_alias(ns: &str, member: &str) -> String {
+    format!("{}__{member}", ns.replace('.', "__"))
 }
 
 /// The names a module binds as whole-module namespaces (for Detect mode while grafting).
@@ -61,7 +74,10 @@ pub(super) fn ns_binding_names(module: &ResolvedModule) -> BTreeSet<String> {
         .imports
         .iter()
         .filter(|decl| decl.names.is_none())
-        .map(|decl| decl.alias.clone().unwrap_or_else(|| decl.path[0].clone()))
+        .map(|decl| match &decl.alias {
+            Some(alias) => alias.clone(),
+            None => decl.path.join("."),
+        })
         .collect()
 }
 
@@ -110,6 +126,26 @@ pub(super) fn walk_stmt(
                 walk_type(ty, alias, deps);
             }
             walk_expr(value, alias, deps, locals, ns);
+        }
+        StmtKind::LocalFunc(f) => {
+            let mut inner_locals = collect_locals(f);
+            inner_locals.extend(locals.iter().cloned());
+            for param in &mut f.params {
+                walk_type(&mut param.ty, alias, deps);
+                if let Some(d) = &mut param.default {
+                    walk_expr(d, alias, deps, locals, ns);
+                }
+            }
+            if let Some(ret) = &mut f.ret {
+                walk_type(ret, alias, deps);
+            }
+            for name in &mut f.globals {
+                if let Some(new) = alias.get(name) {
+                    *name = new.clone();
+                }
+                deps.insert(name.clone());
+            }
+            walk_stmts(&mut f.body, alias, deps, &inner_locals, ns);
         }
         StmtKind::Assign { target, value, .. } => {
             walk_target(target, alias, deps, locals, ns);
@@ -214,6 +250,28 @@ pub(super) fn walk_stmt(
             }
         }
         StmtKind::Region { body } => walk_stmts(body, alias, deps, locals, ns),
+        StmtKind::Try {
+            body,
+            handlers,
+            else_body,
+            finally_body,
+        } => {
+            walk_stmts(body, alias, deps, locals, ns);
+            for h in handlers {
+                walk_stmts(&mut h.body, alias, deps, locals, ns);
+            }
+            if let Some(body) = else_body {
+                walk_stmts(body, alias, deps, locals, ns);
+            }
+            if let Some(body) = finally_body {
+                walk_stmts(body, alias, deps, locals, ns);
+            }
+        }
+        StmtKind::Raise { exc } => {
+            if let Some(exc) = exc {
+                walk_expr(exc, alias, deps, locals, ns);
+            }
+        }
         StmtKind::Assert { cond, msg } => {
             walk_expr(cond, alias, deps, locals, ns);
             if let Some(msg) = msg {
@@ -328,7 +386,7 @@ pub(super) fn walk_expr(
             };
             if let Some((ns_name, member, span)) = call_swap {
                 members.insert((ns_name.clone(), member.clone()), span);
-                let new_name = format!("{ns_name}__{member}");
+                let new_name = ns_member_alias(&ns_name, &member);
                 let old = std::mem::replace(&mut expr.kind, ExprKind::NoneLit);
                 expr.kind = match old {
                     ExprKind::MethodCall { args, .. } => ExprKind::Call {
@@ -347,7 +405,7 @@ pub(super) fn walk_expr(
             } else if let ExprKind::Field { target, field } = &expr.kind {
                 if let Some(ns_name) = ns_member_of(target, locals, bindings) {
                     members.insert((ns_name.clone(), field.clone()), expr.span);
-                    expr.kind = ExprKind::Var(format!("{ns_name}__{field}"));
+                    expr.kind = ExprKind::Var(ns_member_alias(&ns_name, field));
                 }
             }
         }
@@ -381,7 +439,16 @@ pub(super) fn walk_expr(
                 match part {
                     FStrPart::Lit(_) => {}
                     FStrPart::Expr(e) => walk_expr(e, alias, deps, locals, ns),
-                    FStrPart::Spec { expr, .. } => walk_expr(expr, alias, deps, locals, ns),
+                    FStrPart::Formatted { expr: e, spec, .. } => {
+                        walk_expr(e, alias, deps, locals, ns);
+                        if let Some(sparts) = spec {
+                            for sp in sparts {
+                                if let FStrSpecPart::Expr(se) = sp {
+                                    walk_expr(se, alias, deps, locals, ns);
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -430,12 +497,28 @@ pub(super) fn walk_expr(
             }
             walk_expr(body, alias, deps, locals, ns);
         }
+        ExprKind::Closure {
+            captures,
+            capture_types,
+            params,
+            ret: closure_ret,
+            ..
+        } => {
+            for c in captures {
+                walk_expr(c, alias, deps, locals, ns);
+            }
+            for t in capture_types.iter_mut().chain(params.iter_mut()) {
+                walk_type(t, alias, deps);
+            }
+            walk_type(closure_ret, alias, deps);
+        }
         ExprKind::CompareChain(parts) => {
             for (operand, _) in parts {
                 walk_expr(operand, alias, deps, locals, ns);
             }
         }
         ExprKind::PercentFormat { args, .. } => walk_expr(args, alias, deps, locals, ns),
+        ExprKind::Try { expr } => walk_expr(expr, alias, deps, locals, ns),
         ExprKind::Index { target, index } => {
             walk_expr(target, alias, deps, locals, ns);
             walk_expr(index, alias, deps, locals, ns);
@@ -539,6 +622,7 @@ pub(super) fn walk_expr(
             walk_expr(rhs, alias, deps, locals, ns);
         }
         ExprKind::Unary { expr, .. } => walk_expr(expr, alias, deps, locals, ns),
+        ExprKind::Starred(inner) => walk_expr(inner, alias, deps, locals, ns),
     }
 }
 
@@ -638,14 +722,19 @@ pub(super) fn collect_locals(f: &Func) -> BTreeSet<String> {
 pub(super) fn collect_locals_stmts(stmts: &[Stmt], locals: &mut BTreeSet<String>) {
     for stmt in stmts {
         match &stmt.kind {
+            StmtKind::LocalFunc(f) => {
+                locals.insert(f.name.clone());
+            }
             StmtKind::Let { name, .. } => {
                 locals.insert(name.clone());
             }
-            StmtKind::Assign { target, .. } => {
-                if let AssignTarget::Var(name) = target {
-                    locals.insert(name.clone());
-                }
+            StmtKind::Assign {
+                target: AssignTarget::Var(name),
+                ..
+            } => {
+                locals.insert(name.clone());
             }
+            StmtKind::Assign { .. } => {}
             StmtKind::If {
                 then_body,
                 else_body,
@@ -726,6 +815,26 @@ pub(super) fn collect_locals_stmts(stmts: &[Stmt], locals: &mut BTreeSet<String>
                 }
             }
             StmtKind::Region { body } => collect_locals_stmts(body, locals),
+            StmtKind::Try {
+                body,
+                handlers,
+                else_body,
+                finally_body,
+            } => {
+                collect_locals_stmts(body, locals);
+                for h in handlers {
+                    if let Some(name) = &h.name {
+                        locals.insert(name.clone());
+                    }
+                    collect_locals_stmts(&h.body, locals);
+                }
+                if let Some(eb) = else_body {
+                    collect_locals_stmts(eb, locals);
+                }
+                if let Some(fb) = finally_body {
+                    collect_locals_stmts(fb, locals);
+                }
+            }
             _ => {}
         }
         for expr in stmt_exprs(stmt) {
@@ -764,14 +873,26 @@ pub(super) fn collect_locals_expr(expr: &Expr, locals: &mut BTreeSet<String>) {
 /// its own precise recursion; this only needs to find binding forms).
 pub(super) fn child_exprs(expr: &Expr) -> Vec<&Expr> {
     match &expr.kind {
-        ExprKind::FString(parts) => parts
-            .iter()
-            .filter_map(|p| match p {
-                FStrPart::Lit(_) => None,
-                FStrPart::Expr(e) => Some(e),
-                FStrPart::Spec { expr, .. } => Some(expr),
-            })
-            .collect(),
+        ExprKind::FString(parts) => {
+            let mut out: Vec<&Expr> = Vec::new();
+            for p in parts {
+                match p {
+                    FStrPart::Lit(_) => {}
+                    FStrPart::Expr(e) => out.push(e),
+                    FStrPart::Formatted { expr, spec, .. } => {
+                        out.push(expr);
+                        if let Some(sparts) = spec {
+                            for sp in sparts {
+                                if let FStrSpecPart::Expr(se) = sp {
+                                    out.push(se);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            out
+        }
         ExprKind::ArrayLit(items) | ExprKind::SetLit(items) | ExprKind::TupleLit(items) => {
             items.iter().collect()
         }
@@ -796,6 +917,7 @@ pub(super) fn child_exprs(expr: &Expr) -> Vec<&Expr> {
             out
         }
         ExprKind::Lambda { body, .. } => vec![body],
+        ExprKind::Closure { captures, .. } => captures.iter().collect(),
         ExprKind::CompareChain(parts) => parts.iter().map(|(e, _)| &**e).collect(),
         ExprKind::PercentFormat { args, .. } => vec![args],
         ExprKind::Index { target, index } => vec![target, index],
@@ -862,6 +984,11 @@ pub(super) fn child_exprs(expr: &Expr) -> Vec<&Expr> {
 pub(super) fn stmt_exprs(stmt: &Stmt) -> Vec<&Expr> {
     match &stmt.kind {
         StmtKind::Let { value, .. } => vec![value],
+        StmtKind::LocalFunc(f) => f
+            .params
+            .iter()
+            .filter_map(|p| p.default.as_ref())
+            .collect(),
         StmtKind::Assign { target, value, .. } => {
             let mut out = vec![value];
             match target {
@@ -985,6 +1112,27 @@ pub(super) fn stmt_exprs(stmt: &Stmt) -> Vec<&Expr> {
             out
         }
         StmtKind::Region { body } => body.iter().flat_map(stmt_exprs).collect(),
+        StmtKind::Try {
+            body,
+            handlers,
+            else_body,
+            finally_body,
+        } => {
+            let mut out: Vec<&Expr> = Vec::new();
+            for s in body {
+                out.extend(stmt_exprs(s));
+            }
+            for h in handlers {
+                for s in &h.body {
+                    out.extend(stmt_exprs(s));
+                }
+            }
+            for s in else_body.iter().flatten().chain(finally_body.iter().flatten()) {
+                out.extend(stmt_exprs(s));
+            }
+            out
+        }
+        StmtKind::Raise { exc } => exc.iter().collect(),
         StmtKind::Assert { cond, msg } => {
             let mut out = vec![cond];
             out.extend(msg.iter());
@@ -1033,7 +1181,10 @@ pub(super) fn params_layout_eq(a: &[Param], b: &[Param]) -> bool {
 
 /// Same fields in the same order with the same types: the same `%ArchxStruct_*` layout.
 pub(super) fn struct_layout_eq(a: &StructDef, b: &StructDef) -> bool {
-    a.type_params == b.type_params && params_layout_eq(&a.fields, &b.fields)
+    a.type_params == b.type_params
+        && a.bases == b.bases
+        && a.is_class == b.is_class
+        && params_layout_eq(&a.fields, &b.fields)
 }
 
 pub(super) fn enum_layout_eq(a: &EnumDef, b: &EnumDef) -> bool {
