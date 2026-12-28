@@ -51,12 +51,15 @@ runtime failure is reported.
 
 ## How a divergence is decided
 
-All of them live in one table, `ROWS` in `src/dialect_rules.rs`. Nothing in the backend tests the
-dialect enum directly: a consumer asks the table for a row's value. That is why `print(True)` and an
-f-string cannot disagree, and why this document is generated from the same rows the compiler reads.
+The user-visible decisions in this table live in `ROWS` in `src/dialect_rules.rs`; a consumer asks the
+table for a row's value. That is why `print(True)` and an f-string cannot disagree, and why this
+document is generated from the same rows the compiler reads. Some parser/codegen feature gates still
+test the dialect enum directly (for things like native-only `Result`/`extern "C"` and compat
+exceptions); migrating those checks onto table rows is part of the remaining AX-016 work.
 
-A row marked **planned** is part of the intended contract but not implemented yet; it is also listed in
-[`LIMITATIONS.md`](LIMITATIONS.md). A row marked **enforced** is implemented and covered by a test.
+A row marked **planned** is part of the intended contract but not implemented yet; it is tracked in the
+v1 backlog/tracker rather than in the generated conformance-limitations list. A row marked **enforced**
+is implemented and covered by a test.
 
 ## The matrix
 
@@ -76,9 +79,10 @@ def binary() -> Path:
 
 
 def render() -> str:
-    listing = subprocess.run(
-        [str(binary()), "--dialect-matrix"], capture_output=True, text=True, check=True
+    raw = subprocess.run(
+        [str(binary()), "--dialect-matrix"], capture_output=True, check=True
     ).stdout
+    listing = raw.decode("utf-8")
     # Drop the CLI's own title lines; the document supplies its own framing.
     lines = [
         line
@@ -109,7 +113,7 @@ def main() -> int:
     args = parser.parse_args()
 
     expected = render()
-    current = DOC.read_text() if DOC.is_file() else ""
+    current = DOC.read_text(encoding="utf-8") if DOC.is_file() else ""
 
     if args.check:
         if current == expected:
@@ -119,7 +123,7 @@ def main() -> int:
         return 1
 
     if current != expected:
-        DOC.write_text(expected)
+        DOC.write_text(expected, encoding="utf-8", newline="\n")
         print("docs/DIALECTS.md regenerated")
     else:
         print("docs/DIALECTS.md already up to date")

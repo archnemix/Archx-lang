@@ -105,7 +105,7 @@ def main() -> int:
     args = parser.parse_args()
 
     expected = render()
-    current = DOC.read_text() if DOC.is_file() else ""
+    current = DOC.read_text(encoding="utf-8") if DOC.is_file() else ""
 
     if args.check:
         if current == expected:
@@ -115,7 +115,7 @@ def main() -> int:
         return 1
 
     if current != expected:
-        DOC.write_text(expected)
+        DOC.write_text(expected, encoding="utf-8", newline="\n")
         print("docs/ERROR_CODES.md regenerated")
     else:
         print("docs/ERROR_CODES.md already up to date")

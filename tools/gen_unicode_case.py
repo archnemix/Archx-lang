@@ -140,12 +140,12 @@ def render():
 def main():
     text = render()
     if "--check" in sys.argv:
-        if OUT.exists() and OUT.read_text() == text:
+        if OUT.exists() and OUT.read_text(encoding="utf-8") == text:
             print("src/codegen/unicode_case.rs is up to date")
             return
         print("src/codegen/unicode_case.rs is stale — run tools/gen_unicode_case.py")
         sys.exit(1)
-    OUT.write_text(text)
+    OUT.write_text(text, encoding="utf-8")
     upper_r, upper_s = build("upper")
     lower_r, lower_s = build("lower")
     print(

@@ -61,7 +61,7 @@ def parse_backlog() -> tuple[dict[str, dict], list[tuple[str, str]]]:
     phase = "P0"
     current: dict | None = None
 
-    for raw in BACKLOG.read_text().splitlines():
+    for raw in BACKLOG.read_text(encoding="utf-8").splitlines():
         line = raw.rstrip()
         if m := re.match(r"^### (P\d) — ", line):
             phase = m.group(1)
@@ -88,7 +88,7 @@ def parse_backlog() -> tuple[dict[str, dict], list[tuple[str, str]]]:
 
 def main() -> int:
     items, order = parse_backlog()
-    status = json.loads(STATUS.read_text()) if STATUS.exists() else {}
+    status = json.loads(STATUS.read_text(encoding="utf-8")) if STATUS.exists() else {}
 
     missing = [i for i in ORDER if i not in items]
     if missing:
@@ -174,12 +174,12 @@ def main() -> int:
 
     rendered = "\n".join(out) + "\n"
     if "--check" in sys.argv:
-        if not OUTPUT.exists() or OUTPUT.read_text() != rendered:
+        if not OUTPUT.exists() or OUTPUT.read_text(encoding="utf-8") != rendered:
             print("error: docs/V1_Tracker.md is out of date; run tools/gen_tracker.py", file=sys.stderr)
             return 1
         print("docs/V1_Tracker.md is up to date")
         return 0
-    OUTPUT.write_text(rendered)
+    OUTPUT.write_bytes(rendered.encode("utf-8"))
     print(f"wrote {OUTPUT.relative_to(ROOT)} — {counts['done']}/{len(ORDER)} complete")
     return 0
 

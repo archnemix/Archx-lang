@@ -41,7 +41,7 @@ def main() -> int:
     diagnostics = count_tests(ROOT / "tests", "error_codes")
     total = unit + cli + conformance + diagnostics
 
-    readme = README.read_text()
+    readme = README.read_text(encoding="utf-8")
     match = CLAIM.search(readme)
     if not match:
         print("README no longer states the test count in `N automated tests (U unit + C CLI)` form", file=sys.stderr)
