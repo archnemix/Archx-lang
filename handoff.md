@@ -3,7 +3,8 @@
 Handoff date: 2026-12-28
 Branch: `arena/fc59159e-archx-lang`
 Remote: `origin` = `https://github.com/archnemix/Archx-lang.git`
-Current local HEAD before this handoff commit: `6bbe23a` (all work below is committed locally and pushed after this file was added).
+Current local HEAD before this handoff commit: `6bbe23a`, plus the handoff commit and a follow-up README benchmark-sync commit.
+Remote sync state: the branch `arena/fc59159e-archx-lang` was updated through the GitHub connector (no direct `git push`) as 10 sequential commits on top of remote commit `52cfedc` ("ci: update Linux/macOS/Windows logs and test history for 12da064"), ending at remote tree/head `d8e90fe260e8d5cd759e8f38310f0ba87ecae8d4` (before the final handoff-update commit). **Local and remote commit histories differ** (local has the original feature commits; remote has the connector sync commits with the same file content plus the remote CI-only updates to 13 CI log/test-history/base64 files). Do not force-push local history over the remote branch; if syncing again with git, fetch/rebase carefully or continue using the connector. `README.md` benchmark numbers and `ci/out/benchmarks.txt` were aligned to remote CI commit `52cfedc`.
 
 > **Important repo rules for the next agent**
 > - Do **not** commit `opencode.jsonc` (untracked local harness config). It is intentionally left untracked.
@@ -99,7 +100,7 @@ Status is tracked in `docs/backlog/status.json` and rendered into `docs/V1_Track
 
 ## 4. Repo state / worktrees / agents
 
-- Current checked-out branch: `arena/fc59159e-archx-lang` (tracks `origin/arena/fc59159e-archx-lang`, was ahead 41 commits before the handoff commit and push).
+- Current checked-out branch: `arena/fc59159e-archx-lang`. Refs: local HEAD is the full feature history (`8a057f8` plus handoff updates); remote `origin/arena/fc59159e-archx-lang` is at the connector-synced tree (`d8e90fe260e8d5cd759e8f38310f0ba87ecae8d4` plus final handoff update). Local git ref `origin/arena/fc59159e-archx-lang` is stale (`12da064`); remote moved to `52cfedc` via GitHub CI before the connector sync. Do not force-push local over remote; use the connector or merge remote CI commits first.
 - Remote: `origin https://github.com/archnemix/Archx-lang.git`.
 - Untracked only: `opencode.jsonc` (do not commit).
 - Local temporary worktrees/branches still exist for historical builders under `%TEMP%\archx-wt-*` (ax051, ax052, ax090, ax094, ax097, ax098, ax102, ax114, ax115, ax119 etc.). All changes were cherry-picked into the branch above; these worktrees are stale/redundant and can be removed with `git worktree remove --force ...` after confirming no local-only commits remain. The `ax114-spec` worktree was reset to `c9882aa` and untouched because its agent sessions were rate-limited/cancelled; AX-114 was completed directly in main. `ax119-third-party` old worktree has partial work; final AX-119 commit is `a044b02` plus `6bbe23a`.
