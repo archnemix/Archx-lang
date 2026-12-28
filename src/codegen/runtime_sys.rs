@@ -29,7 +29,7 @@ impl Codegen {
         out.push_str("declare ptr @getenv(ptr nocapture) nounwind\n");
         // `setenv`/`unsetenv` are POSIX; the MSVC/MinGW CRT has neither, so on Windows the
         // runtime routes through `_putenv_s` (set) and `_putenv("NAME=")` (unset) instead.
-        if cfg!(windows) {
+        if self.target.is_windows() {
             out.push_str("declare i32 @_putenv_s(ptr nocapture, ptr nocapture) nounwind\n");
             out.push_str("declare i32 @_putenv(ptr nocapture) nounwind\n");
         } else {
@@ -125,8 +125,8 @@ store:
   %vcap_next = phi i64 [ %vcap, %emit ], [ %ncap, %gmalloc ], [ %ncap, %grealloc ]
   %ep = getelementptr inbounds %ArchxStr, ptr %vptr_next, i64 %vlen
   store %ArchxStr %elem, ptr %ep, align 8
-  %vlen_next = add nuw nsw i64 %vlen, 1
-  %inext = add nuw nsw i64 %i, 1
+  %vlen_next = add nuw nsw i64 %vlen, 1 ; archx.proof kind=loop-bound value=%vlen_next site=runtime detail=argv loop index i < argc and result length vlen under live allocation; increments fit i64
+  %inext = add nuw nsw i64 %i, 1 ; archx.proof kind=loop-bound value=%inext site=runtime detail=argv loop index i < argc and result length vlen under live allocation; increments fit i64
   br label %loop
 done:
   %r0 = insertvalue %ArchxVec undef, i64 %vlen, 0
@@ -145,7 +145,7 @@ done:
         // zero-length garbage). The short-string copy therefore goes to a tiny heap scratch
         // block; long strings already expose their heap data pointer.
         out.push_str(
-            r#"define fastcc { ptr, i64 } @__archx_sys_str_parts(%ArchxStr %s) {
+            r#"define fastcc { ptr, i64 } @__archx_sys_str_parts(%ArchxStr %s, ptr %scratch) {
 entry:
   %w0 = extractvalue %ArchxStr %s, 0
   %w1 = extractvalue %ArchxStr %s, 1
@@ -153,14 +153,10 @@ entry:
   %short = icmp ule i64 %len, 12
   br i1 %short, label %mat_s, label %mat_l
 mat_s:
-  ; Copy both SSO words into a heap block and point at the inline data (offset 4). The block is
-  ; intentionally not freed: it lives only until the next libc call, and `getenv`/`setenv` are
-  ; not hot loops — correctness here is worth more than reclaiming 16 bytes per lookup.
-  %tmp = call noalias ptr @malloc(i64 16)
-  store i64 %w0, ptr %tmp, align 8
-  %t8 = getelementptr inbounds i8, ptr %tmp, i64 8
+  store i64 %w0, ptr %scratch, align 8
+  %t8 = getelementptr inbounds i8, ptr %scratch, i64 8
   store i64 %w1, ptr %t8, align 8
-  %data4 = getelementptr inbounds i8, ptr %tmp, i64 4
+  %data4 = getelementptr inbounds i8, ptr %scratch, i64 4
   br label %done
 mat_l:
   %raw = and i64 %w1, -4
@@ -184,7 +180,8 @@ done:
             r#"define fastcc %ArchxStr @__archx_sys_env_get(%ArchxStr %name) {
 entry:
   %buf = alloca [4096 x i8], align 1
-  %parts = call fastcc { ptr, i64 } @__archx_sys_str_parts(%ArchxStr %name)
+  %sp = alloca [16 x i8], align 8
+  %parts = call fastcc { ptr, i64 } @__archx_sys_str_parts(%ArchxStr %name, ptr %sp)
   %np = extractvalue { ptr, i64 } %parts, 0
   %nl = extractvalue { ptr, i64 } %parts, 1
   %fits = icmp ult i64 %nl, 4096
@@ -209,7 +206,8 @@ empty:
 define fastcc i64 @__archx_sys_env_has(%ArchxStr %name) {
 entry:
   %buf = alloca [4096 x i8], align 1
-  %parts = call fastcc { ptr, i64 } @__archx_sys_str_parts(%ArchxStr %name)
+  %sp = alloca [16 x i8], align 8
+  %parts = call fastcc { ptr, i64 } @__archx_sys_str_parts(%ArchxStr %name, ptr %sp)
   %np = extractvalue { ptr, i64 } %parts, 0
   %nl = extractvalue { ptr, i64 } %parts, 1
   %fits = icmp ult i64 %nl, 4096
@@ -233,17 +231,23 @@ no:
         // POSIX, `setenv`/`unsetenv` carry an explicit overwrite flag and a distinct unset; on
         // Windows the CRT only offers `_putenv_s` (set) and `_putenv("NAME=")` (remove), so the
         // overwrite flag is dropped (the wrapper always passes `true`) and unset builds the
-        // `NAME=` form by appending `=\0` to the name buffer.
-        if cfg!(windows) {
+        // `NAME=` form by appending `=\0` to the name buffer. Documented Windows divergence
+        // (AX-037): `_putenv_s(name, "")` removes the variable rather than storing an empty
+        // value, so `std.sys.setenv(name, "")` unsets `name` on Windows (POSIX keeps it set,
+        // empty). The stdlib docstring states this; a non-empty sentinel is required to
+        // distinguish set-empty from unset portably.
+        if self.target.is_windows() {
             out.push_str(
                 r#"define fastcc i64 @__archx_sys_env_set(%ArchxStr %name, %ArchxStr %value, i1 %overwrite) {
 entry:
   %nbuf = alloca [4096 x i8], align 1
   %vbuf = alloca [8192 x i8], align 1
-  %nparts = call fastcc { ptr, i64 } @__archx_sys_str_parts(%ArchxStr %name)
+  %nsp = alloca [16 x i8], align 8
+  %vsp = alloca [16 x i8], align 8
+  %nparts = call fastcc { ptr, i64 } @__archx_sys_str_parts(%ArchxStr %name, ptr %nsp)
   %np = extractvalue { ptr, i64 } %nparts, 0
   %nl = extractvalue { ptr, i64 } %nparts, 1
-  %vparts = call fastcc { ptr, i64 } @__archx_sys_str_parts(%ArchxStr %value)
+  %vparts = call fastcc { ptr, i64 } @__archx_sys_str_parts(%ArchxStr %value, ptr %vsp)
   %vp = extractvalue { ptr, i64 } %vparts, 0
   %vl = extractvalue { ptr, i64 } %vparts, 1
   %nok = icmp ult i64 %nl, 4096
@@ -267,7 +271,8 @@ fail:
 define fastcc i64 @__archx_sys_env_unset(%ArchxStr %name) {
 entry:
   %nbuf = alloca [4097 x i8], align 1
-  %nparts = call fastcc { ptr, i64 } @__archx_sys_str_parts(%ArchxStr %name)
+  %nsp = alloca [16 x i8], align 8
+  %nparts = call fastcc { ptr, i64 } @__archx_sys_str_parts(%ArchxStr %name, ptr %nsp)
   %np = extractvalue { ptr, i64 } %nparts, 0
   %nl = extractvalue { ptr, i64 } %nparts, 1
   %nok = icmp ult i64 %nl, 4096
@@ -295,10 +300,12 @@ fail:
 entry:
   %nbuf = alloca [4096 x i8], align 1
   %vbuf = alloca [8192 x i8], align 1
-  %nparts = call fastcc { ptr, i64 } @__archx_sys_str_parts(%ArchxStr %name)
+  %nsp = alloca [16 x i8], align 8
+  %vsp = alloca [16 x i8], align 8
+  %nparts = call fastcc { ptr, i64 } @__archx_sys_str_parts(%ArchxStr %name, ptr %nsp)
   %np = extractvalue { ptr, i64 } %nparts, 0
   %nl = extractvalue { ptr, i64 } %nparts, 1
-  %vparts = call fastcc { ptr, i64 } @__archx_sys_str_parts(%ArchxStr %value)
+  %vparts = call fastcc { ptr, i64 } @__archx_sys_str_parts(%ArchxStr %value, ptr %vsp)
   %vp = extractvalue { ptr, i64 } %vparts, 0
   %vl = extractvalue { ptr, i64 } %vparts, 1
   %nok = icmp ult i64 %nl, 4096
@@ -323,7 +330,8 @@ fail:
 define fastcc i64 @__archx_sys_env_unset(%ArchxStr %name) {
 entry:
   %nbuf = alloca [4096 x i8], align 1
-  %nparts = call fastcc { ptr, i64 } @__archx_sys_str_parts(%ArchxStr %name)
+  %nsp = alloca [16 x i8], align 8
+  %nparts = call fastcc { ptr, i64 } @__archx_sys_str_parts(%ArchxStr %name, ptr %nsp)
   %np = extractvalue { ptr, i64 } %nparts, 0
   %nl = extractvalue { ptr, i64 } %nparts, 1
   %nok = icmp ult i64 %nl, 4096
@@ -362,17 +370,9 @@ entry:
 "#,
         );
 
-        // Platform, chosen by the *compiler's* cfg so a cross-compiled module reports its target
-        // consistently. Emitted as a global constant the wrapper reads.
-        let platform = if cfg!(target_os = "windows") {
-            "windows"
-        } else if cfg!(target_os = "macos") {
-            "macos"
-        } else if cfg!(target_os = "linux") {
-            "linux"
-        } else {
-            "unknown"
-        };
+        // Platform, chosen by the selected `--target` so a cross-compiled module reports its
+        // target consistently. Emitted as a global constant the wrapper reads.
+        let platform = self.target.platform_name();
         let plen = platform.len();
         out.push_str(&format!(
             "@__archx_sys_platform_bytes = private constant [{plen} x i8] c\"{platform}\"\n\n"

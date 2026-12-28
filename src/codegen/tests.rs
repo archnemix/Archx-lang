@@ -325,6 +325,85 @@ func main():
     }
 
     #[test]
+    fn bounded_loop_proofs_are_attached_to_ir_and_metadata() {
+        // AX-068: the `sum_squares` multiply is proven no-overflow with an exact interval
+        // witness; the loop-bound array access elides its check with a loop-bound proof. Both
+        // citations are inline on the IR value/check and mirrored in `!archx.proofs`.
+        let src = "\
+fn sum_squares(n: int) -> int:
+    acc = 0
+    for i in 0..1000:
+        acc = acc + i * i
+    return acc
+
+fn total(xs: list[int]) -> int:
+    s = 0
+    for i in 0..len(xs):
+        s = s + xs[i]
+    return s
+
+fn main() -> int:
+    a = [1, 2, 3]
+    print(sum_squares(10), total(a), a[2])
+    return 0
+";
+        let ir = lower_src(src).unwrap();
+        let mul_line = ir
+            .lines()
+            .find(|line| line.contains("mul nsw i64"))
+            .unwrap_or_else(|| panic!("no proven mul in:\n{ir}"));
+        assert!(
+            mul_line.contains("archx.proof kind=no-overflow")
+                && mul_line.contains("detail=*: [0, 999] * [0, 999]"),
+            "bounded multiply must cite a no-overflow proof with its range witness:\n{mul_line}\n{ir}"
+        );
+        assert!(
+            ir.contains("site=bounds-elided")
+                && ir.contains("archx.proof kind=loop-bound value=bounds:xs[i] site=bounds-elided"),
+            "loop-bound array access must cite a loop-bound proof:\n{ir}"
+        );
+        assert!(
+            ir.contains("archx.proof kind=range value=bounds:a[2] site=bounds-elided"),
+            "constant in-range index must cite a range proof:\n{ir}"
+        );
+        assert!(ir.contains("!archx.proofs = !{"), "missing proof metadata:\n{ir}");
+        assert!(ir.contains("!\"kind\", !\"no-overflow\""), "missing no-overflow metadata:\n{ir}");
+        for line in ir.lines() {
+            let code = line.split(';').next().unwrap_or("");
+            if code.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').any(|t| t == "nsw" || t == "nuw") {
+                assert!(
+                    line.contains("archx.proof"),
+                    "unproven flagged instruction escaped the audit:\n{line}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn safety_opt_out_is_marked_separately_from_proofs() {
+        // AX-022 trade must remain auditable but is never mislabelled as a proof (AX-068).
+        let src = "\
+@archx.unsafe(\"caller guarantees i < len(xs)\")
+@archx.boundscheck(False)
+fn get(xs: list[int], i: int) -> int:
+    return xs[i]
+
+fn main() -> int:
+    let a = [1, 2, 3]
+    print(get(a, 1))
+    return 0
+";
+        let ir = lower_src(src).unwrap();
+        assert!(ir.contains("; archx.optout rule=boundscheck"), "{ir}");
+        assert!(ir.contains("archx.safety_optouts\", !\"boundscheck\""), "{ir}");
+        let get_chunk = fn_ir(&ir, "get");
+        assert!(
+            !get_chunk.contains("site=bounds-elided"),
+            "an unsafe opt-out must not be reported as a compiled proof:\n{get_chunk}"
+        );
+    }
+
+    #[test]
     fn bounds_check_emitted_for_unproven_dynamic_index() {
         let src = "\
 func get_at(xs: [int], k: int) -> int:
@@ -458,7 +537,7 @@ const RUNTIME_CORPUS: [(&str, &str); 9] = [
     ),
     (
         "comprehensions_sort_zip_generics",
-        "def ident[T](x: T) -> T:\n    return x\n\nfunc main():\n    let squares = [x * x for x in range(6) if x % 2 == 0]\n    let total = sum(x * 2 for x in range(4))\n    let pairs = zip([1, 2], [3, 4])\n    print(squares, total, len(pairs), ident(7))\n",
+        "def ident[T](x: T) -> T:\n    return x\n\nfunc main():\n    let squares = [x * x for x in range(6) if x % 2 == 0]\n    let total = sum(x * 2 for x in range(4))\n    let pairs = 0\n    for a, b in zip([1, 2], [3, 4]):\n        pairs += a + b\n    print(squares, total, pairs, ident(7))\n",
     ),
     (
         "input_and_errors",
@@ -649,4 +728,96 @@ fn source_filename_names_the_module_and_escapes_safely() {
     assert!(escaped.contains(r#"source_filename = "odd\22name\5Cx.archx.lang""#));
     // Omitting the name leaves the module unchanged, so `lower` keeps its old output.
     assert!(!lower(&prog).unwrap().contains("source_filename"));
+}
+
+// ============================================================================
+// AX-094: escape-analysis-driven stack/region promotion
+// ============================================================================
+
+#[test]
+fn ax094_stack_promotes_non_escaping_fixed_list() {
+    let src = "\
+func main():
+    let xs = [1, 2, 3, 4]
+    xs[1] += 5
+    let total = 0
+    for x in xs:
+        total += x
+    print(xs, len(xs), total)
+";
+    let ir = lower_src(src).unwrap();
+    assert!(ir.contains("site=stack-promote"), "expected stack-promote proof:\n{ir}");
+    assert!(ir.contains("alloca ["), "expected stack buffer alloca:\n{ir}");
+    let main = ir.split("define private fastcc void @archx_region_release_from").next().unwrap_or(&ir);
+    assert!(!main.contains("@malloc("), "stack-promoted list must not call malloc:\n{main}");
+    assert!(!main.contains("@free("), "stack-promoted list must not call free:\n{main}");
+}
+
+#[test]
+fn ax094_escaping_list_stays_on_heap() {
+    let src = "\
+struct Box:
+    xs: [int]
+
+func make() -> [int]:
+    let xs = [1, 2, 3]
+    return xs
+
+func main():
+    let ys = make()
+    let box = Box(ys)
+    print(box.xs[0], ys[1])
+";
+    let ir = lower_src(src).unwrap();
+    assert!(
+        !ir.contains("site=stack-promote") && !ir.contains("site=region-promote"),
+        "escaping lists must not be stack/region promoted:\n{ir}"
+    );
+    assert!(ir.contains("@malloc("), "escaping list must keep its heap allocation:\n{ir}");
+}
+
+#[test]
+fn ax094_region_promotes_dynamic_list_and_string_with_return_proof() {
+    let src = "\
+func work(n: int) -> int:
+    let xs = [0; n]
+    let label = \"packet_prefix_long_\" + str(n)
+    let up = label.upper()
+    return len(xs) + len(up)
+
+func make(n: int) -> str:
+    region:
+        let body = \"region_body_payload_\" + str(n)
+        return body + \"_tail_long_enough\"
+    return \"\"
+
+func main():
+    print(work(10), len(make(9)))
+";
+    let ir = lower_src(src).unwrap();
+    assert!(ir.contains("site=region-promote"), "expected region-promote proof:\n{ir}");
+    assert!(ir.contains("site=return-promote"), "expected return-promote proof:\n{ir}");
+    let work_start = ir.find("ax094_fn_8_test_4_work").or_else(|| ir.find("_4_work")).unwrap_or(0);
+    let work = &ir[work_start..];
+    let helper = work.find("define private").unwrap_or(work.len());
+    let work_fn = &work[..helper];
+    assert!(!work_fn.contains("@malloc("), "region-promoted initializer must not call malloc:\n{work_fn}");
+}
+
+#[test]
+fn ax094_compat_loop_list_uses_stack_storage() {
+    let src = "\
+def main():
+    total = 0
+    for i in range(100):
+        xs = [i, i + 1, i + 2]
+        xs[1] += 5
+        total += xs[0] + xs[1] + xs[2]
+    print(total)
+main()
+";
+    let ir = lower_src_dialect(src, crate::dialect::Dialect::Compat).unwrap();
+    assert!(ir.contains("site=stack-promote"), "compat non-escaping loop list should use stack:\n{ir}");
+    let user = ir.split("define private").next().unwrap_or(&ir);
+    assert!(!user.contains("@malloc("), "compat stack-list path should not call malloc:\n{user}");
 }

@@ -86,11 +86,12 @@ pub(super) fn stmt_escapes_soa(
             expr_escapes_soa(value, var, mutating_methods)
         }
         StmtKind::Expr(e) | StmtKind::Return(Some(e)) => expr_escapes_soa(e, var, mutating_methods),
+        StmtKind::LocalFunc(_) => false,
         StmtKind::Assert { cond, msg } => {
             expr_escapes_soa(cond, var, mutating_methods)
                 || msg
                     .as_ref()
-                    .map_or(false, |m| expr_escapes_soa(m, var, mutating_methods))
+                    .is_some_and(|m| expr_escapes_soa(m, var, mutating_methods))
         }
         // `del x` frees the value and `global x` only names a module constant; neither lets SoA
         // planes escape.
@@ -109,7 +110,7 @@ pub(super) fn stmt_escapes_soa(
                 || var_escapes_soa(then_body, var, mutating_methods)
                 || else_body
                     .as_ref()
-                    .map_or(false, |b| var_escapes_soa(b, var, mutating_methods))
+                    .is_some_and(|b| var_escapes_soa(b, var, mutating_methods))
         }
         StmtKind::While {
             cond,
@@ -134,11 +135,11 @@ pub(super) fn stmt_escapes_soa(
                 || expr_escapes_soa(end, var, mutating_methods)
                 || step
                     .as_ref()
-                    .map_or(false, |se| expr_escapes_soa(se, var, mutating_methods))
+                    .is_some_and(|se| expr_escapes_soa(se, var, mutating_methods))
                 || var_escapes_soa(body, var, mutating_methods)
                 || else_body
                     .as_ref()
-                    .map_or(false, |b| var_escapes_soa(b, var, mutating_methods))
+                    .is_some_and(|b| var_escapes_soa(b, var, mutating_methods))
         }
         StmtKind::ForEach {
             iter,
@@ -151,7 +152,7 @@ pub(super) fn stmt_escapes_soa(
                 || var_escapes_soa(body, var, mutating_methods)
                 || else_body
                     .as_ref()
-                    .map_or(false, |b| var_escapes_soa(b, var, mutating_methods))
+                    .is_some_and(|b| var_escapes_soa(b, var, mutating_methods))
         }
         StmtKind::ForEnumerate {
             iter, start, body, ..
@@ -160,7 +161,7 @@ pub(super) fn stmt_escapes_soa(
             (!direct && expr_escapes_soa(iter, var, mutating_methods))
                 || start
                     .as_ref()
-                    .map_or(false, |st| expr_escapes_soa(st, var, mutating_methods))
+                    .is_some_and(|st| expr_escapes_soa(st, var, mutating_methods))
                 || var_escapes_soa(body, var, mutating_methods)
         }
         StmtKind::ForDictItems { dict, body, .. } => {
@@ -175,7 +176,7 @@ pub(super) fn stmt_escapes_soa(
                 || cases.iter().any(|c| {
                     c.guard
                         .as_ref()
-                        .map_or(false, |g| expr_escapes_soa(g, var, mutating_methods))
+                        .is_some_and(|g| expr_escapes_soa(g, var, mutating_methods))
                         || var_escapes_soa(&c.body, var, mutating_methods)
                 })
         }
@@ -191,6 +192,26 @@ pub(super) fn stmt_escapes_soa(
                 || var_escapes_soa(body, var, mutating_methods)
         }
         StmtKind::Region { body } => var_escapes_soa(body, var, mutating_methods),
+        StmtKind::Try {
+            body,
+            handlers,
+            else_body,
+            finally_body,
+        } => {
+            var_escapes_soa(body, var, mutating_methods)
+                || handlers
+                    .iter()
+                    .any(|h| var_escapes_soa(&h.body, var, mutating_methods))
+                || else_body
+                    .as_ref()
+                    .is_some_and(|b| var_escapes_soa(b, var, mutating_methods))
+                || finally_body
+                    .as_ref()
+                    .is_some_and(|b| var_escapes_soa(b, var, mutating_methods))
+        }
+        StmtKind::Raise { exc } => exc
+            .as_ref()
+            .is_some_and(|e| expr_escapes_soa(e, var, mutating_methods)),
     }
 }
 
@@ -201,6 +222,7 @@ pub(super) fn expr_escapes_soa(
 ) -> bool {
     match &expr.kind {
         ExprKind::Var(n) => n == var,
+        ExprKind::Try { expr } => expr_escapes_soa(expr, var, mutating_methods),
         ExprKind::CompareChain(operands) => operands
             .iter()
             .any(|(e, _)| expr_escapes_soa(e, var, mutating_methods)),
@@ -219,13 +241,13 @@ pub(super) fn expr_escapes_soa(
             expr_escapes_soa(target, var, mutating_methods)
                 || start
                     .as_ref()
-                    .map_or(false, |e| expr_escapes_soa(e, var, mutating_methods))
+                    .is_some_and(|e| expr_escapes_soa(e, var, mutating_methods))
                 || stop
                     .as_ref()
-                    .map_or(false, |e| expr_escapes_soa(e, var, mutating_methods))
+                    .is_some_and(|e| expr_escapes_soa(e, var, mutating_methods))
                 || step
                     .as_ref()
-                    .map_or(false, |e| expr_escapes_soa(e, var, mutating_methods))
+                    .is_some_and(|e| expr_escapes_soa(e, var, mutating_methods))
         }
         ExprKind::Field { target, .. } => expr_escapes_soa(target, var, mutating_methods),
         ExprKind::MethodCall {
@@ -265,8 +287,15 @@ pub(super) fn expr_escapes_soa(
         }
         ExprKind::FString(parts) => parts.iter().any(|p| match p {
             FStrPart::Lit(_) => false,
-            FStrPart::Expr(e) | FStrPart::Spec { expr: e, .. } => {
+            FStrPart::Expr(e) => expr_escapes_soa(e, var, mutating_methods),
+            FStrPart::Formatted { expr: e, spec, .. } => {
                 expr_escapes_soa(e, var, mutating_methods)
+                    || spec.as_ref().is_some_and(|parts| {
+                        parts.iter().any(|sp| match sp {
+                            FStrSpecPart::Lit(_) => false,
+                            FStrSpecPart::Expr(se) => expr_escapes_soa(se, var, mutating_methods),
+                        })
+                    })
             }
         }),
         ExprKind::IfExpr {
@@ -319,6 +348,10 @@ pub(super) fn expr_escapes_soa(
             }
             expr_escapes_soa(body, var, mutating_methods)
         }
+        ExprKind::Closure { captures, .. } => captures
+            .iter()
+            .any(|c| expr_escapes_soa(c, var, mutating_methods)),
+        ExprKind::Starred(inner) => expr_escapes_soa(inner, var, mutating_methods),
         ExprKind::MethodCallKw {
             target,
             pos_args,

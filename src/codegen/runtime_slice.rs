@@ -4,6 +4,7 @@ use super::*;
 
 impl Codegen {
     pub(super) fn emit_slice_runtime(&self, out: &mut String) {
+        let block_start = out.len();
         out.push_str(
             r#"
 define private fastcc { i64, i64 } @archx_slice_bounds(i64 %len, i64 %start, i1 %has_start, i64 %stop, i1 %has_stop, i64 %step) {
@@ -162,7 +163,7 @@ sloop:
   %ch = load i8, ptr %sp, align 1
   %dp = getelementptr inbounds i8, ptr %buf, i64 %i
   store i8 %ch, ptr %dp, align 1
-  %inext = add nuw nsw i64 %i, 1
+  %inext = add nuw nsw i64 %i, 1 ; archx.proof kind=loop-bound value=%inext site=runtime detail=slice copy loop index i < cnt <= MAX_STR_LEN (2^31-1); i + 1 fits i64
   %curnext = add i64 %cur, %step
   %more = icmp slt i64 %inext, %cnt
   br i1 %more, label %sloop, label %sdone
@@ -173,6 +174,16 @@ sdone:
 }
 "#,
             );
+            if self.is_compat() {
+                let old = "zero_step:\n  call void @archx_zero_step_fail()\n  unreachable";
+                let n = "slice step cannot be zero".len();
+                let new = format!(
+                    "zero_step:\n  call fastcc void @archx_exc_raise_cstr(i64 9, ptr @.exc.msg.slicestep, i64 {n})\n  ret {{ i64, i64 }} zeroinitializer"
+                );
+                let seg = out[block_start..].replacen(old, &new, 1);
+                out.truncate(block_start);
+                out.push_str(&seg);
+            }
         }
     }
 

@@ -121,7 +121,12 @@ no_msg:
         }
         // `strtod` is used both for `float("...")` and for the round-trip probe in the shortest
         // float formatter, so one declaration covers both.
-        if self.used_float_from_str || self.used_print_float || self.used_str_from_float {
+        if self.used_float_from_str
+            || self.used_print_float
+            || self.used_str_from_float
+            || self.used_round_f64
+        {
+            out.push_str("declare i32 @snprintf(ptr, i64, ptr, ...) nounwind\n");
             out.push_str("declare double @strtod(ptr nocapture readonly, ptr nocapture writeonly) nounwind\n");
         }
         if self.used_input {
@@ -215,7 +220,7 @@ sign:
         if self.used_floor_f64 {
             out.push_str("declare double @llvm.floor.f64(double) nounwind readnone speculatable\n");
         }
-        if self.used_fabs_f64 {
+        if self.used_fabs_f64 && !self.used_bigint {
             out.push_str("declare double @llvm.fabs.f64(double) nounwind readnone speculatable\n");
         }
         if self.used_sqrt_f64 {
@@ -223,6 +228,9 @@ sign:
         }
         if self.used_fptosi_sat {
             out.push_str("declare i64 @llvm.fptosi.sat.i64.f64(double) nounwind readnone speculatable\n");
+        }
+        if self.used_int_div_exact && !self.helper_preamble.contains("llvm.ctlz.i64") {
+            out.push_str("declare i64 @llvm.ctlz.i64(i64, i1 immarg) nounwind readnone speculatable willreturn\n");
         }
     }
 }

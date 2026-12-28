@@ -28,12 +28,44 @@ impl Codegen {
     }
 
     pub(super) fn finalize_runtime_flags(&mut self) {
+        // The pad helpers return an owned copy in their fast path (AX-066) so formatted results
+        // have a uniform drop-once ownership contract.
+        if self.used_str_pad
+            || self.used_str_pad_cp
+            || self.referenced_helpers.contains("archx_str_pad")
+            || self.referenced_helpers.contains("archx_str_pad_cp")
+        {
+            self.used_str_clone = true;
+        }
+        // AX-044: `@archx_cstr_from_str` allocates via `malloc`, copies through `memcpy`, and
+        // panics through `@archx_oom_fail`; the borrowed-buffer cleanup frees it.
+        if self.used_cstr_from_str {
+            self.used_malloc = true;
+            self.used_free = true;
+            self.used_memcpy = true;
+            self.used_oom_fail = true;
+            self.used_str_type = true;
+        }
+        // AX-044: `@archx_str_from_cstr` calls `@archx_str_from_slice`, which pulls in the
+        // string allocation infrastructure through `needs_str_from_slice`.
+        if self.used_str_from_cstr {
+            self.used_str_from_slice = true;
+            self.used_malloc = true;
+            self.used_memcpy = true;
+            self.used_oom_fail = true;
+            self.used_str_type = true;
+        }
         if self.used_bigint {
             // Declares only (malloc/free/memcpy are libc prototypes, never dead defines). The
             // *defines* a bigint segment can call get their flags from the referenced-implies-flag
             // derivations below, so a module pays for exactly the helpers it uses (AX-020).
             self.used_malloc = true;
             self.used_free = true;
+            self.used_memcpy = true;
+        }
+        // AX-069: the normalized float formatter copies the scientific-notation result back into
+        // the caller's buffer, and the round helper's formatted snippet uses the normal runtime.
+        if self.used_print_float || self.used_str_from_float || self.used_round_f64 {
             self.used_memcpy = true;
         }
         // Referenced ⇒ defined: flag-gated helpers that an emitted helper body (scanned by the
@@ -75,8 +107,10 @@ impl Codegen {
             self.used_free = true;
             self.used_memcpy = true;
             self.used_oom_fail = true;
-            self.used_bounds_fail = true;
-            self.used_parse_fail = true;
+            if !self.is_compat() {
+                self.used_bounds_fail = true;
+                self.used_parse_fail = true;
+            }
             self.used_str_from_slice = true;
         }
         if self.used_assert_fail || self.used_input {
@@ -84,14 +118,17 @@ impl Codegen {
         }
         if self.used_str_split_sep || self.used_str_replace {
             self.used_str_find = true;
-            self.used_parse_fail = true;
+            if !self.is_compat() {
+                self.used_parse_fail = true;
+            }
         }
         if self.used_str_byte_at {
             self.used_bounds_fail = true;
         }
-        if self.used_int_from_str || self.used_float_from_str {
-            self.used_parse_fail = true;
-        }
+        if (self.used_int_from_str || self.used_float_from_str)
+            && !self.is_compat() {
+                self.used_parse_fail = true;
+            }
         if self.needs_str_from_slice() {
             self.used_malloc = true;
             self.used_memcpy = true;
@@ -159,11 +196,124 @@ impl Codegen {
             self.used_oom_fail = true;
             self.used_str_type = true;
         }
+        // AX-047: exception-helper references contributed by the compat runtime-helper variants
+        // that are emitted as raw IR (not visible to the function-body reference scan), plus the
+        // helper->helper dependency closure for per-helper emission gating (AX-020).
+        if self.dialect == crate::dialect::Dialect::Compat {
+            if self.used_str_cp
+                || self.used_str_replace
+                || self.used_str_split_sep
+                || self.used_slice_rt
+            {
+                self.used_exception_rt = true;
+                self.referenced_helpers.insert("archx_exc_raise_cstr".to_string());
+            }
+            if self.used_int_from_str || self.used_float_from_str {
+                self.used_exception_rt = true;
+                self.referenced_helpers.insert("archx_exc_raise_parse".to_string());
+            }
+        }
+        // AX-060: `type(e)` needs the executable's str builder for the class-name slice.
+        if self.referenced_helpers.contains("archx_exc_type_name") {
+            self.referenced_helpers.insert("archx_str_from_slice".to_string());
+        }
+        let exc_deps: &[(&str, &[&str])] = &[
+            (
+                "archx_exc_raise_cstr",
+                &["archx_str_from_slice", "archx_str_drop", "archx_exc_new"],
+            ),
+            (
+                "archx_exc_raise_parse",
+                &[
+                    "archx_str_from_slice",
+                    "archx_str_concat",
+                    "archx_str_drop",
+                    "archx_exc_new",
+                ],
+            ),
+            ("archx_exc_new", &["archx_str_clone", "archx_oom_fail"]),
+            ("archx_exc_type_name", &["archx_exc_class_name", "archx_str_from_slice"]),
+            ("archx_exc_push_frame", &["archx_oom_fail"]),
+            ("archx_exc_drop", &["archx_str_drop"]),
+            ("archx_exc_to_str", &["archx_str_clone"]),
+            (
+                "archx_exc_print_uncaught",
+                &[
+                    "archx_exc_stderr",
+                    "archx_exc_write_cstr",
+                    "archx_exc_write_str",
+                    "archx_exc_class_name",
+                    "archx_exc_drop",
+                ],
+            ),
+        ];
+        loop {
+            let mut grew = false;
+            for (parent, deps) in exc_deps {
+                if self.referenced_helpers.contains(*parent) {
+                    for dep in *deps {
+                        grew |= self.referenced_helpers.insert((*dep).to_string());
+                    }
+                }
+            }
+            if !grew {
+                break;
+            }
+        }
+        // AX-047: force only the support flags whose defines the referenced exception helpers
+        // actually call; reference-driven gating keeps compat modules free of dead runtime
+        // defines (AX-020).
+        if self.used_exception_rt
+            && self
+                .referenced_helpers
+                .iter()
+                .any(|n| n.starts_with("archx_exc_"))
+        {
+            let refs = &self.referenced_helpers;
+            let uses_str = refs.contains("archx_str_clone")
+                || refs.contains("archx_str_drop")
+                || refs.contains("archx_str_from_slice")
+                || refs.contains("archx_str_concat");
+            if uses_str {
+                self.used_str_type = true;
+            }
+            if uses_str
+                || refs.contains("archx_exc_new")
+                || refs.contains("archx_exc_push_frame")
+            {
+                self.used_malloc = true;
+            }
+            if uses_str || refs.contains("archx_exc_drop") {
+                self.used_free = true;
+            }
+            if refs.contains("archx_str_clone")
+                || refs.contains("archx_str_from_slice")
+                || refs.contains("archx_str_concat")
+            {
+                self.used_memcpy = true;
+            }
+            if refs.contains("archx_oom_fail") {
+                self.used_oom_fail = true;
+            }
+            if refs.contains("archx_str_clone") {
+                self.used_str_clone = true;
+            }
+            if refs.contains("archx_str_drop") {
+                self.used_str_drop = true;
+            }
+            if refs.contains("archx_str_from_slice") {
+                self.used_str_from_slice = true;
+            }
+            if refs.contains("archx_str_concat") {
+                self.used_str_concat = true;
+            }
+        }
     }
 
     pub(super) fn emit_pythonic_runtime_helpers(&self, out: &mut String) {
         self.emit_pythonic_conv_runtime(out);
         self.emit_pythonic_str_method_runtime(out);
         self.emit_pythonic_fail_and_declares(out);
+        self.emit_ffi_runtime(out);
     }
 }

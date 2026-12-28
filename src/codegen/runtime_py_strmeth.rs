@@ -43,14 +43,14 @@ trim_l_chk:
   %lws = or i1 %ls1, %ls2
   br i1 %lws, label %trim_l_ws, label %trim_r
 trim_l_ws:
-  %lo_next = add nuw nsw i64 %lo, 1
+  %lo_next = add nuw nsw i64 %lo, 1 ; archx.proof kind=range value=%lo_next site=runtime detail=trim loop bounds keep 0 <= lo <= hi <= string length <= 2^32-1; +/-1 and hi-lo fit i64
   br label %trim_l
 trim_r:
   %hi = phi i64 [ %len, %trim_l_chk ], [ %hi_prev, %trim_r_ws ]
   %hi_gt = icmp ugt i64 %hi, %lo
   br i1 %hi_gt, label %trim_r_chk, label %ret_empty
 trim_r_chk:
-  %hi_prev = sub nuw nsw i64 %hi, 1
+  %hi_prev = sub nuw nsw i64 %hi, 1 ; archx.proof kind=range value=%hi_prev site=runtime detail=trim loop bounds keep 0 <= lo <= hi <= string length <= 2^32-1; +/-1 and hi-lo fit i64
   %rp_c = getelementptr inbounds i8, ptr %data, i64 %hi_prev
   %rc = load i8, ptr %rp_c, align 1
   %rs1 = icmp eq i8 %rc, 32
@@ -62,7 +62,7 @@ trim_r_ws:
   br label %trim_r
 build:
   %sp = getelementptr inbounds i8, ptr %data, i64 %lo
-  %nlen = sub nuw nsw i64 %hi, %lo
+  %nlen = sub nuw nsw i64 %hi, %lo ; archx.proof kind=range value=%nlen site=runtime detail=trim loop bounds keep 0 <= lo <= hi <= string length <= 2^32-1; +/-1 and hi-lo fit i64
   %res = call fastcc %ArchxStr @archx_str_from_slice(ptr nonnull %sp, i64 %nlen, ptr %reg)
   ret %ArchxStr %res
 ret_empty:
@@ -135,7 +135,7 @@ loop:
   %c2 = select i1 %to_lo, i8 %lo_c, i8 %c1
   %dp = getelementptr inbounds i8, ptr %dst, i64 %i
   store i8 %c2, ptr %dp, align 1
-  %inext = add nuw nsw i64 %i, 1
+  %inext = add nuw nsw i64 %i, 1 ; archx.proof kind=loop-bound value=%inext site=runtime detail=case-conversion loop index i < string length <= 2^32-1; i + 1 fits i64
   %more = icmp ult i64 %inext, %len
   br i1 %more, label %loop, label %finish
 finish:
@@ -259,7 +259,7 @@ mat_bl:
   br label %cmp
 cmp:
   %bptr = phi ptr [ %btmp, %mat_bs ], [ %plp, %mat_bl ]
-  %off = sub nuw nsw i64 %slen, %plen
+  %off = sub nuw nsw i64 %slen, %plen ; archx.proof kind=range value=%off site=runtime detail=prefix length check proves plen <= slen <= 2^32-1; slen - plen is non-negative and fits i64
   %atail = getelementptr inbounds i8, ptr %aptr, i64 %off
   %mc = call i32 @memcmp(ptr nonnull %atail, ptr nonnull %bptr, i64 %plen)
   %eq = icmp eq i32 %mc, 0
@@ -326,7 +326,7 @@ mat_bl:
   br label %loop_pre
 loop_pre:
   %nptr = phi ptr [ %btmp, %mat_bs ], [ %nlp, %mat_bl ]
-  %max_i = sub nuw nsw i64 %hlen, %nlen
+  %max_i = sub nuw nsw i64 %hlen, %nlen ; archx.proof kind=loop-bound value=%max_i site=runtime detail=length comparison proves nlen <= hlen <= 2^32-1; loop i <= max_i <= 2^32-1 and i + 1 fits i64
   %first_b = load i8, ptr %nptr, align 1
   br label %loop
 loop:
@@ -342,7 +342,7 @@ do_mc:
 found:
   ret i64 %i
 step:
-  %inext = add nuw nsw i64 %i, 1
+  %inext = add nuw nsw i64 %i, 1 ; archx.proof kind=loop-bound value=%inext site=runtime detail=length comparison proves nlen <= hlen <= 2^32-1; loop i <= max_i <= 2^32-1 and i + 1 fits i64
   %more = icmp ule i64 %inext, %max_i
   br i1 %more, label %loop, label %ret_neg1
 ret_neg1:
@@ -378,7 +378,7 @@ oom:
   call void @archx_oom_fail()
   unreachable
 mat:
-  %tot = mul nuw nsw i64 %slen, %n
+  %tot = mul nuw nsw i64 %slen, %n ; archx.proof kind=no-overflow value=%tot site=runtime detail=length cap check bounds n*slen <= 2^31-1; copy loop k < n <= 2^31 and byte offsets stay within tot
   %short = icmp ule i64 %slen, 12
   br i1 %short, label %mat_s, label %mat_l
 mat_s:
@@ -408,10 +408,10 @@ loop_pre:
   br label %loop
 loop:
   %k = phi i64 [ 0, %loop_pre ], [ %knext, %loop ]
-  %off = mul nuw nsw i64 %k, %slen
+  %off = mul nuw nsw i64 %k, %slen ; archx.proof kind=no-overflow value=%off site=runtime detail=length cap check bounds n*slen <= 2^31-1; copy loop k < n <= 2^31 and byte offsets stay within tot
   %dp = getelementptr inbounds i8, ptr %dst, i64 %off
   call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 1 %dp, ptr nonnull align 1 %src, i64 %slen, i1 false)
-  %knext = add nuw nsw i64 %k, 1
+  %knext = add nuw nsw i64 %k, 1 ; archx.proof kind=no-overflow value=%knext site=runtime detail=length cap check bounds n*slen <= 2^31-1; copy loop k < n <= 2^31 and byte offsets stay within tot
   %more = icmp slt i64 %knext, %n
   br i1 %more, label %loop, label %finish
 finish:
@@ -429,6 +429,7 @@ done:
         }
 
         if self.used_str_replace {
+            let block_start = out.len();
             out.push_str(
                 r#"
 define private fastcc %ArchxStr @archx_str_replace(%ArchxStr %s, %ArchxStr %old, %ArchxStr %rep, ptr %reg) {
@@ -496,7 +497,7 @@ mat_rl:
   br label %init_buf
 init_buf:
   %rptr = phi ptr [ %rtmp, %mat_rs ], [ %rlp, %mat_rl ]
-  %icap0 = add nuw nsw i64 %slen, 16
+  %icap0 = add nuw nsw i64 %slen, 16 ; archx.proof kind=no-overflow value=%icap0 site=runtime detail=string lengths <= 2^32-1 and output growth is checked against 2147483647; remaining/need sums fit i64
   %ibuf = call noalias ptr @malloc(i64 %icap0)
   %inull = icmp eq ptr %ibuf, null
   br i1 %inull, label %oom, label %loop
@@ -511,7 +512,7 @@ loop:
   %done = icmp uge i64 %i, %slen
   br i1 %done, label %finish, label %chk_rem
 chk_rem:
-  %rem = sub nuw i64 %slen, %i
+  %rem = sub nuw i64 %slen, %i ; archx.proof kind=no-overflow value=%rem site=runtime detail=string lengths <= 2^32-1 and output growth is checked against 2147483647; remaining/need sums fit i64
   %can_match = icmp uge i64 %rem, %olen
   %sp_i = getelementptr inbounds i8, ptr %sptr, i64 %i
   br i1 %can_match, label %try_mc, label %emit_one
@@ -520,7 +521,7 @@ try_mc:
   %hit = icmp eq i32 %mc, 0
   br i1 %hit, label %emit_rep, label %emit_one
 emit_rep:
-  %need_r = add nuw i64 %dlen, %rlen
+  %need_r = add nuw i64 %dlen, %rlen ; archx.proof kind=no-overflow value=%need_r site=runtime detail=string lengths <= 2^32-1 and output growth is checked against 2147483647; remaining/need sums fit i64
   %big_r = icmp sgt i64 %need_r, 2147483647
   br i1 %big_r, label %oom, label %chk_rcap
 chk_rcap:
@@ -544,10 +545,10 @@ do_rcpy:
   call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 1 %dp_r, ptr nonnull align 1 %rptr, i64 %rlen, i1 false)
   br label %after_rep
 after_rep:
-  %i_after_r = add nuw i64 %i, %olen
+  %i_after_r = add nuw i64 %i, %olen ; archx.proof kind=no-overflow value=%i_after_r site=runtime detail=string lengths <= 2^32-1 and output growth is checked against 2147483647; remaining/need sums fit i64
   br label %loop_latch
 emit_one:
-  %need_1 = add nuw i64 %dlen, 1
+  %need_1 = add nuw i64 %dlen, 1 ; archx.proof kind=no-overflow value=%need_1 site=runtime detail=string lengths <= 2^32-1 and output growth is checked against 2147483647; remaining/need sums fit i64
   %grow_1 = icmp ugt i64 %need_1, %cap
   br i1 %grow_1, label %do_1grow, label %copy_one
 do_1grow:
@@ -561,7 +562,7 @@ copy_one:
   %ch1 = load i8, ptr %sp_i, align 1
   %dp_1 = getelementptr inbounds i8, ptr %buf_1, i64 %dlen
   store i8 %ch1, ptr %dp_1, align 1
-  %i_after_1 = add nuw i64 %i, 1
+  %i_after_1 = add nuw i64 %i, 1 ; archx.proof kind=no-overflow value=%i_after_1 site=runtime detail=string lengths <= 2^32-1 and output growth is checked against 2147483647; remaining/need sums fit i64
   br label %loop_latch
 loop_latch:
   %inext = phi i64 [ %i_after_r, %after_rep ], [ %i_after_1, %copy_one ]
@@ -577,6 +578,16 @@ finish:
 
 "#,
             );
+            if self.is_compat() {
+                let old = "fail_empty_old:\n  call void @archx_parse_fail()\n  unreachable";
+                let n = "empty separator".len();
+                let new = format!(
+                    "fail_empty_old:\n  call fastcc void @archx_exc_raise_cstr(i64 9, ptr @.exc.msg.emptysep, i64 {n})\n  ret %ArchxStr zeroinitializer"
+                );
+                let seg = out[block_start..].replacen(old, &new, 1);
+                out.truncate(block_start);
+                out.push_str(&seg);
+            }
         }
 
         if self.used_str_split_ws {
@@ -620,7 +631,7 @@ chk_ws:
   %is_ws = or i1 %s1, %s2
   br i1 %is_ws, label %ws_adv, label %tok_loop_pre
 ws_adv:
-  %i_ws = add nuw nsw i64 %i, 1
+  %i_ws = add nuw nsw i64 %i, 1 ; archx.proof kind=range value=%i_ws site=runtime detail=split bounds keep 0 <= i <= j <= string length <= 2^32-1 and result count <= slen+1; increments fit i64
   br label %skip_ws
 tok_loop_pre:
   br label %tok_loop
@@ -637,11 +648,11 @@ tok_chk:
   %jws = or i1 %js1, %js2
   br i1 %jws, label %emit_tok, label %tok_adv
 tok_adv:
-  %jnext = add nuw nsw i64 %j, 1
+  %jnext = add nuw nsw i64 %j, 1 ; archx.proof kind=range value=%jnext site=runtime detail=split bounds keep 0 <= i <= j <= string length <= 2^32-1 and result count <= slen+1; increments fit i64
   br label %tok_loop
 emit_tok:
   %tptr = getelementptr inbounds i8, ptr %data, i64 %i
-  %tlen = sub nuw nsw i64 %j, %i
+  %tlen = sub nuw nsw i64 %j, %i ; archx.proof kind=range value=%tlen site=runtime detail=split bounds keep 0 <= i <= j <= string length <= 2^32-1 and result count <= slen+1; increments fit i64
   %elem = call fastcc %ArchxStr @archx_str_from_slice(ptr nonnull %tptr, i64 %tlen, ptr null)
   %full = icmp sge i64 %vlen, %vcap
   br i1 %full, label %grow, label %store_elem
@@ -668,7 +679,7 @@ store_elem:
   %vcap_next = phi i64 [ %vcap, %emit_tok ], [ %ncap, %gmalloc ], [ %ncap, %grealloc ]
   %ep = getelementptr inbounds %ArchxStr, ptr %vptr_next, i64 %vlen
   store %ArchxStr %elem, ptr %ep, align 8
-  %vlen_next = add nuw nsw i64 %vlen, 1
+  %vlen_next = add nuw nsw i64 %vlen, 1 ; archx.proof kind=range value=%vlen_next site=runtime detail=split bounds keep 0 <= i <= j <= string length <= 2^32-1 and result count <= slen+1; increments fit i64
   br label %pushed
 pushed:
   br label %skip_ws
@@ -684,6 +695,7 @@ done:
         }
 
         if self.used_str_split_sep {
+            let block_start = out.len();
             out.push_str(
                 r#"
 define private fastcc %ArchxVec @archx_str_split_sep(%ArchxStr %s, %ArchxStr %sep) {
@@ -753,11 +765,11 @@ try_mc:
   %hit = icmp eq i32 %mc, 0
   br i1 %hit, label %emit_seg, label %no_hit
 no_hit:
-  %cur_inc = add nuw nsw i64 %cur, 1
+  %cur_inc = add nuw nsw i64 %cur, 1 ; archx.proof kind=range value=%cur_inc site=runtime detail=split bounds keep cur/start <= string length <= 2^32-1 and matched separator stays in bounds; sums fit i64
   br label %loop
 emit_seg:
   %seg_p = getelementptr inbounds i8, ptr %sptr, i64 %start
-  %seg_l = sub nuw nsw i64 %cur, %start
+  %seg_l = sub nuw nsw i64 %cur, %start ; archx.proof kind=range value=%seg_l site=runtime detail=split bounds keep cur/start <= string length <= 2^32-1 and matched separator stays in bounds; sums fit i64
   %elem = call fastcc %ArchxStr @archx_str_from_slice(ptr nonnull %seg_p, i64 %seg_l, ptr null)
   %full = icmp sge i64 %vlen, %vcap
   br i1 %full, label %grow, label %store_seg
@@ -772,14 +784,14 @@ store_seg:
   %vcap_p = phi i64 [ %vcap, %emit_seg ], [ %ncap, %grow ]
   %ep = getelementptr inbounds %ArchxStr, ptr %vptr_p, i64 %vlen
   store %ArchxStr %elem, ptr %ep, align 8
-  %vlen_p = add nuw nsw i64 %vlen, 1
-  %next_start = add nuw nsw i64 %cur, %dlen
+  %vlen_p = add nuw nsw i64 %vlen, 1 ; archx.proof kind=range value=%vlen_p site=runtime detail=split bounds keep cur/start <= string length <= 2^32-1 and matched separator stays in bounds; sums fit i64
+  %next_start = add nuw nsw i64 %cur, %dlen ; archx.proof kind=loop-bound value=%next_start site=runtime detail=split bounds keep cur/start <= string length <= 2^32-1 and matched separator stays in bounds; sums fit i64
   br label %pushed
 pushed:
   br label %loop
 emit_last:
   %last_p = getelementptr inbounds i8, ptr %sptr, i64 %start
-  %last_l = sub nuw nsw i64 %slen, %start
+  %last_l = sub nuw nsw i64 %slen, %start ; archx.proof kind=range value=%last_l site=runtime detail=split bounds keep cur/start <= string length <= 2^32-1 and matched separator stays in bounds; sums fit i64
   %lelem = call fastcc %ArchxStr @archx_str_from_slice(ptr nonnull %last_p, i64 %last_l, ptr null)
   %lfull = icmp sge i64 %vlen, %vcap
   br i1 %lfull, label %lgrow, label %lstore
@@ -794,7 +806,7 @@ lstore:
   %fvcap = phi i64 [ %vcap, %emit_last ], [ %lncap, %lgrow ]
   %lep = getelementptr inbounds %ArchxStr, ptr %fvptr, i64 %vlen
   store %ArchxStr %lelem, ptr %lep, align 8
-  %fvlen = add nuw nsw i64 %vlen, 1
+  %fvlen = add nuw nsw i64 %vlen, 1 ; archx.proof kind=range value=%fvlen site=runtime detail=split bounds keep cur/start <= string length <= 2^32-1 and matched separator stays in bounds; sums fit i64
   %v0 = insertvalue %ArchxVec poison, i64 %fvlen, 0
   %v1 = insertvalue %ArchxVec %v0, i64 %fvcap, 1
   %v2 = insertvalue %ArchxVec %v1, ptr %fvptr, 2
@@ -803,6 +815,16 @@ lstore:
 
 "#,
             );
+            if self.is_compat() {
+                let old = "fail:\n  call void @archx_parse_fail()\n  unreachable";
+                let n = "empty separator".len();
+                let new = format!(
+                    "fail:\n  call fastcc void @archx_exc_raise_cstr(i64 9, ptr @.exc.msg.emptysep, i64 {n})\n  ret %ArchxVec zeroinitializer"
+                );
+                let seg = out[block_start..].replacen(old, &new, 1);
+                out.truncate(block_start);
+                out.push_str(&seg);
+            }
         }
 
     }

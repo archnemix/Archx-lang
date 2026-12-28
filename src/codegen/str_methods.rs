@@ -118,7 +118,7 @@ impl Codegen {
         self.used_str_type = true;
         // Allocate the result so its ownership is unambiguous.
         let raw = acc.unwrap_or_else(|| "{ i64 0, i64 0 }".to_string());
-        let reg = self.active_region_arg();
+        let reg = self.alloc_region_arg();
         let res = self.next_tmp();
         let _ = writeln!(
             out,
@@ -147,7 +147,7 @@ impl Codegen {
                     return Err(Diagnostic::new("`str.strip()` takes 0 arguments", span));
                 }
                 self.used_str_strip = true;
-                let reg_arg = self.active_region_arg();
+                let reg_arg = self.alloc_region_arg();
                 let res = self.next_tmp();
                 let _ = writeln!(
                     out,
@@ -166,7 +166,7 @@ impl Codegen {
                         span,
                     ));
                 }
-                let reg_arg = self.active_region_arg();
+                let reg_arg = self.alloc_region_arg();
                 let up = if method == "upper" { "true" } else { "false" };
                 let res = self.next_tmp();
                 // AX-028: compat applies full Unicode case mapping; native stays ASCII-fast.
@@ -213,6 +213,33 @@ impl Codegen {
                 let _ = writeln!(
                     out,
                     "  {res} = call fastcc i1 {helper}(%ArchxStr {s_val}, %ArchxStr {aval})"
+                );
+                Ok((Type::Bool, res))
+            }
+            "isdigit" | "isalpha" | "isalnum" | "isspace" | "isupper" | "islower" => {
+                if !args.is_empty() {
+                    return Err(Diagnostic::new(
+                        format!("`str.{method}()` takes 0 arguments"),
+                        span,
+                    ));
+                }
+                // AX-028: CPython's classifiers are Unicode-aware (`"٣".isdigit()` is True).
+                // `archx_str_classify` therefore walks code points in compat and bytes in native,
+                // selecting the predicate with a small integer id so one helper serves all six.
+                self.used_str_classify = true;
+                let id = match method {
+                    "isdigit" => 0,
+                    "isalpha" => 1,
+                    "isalnum" => 2,
+                    "isspace" => 3,
+                    "isupper" => 4,
+                    _ => 5,
+                };
+                let kind = if self.dialect.str_code_points() { "true" } else { "false" };
+                let res = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "  {res} = call fastcc i1 @archx_str_classify(%ArchxStr {s_val}, i32 {id}, i1 {kind})"
                 );
                 Ok((Type::Bool, res))
             }
@@ -275,12 +302,13 @@ impl Codegen {
                     ));
                 }
                 self.used_str_replace = true;
-                let reg_arg = self.active_region_arg();
+                let reg_arg = self.alloc_region_arg();
                 let res = self.next_tmp();
                 let _ = writeln!(
                     out,
                     "  {res} = call fastcc %ArchxStr @archx_str_replace(%ArchxStr {s_val}, %ArchxStr {ov}, %ArchxStr {nv}, ptr {reg_arg})"
                 );
+                self.emit_exc_check(span.line, out);
                 self.stmt_temps.push(TempDrop {
                     val: res.clone(),
                     ty: Type::Str,
@@ -315,6 +343,7 @@ impl Codegen {
                         out,
                         "  {res} = call fastcc %ArchxVec @archx_str_split_sep(%ArchxStr {s_val}, %ArchxStr {sval})"
                     );
+                    self.emit_exc_check(span.line, out);
                 }
                 let arr_ty = Type::Array(Box::new(Type::Str));
                 self.stmt_temps.push(TempDrop {
@@ -416,7 +445,11 @@ impl Codegen {
 
                 self.start_block(&incr, out);
                 let ni = self.next_tmp();
-                let _ = writeln!(out, "  {ni} = add nuw nsw i64 {i}, 1");
+                self.emit_proven_arith(
+                    out, &ni, "add", "nuw nsw", &i, "1",
+                    Proof::loop_bound("join.index", "len <= MAX_ARRAY_LEN"),
+                    "str.join list index is guarded by i < len and live list lengths are <= MAX_ARRAY_LEN (2^47); i + 1 fits i64",
+                );
                 let _ = writeln!(out, "  store i64 {ni}, ptr {i_slot}, align 8");
                 self.emit_br(&cond, out);
 

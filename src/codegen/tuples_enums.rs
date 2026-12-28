@@ -593,6 +593,8 @@ impl Codegen {
             let ok_lbl = self.fresh_label("tidx.ok");
             self.emit_cond_br(&oob, &oob_lbl, &ok_lbl, out);
             self.start_block(&ok_lbl, out);
+        } else {
+            self.emit_safety_opt_out_comment(out, "boundscheck", "tuple-index");
         }
 
         let res_slot = self.next_slot("tidx.res");
@@ -618,9 +620,13 @@ impl Codegen {
             self.emit_br(&done_lbl, out);
         }
         self.start_block(&oob_lbl, out);
-        let _ = writeln!(out, "  call void @archx_bounds_fail(i64 {idx_val}, i64 {n})");
-        let _ = writeln!(out, "  unreachable");
-        self.terminated = true;
+        if self.is_compat() {
+            self.emit_raise_builtin(crate::exceptions::INDEX_ERROR, "tuple index out of range", out);
+        } else {
+            let _ = writeln!(out, "  call void @archx_bounds_fail(i64 {idx_val}, i64 {n})");
+            let _ = writeln!(out, "  unreachable");
+            self.terminated = true;
+        }
         self.start_block(&done_lbl, out);
         let loaded = self.next_tmp();
         let _ = writeln!(out, "  {loaded} = load {ty_ir}, ptr {res_slot}, align {align}");
@@ -678,8 +684,12 @@ impl Codegen {
                 let bad_lbl = self.fresh_label("unpack.bad");
                 self.emit_cond_br(&ok, &ok_lbl, &bad_lbl, out);
                 self.start_block(&bad_lbl, out);
-                let _ = writeln!(out, "  call void @archx_bounds_fail(i64 {count}, i64 {len})");
-                let _ = writeln!(out, "  unreachable");
+                if self.is_compat() {
+                    self.emit_raise_builtin(crate::exceptions::VALUE_ERROR, "not enough values to unpack", out);
+                } else {
+                    let _ = writeln!(out, "  call void @archx_bounds_fail(i64 {count}, i64 {len})");
+                    let _ = writeln!(out, "  unreachable");
+                }
                 self.start_block(&ok_lbl, out);
 
                 let data = self.next_tmp();
@@ -701,11 +711,13 @@ impl Codegen {
                         out,
                         "  {idx_any} = insertvalue %ArchxAny {{ i64 2, i64 0, i64 0 }}, i64 {i}, 1"
                     );
+                    self.emit_any_loc(span, out);
                     let ev = self.next_tmp();
                     let _ = writeln!(
                         out,
                         "  {ev} = call fastcc %ArchxAny @archx_any_get_idx(%ArchxAny {rhs_val}, %ArchxAny {idx_any})"
                     );
+                    self.emit_exc_check(span.line, out);
                     extracted_items.push((Type::Any, ev, true));
                 }
             }
@@ -717,7 +729,7 @@ impl Codegen {
             }
         }
 
-        for (tname, (ety, eval, is_owned)) in targets.iter().zip(extracted_items.into_iter()) {
+        for (tname, (ety, eval, is_owned)) in targets.iter().zip(extracted_items) {
             if tname == "_" {
                 if is_owned {
                     self.emit_drop_value(&ety, &eval, out);

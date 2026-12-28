@@ -18,6 +18,12 @@ impl Codegen {
             self.used_memset = true;
             self.used_memcpy = true;
             self.used_oom_fail = true;
+            // AX-060: the shared `any` comparison helpers include the tag-8 bigint arms; make
+            // the type/helper availability unconditional whenever the dynamic runtime is present
+            // (native never creates tag 8 values, compat grows into them via the bigint tier).
+            self.used_bigint = true;
+            self.used_str_type = true;
+            self.used_vec_type = true;
         }
     }
 
@@ -29,6 +35,13 @@ impl Codegen {
         // `x + 1` dragged in string formatting, container printing, and float math it never used).
         let needed = self.referenced_helpers.clone();
         let has = |name: &str| needed.contains(name);
+        // AX-049: tag 9 (function values) shares the `any` drop/clone helpers' refcount calls.
+        if has("archx_any_drop") {
+            self.ensure_fn_drop_helper();
+        }
+        if has("archx_any_clone") {
+            self.ensure_fn_clone_helper();
+        }
         if has("archx_any_drop") {
             self.used_str_drop = true;
             let _ = self.ensure_vec_drop_helper(&Type::Any);
@@ -57,10 +70,19 @@ impl Codegen {
             self.used_str_from_slice = true;
             self.used_print_inline = true; // @.fmt.str.elem, @.str.none
         }
-        if has("archx_any_print") {
+        if self.referenced_helpers.contains("archx_any_print") {
+            // str() conversion of an `any` reuses the same runtime; ensure the nested repr
+            // helper exists before the preamble is finalized.
+            if self.dialect.container_repr() {
+                self.used_str_print_repr = true;
+                self.mark_str_repr_needed();
+                self.used_str_print = true;
+            }
             if self.used_bigint {
                 self.used_str_drop = true;
             }
+            self.used_str_drop = true; // tag-11 user-type print drops the type-name string
+            self.used_str_from_slice = true; // tag-12 boxed object print builds its descriptor name
             self.used_print_float = true;
             self.used_str_print = true;
             self.used_print_inline = true; // @.fmt.lbrack / lbrace / colon / nl / str.elem, @.str.none
@@ -86,6 +108,15 @@ impl Codegen {
         if self.used_str_slice {
             self.used_str_from_slice = true;
         }
+        if self.referenced_helpers.contains("archx_dict_erase_slot")
+            && crate::dialect_rules::value(
+                crate::dialect_rules::Rule::DeletionOrder,
+                self.dialect,
+            ) == crate::dialect_rules::RuleValue::InsertionOrder
+        {
+            // Compat ordered deletion shifts dense arrays with llvm.memmove.
+            self.used_memmove = true;
+        }
         if has("archx_zero_step_fail") {
             self.used_zero_step_fail = true;
         }
@@ -98,6 +129,73 @@ impl Codegen {
             self.used_str_concat = true;
             self.used_str_repeat = true;
             self.used_type_fail = true;
+        }
+        // AX-060: source-spanned dynamic failures. Compat raises real exceptions through the
+        // pending slot; native traps with file:line:col. The message formatter and static-failure
+        // wrapper pull in the string/runtime support they reference.
+        let any_err = has("archx_any_fail")
+            || has("archx_any_fail_static")
+            || has("archx_any_error_msg");
+        if any_err {
+            self.used_type_fail = true;
+            if self.is_compat() {
+                self.used_exception_rt = true;
+                self.referenced_helpers.insert("archx_exc_new".to_string());
+                self.used_str_drop = true;
+                self.used_str_clone = true;
+            }
+        }
+        if has("archx_any_error_msg") {
+            self.used_str_type = true;
+            self.used_str_from_slice = true;
+            self.used_str_concat = true;
+            self.used_str_drop = true;
+            self.used_str_clone = true;
+        }
+        if has("archx_any_fail_static") {
+            self.used_str_type = true;
+            self.used_str_from_slice = true;
+            self.used_str_drop = true;
+        }
+        if has("archx_any_binop") || has("archx_any_cmp") {
+            self.used_str_cmp = true;
+            self.used_str_find = true;
+            self.used_str_repeat = true;
+            self.used_str_concat = true;
+            self.used_str_eq = true;
+            self.used_str_drop = true;
+            self.used_str_clone = true;
+            self.used_pow_f64 = true;
+            self.used_floor_f64 = true;
+        }
+        if has("archx_i64_div_to_f64") {
+            self.used_int_div_exact = true;
+        }
+        if has("archx_any_eq")
+            || has("archx_any_cmp")
+            || has("archx_any_to_f64")
+            || has("archx_any_num_cmp")
+            || has("archx_any_binop")
+        {
+            self.used_cmp_i64_f64 = true;
+        }
+        if has("archx_any_binop")
+            && (has("archx_bigint_add")
+                || has("archx_bigint_sub")
+                || has("archx_bigint_mul")
+                || has("archx_bigint_pow"))
+        {
+            self.used_bigint = true;
+        }
+        if has("archx_any_binop") || has("archx_any_list_concat") {
+            self.used_vec_type = true;
+        }
+        if has("archx_any_eq") || has("archx_any_cmp") || has("archx_any_in") {
+            self.used_str_eq = true;
+            self.used_str_find = true;
+            self.used_str_cmp = true;
+            self.used_str_type = true;
+            self.used_any_rt = true;
         }
 
         if self.used_slice_rt {
@@ -146,6 +244,9 @@ impl Codegen {
             if self.used_any_rt {
                 self.emit_any_runtime(&mut buf);
             }
+            if self.used_generator {
+                self.emit_generator_runtime(&mut buf);
+            }
             // The bigint family self-gates on `used_bigint` and emits per-helper, so it joins
             // the same fixpoint: helper→helper edges (pow → promote → mag_*) resolve by scanning.
             self.emit_bigint_runtime(&mut buf);
@@ -161,6 +262,12 @@ impl Codegen {
     }
 
     pub(super) fn emit_hash_any_runtime_helpers(&self, out: &mut String) {
+        // AX-060: per-call source location for dynamic `any` failures. `linkonce_odr` +
+        // `thread_local` keeps one slot per thread across separately compiled modules without
+        // data races or inter-module symbol collisions.
+        if self.used_any_rt {
+            out.push_str("@__archx_any_loc = linkonce_odr thread_local global i64 0, align 8\n\n");
+        }
         // Pre-emitted by `collect_helper_references` so the reference scan could see the helpers.
         out.push_str(&self.helper_preamble);
         self.emit_dict_declarations(out);
@@ -185,7 +292,12 @@ impl Codegen {
 
         if self.referenced_helpers.contains("archx_any_neg") || self.referenced_helpers.contains("archx_any_cmp") || self.referenced_helpers.contains("archx_any_binop") {
             emit_cstr_global(out, "@.any.badop", "unsupported operand types for dynamic operation");
-        }
+            }
+
+        // AX-060: source-spanned dynamic error reporting helpers + CPython-shaped message table.
+        super::runtime_any_err::emit_any_error_runtime(self, out);
+        // AX-060: semantics-complete operation helpers (equality/comparison/binop/unary/...).
+        super::runtime_any_ops::emit_any_ops_runtime(self, out);
 
         if self.referenced_helpers.contains("archx_any_get_idx") || self.referenced_helpers.contains("archx_any_set_idx") {
             emit_cstr_global(out, "@.any.badidx", "dynamic value is not subscriptable or index has wrong type");
@@ -231,7 +343,123 @@ impl Codegen {
             emit_cstr_global(out, "@.tn.set", "set");
         }
 
+        if self.referenced_helpers.contains("archx_any_type_name") {
+            emit_cstr_global(out, "@.tn.tuple", "tuple");
+        }
+
+        if self.referenced_helpers.contains("archx_any_type_name") {
+            emit_cstr_global(out, "@.tn.function", "function");
+        }
+
+        if self.referenced_helpers.contains("archx_any_print") {
+            emit_cstr_global(out, "@.fn.repr", "<function>");
+        }
+        if self.used_generator && self.referenced_helpers.contains("archx_any_print") {
+            emit_cstr_global(out, "@.gen.repr", "<generator object>");
+        }
+        if self.used_generator && self.referenced_helpers.contains("archx_any_type_name") {
+            emit_cstr_global(out, "@.tn.generator", "generator");
+        }
+
+        let has_user_types = !self.structs.is_empty() || !self.enums.is_empty();
+        let has_boxed_types = self
+            .hierarchy
+            .boxed
+            .iter()
+            .any(|n| !self.hierarchy.is_trait(n));
         if self.referenced_helpers.contains("archx_any_drop") {
+            let drop_boxed_arm = if has_boxed_types {
+                r#"chk_boxed:
+  %is_boxed = icmp eq i64 %tag, 12
+  br i1 %is_boxed, label %d_boxed, label %done
+d_boxed:
+  %d12raw = and i64 %w1, -4
+  %d12cell = inttoptr i64 %d12raw to ptr
+  %d12obj = load ptr, ptr %d12cell, align 8
+  %d12null = icmp eq ptr %d12obj, null
+  br i1 %d12null, label %d12_free, label %d12_dec
+d12_dec:
+  %d12rcp = getelementptr inbounds i64, ptr %d12obj, i64 1
+  %d12rc = load i64, ptr %d12rcp, align 8
+  %d12nrc = sub i64 %d12rc, 1
+  store i64 %d12nrc, ptr %d12rcp, align 8
+  %d12zero = icmp eq i64 %d12nrc, 0
+  br i1 %d12zero, label %d12_dtor, label %d12_free
+d12_dtor:
+  %d12vt = load ptr, ptr %d12obj, align 8
+  %d12fn = load ptr, ptr %d12vt, align 8
+  call fastcc void %d12fn(ptr %d12obj)
+  br label %d12_free
+d12_free:
+  %d12tag = and i64 %w1, 3
+  %d12heap = icmp eq i64 %d12tag, 1
+  br i1 %d12heap, label %d12_dofree, label %done
+d12_dofree:
+  call void @free(ptr %d12cell)
+  ret void"#
+            } else {
+                ""
+            };
+            let drop_user_arm = if has_user_types && has_boxed_types {
+                format!(
+                    r#"chk_user:
+  %is_user = icmp eq i64 %tag, 11
+  br i1 %is_user, label %d_user, label %chk_boxed
+d_user:
+  %uraw = and i64 %w1, -4
+  %up = inttoptr i64 %uraw to ptr
+  call fastcc void @archx_any_user_drop(ptr %up, i64 %w2)
+  %utag = and i64 %w1, 3
+  %uheap = icmp eq i64 %utag, 1
+  br i1 %uheap, label %d_user_free, label %done
+d_user_free:
+  call void @free(ptr %up)
+  ret void
+{drop_boxed_arm}"#
+                )
+            } else if has_user_types {
+                r#"chk_user:
+  %is_user = icmp eq i64 %tag, 11
+  br i1 %is_user, label %d_user, label %done
+d_user:
+  %uraw = and i64 %w1, -4
+  %up = inttoptr i64 %uraw to ptr
+  call fastcc void @archx_any_user_drop(ptr %up, i64 %w2)
+  %utag = and i64 %w1, 3
+  %uheap = icmp eq i64 %utag, 1
+  br i1 %uheap, label %d_user_free, label %done
+d_user_free:
+  call void @free(ptr %up)
+  ret void"#
+                .to_string()
+            } else if has_boxed_types {
+                format!("chk_user:\n  br label %chk_boxed\n{drop_boxed_arm}")
+            } else {
+                "chk_user:\n  br label %done".to_string()
+            };
+            let gen_drop_arm = if self.used_generator {
+                r#"chk_gen:
+  %is_gen = icmp eq i64 %tag, 13
+  br i1 %is_gen, label %d_gen, label %chk_user
+d_gen:
+  %graw = and i64 %w1, -4
+  %gp = inttoptr i64 %graw to ptr
+  %rcp = getelementptr inbounds { i64, ptr }, ptr %gp, i32 0, i32 0
+  %rc = load i64, ptr %rcp, align 8
+  %rc1 = sub i64 %rc, 1
+  store i64 %rc1, ptr %rcp, align 8
+  %gzero = icmp eq i64 %rc1, 0
+  br i1 %gzero, label %d_gen_free, label %done
+d_gen_free:
+  %ghp = getelementptr inbounds { i64, ptr }, ptr %gp, i32 0, i32 1
+  %gframe = load ptr, ptr %ghp, align 8
+  call void @llvm.coro.destroy(ptr %gframe)
+  call void @free(ptr %gp)
+  ret void
+"#
+            } else {
+                "chk_gen:\n  br label %chk_user\n"
+            };
             let _ = write!(
                 out,
                 r#"
@@ -251,7 +479,9 @@ d_str:
   call fastcc void @archx_str_drop(%ArchxStr %s1)
   ret void
 chk_list:
-  %is_list = icmp eq i64 %tag, 5
+  %is_list5 = icmp eq i64 %tag, 5
+  %is_list10 = icmp eq i64 %tag, 10
+  %is_list = or i1 %is_list5, %is_list10
   br i1 %is_list, label %d_list, label %chk_dict
 d_list:
   %lp_raw = and i64 %w1, -4
@@ -282,7 +512,7 @@ d_set:
 chk_big:
   ; AX-027: tag 8 boxes a big int as {{ small, heap }} — free the heap buffer if present.
   %is_big = icmp eq i64 %tag, 8
-  br i1 %is_big, label %d_big, label %done
+  br i1 %is_big, label %d_big, label %chk_fn
 d_big:
   %bp = inttoptr i64 %w2 to ptr
   %bz = icmp eq ptr %bp, null
@@ -290,6 +520,14 @@ d_big:
 d_big_do:
   call void @free(ptr %bp)
   ret void
+chk_fn:
+  %is_fn = icmp eq i64 %tag, 9
+  br i1 %is_fn, label %d_fn, label %chk_gen
+d_fn:
+  %fenv = inttoptr i64 %w1 to ptr
+  call fastcc void @archx_fn_drop(ptr %fenv)
+  ret void
+{gen_drop_arm}{drop_user_arm}
 done:
   ret void
 }}
@@ -298,6 +536,87 @@ done:
         }
 
         if self.referenced_helpers.contains("archx_any_clone") {
+            let clone_boxed_arm = if has_boxed_types {
+                r#"chk_boxed:
+  %is_boxed = icmp eq i64 %tag, 12
+  br i1 %is_boxed, label %c_boxed, label %c_self
+c_boxed:
+  %c12raw = and i64 %w1, -4
+  %c12cell = inttoptr i64 %c12raw to ptr
+  %c12obj = load ptr, ptr %c12cell, align 8
+  %c12null = icmp eq ptr %c12obj, null
+  br i1 %c12null, label %c12_copy, label %c12_inc
+c12_inc:
+  %c12rcp = getelementptr inbounds i64, ptr %c12obj, i64 1
+  %c12rc = load i64, ptr %c12rcp, align 8
+  %c12nrc = add i64 %c12rc, 1
+  store i64 %c12nrc, ptr %c12rcp, align 8
+  br label %c12_copy
+c12_copy:
+  %c12new = call noalias align 16 ptr @malloc(i64 8)
+  %c12new_null = icmp eq ptr %c12new, null
+  br i1 %c12new_null, label %oom, label %c12_ok
+c12_ok:
+  store ptr %c12obj, ptr %c12new, align 8
+  %c12ni = ptrtoint ptr %c12new to i64
+  %c12nt = or i64 %c12ni, 1
+  %c12a0 = insertvalue %ArchxAny { i64 12, i64 0, i64 0 }, i64 %c12nt, 1
+  %c12a1 = insertvalue %ArchxAny %c12a0, i64 %w2, 2
+  ret %ArchxAny %c12a1"#
+            } else {
+                ""
+            };
+            let clone_user_arm = if has_user_types && has_boxed_types {
+                format!(
+                    r#"chk_user:
+  %is_user = icmp eq i64 %tag, 11
+  br i1 %is_user, label %c_user, label %chk_boxed
+c_user:
+  %uraw = and i64 %w1, -4
+  %up = inttoptr i64 %uraw to ptr
+  %ucell = call fastcc ptr @archx_any_user_clone(ptr %up, i64 %w2)
+  %uci = ptrtoint ptr %ucell to i64
+  %uct = or i64 %uci, 1
+  %au0 = insertvalue %ArchxAny {{ i64 11, i64 0, i64 0 }}, i64 %uct, 1
+  %au1 = insertvalue %ArchxAny %au0, i64 %w2, 2
+  ret %ArchxAny %au1
+{clone_boxed_arm}"#
+                )
+            } else if has_user_types {
+                r#"chk_user:
+  %is_user = icmp eq i64 %tag, 11
+  br i1 %is_user, label %c_user, label %c_self
+c_user:
+  %uraw = and i64 %w1, -4
+  %up = inttoptr i64 %uraw to ptr
+  %ucell = call fastcc ptr @archx_any_user_clone(ptr %up, i64 %w2)
+  %uci = ptrtoint ptr %ucell to i64
+  %uct = or i64 %uci, 1
+  %au0 = insertvalue %ArchxAny { i64 11, i64 0, i64 0 }, i64 %uct, 1
+  %au1 = insertvalue %ArchxAny %au0, i64 %w2, 2
+  ret %ArchxAny %au1"#
+                .to_string()
+            } else if has_boxed_types {
+                format!("chk_user:\n  br label %chk_boxed\n{clone_boxed_arm}")
+            } else {
+                "chk_user:\n  br label %c_self".to_string()
+            };
+            let gen_clone_arm = if self.used_generator {
+                r#"chk_gen:
+  %is_gen = icmp eq i64 %tag, 13
+  br i1 %is_gen, label %c_gen, label %chk_user
+c_gen:
+  %graw = and i64 %w1, -4
+  %gp = inttoptr i64 %graw to ptr
+  %rcp = getelementptr inbounds { i64, ptr }, ptr %gp, i32 0, i32 0
+  %rc = load i64, ptr %rcp, align 8
+  %rc1 = add i64 %rc, 1
+  store i64 %rc1, ptr %rcp, align 8
+  ret %ArchxAny %v
+"#
+            } else {
+                "chk_gen:\n  br label %chk_user\n"
+            };
             let _ = write!(
                 out,
                 r#"
@@ -323,7 +642,9 @@ c_str:
   %as1 = insertvalue %ArchxAny %as0, i64 %sw1, 2
   ret %ArchxAny %as1
 chk_list:
-  %is_list = icmp eq i64 %tag, 5
+  %is_list5 = icmp eq i64 %tag, 5
+  %is_list10 = icmp eq i64 %tag, 10
+  %is_list = or i1 %is_list5, %is_list10
   br i1 %is_list, label %c_list, label %chk_dict
 c_list:
   %lp_raw = and i64 %w1, -4
@@ -340,7 +661,8 @@ c_list_ok:
   store %ArchxVec %vc, ptr %ncell, align 8
   %nci = ptrtoint ptr %ncell to i64
   %nct = or i64 %nci, 1
-  %al0 = insertvalue %ArchxAny {{ i64 5, i64 0, i64 0 }}, i64 %nct, 1
+  %alz = insertvalue %ArchxAny zeroinitializer, i64 %tag, 0
+  %al0 = insertvalue %ArchxAny %alz, i64 %nct, 1
   ret %ArchxAny %al0
 chk_dict:
   %is_dict = icmp eq i64 %tag, 6
@@ -359,7 +681,15 @@ c_set:
 chk_big:
   ; AX-027: tag 8 (big int) — a small form (heap == null) clones as itself; otherwise copy limbs.
   %is_big = icmp eq i64 %tag, 8
-  br i1 %is_big, label %c_big, label %c_self
+  br i1 %is_big, label %c_big, label %chk_fn
+chk_fn:
+  %is_fn = icmp eq i64 %tag, 9
+  br i1 %is_fn, label %c_fn, label %chk_gen
+c_fn:
+  %fenv = inttoptr i64 %w1 to ptr
+  %fclone = call fastcc ptr @archx_fn_clone(ptr %fenv)
+  ret %ArchxAny %v
+{gen_clone_arm}{clone_user_arm}
 c_self:
   ret %ArchxAny %v
 c_big:
@@ -448,7 +778,7 @@ t_str:
 chk_big:
   ; AX-027: big int truthiness — zero is exactly "no limbs" (or a zero small word).
   %is_big = icmp eq i64 %tag, 8
-  br i1 %is_big, label %t_big, label %t_ptr
+  br i1 %is_big, label %t_big, label %chk_fn
 t_big:
   %bw2 = extractvalue %ArchxAny %v, 2
   %bhp = inttoptr i64 %bw2 to ptr
@@ -461,6 +791,14 @@ t_big_heap:
   %bl = load i64, ptr %bhp, align 8
   %blnz = icmp ne i64 %bl, 0
   ret i1 %blnz
+chk_fn:
+  %is_fn = icmp eq i64 %tag, 9
+  br i1 %is_fn, label %ret_t, label %chk_boxed_t
+chk_boxed_t:
+  %is_boxed_t = icmp eq i64 %tag, 12
+  br i1 %is_boxed_t, label %ret_t, label %t_ptr
+ret_t:
+  ret i1 true
 t_ptr:
   %raw = and i64 %w1, -4
   %pz = icmp eq i64 %raw, 0
@@ -517,7 +855,7 @@ chk_big:
   ; AX-027: a big int that fits one limb hashes exactly like the equal `int` (tag 2), so
   ; `d[2**40]` and `d[1099511627776]` collide correctly; larger values fold limbs.
   %is_big = icmp eq i64 %tag, 8
-  br i1 %is_big, label %h_big, label %unhash
+  br i1 %is_big, label %h_big, label %chk_fn
 h_big:
   %bw2 = extractvalue %ArchxAny %v, 2
   %bhp = inttoptr i64 %bw2 to ptr
@@ -566,15 +904,22 @@ h_big_fin:
   %hbfs = select i1 %blneg, i64 %hbfn, i64 %hbf
   %h2 = call fastcc i64 @archx_hash_i64(i64 %hbfs)
   ret i64 %h2
+chk_fn:
+  %is_fn = icmp eq i64 %tag, 9
+  br i1 %is_fn, label %h_fn, label %unhash
+h_fn:
+  %hfh = call fastcc i64 @archx_hash_i64(i64 %w1)
+  ret i64 %hfh
 unhash:
-  call void @archx_type_fail(ptr @.any.unhash)
-  unreachable
+  %um = call fastcc %ArchxStr @archx_any_error_msg(i64 36, %ArchxAny %v, %ArchxAny %v)
+  call fastcc void @archx_any_fail(i64 10, %ArchxStr %um)
+  ret i64 0
 }}
 "#
             );
         }
 
-        if self.referenced_helpers.contains("archx_any_eq") {
+        if false && self.referenced_helpers.contains("archx_any_eq") {
             // AX-027: bigint arms are only referenced when the module uses big ints — the
             // `%ArchxBig` type and `@archx_bigint_cmp` exist exactly in that case.
             let (eq_mix_lbl, eq_mix_arm, eq_list_else, eq_big_arm) = if self.used_bigint {
@@ -670,8 +1015,26 @@ same_tag_chk:
 {eq_mix_arm}ret_f:
   ret i1 false
 by_tag:
+  %is12 = icmp eq i64 %ta, 12
+  br i1 %is12, label %eq_boxed, label %chk_notfn
+eq_boxed:
+  %wa12r = and i64 %wa1, -4
+  %wb12r = and i64 %wb1, -4
+  %wa12c = inttoptr i64 %wa12r to ptr
+  %wb12c = inttoptr i64 %wb12r to ptr
+  %wa12o = load ptr, ptr %wa12c, align 8
+  %wb12o = load ptr, ptr %wb12c, align 8
+  %b12eq = icmp eq ptr %wa12o, %wb12o
+  ret i1 %b12eq
+chk_notfn:
+  %is9 = icmp eq i64 %ta, 9
+  br i1 %is9, label %eq_fn, label %chk_tag0
+chk_tag0:
   %is0 = icmp eq i64 %ta, 0
   br i1 %is0, label %ret_t, label %chk_str
+eq_fn:
+  %fneq = icmp eq i64 %wa1, %wb1
+  ret i1 %fneq
 ret_t:
   ret i1 true
 chk_str:
@@ -688,7 +1051,9 @@ eq_str:
   ret i1 %seq
 chk_list:
   %is5 = icmp eq i64 %ta, 5
-  br i1 %is5, label %eq_list, label %{eq_list_else}
+  %is10 = icmp eq i64 %ta, 10
+  %is_list_ty = or i1 %is5, %is10
+  br i1 %is_list_ty, label %eq_list, label %{eq_list_else}
 {eq_big_arm}eq_list:
   %ra = and i64 %wa1, -4
   %rb = and i64 %wb1, -4
@@ -716,7 +1081,7 @@ lloop_body:
   %eeq = call fastcc i1 @archx_any_eq(%ArchxAny %ea, %ArchxAny %eb)
   br i1 %eeq, label %lloop_next, label %ret_f
 lloop_next:
-  %li_next = add nuw nsw i64 %li, 1
+  %li_next = add nuw nsw i64 %li, 1 ; archx.proof kind=loop-bound value=%li_next site=runtime detail=container comparison loop index guarded by i < len <= MAX_ARRAY_LEN (2^47); +1 fits i64
   br label %lloop_cond
 chk_dict:
   %dra = and i64 %wa1, -4
@@ -756,14 +1121,14 @@ dchk_dv:
   %veq = call fastcc i1 @archx_any_eq(%ArchxAny %av, %ArchxAny %bv)
   br i1 %veq, label %dloop_next, label %ret_f
 dloop_next:
-  %di_next = add nuw nsw i64 %di, 1
+  %di_next = add nuw nsw i64 %di, 1 ; archx.proof kind=loop-bound value=%di_next site=runtime detail=container comparison loop index guarded by i < len <= MAX_ARRAY_LEN (2^47); +1 fits i64
   br label %dloop_cond
 }}
 "#
             );
         }
 
-        if self.referenced_helpers.contains("archx_any_type_name") {
+        if false && self.referenced_helpers.contains("archx_any_type_name") {
             let _ = write!(
                 out,
                 r#"
@@ -811,7 +1176,21 @@ c6:
 c8:
   ; AX-027: a boxed big int is still an `int`.
   %is8 = icmp eq i64 %tag, 8
-  br i1 %is8, label %t2, label %t7
+  br i1 %is8, label %t2, label %c9
+c9:
+  ; AX-049: a first-class function value.
+  %is9 = icmp eq i64 %tag, 9
+  br i1 %is9, label %t9, label %c10
+c10:
+  ; AX-054: a boxed tuple (compat *args / tuple values).
+  %is10 = icmp eq i64 %tag, 10
+  br i1 %is10, label %t10, label %t7
+t9:
+  %s9 = call fastcc %ArchxStr @archx_str_from_slice(ptr @.tn.function, i64 8, ptr null)
+  ret %ArchxStr %s9
+t10:
+  %s10 = call fastcc %ArchxStr @archx_str_from_slice(ptr @.tn.tuple, i64 5, ptr null)
+  ret %ArchxStr %s10
 t6:
   %s6 = call fastcc %ArchxStr @archx_str_from_slice(ptr @.tn.dict, i64 4, ptr null)
   ret %ArchxStr %s6
@@ -832,9 +1211,9 @@ t7:
   %is8 = icmp eq i64 %tag, 8
   br i1 %is8, label %s_big, label %s_other
 s_big:
-  %bp = inttoptr i64 %w2 to ptr
+  %bpbig = inttoptr i64 %w2 to ptr
   %bb0 = insertvalue %ArchxBig poison, i64 %w1, 0
-  %bb1 = insertvalue %ArchxBig %bb0, ptr %bp, 1
+  %bb1 = insertvalue %ArchxBig %bb0, ptr %bpbig, 1
   %bs = call fastcc %ArchxStr @archx_bigint_to_str(%ArchxBig %bb1, ptr %reg)
   ret %ArchxStr %bs
 "#,
@@ -894,13 +1273,14 @@ s_other:
         }
 
         if self.referenced_helpers.contains("archx_any_print") {
+            emit_cstr_global(out, "@.any.setempty", "set()");
             // AX-027: as for to_str — the bigint arm exists exactly when the runtime does.
             let (print_else, big_print_arm) = if self.used_bigint {
                 (
                     "c8",
                     r#"c8:
   %is8 = icmp eq i64 %tag, 8
-  br i1 %is8, label %p_big, label %p_dictset
+  br i1 %is8, label %p_big, label %p_fnchk
 p_big:
   %bp8 = inttoptr i64 %w2 to ptr
   %pb0 = insertvalue %ArchxBig poison, i64 %w1, 0
@@ -912,12 +1292,46 @@ p_big:
 "#,
                 )
             } else {
-                ("p_dictset", "")
+                ("p_fnchk", "")
+            };
+            const BOXED_PRINT_ARM: &str = r#"p_boxed:
+  %bpch1 = call i32 @putchar(i32 60)
+  %bpdesc = inttoptr i64 %w2 to ptr
+  %bpnp_slot = getelementptr inbounds { ptr, ptr, i64, i64, i64 }, ptr %bpdesc, i32 0, i32 1
+  %bpnp = load ptr, ptr %bpnp_slot, align 8
+  %bpbnl_slot = getelementptr inbounds { ptr, ptr, i64, i64, i64 }, ptr %bpdesc, i32 0, i32 2
+  %bpbnl = load i64, ptr %bpbnl_slot, align 8
+  %bpname = call fastcc %ArchxStr @archx_str_from_slice(ptr %bpnp, i64 %bpbnl, ptr null)
+  call fastcc void @archx_str_print(%ArchxStr %bpname, i1 false)
+  call fastcc void @archx_str_drop(%ArchxStr %bpname)
+  %bpch3 = call i32 @putchar(i32 62)
+  br label %finish_nl
+"#;
+            let gen_print_arm = if self.used_generator {
+                format!(
+                    "br i1 %is_user, label %p_user, label %p_chk_boxed\np_chk_boxed:\n  %is_boxed = icmp eq i64 %tag, 12\n  br i1 %is_boxed, label %p_boxed, label %p_genchk\np_genchk:\n  %p_is_gen = icmp eq i64 %tag, 13\n  br i1 %p_is_gen, label %p_gen, label %p_dictset\np_gen:\n  %p_cgen = call i32 (ptr, ...) @printf(ptr @.fmt.str.elem, ptr @.gen.repr)\n  br label %finish_nl\n{BOXED_PRINT_ARM}"
+                )
+            } else {
+                format!(
+                    "br i1 %is_user, label %p_user, label %p_chk_boxed\np_chk_boxed:\n  %is_boxed = icmp eq i64 %tag, 12\n  br i1 %is_boxed, label %p_boxed, label %p_dictset\n{BOXED_PRINT_ARM}"
+                )
+            };
+            let str_print_arm = if self.dialect.container_repr() {
+                r#"br i1 %container, label %p_str_repr, label %p_str_plain
+p_str_plain:
+  call fastcc void @archx_str_print(%ArchxStr %ss1, i1 false)
+  br label %finish_nl
+p_str_repr:
+  call fastcc void @archx_str_print_repr(%ArchxStr %ss1)
+  br label %finish_nl"#
+            } else {
+                r#"call fastcc void @archx_str_print(%ArchxStr %ss1, i1 false)
+  br label %finish_nl"#
             };
             let _ = write!(
                 out,
                 r#"
-define private fastcc void @archx_any_print(%ArchxAny %v, i1 %newline) {{
+define private fastcc void @archx_any_print(%ArchxAny %v, i1 %newline, i1 %container) {{
 entry:
   %tag = extractvalue %ArchxAny %v, 0
   %w1 = extractvalue %ArchxAny %v, 1
@@ -954,12 +1368,47 @@ c4:
 p_str:
   %ss0 = insertvalue %ArchxStr poison, i64 %w1, 0
   %ss1 = insertvalue %ArchxStr %ss0, i64 %w2, 1
-  call fastcc void @archx_str_print(%ArchxStr %ss1, i1 false)
-  br label %finish_nl
+  {str_print_arm}
 c5:
   %is5 = icmp eq i64 %tag, 5
-  br i1 %is5, label %p_list, label %{print_else}
-{big_print_arm}p_list:
+  br i1 %is5, label %p_list, label %c5b
+c5b:
+  %is10 = icmp eq i64 %tag, 10
+  br i1 %is10, label %p_tuple, label %{print_else}
+{big_print_arm}p_tuple:
+  %to = call i32 @putchar(i32 40)
+  %traw = and i64 %w1, -4
+  %tp = inttoptr i64 %traw to ptr
+  %tvec = load %ArchxVec, ptr %tp, align 8
+  %tlen = extractvalue %ArchxVec %tvec, 0
+  %tdat = extractvalue %ArchxVec %tvec, 2
+  br label %tt_cond
+tt_cond:
+  %ti = phi i64 [ 0, %p_tuple ], [ %ti_next, %tt_elem ]
+  %tmore = icmp slt i64 %ti, %tlen
+  br i1 %tmore, label %tt_body, label %tt_done
+tt_body:
+  %tgt0 = icmp sgt i64 %ti, 0
+  br i1 %tgt0, label %tt_sep, label %tt_elem
+tt_sep:
+  %tsc = call i32 (ptr, ...) @printf(ptr @.fmt.sep)
+  br label %tt_elem
+tt_elem:
+  %tep = getelementptr inbounds %ArchxAny, ptr %tdat, i64 %ti
+  %te = load %ArchxAny, ptr %tep, align 8
+  call fastcc void @archx_any_print(%ArchxAny %te, i1 false, i1 true)
+  %ti_next = add nuw nsw i64 %ti, 1 ; archx.proof kind=loop-bound value=%ti_next site=runtime detail=tuple print loop index guarded by i < len <= MAX_ARRAY_LEN (2^47); +1 fits i64
+  br label %tt_cond
+tt_done:
+  %tone = icmp eq i64 %tlen, 1
+  br i1 %tone, label %tt_comma, label %tt_close
+tt_comma:
+  %tcm = call i32 @putchar(i32 44)
+  br label %tt_close
+tt_close:
+  %tc = call i32 @putchar(i32 41)
+  br label %finish_nl
+p_list:
   %lo = call i32 (ptr, ...) @printf(ptr @.fmt.lbrack)
   %lraw = and i64 %w1, -4
   %lp = inttoptr i64 %lraw to ptr
@@ -980,29 +1429,60 @@ ll_sep:
 ll_elem:
   %lep = getelementptr inbounds %ArchxAny, ptr %ldat, i64 %li
   %le = load %ArchxAny, ptr %lep, align 8
-  call fastcc void @archx_any_print(%ArchxAny %le, i1 false)
-  %li_next = add nuw nsw i64 %li, 1
+  call fastcc void @archx_any_print(%ArchxAny %le, i1 false, i1 true)
+  %li_next = add nuw nsw i64 %li, 1 ; archx.proof kind=loop-bound value=%li_next site=runtime detail=container print loop index guarded by i < len <= MAX_ARRAY_LEN (2^47); +1 fits i64
   br label %ll_cond
 ll_done:
   %lc = call i32 (ptr, ...) @printf(ptr @.fmt.rbrack.inline)
   br label %finish_nl
+p_fnchk:
+  %is_fn = icmp eq i64 %tag, 9
+  br i1 %is_fn, label %p_fn, label %p_chk_user
+p_chk_user:
+  %is_user = icmp eq i64 %tag, 11
+  {gen_print_arm}
+p_fn:
+  %cfn = call i32 (ptr, ...) @printf(ptr @.fmt.str.elem, ptr @.fn.repr)
+  br label %finish_nl
+p_user:
+  %upch = call i32 @putchar(i32 60)
+  %unstr = call fastcc %ArchxStr @archx_any_user_type_name(i64 %w2)
+  call fastcc void @archx_str_print(%ArchxStr %unstr, i1 false)
+  call fastcc void @archx_str_drop(%ArchxStr %unstr)
+  %upch2 = call i32 @putchar(i32 62)
+  br label %finish_nl
 p_dictset:
-  %do = call i32 (ptr, ...) @printf(ptr @.fmt.lbrace)
   %draw = and i64 %w1, -4
   %dz = icmp eq i64 %draw, 0
-  br i1 %dz, label %dd_done, label %dd_init
-dd_init:
+  %is_set0 = icmp eq i64 %tag, 7
+  br i1 %dz, label %ds_zero, label %ds_load
+ds_zero:
+  br label %ds_after
+ds_load:
   %dh = inttoptr i64 %draw to ptr
   %dlen = load i64, ptr %dh, align 8
   %dkp = getelementptr inbounds %ArchxDictHdr, ptr %dh, i32 0, i32 5
   %dvp = getelementptr inbounds %ArchxDictHdr, ptr %dh, i32 0, i32 6
   %dkeys = load ptr, ptr %dkp, align 8
   %dvals = load ptr, ptr %dvp, align 8
+  br label %ds_after
+ds_after:
+  %dlen_p = phi i64 [ 0, %ds_zero ], [ %dlen, %ds_load ]
+  %dkeys_p = phi ptr [ null, %ds_zero ], [ %dkeys, %ds_load ]
+  %dvals_p = phi ptr [ null, %ds_zero ], [ %dvals, %ds_load ]
+  %dlen0 = icmp eq i64 %dlen_p, 0
+  %empty_set = and i1 %is_set0, %dlen0
+  br i1 %empty_set, label %ds_setempty, label %ds_open
+ds_setempty:
+  %cse = call i32 (ptr, ...) @printf(ptr @.fmt.str.elem, ptr @.any.setempty)
+  br label %finish_nl
+ds_open:
+  %do = call i32 (ptr, ...) @printf(ptr @.fmt.lbrace)
   %is_d = icmp eq i64 %tag, 6
   br label %dd_cond
 dd_cond:
-  %di = phi i64 [ 0, %dd_init ], [ %di_next, %dd_next ]
-  %dmore = icmp slt i64 %di, %dlen
+  %di = phi i64 [ 0, %ds_open ], [ %di_next, %dd_next ]
+  %dmore = icmp slt i64 %di, %dlen_p
   br i1 %dmore, label %dd_body, label %dd_done
 dd_body:
   %dgt0 = icmp sgt i64 %di, 0
@@ -1011,18 +1491,18 @@ dd_sep:
   %dsc = call i32 (ptr, ...) @printf(ptr @.fmt.sep)
   br label %dd_key
 dd_key:
-  %dk_e = getelementptr inbounds %ArchxAny, ptr %dkeys, i64 %di
+  %dk_e = getelementptr inbounds %ArchxAny, ptr %dkeys_p, i64 %di
   %dkv = load %ArchxAny, ptr %dk_e, align 8
-  call fastcc void @archx_any_print(%ArchxAny %dkv, i1 false)
+  call fastcc void @archx_any_print(%ArchxAny %dkv, i1 false, i1 true)
   br i1 %is_d, label %dd_val, label %dd_next
 dd_val:
   %dcol = call i32 (ptr, ...) @printf(ptr @.fmt.colon)
-  %dv_e = getelementptr inbounds %ArchxAny, ptr %dvals, i64 %di
+  %dv_e = getelementptr inbounds %ArchxAny, ptr %dvals_p, i64 %di
   %dvv = load %ArchxAny, ptr %dv_e, align 8
-  call fastcc void @archx_any_print(%ArchxAny %dvv, i1 false)
+  call fastcc void @archx_any_print(%ArchxAny %dvv, i1 false, i1 true)
   br label %dd_next
 dd_next:
-  %di_next = add nuw nsw i64 %di, 1
+  %di_next = add nuw nsw i64 %di, 1 ; archx.proof kind=loop-bound value=%di_next site=runtime detail=container print loop index guarded by i < len <= MAX_ARRAY_LEN (2^47); +1 fits i64
   br label %dd_cond
 dd_done:
   %dc = call i32 (ptr, ...) @printf(ptr @.fmt.rbrace)
@@ -1066,7 +1546,9 @@ entry:
 chk_cont:
   %ge5 = icmp uge i64 %tag, 5
   %le7 = icmp ule i64 %tag, 7
-  %ok = and i1 %ge5, %le7
+  %ok0 = and i1 %ge5, %le7
+  %is10 = icmp eq i64 %tag, 10
+  %ok = or i1 %ok0, %is10
   br i1 %ok, label %l_cont, label %bad
 l_cont:
   %raw = and i64 %w1, -4
@@ -1079,14 +1561,15 @@ load_l:
   %l = load i64, ptr %p, align 8
   ret i64 %l
 bad:
-  call void @archx_type_fail(ptr @.any.badlen)
-  unreachable
+  %bm = call fastcc %ArchxStr @archx_any_error_msg(i64 33, %ArchxAny %v, %ArchxAny %v)
+  call fastcc void @archx_any_fail(i64 10, %ArchxStr %bm)
+  ret i64 0
 }}
 "#
             );
         }
 
-        if self.referenced_helpers.contains("archx_any_get_idx") {
+        if false && self.referenced_helpers.contains("archx_any_get_idx") {
             // AX-028: indexing a boxed str counts code points in compat.
             let str_idx_arm = if self.dialect.str_code_points() {
                 r#"g_str:
@@ -1129,7 +1612,9 @@ entry:
   %tw2 = extractvalue %ArchxAny %target, 2
   %itag = extractvalue %ArchxAny %idx, 0
   %iw1 = extractvalue %ArchxAny %idx, 1
-  %is_list = icmp eq i64 %ttag, 5
+  %is_list5 = icmp eq i64 %ttag, 5
+  %is_list10 = icmp eq i64 %ttag, 10
+  %is_list = or i1 %is_list5, %is_list10
   br i1 %is_list, label %g_list, label %chk_dict
 g_list:
   %i_ok = icmp eq i64 %itag, 2
@@ -1186,7 +1671,7 @@ bad_idx:
             );
         }
 
-        if self.referenced_helpers.contains("archx_any_set_idx") {
+        if false && self.referenced_helpers.contains("archx_any_set_idx") {
             let _ = write!(
                 out,
                 r#"
@@ -1251,7 +1736,7 @@ bad_idx:
             );
         }
 
-        if self.referenced_helpers.contains("archx_any_in") {
+        if false && self.referenced_helpers.contains("archx_any_in") {
             let _ = write!(
                 out,
                 r#"
@@ -1260,7 +1745,9 @@ entry:
   %htag = extractvalue %ArchxAny %hay, 0
   %hw1 = extractvalue %ArchxAny %hay, 1
   %hw2 = extractvalue %ArchxAny %hay, 2
-  %is_list = icmp eq i64 %htag, 5
+  %is_list5 = icmp eq i64 %htag, 5
+  %is_list10 = icmp eq i64 %htag, 10
+  %is_list = or i1 %is_list5, %is_list10
   br i1 %is_list, label %in_list, label %chk_ds
 in_list:
   %lraw = and i64 %hw1, -4
@@ -1279,7 +1766,7 @@ ll_body:
   %eq = call fastcc i1 @archx_any_eq(%ArchxAny %needle, %ArchxAny %ev)
   br i1 %eq, label %ret_t, label %ll_next
 ll_next:
-  %li_next = add nuw nsw i64 %li, 1
+  %li_next = add nuw nsw i64 %li, 1 ; archx.proof kind=loop-bound value=%li_next site=runtime detail=container membership loop index guarded by i < len <= MAX_ARRAY_LEN (2^47); +1 fits i64
   br label %ll_cond
 chk_ds:
   %is_d = icmp eq i64 %htag, 6
@@ -1318,7 +1805,7 @@ bad:
             );
         }
 
-        if self.referenced_helpers.contains("archx_any_neg") {
+        if false && self.referenced_helpers.contains("archx_any_neg") {
             let _ = write!(
                 out,
                 r#"
@@ -1351,7 +1838,7 @@ bad:
             );
         }
 
-        if self.referenced_helpers.contains("archx_any_cmp") {
+        if false && self.referenced_helpers.contains("archx_any_cmp") {
             let _ = write!(
                 out,
                 r#"
@@ -1413,7 +1900,7 @@ bad:
             );
         }
 
-        if self.referenced_helpers.contains("archx_any_binop") {
+        if false && self.referenced_helpers.contains("archx_any_binop") {
             let _ = write!(
                 out,
                 r#"

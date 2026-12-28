@@ -29,11 +29,12 @@
 //!
 //! ## Forward compatibility (AX-064)
 //!
-//! Native dialect has no `Result[T, E]` yet (AX-048), so the intrinsics use the same sentinel
-//! contract as `std.fs`: `-1` for an invalid handle, `0` on success, `false` for a failed bool,
-//! and `""` for EOF/error/invalid. When AX-048 lands the wrappers can grow an `Err(...)` shape on
-//! top of these unchanged intrinsics, so callers written against the sentinel contract keep
-//! compiling.
+//! The intrinsics keep the sentinel contract (`-1` for an invalid handle, `0` on success,
+//! `false` for a failed bool, and `""` for EOF/error/invalid); `std.io` wraps them in the
+//! native `try_* -> Result[T, IoError]` surface on top. Each fallible stream call clears errno
+//! before its libc call and normalizes short writes/failures to `EIO` if errno is zero; `ferror`
+//! distinguishes a host read error from a clean EOF. `std.io` shares the `std.fs` `IoError` enum
+//! and mapping, so callers written against the sentinel contract keep compiling.
 //!
 //! Memory helpers (`malloc`/`realloc`/`free`/`llvm.memcpy`), `@archx_str_from_slice`, and
 //! `@archx_oom_fail` are declared/defined by the shared runtime when `std.io`'s forced flags are
@@ -54,12 +55,19 @@ impl Codegen {
         out.push_str("declare i32 @fflush(ptr) nounwind\n");
         out.push_str("declare i32 @fgetc(ptr) nounwind\n");
         out.push_str("declare i32 @feof(ptr) nounwind\n");
+        out.push_str("declare i32 @ferror(ptr) nounwind\n");
         out.push_str("declare i32 @setvbuf(ptr nocapture, ptr, i32, i64) nounwind\n");
+
+        // AX-064: errno plumbing for the Result-returning stream API. The mapping from raw errno
+        // to `IoError` is owned by `std.fs` (`error_from_errno`); `std.io` shares the host cell
+        // and uses this object's clear/ensure helpers around its libc calls.
+        self.emit_errno_decl(out);
+        self.emit_errno_helpers(out, "io");
 
         // Standard streams. POSIX exposes `@stdin`/`@stdout`/`@stderr` as extern globals holding
         // the `FILE*`; Windows gets them through `__acrt_iob_func` and switches each descriptor to
         // binary mode so no CRLF translation happens.
-        if cfg!(windows) {
+        if self.target.is_windows() {
             out.push_str("declare ptr @__acrt_iob_func(i32) nounwind\n");
             out.push_str("declare i32 @_setmode(i32, i32) nounwind\n");
         } else {
@@ -125,7 +133,7 @@ bad:
     /// `__archx_io_stdin/stdout/stderr() -> int`: the opaque `FILE*` handle for each standard
     /// stream. On Windows the descriptor is switched to binary mode (`_O_BINARY` = 32768).
     fn emit_io_streams(&self, out: &mut String) {
-        if cfg!(windows) {
+        if self.target.is_windows() {
             for (name, fd) in [("stdin", 0), ("stdout", 1), ("stderr", 2)] {
                 let _ = writeln!(
                     out,
@@ -175,7 +183,14 @@ mat_l:
   br label %do_write
 do_write:
   %dp = phi ptr [ %data4, %mat_s ], [ %lp, %mat_l ]
+  call fastcc void @__archx_io_errno_clear()
   %n = call i64 @fwrite(ptr %dp, i64 1, i64 %len, ptr %f)
+  %wshort = icmp ult i64 %n, %len
+  br i1 %wshort, label %short_fail, label %done
+short_fail:
+  call fastcc void @__archx_io_errno_ensure()
+  ret i64 %n
+done:
   ret i64 %n
 bad:
   ret i64 -1
@@ -187,7 +202,14 @@ entry:
   br i1 %isnull, label %bad, label %go
 go:
   %f = inttoptr i64 %h to ptr
+  call fastcc void @__archx_io_errno_clear()
   %rc = call i32 @fflush(ptr %f)
+  %ok = icmp eq i32 %rc, 0
+  br i1 %ok, label %good, label %fail
+good:
+  ret i64 0
+fail:
+  call fastcc void @__archx_io_errno_ensure()
   %rc64 = sext i32 %rc to i64
   ret i64 %rc64
 bad:
@@ -213,6 +235,7 @@ entry:
 go:
   %f = inttoptr i64 %h to ptr
   %buf = call noalias ptr @malloc(i64 %max)
+  call fastcc void @__archx_io_errno_clear()
   %n = call i64 @fread(ptr %buf, i64 1, i64 %max, ptr %f)
   %zero = icmp eq i64 %n, 0
   br i1 %zero, label %cleanup_empty, label %have
@@ -242,6 +265,7 @@ entry:
   %isnull = icmp eq i64 %h, 0
   br i1 %isnull, label %empty, label %go
 go:
+  call fastcc void @__archx_io_errno_clear()
   %f = inttoptr i64 %h to ptr
   br label %ensure
 ensure:
@@ -318,6 +342,7 @@ entry:
   %isnull = icmp eq i64 %h, 0
   br i1 %isnull, label %empty, label %go
 go:
+  call fastcc void @__archx_io_errno_clear()
   %f = inttoptr i64 %h to ptr
   br label %read_loop
 read_loop:
@@ -418,11 +443,25 @@ entry:
   br i1 %bad, label %fail, label %go
 go:
   %f = inttoptr i64 %h to ptr
+  call fastcc void @__archx_io_errno_clear()
   %rc = call i32 @setvbuf(ptr %f, ptr null, i32 0, i64 %size)
   %rc64 = sext i32 %rc to i64
   ret i64 %rc64
 fail:
   ret i64 -1
+}
+
+define fastcc i1 @__archx_io_ferror(i64 %h) {
+entry:
+  %isnull = icmp eq i64 %h, 0
+  br i1 %isnull, label %no, label %go
+go:
+  %f = inttoptr i64 %h to ptr
+  %rc = call i32 @ferror(ptr %f)
+  %r = icmp ne i32 %rc, 0
+  ret i1 %r
+no:
+  ret i1 false
 }
 
 "#,

@@ -18,7 +18,10 @@ impl Codegen {
 
     pub(super) fn gen_stmt(&mut self, stmt: &Stmt, rest_in_block: &[Stmt], out: &mut String) -> Result<()> {
         self.enter_depth(stmt.span)?;
+        let saved_line = self.current_line;
+        self.current_line = stmt.span.line;
         let res = self.gen_stmt_inner(stmt, rest_in_block, out);
+        self.current_line = saved_line;
         self.depth -= 1;
         res
     }
@@ -41,6 +44,31 @@ impl Codegen {
                 Ok(())
             }
             StmtKind::Pass => Ok(()),
+            StmtKind::LocalFunc(func) => Err(Diagnostic::new(
+                format!(
+                    "internal error: nested function `{}` was not lifted before codegen",
+                    func.name
+                ),
+                stmt.span,
+            )),
+
+            StmtKind::Try {
+                body,
+                handlers,
+                else_body,
+                finally_body,
+            } => self.gen_try(
+                body,
+                handlers,
+                else_body.as_ref(),
+                finally_body.as_ref(),
+                stmt.span,
+                out,
+            ),
+            StmtKind::Raise { exc } => {
+                self.gen_raise(exc, stmt.span, out)?;
+                Ok(())
+            }
 
             // `global NAME` is resolved at variable lookup (see `Codegen::gen_func`); the
             // statement itself emits nothing.
@@ -81,7 +109,8 @@ impl Codegen {
                 self.emit_cond_br(&cond_val, &ok_lbl, &fail_lbl, out);
 
                 self.start_block(&fail_lbl, out);
-                self.used_assert_fail = true;
+                let assert_saved_temps = self.stmt_temps.clone();
+                let mut assert_msg: Option<String> = None;
                 if let Some(mexpr) = msg {
                     let (mty, mval) = self.eval_expr(mexpr, out)?;
                     if mty != Type::Str {
@@ -90,20 +119,41 @@ impl Codegen {
                             mexpr.span,
                         ));
                     }
-                    let _ = writeln!(
-                        out,
-                        "  call void @archx_assert_fail(%ArchxStr {mval}, i1 true, i64 {})",
-                        stmt.span.line
-                    );
-                } else {
-                    let _ = writeln!(
-                        out,
-                        "  call void @archx_assert_fail(%ArchxStr zeroinitializer, i1 false, i64 {})",
-                        stmt.span.line
-                    );
+                    assert_msg = Some(mval);
                 }
-                let _ = writeln!(out, "  unreachable");
-                self.terminated = true;
+                if self.is_compat() {
+                    let mval = match &assert_msg {
+                        Some(m) => m.clone(),
+                        None => self.emit_exc_literal_str("", out),
+                    };
+                    let e = self.emit_exc_new_val(
+                        crate::exceptions::ASSERTION_ERROR,
+                        &mval,
+                        out,
+                    );
+                    self.emit_exc_raise_ptr(&e, stmt.span.line, true, out);
+                } else {
+                    self.used_assert_fail = true;
+                    match &assert_msg {
+                        Some(mval) => {
+                            let _ = writeln!(
+                                out,
+                                "  call void @archx_assert_fail(%ArchxStr {mval}, i1 true, i64 {})",
+                                stmt.span.line
+                            );
+                        }
+                        None => {
+                            let _ = writeln!(
+                                out,
+                                "  call void @archx_assert_fail(%ArchxStr zeroinitializer, i1 false, i64 {})",
+                                stmt.span.line
+                            );
+                        }
+                    }
+                    let _ = writeln!(out, "  unreachable");
+                    self.terminated = true;
+                }
+                self.stmt_temps = assert_saved_temps;
 
                 self.start_block(&ok_lbl, out);
                 self.flush_stmt_temps(out);
@@ -115,7 +165,16 @@ impl Codegen {
                 ty: declared_ty,
                 value,
             } => {
-                if self.lookup_var(name).is_some() {
+                // AX-026: module-level bindings whose name is also written through `global` share
+                // the module slot. In the synthesized script main a `Let` must initialize that
+                // slot instead of creating a local that shadows every later global read/write.
+                if self.global_slots.contains_key(name)
+                    && !self.cell_vars.contains_key(name)
+                    && (self.is_script_main || self.declared_globals.contains(name))
+                {
+                    return self.gen_global_store(name, None, value, stmt.span, out);
+                }
+                if self.lookup_var(name).is_some() && !self.cell_vars.contains_key(name) {
                     return Err(Diagnostic::new(
                         format!("variable `{name}` is already defined in this scope"),
                         stmt.span,
@@ -133,6 +192,7 @@ impl Codegen {
                                 if !entry.is_param
                                     && self.type_needs_drop(&entry.ty)
                                     && matches!(entry.storage, VarStorage::Slot(_))
+                                    && !self.cell_vars.contains_key(vname)
                                 {
                                     if let Some(expected) = &expected_hint {
                                         if *expected != entry.ty
@@ -154,7 +214,9 @@ impl Codegen {
                                             stmt.span,
                                         ));
                                     }
-                                    if expected_hint.as_ref() == Some(&entry.ty) {
+                                    if expected_hint.as_ref() == Some(&entry.ty)
+                                        && !self.compat_return_has_finally()
+                                    {
                                         let VarStorage::Slot(slot_ptr) = entry.storage else {
                                             unreachable!()
                                         };
@@ -165,11 +227,12 @@ impl Codegen {
                                             out,
                                             "  {loaded} = load {ty_ir}, ptr {slot_ptr}, align {align}"
                                         );
-                                        let final_val = if !self.region_stack.is_empty() {
-                                            self.emit_promote_to_heap(&entry.ty, &loaded, out)
-                                        } else {
-                                            loaded
-                                        };
+                                        let final_val = self.emit_promote_return_value(
+                                            &entry.ty,
+                                            &loaded,
+                                            Some(stmt.span),
+                                            out,
+                                        );
                                                         self.flush_stmt_temps(out);
                                         self.emit_func_exit_cleanup(Some(&slot_ptr), out);
                                         let _ = writeln!(out, "  ret {ty_ir} {final_val}");
@@ -184,16 +247,16 @@ impl Codegen {
                     if expected_hint == Some(Type::Any) && matches!(&expr.kind, ExprKind::NoneLit) {
                         self.mark_runtime_type(&Type::Any);
                         self.used_any_rt = true;
-                        self.flush_stmt_temps(out);
-                        self.emit_func_exit_cleanup(None, out);
-                        out.push_str("  ret %ArchxAny zeroinitializer\n");
-                        self.terminated = true;
+                        self.emit_return_exit(
+                            Some(("%ArchxAny", "zeroinitializer", None)),
+                            out,
+                        );
                         return Ok(());
                     }
 
                     let (ty, raw_val) = self.eval_expr_typed(expr, expected_hint.as_ref(), out)?;
 
-                    if self.is_main {
+                    if self.is_main && self.requires_main {
                         let main_i = if ty == Type::Any {
                             self.emit_unbox_any(&Type::Int, &raw_val, expr.span, out)?
                         } else if ty == Type::Int {
@@ -204,12 +267,9 @@ impl Codegen {
                                 stmt.span,
                             ));
                         };
-                        self.flush_stmt_temps(out);
-                        self.emit_func_exit_cleanup(None, out);
                         let truncated = self.next_tmp();
                         let _ = writeln!(out, "  {truncated} = trunc i64 {main_i} to i32");
-                        let _ = writeln!(out, "  ret i32 {truncated}");
-                        self.terminated = true;
+                        self.emit_return_exit(Some(("i32", &truncated, None)), out);
                         return Ok(());
                     }
 
@@ -221,28 +281,30 @@ impl Codegen {
                                 } else {
                                     self.emit_clone_value(&ty, &raw_val, out)
                                 };
-                                if !self.region_stack.is_empty() {
-                                    self.emit_promote_to_heap(&ty, &v, out)
-                                } else {
-                                    v
-                                }
+                                self.emit_promote_return_value(&ty, &v, Some(stmt.span), out)
                             } else {
                                 raw_val
                             };
-                                self.flush_stmt_temps(out);
-                            self.emit_func_exit_cleanup(None, out);
-                            let _ = writeln!(out, "  ret {} {}", ir_type(&ty), owned_val);
+                            let ret_ir = ir_type(&ty);
+                            let drop_ty = if self.type_needs_drop(&ty) {
+                                Some(ty.clone())
+                            } else {
+                                None
+                            };
+                            self.emit_return_exit(Some((&ret_ir, &owned_val, drop_ty)), out);
                         }
                         Some(Type::Any) => {
                             let boxed = self.emit_box_any_owned(&ty, &raw_val, expr.span, out)?;
-                            let final_v = if !self.region_stack.is_empty() {
-                                self.emit_promote_to_heap(&Type::Any, &boxed, out)
-                            } else {
-                                boxed
-                            };
-                                self.flush_stmt_temps(out);
-                            self.emit_func_exit_cleanup(None, out);
-                            let _ = writeln!(out, "  ret %ArchxAny {final_v}");
+                            let final_v = self.emit_promote_return_value(
+                                &Type::Any,
+                                &boxed,
+                                Some(expr.span),
+                                out,
+                            );
+                            self.emit_return_exit(
+                                Some(("%ArchxAny", &final_v, Some(Type::Any))),
+                                out,
+                            );
                         }
                         Some(expected) if ty == Type::Any => {
                             let unboxed = self.emit_unbox_any(&expected, &raw_val, expr.span, out)?;
@@ -252,33 +314,34 @@ impl Codegen {
                                 } else {
                                     self.emit_clone_value(&expected, &unboxed, out)
                                 };
-                                if !self.region_stack.is_empty() {
-                                    self.emit_promote_to_heap(&expected, &v, out)
-                                } else {
-                                    v
-                                }
+                                self.emit_promote_return_value(
+                                    &expected,
+                                    &v,
+                                    Some(stmt.span),
+                                    out,
+                                )
                             } else {
                                 unboxed
                             };
-                                self.flush_stmt_temps(out);
-                            self.emit_func_exit_cleanup(None, out);
-                            let _ = writeln!(out, "  ret {} {}", ir_type(&expected), owned_val);
+                            let ret_ir = ir_type(&expected);
+                            let drop_ty = if self.type_needs_drop(&expected) {
+                                Some(expected.clone())
+                            } else {
+                                None
+                            };
+                            self.emit_return_exit(Some((&ret_ir, &owned_val, drop_ty)), out);
                         }
                         Some(Type::Int) if ty == Type::BigInt => {
                             // AX-027 narrowing boundary: returning a big int from an `int`
                             // function traps OverflowError-style when it does not fit.
                             let narrowed = self.emit_bigint_narrow(&raw_val, out);
-                            self.flush_stmt_temps(out);
-                            self.emit_func_exit_cleanup(None, out);
-                            let _ = writeln!(out, "  ret i64 {narrowed}");
+                            self.emit_return_exit(Some(("i64", &narrowed, None)), out);
                         }
                         Some(Type::Float) if ty == Type::BigInt => {
                             let d = self
                                 .emit_numeric_as_double(&ty, &raw_val, expr.span, out)
                                 .expect("bigint to double");
-                            self.flush_stmt_temps(out);
-                            self.emit_func_exit_cleanup(None, out);
-                            let _ = writeln!(out, "  ret double {d}");
+                            self.emit_return_exit(Some(("double", &d, None)), out);
                         }
                         Some(expected) => {
                             return Err(Diagnostic::new(
@@ -297,23 +360,20 @@ impl Codegen {
                             ));
                         }
                     }
-                } else if self.is_main {
-                    self.flush_stmt_temps(out);
-                    self.emit_func_exit_cleanup(None, out);
-                    out.push_str("  ret i32 0\n");
+                } else if self.is_main && self.requires_main {
+                    self.emit_return_exit(Some(("i32", "0", None)), out);
                 } else {
                     match &self.current_ret.clone() {
                         Some(Type::Any) => {
                             self.mark_runtime_type(&Type::Any);
-                                    self.flush_stmt_temps(out);
-                            self.emit_func_exit_cleanup(None, out);
-                            out.push_str("  ret %ArchxAny zeroinitializer\n");
+                            self.emit_return_exit(
+                                Some(("%ArchxAny", "zeroinitializer", None)),
+                                out,
+                            );
                         }
                         Some(Type::Optional(inner)) => {
                             let opt_ir = ir_type(&Type::Optional(inner.clone()));
-                                self.flush_stmt_temps(out);
-                            self.emit_func_exit_cleanup(None, out);
-                            let _ = writeln!(out, "  ret {opt_ir} zeroinitializer");
+                            self.emit_return_exit(Some((&opt_ir, "zeroinitializer", None)), out);
                         }
                         Some(_) => {
                             return Err(Diagnostic::new(
@@ -322,9 +382,7 @@ impl Codegen {
                             ));
                         }
                         None => {
-                                self.flush_stmt_temps(out);
-                            self.emit_func_exit_cleanup(None, out);
-                            out.push_str("  ret void\n");
+                            self.emit_return_exit(None, out);
                         }
                     }
                 }
@@ -412,34 +470,80 @@ impl Codegen {
                 iter,
                 start,
                 body,
-            } => self.gen_for_enumerate(
-                idx_var,
-                elem_var,
-                iter,
-                start.as_ref(),
-                body,
-                stmt.span,
-                out,
-            ),
+                else_body,
+            } => match else_body {
+                Some(eb) => self.gen_fused_loop_else(body, eb, out, |cg, out| {
+                    cg.gen_for_enumerate(
+                        idx_var,
+                        elem_var,
+                        iter,
+                        start.as_ref(),
+                        body,
+                        stmt.span,
+                        out,
+                    )
+                }),
+                None => self.gen_for_enumerate(
+                    idx_var,
+                    elem_var,
+                    iter,
+                    start.as_ref(),
+                    body,
+                    stmt.span,
+                    out,
+                ),
+            },
 
             StmtKind::ForDictItems {
                 key_var,
                 val_var,
                 dict,
                 body,
-            } => self.gen_for_dict_items(key_var, val_var, dict, body, stmt.span, out),
+                else_body,
+            } => match else_body {
+                Some(eb) => self.gen_fused_loop_else(body, eb, out, |cg, out| {
+                    cg.gen_for_dict_items(key_var, val_var, dict, body, stmt.span, out)
+                }),
+                None => self.gen_for_dict_items(key_var, val_var, dict, body, stmt.span, out),
+            },
 
-            StmtKind::ForZip { vars, iters, body } => {
-                self.gen_for_zip(vars, iters, body, stmt.span, out)
-            }
+            StmtKind::ForZip {
+                vars,
+                iters,
+                body,
+                else_body,
+            } => match else_body {
+                Some(eb) => self.gen_fused_loop_else(body, eb, out, |cg, out| {
+                    cg.gen_for_zip(vars, iters, body, stmt.span, out)
+                }),
+                None => self.gen_for_zip(vars, iters, body, stmt.span, out),
+            },
 
-            StmtKind::ForTupleUnpack { vars, iter, body } => {
-                self.gen_for_tuple_unpack(vars, iter, body, stmt.span, out)
-            }
+            StmtKind::ForTupleUnpack {
+                vars,
+                iter,
+                body,
+                else_body,
+            } => match else_body {
+                Some(eb) => self.gen_fused_loop_else(body, eb, out, |cg, out| {
+                    cg.gen_for_tuple_unpack(vars, iter, body, stmt.span, out)
+                }),
+                None => self.gen_for_tuple_unpack(vars, iter, body, stmt.span, out),
+            },
 
             StmtKind::Region { body } => self.gen_region(body, out),
 
             StmtKind::Break => {
+                if self.loop_stack.is_empty() {
+                    return Err(Diagnostic::new(
+                        "`break` is only allowed inside a loop",
+                        stmt.span,
+                    ));
+                }
+                if self.compat_loop_needs_finally() {
+                    self.emit_compat_loop_transfer(true, out);
+                    return Ok(());
+                }
                 let (label, sdepth, rdepth, flag) = self
                     .loop_stack
                     .last()
@@ -465,6 +569,16 @@ impl Codegen {
             }
 
             StmtKind::Continue => {
+                if self.loop_stack.is_empty() {
+                    return Err(Diagnostic::new(
+                        "`continue` is only allowed inside a loop",
+                        stmt.span,
+                    ));
+                }
+                if self.compat_loop_needs_finally() {
+                    self.emit_compat_loop_transfer(false, out);
+                    return Ok(());
+                }
                 let (label, sdepth, rdepth) = self
                     .loop_stack
                     .last()
@@ -573,6 +687,44 @@ impl Codegen {
             self.mark_runtime_type(t);
         }
 
+        // AX-050 compat: a mutable captured local lives in a preallocated shared cell. Binding it
+        // (re)writes the cell's value field and drops the previous value; the cell itself and its
+        // reference are owned by the function entry scope.
+        if let Some(cell) = self.cell_slots.get(name).cloned() {
+            if let Some(decl) = declared_ty {
+                if *decl != cell.ty {
+                    return Err(Diagnostic::new(
+                        format!(
+                            "variable `{name}` is captured mutably as `{}`, but declared `{}`",
+                            cell.ty.name(),
+                            decl.name()
+                        ),
+                        span,
+                    ));
+                }
+            }
+            self.mark_runtime_type(&cell.ty);
+            let new_val = self.eval_owned_for_slot(&cell.ty, value, out)?;
+            let old_val = self.next_tmp();
+            let _ = writeln!(
+                out,
+                "  {old_val} = load {}, ptr {}, align {}",
+                ir_type(&cell.ty),
+                cell.field,
+                ir_align(&cell.ty)
+            );
+            self.emit_drop_value(&cell.ty, &old_val, out);
+            let _ = writeln!(
+                out,
+                "  store {} {new_val}, ptr {}, align {}",
+                ir_type(&cell.ty),
+                cell.field,
+                ir_align(&cell.ty)
+            );
+            self.flush_stmt_temps(out);
+            return Ok(());
+        }
+
         // Adaptive Dual-Mode Type Engine:
         // 1. If `name` is rebound to incompatible types later (`name = "a"; name = 18`) or `None`,
         //    promote `name` to `%ArchxAny`.
@@ -589,20 +741,55 @@ impl Codegen {
         };
 
         let is_mutated = self.mutated_vars.contains(name);
+        // AX-094: ask the escape analysis whether this binding's backing storage can live on
+        // the stack or in the implicit frame region. Dynamic/any bindings stay on the existing
+        // heap/boxing paths.
+        let promo = if !is_mutated
+            && adaptive_ty.as_ref() != Some(&Type::Any)
+            && !self.adaptive_hints.dynamic_vars.contains(name)
+            && !matches!(&value.kind, ExprKind::NoneLit)
+        {
+            self.escape_plan
+                .lookup(name, span)
+                .cloned()
+                .unwrap_or_default()
+        } else {
+            super::escape::BindingPromo::default()
+        };
+        let promo_alloc_before = self.promo_region_alloc_count;
 
         if !is_mutated && self.region_stack.is_empty() && adaptive_ty.as_ref() != Some(&Type::Any) {
-            if let Some(soa_storage) =
-                self.try_emit_transparent_soa(name, adaptive_ty.as_ref(), value, rest_in_block, out)?
-            {
+            let saved_promo_region = self.promo_region_active;
+            let saved_stack_req = self.stack_list_request;
+            if promo.region_ok {
+                self.promo_region_active = true;
+            }
+            let soa_res =
+                self.try_emit_transparent_soa(name, adaptive_ty.as_ref(), value, rest_in_block, out);
+            self.promo_region_active = saved_promo_region;
+            self.stack_list_request = saved_stack_req;
+            if let Some(soa_storage) = soa_res? {
                 self.flush_stmt_temps(out);
                 let sname = match &soa_storage {
                     VarStorage::Soa { struct_name, .. } => struct_name.clone(),
                     _ => unreachable!(),
                 };
+                let soa_ty = Type::Array(Box::new(Type::Struct(sname.clone())));
+                if promo.region_ok {
+                    let proof_val = format!("binding:{}:{}:{}", name, span.line, span.col);
+                    self.emit_binding_region_proof(
+                        name,
+                        &soa_ty,
+                        &proof_val,
+                        span,
+                        promo_alloc_before,
+                        out,
+                    );
+                }
                 self.scopes.last_mut().unwrap().vars.insert(
                     name.to_string(),
                     VarEntry {
-                        ty: Type::Array(Box::new(Type::Struct(sname))),
+                        ty: soa_ty,
                         storage: soa_storage,
                         is_param: false,
                         region_depth: self.region_stack.len(),
@@ -614,10 +801,32 @@ impl Codegen {
 
         let (ty, val) = if let Some(expected) = &adaptive_ty {
             self.mark_runtime_type(expected);
-            let owned = self.eval_owned_for_slot(expected, value, out)?;
+            let saved_promo_region = self.promo_region_active;
+            let saved_stack_req = self.stack_list_request;
+            if promo.region_ok {
+                self.promo_region_active = true;
+            }
+            if promo.stack_ok && promo.list_candidate {
+                self.stack_list_request = true;
+            }
+            let eval_res = self.eval_owned_for_slot(expected, value, out);
+            self.promo_region_active = saved_promo_region;
+            self.stack_list_request = saved_stack_req;
+            let owned = eval_res?;
             (expected.clone(), owned)
         } else {
-            let (inferred_ty, raw_val) = self.eval_expr(value, out)?;
+            let saved_promo_region = self.promo_region_active;
+            let saved_stack_req = self.stack_list_request;
+            if promo.region_ok {
+                self.promo_region_active = true;
+            }
+            if promo.stack_ok && promo.list_candidate {
+                self.stack_list_request = true;
+            }
+            let eval_res = self.eval_expr(value, out);
+            self.promo_region_active = saved_promo_region;
+            self.stack_list_request = saved_stack_req;
+            let (inferred_ty, raw_val) = eval_res?;
             if inferred_ty == Type::Void {
                 return Err(Diagnostic::new(
                     "cannot store a `void` / `None` value in a variable",
@@ -637,6 +846,10 @@ impl Codegen {
             };
             (inferred_ty, v)
         };
+        let is_promoted_vec = self.promoted_vector_data.contains(&val);
+        if promo.region_ok {
+            self.emit_binding_region_proof(name, &ty, &val, span, promo_alloc_before, out);
+        }
 
         if !is_mutated && ty.is_array() {
             if let Some(known) = self.infer_known_array_len(value) {
@@ -674,14 +887,26 @@ impl Codegen {
                 && self.region_stack.is_empty()
             {
                 let is_empty_lit = matches!(&value.kind, ExprKind::ArrayLit(es) if es.is_empty());
-                if !is_empty_lit {
+                if !is_empty_lit && !is_promoted_vec {
                     let data_ptr = self.next_tmp();
                     let _ = writeln!(out, "  {data_ptr} = extractvalue %ArchxVec {val}, 2");
-                    self.scopes
-                        .last_mut()
-                        .unwrap()
-                        .owned_buffers
-                        .push(DropTarget::DataPtr(data_ptr));
+                    if self.is_compat() {
+                        let slot = self.next_slot("var.arrdata");
+                        let _ = writeln!(self.allocas, "  {slot} = alloca ptr, align 8");
+                        let _ = writeln!(self.allocas, "  store ptr null, ptr {slot}, align 8");
+                        let _ = writeln!(out, "  store ptr {data_ptr}, ptr {slot}, align 8");
+                        self.scopes
+                            .last_mut()
+                            .unwrap()
+                            .owned_buffers
+                            .push(DropTarget::DataPtrSlot { ptr_slot: slot });
+                    } else {
+                        self.scopes
+                            .last_mut()
+                            .unwrap()
+                            .owned_buffers
+                            .push(DropTarget::DataPtr(data_ptr));
+                    }
                 }
                 VarStorage::Imm(val)
             } else {
@@ -689,6 +914,14 @@ impl Codegen {
                 let ty_ir = ir_type(&ty);
                 let align = ir_align(&ty);
                 let _ = writeln!(self.allocas, "  {ptr} = alloca {ty_ir}, align {align}");
+                if self.is_compat() {
+                    // Keep drop-owning slots safe on exception edges that can reach scope
+                    // cleanup before the first store in a later loop iteration.
+                    let _ = writeln!(
+                        self.allocas,
+                        "  store {ty_ir} zeroinitializer, ptr {ptr}, align {align}"
+                    );
+                }
                 let _ = writeln!(out, "  store {ty_ir} {val}, ptr {ptr}, align {align}");
 
                 if needs_drop && !is_region_pod_vec {
@@ -822,6 +1055,9 @@ impl Codegen {
         let Some(fields) = self.structs.get(sname).cloned() else {
             return Ok(None);
         };
+        if self.hierarchy.is_boxed(sname) {
+            return Ok(None);
+        }
         if fields.len() < 2
             || !fields
                 .iter()
@@ -888,13 +1124,24 @@ impl Codegen {
                 .insert(var_name.to_string(), known);
         }
 
-        let mut planes = Vec::with_capacity(fields.len());
+        let mut planes: Vec<(Type, String)> = Vec::with_capacity(fields.len());
+        let use_region = self.alloc_region_active();
         for (fty, init_val) in init_vals {
             let elem_size = if fty == Type::Bool { 1 } else { 8 };
             let is_zero = (fty == Type::Int && init_val == "0")
                 || (fty == Type::Float && init_val == "0x0000000000000000")
                 || (fty == Type::Bool && init_val == "false");
-            let plane_ptr = if is_zero {
+            let plane_ptr = if use_region {
+                let bytes = self.emit_elem_bytes_mul(&count_val, elem_size, out);
+                let p = self.emit_promoted_region_alloc(
+                    &bytes,
+                    &format!("non-escaping SoA plane `{}`", fty.name()),
+                    Some(count_expr.span),
+                    out,
+                );
+                self.emit_scalar_fill_loop(&fty, &init_val, &p, &count_val, out);
+                p
+            } else if is_zero {
                 self.emit_checked_calloc(&count_val, elem_size, out)
             } else {
                 let bytes = self.emit_elem_bytes_mul(&count_val, elem_size, out);
@@ -902,11 +1149,44 @@ impl Codegen {
                 self.emit_scalar_fill_loop(&fty, &init_val, &p, &count_val, out);
                 p
             };
-            self.scopes
-                .last_mut()
-                .unwrap()
-                .owned_buffers
-                .push(DropTarget::DataPtr(plane_ptr.clone()));
+            if use_region {
+                // AX-094: region-promoted planes live in the frame region and are released by
+                // its chain teardown; a per-plane DataPtr free would free a region sub-pointer.
+                self.function_has_promotion = true;
+            } else if self.is_compat() {
+                let slot = self.next_slot("var.plane");
+                let _ = writeln!(self.allocas, "  {slot} = alloca ptr, align 8");
+                let _ = writeln!(self.allocas, "  store ptr null, ptr {slot}, align 8");
+                let _ = writeln!(out, "  store ptr {plane_ptr}, ptr {slot}, align 8");
+                self.scopes
+                    .last_mut()
+                    .unwrap()
+                    .owned_buffers
+                    .push(DropTarget::DataPtrSlot { ptr_slot: slot });
+            } else {
+                self.scopes
+                    .last_mut()
+                    .unwrap()
+                    .owned_buffers
+                    .push(DropTarget::DataPtr(plane_ptr.clone()));
+            }
+            if let Some((_, prev_plane)) = planes.last() {
+                // AX-068: SoA planes come from distinct live calloc/malloc allocations, so
+                // they are disjoint. Record it rather than claiming a bare noalias flag.
+                let detail = format!(
+                    "SoA plane pointers {prev_plane} and {plane_ptr} are results of separate live allocations and cannot overlap"
+                );
+                self.emit_proof_comment(
+                    out,
+                    &plane_ptr,
+                    Proof::Disjoint {
+                        other: prev_plane.clone(),
+                    },
+                    "alias",
+                    &detail,
+                    Some(count_expr.span),
+                );
+            }
             planes.push((fty, plane_ptr));
         }
 

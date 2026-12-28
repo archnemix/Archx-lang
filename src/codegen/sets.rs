@@ -133,6 +133,82 @@ impl Codegen {
                 );
                 Ok((Type::Void, String::new()))
             }
+            "pop" => {
+                if !args.is_empty() {
+                    return Err(Diagnostic::new(
+                        format!("`set.pop` expects 0 arguments, found {}", args.len()),
+                        span,
+                    ));
+                }
+                // Python leaves the chosen element arbitrary; we deterministically pop the oldest
+                // dense entry (index 0), which is CPython's result for common small-int sets and
+                // keeps the compacted dense arrays in insertion order after erase.
+                let len = self.emit_dict_len(s_val, out);
+                let empty = self.next_tmp();
+                let _ = writeln!(out, "  {empty} = icmp sle i64 {len}, 0");
+                let bad_lbl = self.fresh_label("spop.empty");
+                let ok_lbl = self.fresh_label("spop.ok");
+                self.emit_cond_br(&empty, &bad_lbl, &ok_lbl, out);
+                self.start_block(&bad_lbl, out);
+                if self.is_compat() {
+                    self.emit_raise_builtin(
+                        crate::exceptions::KEY_ERROR,
+                        "'pop from an empty set'",
+                        out,
+                    );
+                } else {
+                    self.used_key_fail = true;
+                    let _ = writeln!(out, "  call void @archx_key_fail()");
+                    let _ = writeln!(out, "  unreachable");
+                }
+                self.start_block(&ok_lbl, out);
+                let kstore = Self::dict_key_storage_ir(elem_ty);
+                let raw = self.next_tmp();
+                let _ = writeln!(out, "  {raw} = and i64 {s_val}, -4");
+                let hdr = self.next_tmp();
+                let _ = writeln!(out, "  {hdr} = inttoptr i64 {raw} to ptr");
+                let kg = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "  {kg} = getelementptr inbounds %ArchxDictHdr, ptr {hdr}, i32 0, i32 5"
+                );
+                let kp = self.next_tmp();
+                let _ = writeln!(out, "  {kp} = load ptr, ptr {kg}, align 8");
+                let kep = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "  {kep} = getelementptr inbounds {kstore}, ptr {kp}, i64 0"
+                );
+                let kraw = self.next_tmp();
+                let _ = writeln!(out, "  {kraw} = load {kstore}, ptr {kep}, align 8");
+                let pair = self.next_tmp();
+                self.mark_dict_find(elem_ty);
+                let _ = writeln!(
+                    out,
+                    "  {pair} = call fastcc {{ i64, i64 }} @archx_dict_find_{fam}(i64 {s_val}, {kstore} {kraw})"
+                );
+                let sp_slot = self.next_tmp();
+                let _ = writeln!(out, "  {sp_slot} = extractvalue {{ i64, i64 }} {pair}, 1");
+                self.used_dict_erase = true;
+                let _ = writeln!(
+                    out,
+                    "  call fastcc void @archx_dict_erase_slot(ptr {hdr}, i64 {sp_slot})"
+                );
+                let popped = if *elem_ty == Type::Bool {
+                    let b = self.next_tmp();
+                    let _ = writeln!(out, "  {b} = trunc i64 {kraw} to i1");
+                    b
+                } else {
+                    kraw
+                };
+                if self.type_needs_drop(elem_ty) {
+                    self.stmt_temps.push(TempDrop {
+                        val: popped.clone(),
+                        ty: elem_ty.clone(),
+                    });
+                }
+                Ok((elem_ty.clone(), popped))
+            }
             "remove" | "discard" => {
                 if args.len() != 1 {
                     return Err(Diagnostic::new(
@@ -160,9 +236,13 @@ impl Codegen {
 
                 self.start_block(&miss_lbl, out);
                 if method == "remove" {
-                    self.used_key_fail = true;
-                    let _ = writeln!(out, "  call void @archx_key_fail()");
-                    let _ = writeln!(out, "  unreachable");
+                    if self.is_compat() {
+                        self.emit_raise_key_error(elem_ty, &kval, out)?;
+                    } else {
+                        self.used_key_fail = true;
+                        let _ = writeln!(out, "  call void @archx_key_fail()");
+                        let _ = writeln!(out, "  unreachable");
+                    }
                 } else {
                     self.emit_br(&done_lbl, out);
                 }
@@ -239,7 +319,7 @@ impl Codegen {
             }
             _ => Err(Diagnostic::new(
                 format!(
-                    "`{}` has no method `{method}` (supported: `add`, `remove`, `discard`, `clear`, `union`, `intersection`, `difference`, `symmetric_difference`)",
+                    "`{}` has no method `{method}` (supported: `add`, `pop`, `remove`, `discard`, `clear`, `union`, `intersection`, `difference`, `symmetric_difference`)",
                     Type::Set(Box::new(elem_ty.clone())).name()
                 ),
                 span,
@@ -325,7 +405,11 @@ impl Codegen {
             cg.emit_br(&step, out);
             cg.start_block(&step, out);
             let ni = cg.next_tmp();
-            let _ = writeln!(out, "  {ni} = add nuw nsw i64 {i}, 1");
+            cg.emit_proven_arith(
+                out, &ni, "add", "nuw nsw", &i, "1",
+                Proof::loop_bound("set.index", "len <= MAX_ARRAY_LEN"),
+                "set-algebra dense loop index is guarded by i < len and dict/set dense lengths are <= MAX_ARRAY_LEN (2^47); i + 1 fits i64",
+            );
             let _ = writeln!(out, "  store i64 {ni}, ptr {i_slot}, align 8");
             cg.emit_br(&cond, out);
             cg.start_block(&done, out);

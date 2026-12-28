@@ -9,6 +9,7 @@ use super::soa_escape::*;
 use super::*;
 
 impl Codegen {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn gen_slice_assign(
         &mut self,
         target: &Expr,
@@ -296,11 +297,25 @@ impl Codegen {
         } else {
             "1".to_string()
         };
+        if self.is_compat() {
+            let is_zero = self.next_tmp();
+            let _ = writeln!(out, "  {is_zero} = icmp eq i64 {step_val}, 0");
+            let ok_lbl = self.fresh_label("slice.step.ok");
+            let bad_lbl = self.fresh_label("slice.step.bad");
+            self.emit_cond_br(&is_zero, &bad_lbl, &ok_lbl, out);
+            self.start_block(&bad_lbl, out);
+            self.emit_raise_builtin(
+                crate::exceptions::VALUE_ERROR,
+                "slice step cannot be zero",
+                out,
+            );
+            self.start_block(&ok_lbl, out);
+        }
 
         match tty {
             Type::Str => {
                 self.used_str_type = true;
-                let rarg = self.active_region_arg();
+                let rarg = self.alloc_region_arg();
                 let res = self.next_tmp();
                 // AX-028: compat slices count code points; the helper maps them back to bytes.
                 if self.dialect.str_code_points() {
@@ -367,7 +382,7 @@ impl Codegen {
                 let _ = writeln!(out, "  {ss0} = insertvalue %ArchxStr poison, i64 {w1}, 0");
                 let ss1 = self.next_tmp();
                 let _ = writeln!(out, "  {ss1} = insertvalue %ArchxStr {ss0}, i64 {w2}, 1");
-                let rarg = self.active_region_arg();
+                let rarg = self.alloc_region_arg();
                 let sr = self.next_tmp();
                 // AX-028: compat slices a boxed str by code points too.
                 if self.dialect.str_code_points() {
@@ -401,9 +416,7 @@ impl Codegen {
                 self.start_block(&chk_l, out);
                 self.emit_cond_br(&is_l, &l_lbl, &bad_lbl, out);
                 self.start_block(&bad_lbl, out);
-                let sym = self.strings.intern("dynamic value does not support slicing");
-                let _ = writeln!(out, "  call void @archx_type_fail(ptr {sym})");
-                let _ = writeln!(out, "  unreachable");
+                self.emit_dynamic_type_fail("dynamic value does not support slicing", span, out);
 
                 self.start_block(&l_lbl, out);
                 let lraw = self.next_tmp();
@@ -566,7 +579,11 @@ impl Codegen {
             );
             self.emit_elem_store(elem_ty, &cloned, &dp, out);
             let inext = self.next_tmp();
-            let _ = writeln!(out, "  {inext} = add nuw nsw i64 {i}, 1");
+            self.emit_proven_arith(
+                out, &inext, "add", "nuw nsw", &i, "1",
+                Proof::loop_bound("slice.index", "cnt <= MAX_ARRAY_LEN"),
+                "slice copy loop index is guarded by i < cnt and cnt is derived from a live array length <= MAX_ARRAY_LEN (2^47); i + 1 fits i64",
+            );
             let curnext = self.next_tmp();
             let _ = writeln!(out, "  {curnext} = add i64 {cur}, {step_val}");
             let _ = writeln!(out, "  store i64 {inext}, ptr {i_slot}, align 8");

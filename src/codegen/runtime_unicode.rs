@@ -22,7 +22,7 @@ impl Codegen {
     /// memcpy, `@archx_str_from_slice` and `@archx_slice_bounds`; `finalize_runtime_flags`
     /// turns those on together with the flags here.
     pub(super) fn emit_unicode_runtime(&self, out: &mut String) {
-        if !self.used_str_cp && !self.used_str_pad_cp && !self.used_str_ucase {
+        if !self.used_str_cp && !self.used_str_pad_cp && !self.used_str_ucase && !self.used_str_classify {
             return;
         }
         out.push_str(
@@ -255,6 +255,7 @@ fin3:
 "#,
         );
         if self.used_str_cp {
+            let block_start = out.len();
             out.push_str(
                 r#"
 define private fastcc i64 @archx_str_cp_len(%ArchxStr %s) {
@@ -369,6 +370,16 @@ at:
 ; clamping via @archx_slice_bounds), then mapped to byte ranges through an offset table.
 "#,
             );
+            if self.is_compat() {
+                let old = "fail:\n  call void @archx_bounds_fail(i64 %idx, i64 %n)\n  unreachable";
+                let n = "string index out of range".len();
+                let new = format!(
+                    "fail:\n  call fastcc void @archx_exc_raise_cstr(i64 7, ptr @.exc.msg.strindex, i64 {n})\n  ret %ArchxStr zeroinitializer"
+                );
+                let seg = out[block_start..].replacen(old, &new, 1);
+                out.truncate(block_start);
+                out.push_str(&seg);
+            }
         }
         if self.used_str_cp && self.referenced_helpers.contains("archx_str_cp_slice") {
             out.push_str(
@@ -469,6 +480,7 @@ gdone:
             );
         }
         if self.used_str_cp {
+            let block_start = out.len();
             out.push_str(
                 r#"
 define private fastcc i64 @archx_str_ord(%ArchxStr %s) {
@@ -513,9 +525,27 @@ ok:
 }
 "#,
             );
+            if self.is_compat() {
+                let old_ord = "fail:\n  call void @archx_parse_fail()\n  unreachable";
+                let n_ord = "ord() expected a character".len();
+                let new_ord = format!(
+                    "fail:\n  call fastcc void @archx_exc_raise_cstr(i64 10, ptr @.exc.msg.ordchar, i64 {n_ord})\n  ret i64 0"
+                );
+                let old_chr = "fail:\n  call void @archx_parse_fail()\n  unreachable";
+                let n_chr = "chr() arg not in range(0x110000)".len();
+                let new_chr = format!(
+                    "fail:\n  call fastcc void @archx_exc_raise_cstr(i64 9, ptr @.exc.msg.chrrange, i64 {n_chr})\n  ret %ArchxStr zeroinitializer"
+                );
+                let seg = out[block_start..]
+                    .replacen(old_ord, &new_ord, 1)
+                    .replacen(old_chr, &new_chr, 1);
+                out.truncate(block_start);
+                out.push_str(&seg);
+            }
         }
         self.emit_unicode_case_runtime(out);
         self.emit_unicode_pad_runtime(out);
+        self.emit_str_classify_runtime(out);
     }
 }
 
@@ -1082,7 +1112,8 @@ entry:
   %fits = icmp sle i64 %room, 0
   br i1 %fits, label %ret_raw, label %build
 ret_raw:
-  ret %ArchxStr %s
+  %cloned = call fastcc %ArchxStr @archx_str_clone(%ArchxStr %s)
+  ret %ArchxStr %cloned
 build:
   %sbuf = alloca [16 x i8], align 8
   %sptr = call fastcc ptr @archx_str_bytes(%ArchxStr %s, ptr %sbuf)
@@ -1095,8 +1126,11 @@ oom:
   call void @archx_oom_fail()
   unreachable
 fill_left:
-  %lalign = icmp eq i64 %align, 0
-  br i1 %lalign, label %pad_right, label %pad_left
+  %is_left = icmp eq i64 %align, 0
+  br i1 %is_left, label %pad_right, label %chk_center
+chk_center:
+  %is_center = icmp eq i64 %align, 2
+  br i1 %is_center, label %pad_center, label %pad_left
 pad_right:
   call void @llvm.memcpy.p0.p0.i64(ptr %buf, ptr %sptr, i64 %blen, i1 false)
   %rbase = getelementptr i8, ptr %buf, i64 %blen
@@ -1106,6 +1140,15 @@ pad_left:
   call void @llvm.memset.p0.i64(ptr %buf, i8 %fill, i64 %room, i1 false)
   %lbase = getelementptr i8, ptr %buf, i64 %room
   call void @llvm.memcpy.p0.p0.i64(ptr %lbase, ptr %sptr, i64 %blen, i1 false)
+  br label %done
+pad_center:
+  %left_pad = lshr i64 %room, 1
+  %right_pad = sub i64 %room, %left_pad
+  call void @llvm.memset.p0.i64(ptr %buf, i8 %fill, i64 %left_pad, i1 false)
+  %cbase = getelementptr i8, ptr %buf, i64 %left_pad
+  call void @llvm.memcpy.p0.p0.i64(ptr %cbase, ptr %sptr, i64 %blen, i1 false)
+  %crbase = getelementptr i8, ptr %cbase, i64 %blen
+  call void @llvm.memset.p0.i64(ptr %crbase, i8 %fill, i64 %right_pad, i1 false)
   br label %done
 done:
   %res = call fastcc %ArchxStr @archx_str_from_slice(ptr %buf, i64 %tot, ptr %reg)

@@ -32,6 +32,7 @@ use crate::diag::{Diagnostic, Result, Span};
 
 use super::*;
 
+
 /// Size of the insertion-sorted runs the first pass produces.
 pub(super) const RUN_LEN: i64 = 16;
 
@@ -61,15 +62,32 @@ impl KeyKind {
         }
     }
 
-    pub(super) fn ir(&self) -> &'static str {
+    pub(super) fn ir(&self) -> String {
         match self {
-            KeyKind::Aggregate(_) => "{ i64 }",
-            KeyKind::Str | KeyKind::TupleStr => "%ArchxStr",
-            KeyKind::Float => "double",
-            KeyKind::Bool => "i8",
-            KeyKind::Opaque => "i8",
-            KeyKind::Int | KeyKind::TupleInt => "i64",
+            KeyKind::Aggregate(ty) => ir_type(ty),
+            KeyKind::Str | KeyKind::TupleStr => "%ArchxStr".to_string(),
+            KeyKind::Float => "double".to_string(),
+            KeyKind::Bool | KeyKind::Opaque => "i8".to_string(),
+            KeyKind::Int | KeyKind::TupleInt => "i64".to_string(),
         }
+    }
+
+    pub(super) fn align(&self) -> u32 {
+        match self {
+            KeyKind::Aggregate(ty) => ir_align(ty),
+            KeyKind::Bool | KeyKind::Opaque => 1,
+            _ => 8,
+        }
+    }
+}
+
+/// True when a tuple/list key can be compared lexicographically by the inline comparator.
+fn is_sortable_aggregate(ty: &Type) -> bool {
+    match ty {
+        Type::Int | Type::Float | Type::Bool | Type::Str => true,
+        Type::Tuple(items) => items.iter().all(is_sortable_aggregate),
+        Type::Array(inner) => is_sortable_aggregate(inner),
+        _ => false,
     }
 }
 
@@ -116,8 +134,9 @@ pub(super) struct SortCfg {
     /// For keyed sorts: byte offset of the `orig_idx` stability field.
     pub(super) idx_off: Option<i64>,
     pub(super) reverse: bool,
-    /// Element type; `Some` only for keyless sorts, where it drives tuple comparison.
-    pub(super) elem_ty: Option<Type>,
+    /// Tuple/list type compared lexicographically component by component: either the keyless
+    /// element type (tuple/list sorts) or a keyed sort's aggregate key type.
+    pub(super) cmp_ty: Option<Type>,
 }
 
 impl Codegen {
@@ -230,7 +249,11 @@ impl Codegen {
                 "  {p} = call fastcc nonnull align 16 ptr @archx_region_alloc(ptr {rslot}, i64 {bytes})"
             );
             let nc = self.next_tmp();
-            let _ = writeln!(out, "  {nc} = sub nsw i64 0, {len}");
+            self.emit_proven_arith(
+                out, &nc, "sub", "nsw", "0", &len,
+                Proof::range(0, MAX_ARRAY_LEN),
+                "live ArchxVec length is bounded by MAX_ARRAY_LEN (2^47); -len fits i64",
+            );
             (p, nc)
         } else {
             (self.emit_checked_malloc(&bytes, out), len.clone())
@@ -238,7 +261,7 @@ impl Codegen {
         self.used_memcpy = true;
         let _ = writeln!(
             out,
-            "  call void @llvm.memcpy.p0.p0.i64(ptr align 16 {dst}, ptr align 8 {data}, i64 {bytes}, i1 false)"
+            "  call void @llvm.memcpy.p0.p0.i64(ptr align 1 {dst}, ptr align 1 {data}, i64 {bytes}, i1 false)"
         );
         self.build_vec_val(&len, &cap, &dst, out)
     }
@@ -270,7 +293,15 @@ impl Codegen {
                 let kind = keyless_kind(elem_ty, span)?;
                 // A keyless sort shuffles *raw bytes*, so the stride is the exact element
                 // size (1 for `bool`, which compares as `i8`).
-                let stride = if kind == KeyKind::Bool { 1 } else { self.elem_stride(elem_ty, out) };
+                let cmp_ty = match elem_ty {
+                    Type::Tuple(_) | Type::Array(_) => Some(elem_ty.clone()),
+                    _ => None,
+                };
+                let stride = if kind == KeyKind::Bool && cmp_ty.is_none() {
+                    1
+                } else {
+                    self.elem_stride(elem_ty, out)
+                };
                 let cfg = SortCfg {
                     base: data,
                     len,
@@ -279,7 +310,7 @@ impl Codegen {
                     kind,
                     idx_off: None,
                     reverse,
-                    elem_ty: Some(elem_ty.clone()),
+                    cmp_ty,
                 };
                 self.emit_merge_sort(&cfg, out);
             }
@@ -299,14 +330,17 @@ impl Codegen {
             Type::Bool => 1,
             Type::Str => 16,
             Type::Array(_) | Type::Any => 24,
-            other => match static_tuple_size(other) {
-                // `emit_elem_sizeof` hands back an SSA value for aggregates, which the merge
-                // sort needs as a compile-time stride; tuples have a fully static layout.
+            other => match self.static_type_size(other) {
+                // The merge sort needs a compile-time stride; structs/enums/optionals/results
+                // have a static LLVM layout derived from their definitions.
                 Some(sz) => sz,
-                None => {
-                    let sz = self.emit_elem_sizeof(other, out);
-                    sz.parse::<i64>().unwrap_or(8)
-                }
+                None => match static_tuple_size(other) {
+                    Some(sz) => sz,
+                    None => {
+                        let sz = self.emit_elem_sizeof(other, out);
+                        sz.parse::<i64>().unwrap_or(8)
+                    }
+                },
             },
         }
     }
@@ -347,7 +381,7 @@ fn keyless_kind(elem_ty: &Type, span: Span) -> Result<KeyKind> {
         Type::Float => KeyKind::Float,
         Type::Bool => KeyKind::Bool,
         Type::Str => KeyKind::Str,
-        // Tuples and lists are compared component by component (see `key_before_tuple`), so the
+        // Tuples and lists are compared component by component (see `key_before`), so the
         // scalar "key kind" only has to describe the record's leading field.
         Type::Tuple(items) => match items.first() {
             Some(Type::Str) => KeyKind::TupleStr,
@@ -363,6 +397,29 @@ fn keyless_kind(elem_ty: &Type, span: Span) -> Result<KeyKind> {
             return Err(Diagnostic::new(
                 format!(
                     "cannot sort `{}` elements without `key=`; pass `key=lambda ...`",
+                    other.name()
+                ),
+                span,
+            ))
+        }
+    })
+}
+
+/// Classifies a `key=` lambda result type into a sortable key kind, allowing lexicographic
+/// tuple/list keys (e.g. `key=lambda p: (p[1], p[0])`) alongside the scalar kinds.
+pub(super) fn keyed_kind(key_ty: &Type, span: Span) -> Result<(KeyKind, Option<Type>)> {
+    Ok(match key_ty {
+        Type::Int => (KeyKind::Int, None),
+        Type::Float => (KeyKind::Float, None),
+        Type::Bool => (KeyKind::Bool, None),
+        Type::Str => (KeyKind::Str, None),
+        Type::Tuple(_) | Type::Array(_) if is_sortable_aggregate(key_ty) => {
+            (KeyKind::Aggregate(key_ty.clone()), Some(key_ty.clone()))
+        }
+        other => {
+            return Err(Diagnostic::new(
+                format!(
+                    "sort `key=` must return `int`, `float`, `bool`, `str`, or a sortable tuple/list, found `{}`",
                     other.name()
                 ),
                 span,

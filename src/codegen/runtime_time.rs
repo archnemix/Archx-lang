@@ -41,7 +41,7 @@ impl Codegen {
         out.push_str("declare ptr @gmtime(ptr) nounwind\n");
         out.push_str("declare i64 @strftime(ptr, i64, ptr, ptr) nounwind\n");
 
-        if cfg!(windows) {
+        if self.target.is_windows() {
             self.emit_time_windows_clocks(out);
         } else {
             self.emit_time_posix_clocks(out);
@@ -133,7 +133,7 @@ empty:
 
         // CLOCK_REALTIME is 0 on both Linux and macOS; CLOCK_MONOTONIC is 1 on Linux and 6 on
         // macOS (Darwin's historical numbering).
-        let monotonic_clock = if cfg!(target_os = "macos") { 6 } else { 1 };
+        let monotonic_clock = if self.target.is_macos() { 6 } else { 1 };
         let realtime_clock = 0;
 
         // Each clock read: seconds * 1e9 + nanoseconds. `clock_gettime` fails only for an invalid

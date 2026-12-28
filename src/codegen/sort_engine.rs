@@ -34,25 +34,13 @@ impl Codegen {
         self.bind_probe(&spec.param, elem_ty.clone(), probe);
         let key_ty = self.infer_ty(&spec.body).unwrap_or(Type::Any);
         self.restore_probe(&spec.param, saved.clone());
-        let kind = match key_ty {
-            Type::Int => KeyKind::Int,
-            Type::Float => KeyKind::Float,
-            Type::Bool => KeyKind::Bool,
-            Type::Str => KeyKind::Str,
-            other => {
-                return Err(Diagnostic::new(
-                    format!(
-                        "sort `key=` must return `int`, `float`, `bool`, or `str`, found `{}`",
-                        other.name()
-                    ),
-                    span,
-                ))
-            }
-        };
+        let (kind, cmp_ty) = keyed_kind(&key_ty, span)?;
+        let key_needs_drop = self.type_needs_drop(&key_ty);
+        let key_ty_for_drop = key_ty.clone();
 
-        // 2. Contiguous `{ key, orig_idx }` records (packed, 8-byte aligned).
+        // 2. Contiguous `{ key, orig_idx }` records (8-byte aligned index field).
         let key_bytes = kind.size();
-        let idx_off = if key_bytes == 1 { 1 } else { key_bytes };
+        let idx_off = ((key_bytes + 7) / 8) * 8;
         let rec_bytes = idx_off + 8;
         let rec_total = self.emit_int_mul(len, &rec_bytes.to_string(), out);
         let use_region = !self.region_stack.is_empty();
@@ -92,11 +80,25 @@ impl Codegen {
         let elem_val = self.emit_elem_load(elem_ty, &ep, out);
         // Bind the lambda parameter to the loaded element by *reference* (no clone).
         self.bind_probe(&spec.param, elem_ty.clone(), elem_val);
+        let temps_mark = self.stmt_temps.len();
         let key_val = self.eval_key_expr(&spec.body, kind.clone(), out)?;
         self.restore_probe(&spec.param, saved.clone());
+        // The key record owns its key: clone drop-needing keys (string/tuple/list keys) so
+        // borrowed elements never alias, then release any expression temporaries inside this
+        // loop iteration (they are defined in the loop body and must not be flushed after it).
+        let stored_key = if key_needs_drop {
+            self.emit_clone_value(&key_ty_for_drop, &key_val, out)
+        } else {
+            key_val
+        };
+        self.flush_stmt_temps_from(temps_mark, out);
 
         let pad = self.next_tmp();
-        let _ = writeln!(out, "  {pad} = mul nuw nsw i64 {i}, {rec_bytes}");
+        self.emit_proven_arith(
+            out, &pad, "mul", "nuw nsw", &i, &rec_bytes.to_string(),
+            Proof::NoOverflow,
+            "keyed-sort fill index i < len <= MAX_ARRAY_LEN (2^47) and rec_bytes <= 24; i*rec_bytes fits i64",
+        );
         let recptr = self.next_tmp();
         let _ = writeln!(
             out,
@@ -104,7 +106,12 @@ impl Codegen {
         );
         let kptr = self.next_tmp();
         let _ = writeln!(out, "  {kptr} = getelementptr inbounds i8, ptr {recptr}, i64 0");
-        let _ = writeln!(out, "  store {} {key_val}, ptr {kptr}, align 8", kind.ir());
+        let _ = writeln!(
+            out,
+            "  store {} {stored_key}, ptr {kptr}, align {}",
+            kind.ir(),
+            kind.align()
+        );
         let iptr = self.next_tmp();
         let _ = writeln!(
             out,
@@ -112,7 +119,11 @@ impl Codegen {
         );
         let _ = writeln!(out, "  store i64 {i}, ptr {iptr}, align 8");
         let ni = self.next_tmp();
-        let _ = writeln!(out, "  {ni} = add nsw i64 {i}, 1");
+        self.emit_proven_arith(
+            out, &ni, "add", "nsw", &i, "1",
+            Proof::loop_bound("sort.fill.i", "len <= MAX_ARRAY_LEN"),
+            "keyed-sort fill loop index is guarded by i < len <= MAX_ARRAY_LEN (2^47); i + 1 fits i64",
+        );
         let _ = writeln!(out, "  store i64 {ni}, ptr {i_slot}, align 8");
         self.emit_br(&fill_cond, out);
         self.start_block(&fill_end, out);
@@ -126,7 +137,7 @@ impl Codegen {
             kind,
             idx_off: Some(idx_off),
             reverse,
-            elem_ty: None,
+            cmp_ty,
         };
         self.emit_merge_sort(&cfg, out);
 
@@ -145,9 +156,12 @@ impl Codegen {
             self.emit_checked_malloc(&total, out)
         };
         self.used_memcpy = true;
+        // Element/record pointers can start at arbitrary byte offsets inside a buffer, so keep
+        // these copies unaligned (`align 1`): claiming 8/16 alignment here is a miscompile hazard
+        // for strides that are not multiples of the claimed alignment (e.g. 24-byte tuple rows).
         let _ = writeln!(
             out,
-            "  call void @llvm.memcpy.p0.p0.i64(ptr align 16 {tmp}, ptr align 8 {data}, i64 {total}, i1 false)"
+            "  call void @llvm.memcpy.p0.p0.i64(ptr align 1 {tmp}, ptr align 1 {data}, i64 {total}, i1 false)"
         );
 
         let g_slot = self.next_slot("sort.gather.i");
@@ -166,7 +180,11 @@ impl Codegen {
 
         self.start_block(&g_body, out);
         let rpad = self.next_tmp();
-        let _ = writeln!(out, "  {rpad} = mul nuw nsw i64 {gi}, {rec_bytes}");
+        self.emit_proven_arith(
+            out, &rpad, "mul", "nuw nsw", &gi, &rec_bytes.to_string(),
+            Proof::NoOverflow,
+            "keyed-sort gather index gi < len <= MAX_ARRAY_LEN (2^47) and rec_bytes <= 24; gi*rec_bytes fits i64",
+        );
         let rptr = self.next_tmp();
         let _ = writeln!(
             out,
@@ -180,14 +198,22 @@ impl Codegen {
         let orig = self.next_tmp();
         let _ = writeln!(out, "  {orig} = load i64, ptr {optr}, align 8");
         let spad = self.next_tmp();
-        let _ = writeln!(out, "  {spad} = mul nuw nsw i64 {orig}, {elem_bytes}");
+        self.emit_proven_arith(
+            out, &spad, "mul", "nuw nsw", &orig, &elem_bytes.to_string(),
+            Proof::NoOverflow,
+            "gather source orig is an original index stored in [0, len) and live allocation len*elem_bytes <= i64::MAX; byte offset fits i64",
+        );
         let sptr = self.next_tmp();
         let _ = writeln!(
             out,
             "  {sptr} = getelementptr inbounds i8, ptr {tmp}, i64 {spad}"
         );
         let dslot = self.next_tmp();
-        let _ = writeln!(out, "  {dslot} = mul nuw nsw i64 {gi}, {elem_bytes}");
+        self.emit_proven_arith(
+            out, &dslot, "mul", "nuw nsw", &gi, &elem_bytes.to_string(),
+            Proof::NoOverflow,
+            "gather destination gi < len and live allocation len*elem_bytes <= i64::MAX; byte offset fits i64",
+        );
         let dptr = self.next_tmp();
         let _ = writeln!(
             out,
@@ -195,13 +221,63 @@ impl Codegen {
         );
         let _ = writeln!(
             out,
-            "  call void @llvm.memcpy.p0.p0.i64(ptr align 8 {dptr}, ptr align 16 {sptr}, i64 {elem_bytes}, i1 false)"
+            "  call void @llvm.memcpy.p0.p0.i64(ptr align 1 {dptr}, ptr align 1 {sptr}, i64 {elem_bytes}, i1 false)"
         );
         let gni = self.next_tmp();
-        let _ = writeln!(out, "  {gni} = add nsw i64 {gi}, 1");
+        self.emit_proven_arith(
+            out, &gni, "add", "nsw", &gi, "1",
+            Proof::loop_bound("sort.gather.i", "len <= MAX_ARRAY_LEN"),
+            "keyed-sort gather loop index is guarded by gi < len <= MAX_ARRAY_LEN (2^47); gi + 1 fits i64",
+        );
         let _ = writeln!(out, "  store i64 {gni}, ptr {g_slot}, align 8");
         self.emit_br(&g_cond, out);
         self.start_block(&g_end, out);
+
+        // Drop the owned key records now that sorting and gathering are done.
+        if key_needs_drop {
+            let d_slot = self.next_slot("sort.keydrop.i");
+            let _ = writeln!(self.allocas, "  {d_slot} = alloca i64, align 8");
+            let _ = writeln!(out, "  store i64 0, ptr {d_slot}, align 8");
+            let d_cond = self.fresh_label("sort.keydrop");
+            let d_body = self.fresh_label("sort.keydrop.body");
+            let d_end = self.fresh_label("sort.keydrop.end");
+            self.emit_br(&d_cond, out);
+            self.start_block(&d_cond, out);
+            let di = self.next_tmp();
+            let _ = writeln!(out, "  {di} = load i64, ptr {d_slot}, align 8");
+            let dmore = self.next_tmp();
+            let _ = writeln!(out, "  {dmore} = icmp slt i64 {di}, {len}");
+            self.emit_cond_br(&dmore, &d_body, &d_end, out);
+            self.start_block(&d_body, out);
+            let d_off = self.next_tmp();
+            self.emit_proven_arith(
+                out, &d_off, "mul", "nuw nsw", &di, &rec_bytes.to_string(),
+                Proof::NoOverflow,
+                "keyed-sort key-drop index di < len <= MAX_ARRAY_LEN (2^47) and record stride rec_bytes; the live scratch allocation holds len*rec_bytes <= i64::MAX",
+            );
+            let d_rec = self.next_tmp();
+            let _ = writeln!(
+                out,
+                "  {d_rec} = getelementptr inbounds i8, ptr {scratch}, i64 {d_off}"
+            );
+            let d_key = self.next_tmp();
+            let _ = writeln!(
+                out,
+                "  {d_key} = load {}, ptr {d_rec}, align {}",
+                ir_type(&key_ty_for_drop),
+                ir_align(&key_ty_for_drop)
+            );
+            self.emit_drop_value(&key_ty_for_drop, &d_key, out);
+            let dni = self.next_tmp();
+            self.emit_proven_arith(
+                out, &dni, "add", "nsw", &di, "1",
+                Proof::loop_bound("sort.keydrop.i", "len <= MAX_ARRAY_LEN"),
+                "keyed-sort key-drop loop index is guarded by di < len <= MAX_ARRAY_LEN (2^47); di + 1 fits i64",
+            );
+            let _ = writeln!(out, "  store i64 {dni}, ptr {d_slot}, align 8");
+            self.emit_br(&d_cond, out);
+            self.start_block(&d_end, out);
+        }
 
         if !use_region {
             self.used_free = true;
@@ -238,15 +314,16 @@ impl Codegen {
     fn eval_key_expr(&mut self, expr: &Expr, kind: KeyKind, out: &mut String) -> Result<String> {
         let (ty, val) = self.eval_expr(expr, out)?;
         let kind_ir = kind.ir();
-        Ok(match (kind, &ty) {
+        Ok(match (&kind, &ty) {
             (KeyKind::Bool, Type::Bool) => {
                 let z = self.next_tmp();
-                let _ = writeln!(out, "  {z} = zext i1 {val} to i64");
+                let _ = writeln!(out, "  {z} = zext i1 {val} to i8");
                 z
             }
             (KeyKind::Int, Type::Int) | (KeyKind::Float, Type::Float) | (KeyKind::Str, Type::Str) => {
                 val
             }
+            (KeyKind::Aggregate(target), t) if target == t => val,
             (KeyKind::Int, Type::Float) => {
                 let c = self.next_tmp();
                 let _ = writeln!(out, "  {c} = fptosi double {val} to i64");
@@ -272,7 +349,11 @@ impl Codegen {
 
     fn emit_int_mul(&mut self, a: &str, b: &str, out: &mut String) -> String {
         let r = self.next_tmp();
-        let _ = writeln!(out, "  {r} = mul nuw nsw i64 {a}, {b}");
+        self.emit_proven_arith(
+            out, &r, "mul", "nuw nsw", a, b,
+            Proof::NoOverflow,
+            "sort buffer byte size: the array/record length is a live collection length <= MAX_ARRAY_LEN (2^47) and the stride is its element/record width; successful allocation/construction keeps len*stride <= i64::MAX",
+        );
         r
     }
 
@@ -296,7 +377,7 @@ impl Codegen {
         self.used_memcpy = true;
         let _ = writeln!(
             out,
-            "  call void @llvm.memcpy.p0.p0.i64(ptr align 16 {scratch}, ptr align 8 {}, i64 {bytes}, i1 false)",
+            "  call void @llvm.memcpy.p0.p0.i64(ptr align 1 {scratch}, ptr align 1 {}, i64 {bytes}, i1 false)",
             cfg.base
         );
 
@@ -363,7 +444,11 @@ impl Codegen {
 
         self.start_block(&run_body, out);
         let mid_raw = self.next_tmp();
-        let _ = writeln!(out, "  {mid_raw} = add nsw i64 {lo}, {width}");
+        self.emit_proven_arith(
+            out, &mid_raw, "add", "nsw", &lo, &width,
+            Proof::NoOverflow,
+            "merge pass: lo < len <= MAX_ARRAY_LEN and width < len <= MAX_ARRAY_LEN, so lo + width < 2^48 fits i64",
+        );
         let mid_over = self.next_tmp();
         let _ = writeln!(out, "  {mid_over} = icmp sgt i64 {mid_raw}, {}", cfg.len);
         let mid = self.next_tmp();
@@ -373,7 +458,11 @@ impl Codegen {
             cfg.len
         );
         let hi_raw = self.next_tmp();
-        let _ = writeln!(out, "  {hi_raw} = add nsw i64 {mid_raw}, {width}");
+        self.emit_proven_arith(
+            out, &hi_raw, "add", "nsw", &mid_raw, &width,
+            Proof::NoOverflow,
+            "merge pass: mid_raw < 2^48 and width < len <= MAX_ARRAY_LEN (2^47), so hi_raw < 3*2^47 fits i64",
+        );
         let hi_over = self.next_tmp();
         let _ = writeln!(out, "  {hi_over} = icmp sgt i64 {hi_raw}, {}", cfg.len);
         let hi = self.next_tmp();
@@ -389,9 +478,17 @@ impl Codegen {
         let lo2 = self.next_tmp();
         let _ = writeln!(out, "  {lo2} = load i64, ptr {lo_slot}, align 8");
         let step = self.next_tmp();
-        let _ = writeln!(out, "  {step} = shl nuw nsw i64 {width}, 1");
+        self.emit_proven_arith(
+            out, &step, "shl", "nuw nsw", &width, "1",
+            Proof::NoOverflow,
+            "merge pass width starts at RUN_LEN and doubles only while width < len <= MAX_ARRAY_LEN (2^47); 2*width < 2^48 fits i64",
+        );
         let lo_next = self.next_tmp();
-        let _ = writeln!(out, "  {lo_next} = add nsw i64 {lo2}, {step}");
+        self.emit_proven_arith(
+            out, &lo_next, "add", "nsw", &lo2, &step,
+            Proof::NoOverflow,
+            "merge pass: lo2 < len <= MAX_ARRAY_LEN and step = 2*width < 2^48, so lo2 + step < 3*2^47 fits i64",
+        );
         let _ = writeln!(out, "  store i64 {lo_next}, ptr {lo_slot}, align 8");
         self.emit_br(&run_cond, out);
 
@@ -400,7 +497,11 @@ impl Codegen {
         let _ = writeln!(out, "  {inv} = xor i1 {flipped}, true");
         let _ = writeln!(out, "  store i1 {inv}, ptr {flip_slot}, align 1");
         let doubled = self.next_tmp();
-        let _ = writeln!(out, "  {doubled} = shl nuw nsw i64 {width}, 1");
+        self.emit_proven_arith(
+            out, &doubled, "shl", "nuw nsw", &width, "1",
+            Proof::NoOverflow,
+            "merge pass width < len <= MAX_ARRAY_LEN (2^47) at pass entry; 2*width < 2^48 fits i64",
+        );
         let _ = writeln!(out, "  store i64 {doubled}, ptr {width_slot}, align 8");
         self.emit_br(&cond, out);
 
@@ -412,7 +513,7 @@ impl Codegen {
         self.start_block(&restore, out);
         let _ = writeln!(
             out,
-            "  call void @llvm.memcpy.p0.p0.i64(ptr align 8 {}, ptr align 16 {scratch}, i64 {bytes}, i1 false)",
+            "  call void @llvm.memcpy.p0.p0.i64(ptr align 1 {}, ptr align 1 {scratch}, i64 {bytes}, i1 false)",
             cfg.base
         );
         self.emit_br(&finish, out);
@@ -441,7 +542,11 @@ impl Codegen {
 
         self.start_block(&outer_body, out);
         let end_raw = self.next_tmp();
-        let _ = writeln!(out, "  {end_raw} = add nsw i64 {run}, {RUN_LEN}");
+        self.emit_proven_arith(
+            out, &end_raw, "add", "nsw", &run, &RUN_LEN.to_string(),
+            Proof::NoOverflow,
+            "insertion-sort run start is guarded by run < len <= MAX_ARRAY_LEN (2^47); run + RUN_LEN fits i64",
+        );
         let over = self.next_tmp();
         let _ = writeln!(out, "  {over} = icmp sgt i64 {end_raw}, {}", cfg.len);
         let run_end = self.next_tmp();
@@ -454,7 +559,11 @@ impl Codegen {
         let i_slot = self.next_slot("sort.ins.i");
         let _ = writeln!(self.allocas, "  {i_slot} = alloca i64, align 8");
         let start1 = self.next_tmp();
-        let _ = writeln!(out, "  {start1} = add nsw i64 {run}, 1");
+        self.emit_proven_arith(
+            out, &start1, "add", "nsw", &run, "1",
+            Proof::loop_bound("run", "len <= MAX_ARRAY_LEN"),
+            "insertion-sort run start is guarded by run < len <= MAX_ARRAY_LEN (2^47); run + 1 fits i64",
+        );
         let _ = writeln!(out, "  store i64 {start1}, ptr {i_slot}, align 8");
         let icond = self.fresh_label("sort.ins.cond");
         let ibody = self.fresh_label("sort.ins.body");
@@ -475,7 +584,7 @@ impl Codegen {
         let curptr = self.record_ptr(cfg, buf, &cur, out);
         let _ = writeln!(
             out,
-            "  call void @llvm.memcpy.p0.p0.i64(ptr align 8 {hold_slot}, ptr align 8 {curptr}, i64 {}, i1 false)",
+            "  call void @llvm.memcpy.p0.p0.i64(ptr align 8 {hold_slot}, ptr align 1 {curptr}, i64 {}, i1 false)",
             cfg.stride
         );
         let j_slot = self.next_slot("sort.ins.j");
@@ -500,7 +609,11 @@ impl Codegen {
 
         self.start_block(&check, out);
         let jm1 = self.next_tmp();
-        let _ = writeln!(out, "  {jm1} = sub nsw i64 {j}, 1");
+        self.emit_proven_arith(
+            out, &jm1, "sub", "nsw", &j, "1",
+            Proof::range(1, MAX_ARRAY_LEN),
+            "the check block runs only when j > run >= 0, so j >= 1; j - 1 fits i64",
+        );
         let prev_ptr = self.record_ptr(cfg, buf, &jm1, out);
         let hold_key = self.load_key_field(cfg, &hold_slot, cfg.key_off, out);
         let prev_key = self.load_key_field(cfg, &prev_ptr, cfg.key_off, out);
@@ -514,7 +627,7 @@ impl Codegen {
         let dst_ptr = self.record_ptr(cfg, buf, &j, out);
         let _ = writeln!(
             out,
-            "  call void @llvm.memcpy.p0.p0.i64(ptr align 8 {dst_ptr}, ptr align 8 {prev_ptr}, i64 {}, i1 false)",
+            "  call void @llvm.memcpy.p0.p0.i64(ptr align 1 {dst_ptr}, ptr align 1 {prev_ptr}, i64 {}, i1 false)",
             cfg.stride
         );
         let _ = writeln!(out, "  store i64 {jm1}, ptr {j_slot}, align 8");
@@ -526,7 +639,7 @@ impl Codegen {
         let wptr = self.record_ptr(cfg, buf, &jf, out);
         let _ = writeln!(
             out,
-            "  call void @llvm.memcpy.p0.p0.i64(ptr align 8 {wptr}, ptr align 8 {hold_slot}, i64 {}, i1 false)",
+            "  call void @llvm.memcpy.p0.p0.i64(ptr align 1 {wptr}, ptr align 8 {hold_slot}, i64 {}, i1 false)",
             cfg.stride
         );
         self.emit_br(&tail, out);
@@ -536,7 +649,11 @@ impl Codegen {
         let cur_after = self.next_tmp();
         let _ = writeln!(out, "  {cur_after} = load i64, ptr {i_slot}, align 8");
         let next_i = self.next_tmp();
-        let _ = writeln!(out, "  {next_i} = add nsw i64 {cur_after}, 1");
+        self.emit_proven_arith(
+            out, &next_i, "add", "nsw", &cur_after, "1",
+            Proof::loop_bound("cur", "run_end <= len <= MAX_ARRAY_LEN"),
+            "insertion-sort cursor is guarded by cur < run_end <= len <= MAX_ARRAY_LEN (2^47); cur + 1 fits i64",
+        );
         let _ = writeln!(out, "  store i64 {next_i}, ptr {i_slot}, align 8");
         self.emit_br(&icond, out);
 
@@ -612,11 +729,15 @@ impl Codegen {
         let dp = self.record_ptr(cfg, dst, &k, out);
         let _ = writeln!(
             out,
-            "  call void @llvm.memcpy.p0.p0.i64(ptr align 8 {dp}, ptr align 8 {lp2}, i64 {}, i1 false)",
+            "  call void @llvm.memcpy.p0.p0.i64(ptr align 1 {dp}, ptr align 1 {lp2}, i64 {}, i1 false)",
             cfg.stride
         );
         let ni = self.next_tmp();
-        let _ = writeln!(out, "  {ni} = add nsw i64 {i}, 1");
+        self.emit_proven_arith(
+            out, &ni, "add", "nsw", &i, "1",
+            Proof::loop_bound("merge.i", "hi <= len <= MAX_ARRAY_LEN"),
+            "merge cursor i < mid <= len <= MAX_ARRAY_LEN (2^47); i + 1 fits i64",
+        );
         let _ = writeln!(out, "  store i64 {ni}, ptr {i_slot}, align 8");
         self.emit_br(&store, out);
 
@@ -625,11 +746,15 @@ impl Codegen {
         let dp2 = self.record_ptr(cfg, dst, &k, out);
         let _ = writeln!(
             out,
-            "  call void @llvm.memcpy.p0.p0.i64(ptr align 8 {dp2}, ptr align 8 {rp2}, i64 {}, i1 false)",
+            "  call void @llvm.memcpy.p0.p0.i64(ptr align 1 {dp2}, ptr align 1 {rp2}, i64 {}, i1 false)",
             cfg.stride
         );
         let nj = self.next_tmp();
-        let _ = writeln!(out, "  {nj} = add nsw i64 {j}, 1");
+        self.emit_proven_arith(
+            out, &nj, "add", "nsw", &j, "1",
+            Proof::loop_bound("merge.j", "hi <= len <= MAX_ARRAY_LEN"),
+            "merge cursor j < hi <= len <= MAX_ARRAY_LEN (2^47); j + 1 fits i64",
+        );
         let _ = writeln!(out, "  store i64 {nj}, ptr {j_slot}, align 8");
         self.emit_br(&store, out);
 
@@ -661,11 +786,15 @@ impl Codegen {
         let dp3 = self.record_ptr(cfg, dst, &k, out);
         let _ = writeln!(
             out,
-            "  call void @llvm.memcpy.p0.p0.i64(ptr align 8 {dp3}, ptr align 8 {lp3}, i64 {}, i1 false)",
+            "  call void @llvm.memcpy.p0.p0.i64(ptr align 1 {dp3}, ptr align 1 {lp3}, i64 {}, i1 false)",
             cfg.stride
         );
         let ni2 = self.next_tmp();
-        let _ = writeln!(out, "  {ni2} = add nsw i64 {i2}, 1");
+        self.emit_proven_arith(
+            out, &ni2, "add", "nsw", &i2, "1",
+            Proof::loop_bound("merge.i", "mid <= len <= MAX_ARRAY_LEN"),
+            "drain merge cursor i2 < mid <= len <= MAX_ARRAY_LEN (2^47); i2 + 1 fits i64",
+        );
         let _ = writeln!(out, "  store i64 {ni2}, ptr {i_slot}, align 8");
         self.emit_br(&store, out);
 
@@ -673,17 +802,25 @@ impl Codegen {
         let dp4 = self.record_ptr(cfg, dst, &k, out);
         let _ = writeln!(
             out,
-            "  call void @llvm.memcpy.p0.p0.i64(ptr align 8 {dp4}, ptr align 8 {rp3}, i64 {}, i1 false)",
+            "  call void @llvm.memcpy.p0.p0.i64(ptr align 1 {dp4}, ptr align 1 {rp3}, i64 {}, i1 false)",
             cfg.stride
         );
         let nj2 = self.next_tmp();
-        let _ = writeln!(out, "  {nj2} = add nsw i64 {j2}, 1");
+        self.emit_proven_arith(
+            out, &nj2, "add", "nsw", &j2, "1",
+            Proof::loop_bound("merge.j", "hi <= len <= MAX_ARRAY_LEN"),
+            "drain merge cursor j2 < hi <= len <= MAX_ARRAY_LEN (2^47); j2 + 1 fits i64",
+        );
         let _ = writeln!(out, "  store i64 {nj2}, ptr {j_slot}, align 8");
         self.emit_br(&store, out);
 
         self.start_block(&store, out);
         let nk = self.next_tmp();
-        let _ = writeln!(out, "  {nk} = add nsw i64 {k}, 1");
+        self.emit_proven_arith(
+            out, &nk, "add", "nsw", &k, "1",
+            Proof::loop_bound("merge.k", "hi <= len <= MAX_ARRAY_LEN"),
+            "merge output cursor k < hi <= len <= MAX_ARRAY_LEN (2^47); k + 1 fits i64",
+        );
         let _ = writeln!(out, "  store i64 {nk}, ptr {k_slot}, align 8");
         self.emit_br(&head, out);
 
@@ -695,14 +832,22 @@ impl Codegen {
         self.emit_cond_br(&left_left, &tail_src_l, &tail_src_r, out);
         self.start_block(&tail_src_l, out);
         let cnt_l = self.next_tmp();
-        let _ = writeln!(out, "  {cnt_l} = sub nsw i64 {mid}, {i}");
+        self.emit_proven_arith(
+            out, &cnt_l, "sub", "nsw", mid, &i,
+            Proof::range(0, MAX_ARRAY_LEN),
+            "tail-left drain runs when i < mid <= len <= MAX_ARRAY_LEN (2^47); mid - i is non-negative and fits i64",
+        );
         let sp = self.record_ptr(cfg, src, &i, out);
         let dpl = self.record_ptr(cfg, dst, &k, out);
         self.emit_memcpy_bytes(&dpl, &sp, &cnt_l, cfg.stride, out);
         self.emit_br(&tail_end, out);
         self.start_block(&tail_src_r, out);
         let cnt_r = self.next_tmp();
-        let _ = writeln!(out, "  {cnt_r} = sub nsw i64 {hi}, {j}");
+        self.emit_proven_arith(
+            out, &cnt_r, "sub", "nsw", hi, &j,
+            Proof::range(0, MAX_ARRAY_LEN),
+            "tail-right drain runs when j < hi <= len <= MAX_ARRAY_LEN (2^47); hi - j is non-negative and fits i64",
+        );
         let sp2 = self.record_ptr(cfg, src, &j, out);
         let dpr = self.record_ptr(cfg, dst, &k, out);
         self.emit_memcpy_bytes(&dpr, &sp2, &cnt_r, cfg.stride, out);
@@ -722,7 +867,11 @@ impl Codegen {
         out: &mut String,
     ) {
         let n = self.next_tmp();
-        let _ = writeln!(out, "  {n} = mul nuw nsw i64 {count}, {stride}");
+        self.emit_proven_arith(
+            out, &n, "mul", "nuw nsw", count, &stride.to_string(),
+            Proof::NoOverflow,
+            "tail copy count <= len <= MAX_ARRAY_LEN (2^47) and stride is the record element width; count*stride <= live buffer size <= i64::MAX",
+        );
         let positive = self.next_tmp();
         let _ = writeln!(out, "  {positive} = icmp sgt i64 {n}, 0");
         let do_lbl = self.fresh_label("sort.cpy");
@@ -732,7 +881,7 @@ impl Codegen {
         self.used_memcpy = true;
         let _ = writeln!(
             out,
-            "  call void @llvm.memcpy.p0.p0.i64(ptr align 8 {dst}, ptr align 8 {src}, i64 {n}, i1 false)"
+            "  call void @llvm.memcpy.p0.p0.i64(ptr align 1 {dst}, ptr align 1 {src}, i64 {n}, i1 false)"
         );
         self.emit_br(&done_lbl, out);
         self.start_block(&done_lbl, out);
@@ -759,7 +908,11 @@ impl Codegen {
 
     fn record_ptr(&mut self, cfg: &SortCfg, buf: &str, idx: &str, out: &mut String) -> String {
         let off = self.next_tmp();
-        let _ = writeln!(out, "  {off} = mul nuw nsw i64 {idx}, {}", cfg.stride);
+        self.emit_proven_arith(
+            out, &off, "mul", "nuw nsw", idx, &cfg.stride.to_string(),
+            Proof::NoOverflow,
+            "record index is in [0, len] of a live sort buffer and the live allocation holds len*stride <= i64::MAX; byte offset fits i64",
+        );
         let p = self.next_tmp();
         let _ = writeln!(out, "  {p} = getelementptr inbounds i8, ptr {buf}, i64 {off}");
         p
@@ -772,6 +925,11 @@ impl Codegen {
         off: i64,
         out: &mut String,
     ) -> String {
+        // Lexicographic tuple/list sorts compare directly from record fields; no scalar key load
+        // is needed (and loading the first component as a scalar could over-read small tuples).
+        if cfg.cmp_ty.is_some() {
+            return "0".to_string();
+        }
         self.load_field_of(cfg.kind.clone(), rec, off, out)
     }
 
@@ -821,14 +979,23 @@ impl Codegen {
         out: &mut String,
     ) -> String {
         let asc = !cfg.reverse;
-        // Keyless tuple records are compared component by component (Python's lexicographic
-        // order), so their "key" is whatever the walk below produces.
-        if cfg.idx_off.is_none() {
-            if let Some(ty) = &cfg.elem_ty {
-                if matches!(ty, Type::Tuple(_) | Type::Array(_)) {
-                    return self.key_before_tuple(cfg, ty, a_rec, b_rec, asc, out);
-                }
-            }
+        // Keyless tuple/list sorts and keyed tuple/list keys compare component by component
+        // (Python's lexicographic order). Keyed sorts still add the `orig_idx` tie-break so equal
+        // keys preserve source order (stability), including under `reverse=True`.
+        if let Some(ty) = cfg.cmp_ty.clone() {
+            let (less, eq) = self.cmp_component(&ty, a_rec, b_rec, 0, asc, out);
+            let Some(idx_off) = cfg.idx_off else {
+                return less;
+            };
+            let a_idx = self.load_i64_field(a_rec, idx_off, out);
+            let b_idx = self.load_i64_field(b_rec, idx_off, out);
+            let lower = self.next_tmp();
+            let _ = writeln!(out, "  {lower} = icmp slt i64 {a_idx}, {b_idx}");
+            let tie = self.next_tmp();
+            let _ = writeln!(out, "  {tie} = and i1 {eq}, {lower}");
+            let r = self.next_tmp();
+            let _ = writeln!(out, "  {r} = or i1 {less}, {tie}");
+            return r;
         }
         let strict = self.emit_less(&cfg.kind, a_key, b_key, asc, out);
         let Some(idx_off) = cfg.idx_off else {
@@ -844,66 +1011,6 @@ impl Codegen {
         let r = self.next_tmp();
         let _ = writeln!(out, "  {r} = or i1 {strict}, {tie}");
         r
-    }
-
-    /// Lexicographic "record `a` sorts strictly before record `b`" for keyless tuple sorts.
-    ///
-    /// The walk touches only the leading components a scalar comparator can express; the first
-    /// component that is unavailable or opaque ends the walk, because everything after it is
-    /// unreachable in Python's ordering anyway (component 0 decides whenever it differs).
-    pub(super) fn key_before_tuple(
-        &mut self,
-        _cfg: &SortCfg,
-        ty: &Type,
-        a_rec: &str,
-        b_rec: &str,
-        asc: bool,
-        out: &mut String,
-    ) -> String {
-        // A `list[T]` element compares element-wise, then by length. The record pointer points at
-        // the inline `%ArchxVec`, so load it before walking the payload.
-        if let Type::Array(inner) = ty {
-            let a_vec = self.load_vec_field(a_rec, 0, out);
-            let b_vec = self.load_vec_field(b_rec, 0, out);
-            return self.cmp_list_payload(inner, &a_vec, &b_vec, asc, out).0;
-        }
-        let Type::Tuple(items) = ty else {
-            return "false".to_string();
-        };
-        let mut off: i64 = 0;
-        let mut cmps: Vec<(String, String)> = Vec::new();
-        for item in items {
-            match item {
-                Type::Int
-                | Type::Str
-                | Type::Float
-                | Type::Bool
-                | Type::Tuple(_)
-                | Type::Array(_) => {}
-                _ => break,
-            }
-            // `cmp_component` recurses into nested tuples and list payloads; the whole record is
-            // available, so nested components are addressed by offset from the record pointer.
-            let align = ir_align(item) as i64;
-            if align > 1 {
-                off = (off + align - 1) / align * align;
-            }
-            let (less, eq) = self.cmp_component(item, a_rec, b_rec, off, asc, out);
-            cmps.push((less, eq));
-            off += static_tuple_size(item).unwrap_or(0);
-        }
-        let Some((last_less, _)) = cmps.pop() else {
-            return "false".to_string();
-        };
-        let mut running = last_less;
-        while let Some((less, eq)) = cmps.pop() {
-            let tied = self.next_tmp();
-            let _ = writeln!(out, "  {tied} = and i1 {eq}, {running}");
-            let r = self.next_tmp();
-            let _ = writeln!(out, "  {r} = or i1 {less}, {tied}");
-            running = r;
-        }
-        running
     }
 
     /// "component `a` sorts before component `b`" plus "they are equal" for one element of a
@@ -1022,11 +1129,19 @@ impl Codegen {
 
         self.start_block(&body, out);
         let a_off = self.next_tmp();
-        let _ = writeln!(out, "  {a_off} = mul nuw nsw i64 {i}, {stride}");
+        self.emit_proven_arith(
+            out, &a_off, "mul", "nuw nsw", &i, &stride.to_string(),
+            Proof::NoOverflow,
+            "lexicographic list compare index i < min(a_len, b_len) <= MAX_ARRAY_LEN and live allocation holds len*stride <= i64::MAX; byte offset fits i64",
+        );
         let ap = self.next_tmp();
         let _ = writeln!(out, "  {ap} = getelementptr inbounds i8, ptr {a_data}, i64 {a_off}");
         let b_off = self.next_tmp();
-        let _ = writeln!(out, "  {b_off} = mul nuw nsw i64 {i}, {stride}");
+        self.emit_proven_arith(
+            out, &b_off, "mul", "nuw nsw", &i, &stride.to_string(),
+            Proof::NoOverflow,
+            "lexicographic list compare index i < min(a_len, b_len) <= MAX_ARRAY_LEN and live allocation holds len*stride <= i64::MAX; byte offset fits i64",
+        );
         let bp = self.next_tmp();
         let _ = writeln!(out, "  {bp} = getelementptr inbounds i8, ptr {b_data}, i64 {b_off}");
         let (elem_less, elem_eq) = self.cmp_component(inner, &ap, &bp, 0, asc, out);
@@ -1044,7 +1159,11 @@ impl Codegen {
         let _ = writeln!(out, "  {new_eq} = and i1 {prev_eq}, {elem_eq}");
         let _ = writeln!(out, "  store i1 {new_eq}, ptr {eq_slot}, align 1");
         let i_next = self.next_tmp();
-        let _ = writeln!(out, "  {i_next} = add nsw i64 {i}, 1");
+        self.emit_proven_arith(
+            out, &i_next, "add", "nsw", &i, "1",
+            Proof::loop_bound("compare.i", "min(a_len,b_len) <= MAX_ARRAY_LEN"),
+            "list compare loop index is guarded by i < min(a_len, b_len) <= MAX_ARRAY_LEN (2^47); i + 1 fits i64",
+        );
         let _ = writeln!(out, "  store i64 {i_next}, ptr {i_slot}, align 8");
         self.emit_br(&cond, out);
 
