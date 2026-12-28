@@ -84,7 +84,7 @@
       "url": "https://llvm.org/docs/LangRef.html#getelementptr-instruction"
     },
     "safety_opt_outs_ax022": {
-      "summary": "AX-022 comparative research for boundscheck/negative_index/overflow opt-outs. Cython: module directives `# cython: boundscheck=False, wraparound=False` and per-function decorators; disabling wraparound makes a[-1] read raw memory (top source of Cython memory bugs); nothing is recorded in the artifact. Rust: no per-function switch \u2014 per-expression unsafe `get_unchecked`/`get_unchecked_mut` inside `unsafe {}`; release integer overflow wraps by default (defined two's complement, `overflow-checks=off`), debug panics; a violated assumption is full UB and the artifact records nothing. C: no checks at all; checking is opt-IN via `-fsanitize=bounds,signed-integer-overflow`; signed overflow is UB and optimizers exploit it (loop deletion). LLVM (latest): the safe check pattern is `icmp` + conditional branch to a trap block (Archx's existing emission); LoopVectorize/IndVarSimplify eliminate provably redundant checks; `getelementptr inbounds` turns an out-of-bounds index into POISON which the optimizer may exploit to delete surrounding code; `add nsw` likewise yields poison on overflow. SAFEST DESIGN CHOSEN: opt-outs are per-function decorators requiring an explicit `@archx.unsafe(\"proof\")` marker (the proof obligation); the emitted IR omits the compare+branch but keeps PLAIN non-inbounds GEP so a violated assumption cannot be exploited as poison; `@archx.overflow(assume)` emits plain `add/sub/mul` WITHOUT `nsw` (defined two's-complement wrap, never poison/UB); compat dialect rejects all opt-outs with E0802 via the divergence matrix; every opt-out is recorded in an `<output>.opt-outs.json` manifest and in an `archx.safety_optouts` module flag so the trade is auditable from the artifact.",
+      "summary": "AX-022 comparative research for boundscheck/negative_index/overflow opt-outs. Cython: module directives `# cython: boundscheck=False, wraparound=False` and per-function decorators; disabling wraparound makes a[-1] read raw memory (top source of Cython memory bugs); nothing is recorded in the artifact. Rust: no per-function switch — per-expression unsafe `get_unchecked`/`get_unchecked_mut` inside `unsafe {}`; release integer overflow wraps by default (defined two's complement, `overflow-checks=off`), debug panics; a violated assumption is full UB and the artifact records nothing. C: no checks at all; checking is opt-IN via `-fsanitize=bounds,signed-integer-overflow`; signed overflow is UB and optimizers exploit it (loop deletion). LLVM (latest): the safe check pattern is `icmp` + conditional branch to a trap block (Archx's existing emission); LoopVectorize/IndVarSimplify eliminate provably redundant checks; `getelementptr inbounds` turns an out-of-bounds index into POISON which the optimizer may exploit to delete surrounding code; `add nsw` likewise yields poison on overflow. SAFEST DESIGN CHOSEN: opt-outs are per-function decorators requiring an explicit `@archx.unsafe(\"proof\")` marker (the proof obligation); the emitted IR omits the compare+branch but keeps PLAIN non-inbounds GEP so a violated assumption cannot be exploited as poison; `@archx.overflow(assume)` emits plain `add/sub/mul` WITHOUT `nsw` (defined two's-complement wrap, never poison/UB); compat dialect rejects all opt-outs with E0802 via the divergence matrix; every opt-out is recorded in an `<output>.opt-outs.json` manifest and in an `archx.safety_optouts` module flag so the trade is auditable from the artifact.",
       "applied_in": [
         "src/parser.rs",
         "src/codegen/memory.rs",
@@ -94,14 +94,14 @@
       "url": "https://cython.readthedocs.io/en/latest/src/reference/compilation.html; https://doc.rust-lang.org/std/primitive.slice.html#method.get_unchecked; https://llvm.org/docs/LangRef.html#getelementptr-instruction"
     },
     "dialect_aware_formatting_ax024": {
-      "summary": "AX-024 comparative research for f-string/str()/print formatting. Python: str.format/f-strings call __format__ then __str__; containers repr their ELEMENTS (repr quotes strings, True/False words) \u2014 CPython has one formatting protocol with repr/str duality. Rust: Display vs Debug traits are the same duality ({}, {:?}); container Debug impls quote strings. C: no protocol \u2014 printf per type, quoting manual. LLVM latest: irrelevant to semantics, but the SSO-packed %ArchxStr constants (pack_sso_str_words) make literal punctuation free at runtime. CHOSEN DESIGN: keep one formatting entry point (emit_value_to_str) used by str(), f-strings, %-format and format spec padding, and give it the dialect rule set (BoolRepr row -> bool_words(), ContainerRepr row -> container_repr()): bool interpolations were hardcoded to the systems words (bug: f'{True}' printed 'true' in compat), and containers had no arm at all (E0402). New Array/Dict/Set arms build the repr string element-by-element at codegen time, reusing the print path's loop skeletons and quoting rule (strings single-quoted in containers in compat, raw in native) so print, str() and f-strings cannot disagree.",
+      "summary": "AX-024 comparative research for f-string/str()/print formatting. Python: str.format/f-strings call __format__ then __str__; containers repr their ELEMENTS (repr quotes strings, True/False words) — CPython has one formatting protocol with repr/str duality. Rust: Display vs Debug traits are the same duality ({}, {:?}); container Debug impls quote strings. C: no protocol — printf per type, quoting manual. LLVM latest: irrelevant to semantics, but the SSO-packed %ArchxStr constants (pack_sso_str_words) make literal punctuation free at runtime. CHOSEN DESIGN: keep one formatting entry point (emit_value_to_str) used by str(), f-strings, %-format and format spec padding, and give it the dialect rule set (BoolRepr row -> bool_words(), ContainerRepr row -> container_repr()): bool interpolations were hardcoded to the systems words (bug: f'{True}' printed 'true' in compat), and containers had no arm at all (E0402). New Array/Dict/Set arms build the repr string element-by-element at codegen time, reusing the print path's loop skeletons and quoting rule (strings single-quoted in containers in compat, raw in native) so print, str() and f-strings cannot disagree.",
       "applied_in": [
         "src/codegen/io.rs"
       ],
       "url": "https://docs.python.org/3/library/string.html#format-string-syntax; https://doc.rust-lang.org/std/fmt/"
     },
     "first_class_iterables_ax025": {
-      "summary": "AX-025 comparative research for range/enumerate/zip as first-class values. Python: range is a lazy immutable sequence (O(1) memory, supports len/index/contains); enumerate/zip are lazy iterators; list() materializes. Rust: 0..n is a lazy Range iterator, .enumerate()/.zip() are lazy adapters, .collect::<Vec<_>>() materializes \u2014 laziness with explicit materialization. C: no such thing; loops only. LLVM: nothing builtin. CHOSEN DESIGN: compat materializes eagerly to list[int] / list[(int, T)] at codegen time (simple, safe, memory-safe with the standard checked allocation; the lazy range object is a future optimization since CPython range's observable surface is mostly len/index, which a list satisfies). Native deliberately keeps fused loops only: `range(...)`/`enumerate(...)` in value position are rejected with a targeted diagnostic pointing at `0..n`/list comprehensions, pinned by a new enforced divergence-matrix row (FirstClassIterables). zip() already materialized in both dialects and stays as is. Trip count mirrors the for-loop lowering: full ceil-division formula for negative steps, cheap (b-a+s-1)/s for constant-positive steps, step==0 rejected statically or via archx_zero_step_fail.",
+      "summary": "AX-025 comparative research for range/enumerate/zip as first-class values. Python: range is a lazy immutable sequence (O(1) memory, supports len/index/contains); enumerate/zip are lazy iterators; list() materializes. Rust: 0..n is a lazy Range iterator, .enumerate()/.zip() are lazy adapters, .collect::<Vec<_>>() materializes — laziness with explicit materialization. C: no such thing; loops only. LLVM: nothing builtin. CHOSEN DESIGN: compat materializes eagerly to list[int] / list[(int, T)] at codegen time (simple, safe, memory-safe with the standard checked allocation; the lazy range object is a future optimization since CPython range's observable surface is mostly len/index, which a list satisfies). Native deliberately keeps fused loops only: `range(...)`/`enumerate(...)` in value position are rejected with a targeted diagnostic pointing at `0..n`/list comprehensions, pinned by a new enforced divergence-matrix row (FirstClassIterables). zip() already materialized in both dialects and stays as is. Trip count mirrors the for-loop lowering: full ceil-division formula for negative steps, cheap (b-a+s-1)/s for constant-positive steps, step==0 rejected statically or via archx_zero_step_fail.",
       "applied_in": [
         "src/codegen/calls.rs",
         "src/codegen/zip_loops.rs",
@@ -110,7 +110,7 @@
       "url": "https://docs.python.org/3/library/stdtypes.html#range; https://doc.rust-lang.org/std/ops/struct.Range.html"
     },
     "bigint_ax027": {
-      "summary": "AX-027 comparative research for compat arbitrary-precision int. Python: every int is a PyLongObject (sign + 30-bit limbs); small values are not a separate type, only cached singletons for -5..256; int->float conversion of a huge int raises OverflowError; // and % are floored. Rust: fixed-width i64 with checked_* overflow APIs; arbitrary precision lives in num-bigint (sign + Vec<u32> digits), i.e. bigint is a LIBRARY type, not the int representation. C: fixed-width with UB on signed overflow; bigint via GMP mpz_t (limb vector, sign-magnitude). Cython: Python ints convert to C types on demand and raise OverflowError when the value does not fit. LLVM: sadd/ssub/smul.with.overflow.i64 intrinsics give the checked small-int fast path; i128 makes 64-bit limb products and carry steps exact without inline asm. OPTIONS CONSIDERED: (a) make compat Type::Int itself a tagged small|heap value everywhere \u2014 full CPython parity but a rewrite of every i64 emission site in the compiler; (b) promote overflowing +,-,* to a heap value \u2014 same representation problem, since an int-typed slot cannot change shape; (c) CHOSEN: a distinct Type::BigInt (displayed as `int`) with representation %ArchxBig = {i64 small, ptr heap}: heap==null is the i64 fast path, otherwise sign-magnitude u64 limbs behind a header word. Compat gains bigint from the two places values can legitimately outgrow i64 \u2014 `int ** int` (non-negative exponent) and oversized int literals \u2014 plus every op that touches a bigint (mixed int operands promote, float operands convert with an OverflowError trap like CPython). Narrowing back to i64 happens at indexing/range/int-annotated coercion boundaries with a CPython-style OverflowError trap, exactly the Cython narrowing model. i64 `int` arithmetic keeps its existing trapping contract (matrix row IntOverflow unchanged); the dialect divergence is a new enforced matrix row BigIntGrowth (compat grows, native keeps trapping i64 pow and rejects oversized literals). Limbs are u64 little-endian with i128 intermediate arithmetic; division is floored (Python semantics) via sign-magnitude bitwise long division; decimal conversion chunks by 10^18. Constants that fit i64 stay small-form ({v, null}); oversized literals materialize at runtime from their decimal text, so drop() can always free.",
+      "summary": "AX-027 comparative research for compat arbitrary-precision int. Python: every int is a PyLongObject (sign + 30-bit limbs); small values are not a separate type, only cached singletons for -5..256; int->float conversion of a huge int raises OverflowError; // and % are floored. Rust: fixed-width i64 with checked_* overflow APIs; arbitrary precision lives in num-bigint (sign + Vec<u32> digits), i.e. bigint is a LIBRARY type, not the int representation. C: fixed-width with UB on signed overflow; bigint via GMP mpz_t (limb vector, sign-magnitude). Cython: Python ints convert to C types on demand and raise OverflowError when the value does not fit. LLVM: sadd/ssub/smul.with.overflow.i64 intrinsics give the checked small-int fast path; i128 makes 64-bit limb products and carry steps exact without inline asm. OPTIONS CONSIDERED: (a) make compat Type::Int itself a tagged small|heap value everywhere — full CPython parity but a rewrite of every i64 emission site in the compiler; (b) promote overflowing +,-,* to a heap value — same representation problem, since an int-typed slot cannot change shape; (c) CHOSEN: a distinct Type::BigInt (displayed as `int`) with representation %ArchxBig = {i64 small, ptr heap}: heap==null is the i64 fast path, otherwise sign-magnitude u64 limbs behind a header word. Compat gains bigint from the two places values can legitimately outgrow i64 — `int ** int` (non-negative exponent) and oversized int literals — plus every op that touches a bigint (mixed int operands promote, float operands convert with an OverflowError trap like CPython). Narrowing back to i64 happens at indexing/range/int-annotated coercion boundaries with a CPython-style OverflowError trap, exactly the Cython narrowing model. i64 `int` arithmetic keeps its existing trapping contract (matrix row IntOverflow unchanged); the dialect divergence is a new enforced matrix row BigIntGrowth (compat grows, native keeps trapping i64 pow and rejects oversized literals). Limbs are u64 little-endian with i128 intermediate arithmetic; division is floored (Python semantics) via sign-magnitude bitwise long division; decimal conversion chunks by 10^18. Constants that fit i64 stay small-form ({v, null}); oversized literals materialize at runtime from their decimal text, so drop() can always free.",
       "applied_in": [
         "src/codegen/runtime_bigint.rs",
         "src/codegen/expr.rs",
@@ -121,30 +121,239 @@
         "src/dialect_rules.rs"
       ],
       "url": "https://github.com/python/cpython/blob/main/Objects/longobject.c; https://doc.rust-lang.org/std/primitive.i64.html#method.checked_add; https://cython.readthedocs.io/en/latest/src/quickstart/cythonize.html; https://llvm.org/docs/LangRef.html#llvm-sadd-with-overflow"
+    },
+    "std_time_ax040": {
+      "summary": "AX-040 comparative research for std.time. Python time module wraps platform clocks (clock_gettime(CLOCK_MONOTONIC/CLOCK_REALTIME) on POSIX, QueryPerformanceCounter for perf_counter and GetSystemTimeAsFileTime/timeGetTime on Windows); time_t/struct tm are libc. Rust std::time uses Instant (monotonic) and SystemTime (wall) backed by clock_gettime/QueryPerformanceCounter, with Duration as u64 secs + u32 nanos rather than a single i64 ns. C exposes clock_gettime/nanosleep on POSIX and QueryPerformanceCounter/GetSystemTimeAsFileTime/Sleep on Win32; no -lrt is needed on glibc >= 2.17, and Windows lld-link does not supply compiler-rt i128 builtins. Options considered: (a) one i64 ns surface matching Archx int (chosen for monotonic_ns/time_ns, with float seconds wrappers for Python parity), (b) i128 arithmetic inside QPC conversion (rejected: missing builtins on Windows), (c) GetTickCount64 for monotonic (rejected: 15.6 ms resolution cannot back perf_counter), (d) pure-source civil-date formatting (deferred: strftime via UTC gmtime is libc-portable and exact for the documented C89 specifiers). Chosen design: clock_gettime with platform clock ids (Linux mono=1, macOS mono=6, realtime=0), QPC split sec/rem scaling and FILETIME epoch subtraction before *100 to avoid i64 overflow, nanosleep/Sleep with clamping, gmtime+strftime into a 256-byte stack buffer with freed format cstring.",
+      "applied_in": [
+        "stdlib/time.archx.lang",
+        "src/codegen/runtime_time.rs",
+        "src/codegen/module_flags.rs",
+        "tests/stdlib_io_time.rs"
+      ],
+      "url": "https://docs.python.org/3/library/time.html"
+    },
+    "std_io_ax041": {
+      "summary": "AX-041 comparative research for std.io streams and print(file=...). Python sys.stdout/stderr/stdin are buffered text streams with binary buffers underneath; Rust std::io uses Read/Write traits with BufReader/BufWriter wrappers; C exposes FILE* stdio with fread/fwrite/fgetc/feof/setvbuf/fflush and text vs binary mode on Windows. Options considered: (a) raw POSIX read/write on fds 0/1/2 (rejected: mixing raw fds with libc printf/getchar buffers reorders output and bypasses CRT buffering), (b) FILE* handles as opaque Archx int with fread/fwrite (chosen: same stream objects printf/getchar use, so print/write interleave correctly; binary mode via _setmode(_O_BINARY=0x8000) avoids CRLF/0x1A translation), (c) exposing @stdout extern globals on Windows (rejected: UCRT defines stdin/stdout/stderr as macros over __acrt_iob_func, no exported data symbols). print(file=...) is lowered through the existing emit_value_to_str formatter to a module-local private fwrite helper so it stays dialect-correct and works with std.fs handles without a std.io import; 16384 (_O_TEXT) was found to be the wrong Windows constant for binary data.",
+      "applied_in": [
+        "stdlib/io.archx.lang",
+        "src/codegen/runtime_io.rs",
+        "src/codegen/io.rs",
+        "src/codegen/calls.rs",
+        "tests/stdlib_io_time.rs"
+      ],
+      "url": "https://learn.microsoft.com/en-us/cpp/c-runtime-library/reference/setmode"
+    },
+    "stdlib_ax042": {
+      "item": "AX-042 - std.collections / std.string / std.json",
+      "date": "2026-12-25",
+      "summary": "Comparative research for the pure-Archx stdlib modules. Python's bisect/heapq/itertools/collections.deque and json modules were the behavioral reference; Rust's std collections/iterators and serde_json, and C's qsort/qsort_r plus hand-written JSON parsers framed the options. Options considered: (a) intrinsic-backed containers and JSON in LLVM IR (rejected: large platform-specific surface, no need for new runtime flags, and pure Archx keeps the module readable and portable), (b) mutable by-reference container helpers (rejected: Archx passes lists/dicts/classes by value, so heap helpers return the updated heap or (elem, heap) and Deque is a mutable local instance), (c) dynamic JSON values via the existing %ArchxAny tier (chosen: loads maps null/bool/int/float/str/list/dict to None/bool/int/float/str/list[any]/dict[str, any], preserving insertion order; recursive descent with a byte-level scanner and explicit surrogate-pair handling, ASCII-escape serializer matching CPython json.dumps default spacing; loads traps on malformed input while try_loads returns (ok, value), since native has no exceptions yet). str helpers stay native byte semantics; dialect-aware Unicode classification lives in the str.* compiler primitives (generated property tables from CPython) that compat user code calls directly.",
+      "applied_in": [
+        "stdlib/collections.archx.lang",
+        "stdlib/string.archx.lang",
+        "stdlib/json.archx.lang",
+        "src/resolve.rs",
+        "tests/stdlib_collections_string_json.rs"
+      ],
+      "url": "https://docs.python.org/3/library/json.html"
+    },
+    "package_manager_ax043": {
+      "item": "AX-043 - Package manager and lockfile",
+      "date": "2026-12-25",
+      "summary": "Comparative research for local package management. Cargo's archx.lock/vendor split, npm's lockfile, Go modules' minimal version selection and Nix's content-addressed store framed the options. Options considered: (a) online registry client with HTTP fetching (rejected: zero external crates, offline determinism and no network in CI), (b) lockfile-only pinning without vendoring (rejected: builds could not run offline without the registry), (c) local registry directories + vendored trees with per-tree SHA-256 checksums in a deterministic archx.lock (chosen: `archx add` resolves the highest version satisfying all constraints, copies selected packages to vendor/<name>/<version>/, writes a sorted lockfile, and `archx build` verifies the lockfile and vendored hashes without touching the registry). Semver ordering follows SemVer 2.0 precedence (numeric core, prerelease identifiers compared numerically when both numeric and non-numeric otherwise, release > prerelease), requirements support exact, ^, ~, wildcard and comma-separated comparator sets, and resolution picks the highest version satisfying the intersection of constraints, rejecting conflicts and cycles with dedicated codes E0209-E0214. Vendored package roots are appended to module resolution after the importing file and project root so project sources shadow dependencies.",
+      "applied_in": [
+        "src/registry.rs",
+        "src/manifest.rs",
+        "src/resolve.rs",
+        "src/main.rs",
+        "src/error_codes.rs",
+        "src/cli_cmds.rs",
+        "tests/package.rs",
+        "docs/USAGE.md"
+      ],
+      "url": "https://doc.rust-lang.org/cargo/reference/manifest.html"
+    },
+    "c_ffi_ax044": {
+      "item": "AX-044 - C FFI declarations",
+      "date": "2026-12-25",
+      "summary": "Comparative research for C FFI. C's `<dlfcn>`/declaration model, Rust's `extern \"C\"` and `#[repr(C)]`/`unsafe`, Zig's `extern` and `@cImport`, and Python ctypes' ownership conventions framed the options. Options considered: (a) make extern 'C' functions ordinary `Func` nodes with a `FuncAbi::C` tag (rejected: bodyless declarations would flow through every function pass and the resolver), (b) a new `Program.externs: Vec<ExternDecl>` and `Type::Ptr`/`Type::CStr` (chosen: declarations stay visible to codegen validation and signature registration without pretending to have bodies), (c) pass Archx structs to C as LLVM aggregates directly (rejected after a clang IR oracle showed the front-end ABI is target-specific: x86-64 SysV coerces two-int64 structs to two i64 args and `{i64,i64}` returns, Windows x64 passes larger structs as plain pointers and returns via sret, AArch64 uses `[N x i64]`; chosen: reproduce those coercions per host for flat all-int structs and reject other layouts with E0301), (d) string conversion through a libc-only on-demand runtime helper (chosen: `@archx_cstr_from_str` copies SSO/long bytes to a malloc buffer with NUL, borrowed conversions are freed after the call and `@owned` transfers the buffer; `@archx_str_from_cstr` copies back via strlen + `@archx_str_from_slice` and panics cleanly on NULL). Scalar mappings: int/i32 -> i32 (trunc/sext), float -> double (sitofp), bool -> i1 zeroext, ptr/cstr -> ptr; extern symbols are unmangled and use the default calling convention. Manifest `[package] libs` entries become `-l<name>` on all link steps.",
+      "applied_in": [
+        "src/codegen/ffi.rs",
+        "src/ast.rs",
+        "src/parser/item.rs",
+        "src/parser/typ.rs",
+        "src/codegen/mod.rs",
+        "src/codegen/calls.rs",
+        "src/codegen/runtime_py.rs",
+        "src/manifest.rs",
+        "src/main.rs",
+        "src/toolchain.rs",
+        "tests/ffi.rs",
+        "docs/USAGE.md"
+      ],
+      "url": "https://llvm.org/docs/LangRef.html"
+    },
+    "library_outputs_ax045": {
+      "item": "AX-045 - Static/shared library outputs",
+      "date": "2026-12-25",
+      "summary": "Comparative research for library artifacts and C-callable exports. Rust's --crate-type (bin/lib/rlib/staticlib/cdylib), Rust rlib as an ar archive with object code plus metadata, Cargo's symbol export model (#[no_mangle] / #[unsafe(no_mangle)] extern \"C\" plus cdylib export lists), CMake/Meson static/shared archive conventions, and ELF version scripts, macOS exported_symbols_list, and Windows dllexport/.def were the reference points. Options considered: (a) a pure-Rust ar writer with a custom archive format (rejected: linkers need a valid object symbol index; delegating to the platform ar/llvm-ar keeps standard static-library compatibility), (b) exporting raw Archx names for C (rejected: collisions with libc/runtime symbols such as printf/malloc and with multiple linked Archx libraries; chosen: deterministic `archx_export_<module>_<name>` wrappers plus a machine-readable <stem>.symbols.json mapping c_symbol to archx_symbol and reason for Archx-only pub fns), (c) wrapping every pub fn in C ABI and rejecting non-representable signatures (rejected: a library can legitimately expose Archx-only str/list APIs; chosen: emit wrappers only for C-ABI-safe signatures and list the rest as abi archx), (d) linking cdylibs with all symbols exported (rejected: leaks internal runtime/data symbols; chosen: hidden visibility for Archx symbols plus ELF version script / macOS exported-symbol list / Windows dllexport on wrappers). Struct wrappers reuse the AX-044 target-specific C ABI lowering in reverse; .axlib archives contain each module's object and .axi interface plus manifest.json and symbols.json, staged deterministically and built with `ar rcsD` (fallback `rcs`). Manifest `lib_dirs` entries become `-L<dir>` search paths resolved against the project root.",
+      "applied_in": [
+        "src/library.rs",
+        "src/archive.rs",
+        "src/codegen/library_exports.rs",
+        "src/codegen/mod.rs",
+        "src/main.rs",
+        "src/toolchain.rs",
+        "src/manifest.rs",
+        "tests/libraries.rs",
+        "docs/USAGE.md"
+      ],
+      "url": "https://doc.rust-lang.org/reference/linkage.html"
+    },
+    "cross_compilation_ax046": {
+      "item": "AX-046 - Cross-compilation and target triples",
+      "date": "2026-12-26",
+      "summary": "Comparative research for cross-compilation and target triples. GCC/Clang --target/--sysroot conventions, Rust target triples and target-spec architecture/OS split, Zig's bundled cross libc/linker support (zig cc --target), CMake toolchain files, and Go's GOOS/GOARCH matrix framed the design. Options considered: (a) keep using compiler-build cfg!(target_os/target_arch) and only pass clang --target (rejected: runtime IR would still emit host platform calls, e.g. Win32 APIs into a Linux binary, and FFI struct ABI would be wrong), (b) add a Target {Arch,Os} carried through GraphImports/Codegen and switch every platform runtime emitter and FFI struct lowering on it (chosen), (c) pass --target even for the host (rejected: native Windows clang defaults to MSVC CRT while forcing a gnu triple would lose the installed SDK), (d) implement a custom linker (rejected: zig cc / clang with --sysroot covers cross linking without external crates). CLI accepts the four backlog spellings plus full-triple aliases, `archx target list` documents them, and --sysroot is forwarded to all clang compile/link steps. Cross-object cache directories include the target name so host and cross objects never mix. CI adds a cross-targets job installing the ziglang PyPI wheel, wrapping `zig cc` as ARCHX_CC, building full executables for x86_64-linux, aarch64-linux, x86_64-windows and arm64-macos, verifying ELF/PE/Mach-O headers and running the host binary. Verified locally with the zig wrapper on Windows x64 for all four executables and static libraries.",
+      "applied_in": [
+        "src/target.rs",
+        "src/main.rs",
+        "src/toolchain.rs",
+        "src/library.rs",
+        "src/codegen/mod.rs",
+        "src/codegen/state.rs",
+        "src/codegen/ffi.rs",
+        "src/codegen/library_exports.rs",
+        "src/codegen/runtime_sys.rs",
+        "src/codegen/runtime_fs.rs",
+        "src/codegen/runtime_io.rs",
+        "src/codegen/runtime_time.rs",
+        "tests/targets.rs",
+        ".github/workflows/ci.yml",
+        "docs/USAGE.md"
+      ],
+      "url": "https://ziglang.org/documentation/master/#Cross-compilation"
+    },
+    "result_and_error_handling_ax047_ax048": {
+      "summary": "AX-048 (native Result[T, E] + ?): compared Rust's built-in unboxed Result/Option control-flow lowering, C's sentinel/errno return codes, and Python exceptions. For Archx's Pythonic-but-native dialect, considered (a) a dedicated built-in Type::Result with a compact tagged union { i1, [N x i64] } and direct CFG `?`, (b) extending EnumDef with generics and desugaring Result to an ordinary enum ({ i64, [N x i64] } layout, larger tag, broad monomorphizer change), (c) a struct with both arms, (d) heap/any-boxed Result, (e) `?` desugared to match with statement hoisting, and (f) a Try/From trait protocol. Chosen: (a) built-in native-only Type::Result, payload words = max(words(ok), words(err)), tag true=Ok/false=Err, payload at offset 8; per-type nounwind drop/clone helpers branch on the i1 tag and touch only the active arm; explicit Ok/Err constructors read expected type or explicit `Ok[T, E]`/`Err[T, E]` args (no implicit Ok wrapping or guessed error type); `?` is ordinary branches + a normal `ret` after flush_stmt_temps/emit_func_exit_cleanup/promotion of an error payload out of an active region, moving claimed temporaries and cloning borrowed values; exact error-type match only; no invoke/landingpad/unwind tables. Rejected generic-erased/boxed layouts and expression-hoisting desugaring as larger/less safe; rejected exceptions for native because traps/Result keep native cleanup deterministic. AX-047 (compat exceptions): compared LLVM invoke/landingpad with a C++/custom personality, setjmp/longjmp handler stacks, and explicit pending-exception propagation via a thread_local `@__archx_exc` slot with unchanged fastcc signatures (caller loads/tests the slot after may-throw calls, drops live temps/scopes/regions, then matches except clauses; finally lowered as single normal control-flow blocks with completion actions). invoke/landingpad rejected for four-target portability (Itanium vs SEH/MSVC personality and unwind runtimes, all existing helpers nounwind, partial-temp cleanup still required) and setjmp rejected for skipping RAII/finally, optimizer invalidation of post-setjmp allocas at -O2, and C-frame/sanitizer hazards; explicit TLS propagation chosen as ASan-clean ordinary CFG with no unwind library.",
+      "applied_in": [
+        "src/ast.rs",
+        "src/token.rs",
+        "src/lexer.rs",
+        "src/parser/typ.rs",
+        "src/parser/expr.rs",
+        "src/parser/stmt.rs",
+        "src/codegen/result.rs",
+        "src/codegen/ownership.rs",
+        "src/codegen/pattern_match.rs",
+        "src/codegen/ir_text.rs",
+        "src/codegen/type_resolve.rs",
+        "src/codegen/mod.rs",
+        "src/codegen/state.rs",
+        "tests/result.rs",
+        "docs/LANGUAGE.md",
+        "docs/USAGE.md"
+      ],
+      "url": "https://llvm.org/docs/LangRef.html#exception-handling-intrinsics"
     }
   },
   "unicode_strings_ax028": {
-    "item": "AX-028 \u2014 Compat Unicode string semantics",
+    "item": "AX-028 — Compat Unicode string semantics",
     "date": "2026-11-22",
     "comparison": {
-      "cpython": "str is a sequence of code points (PEP 393 flexible 1/2/4-byte repr): len/index/slice/iteration/upper/lower/ord/chr/find are all code-point based; in/replace/split work on code points. Case mapping uses full Unicode data (str.upper maps \u00df\u2192SS, \u0130 has a 2-char lowercase).",
-      "rust": "&str is UTF-8 bytes; len() is bytes, indexing is forbidden, chars() iterates code points \u2014 the byte/code-point split is explicit in the type system.",
+      "cpython": "str is a sequence of code points (PEP 393 flexible 1/2/4-byte repr): len/index/slice/iteration/upper/lower/ord/chr/find are all code-point based; in/replace/split work on code points. Case mapping uses full Unicode data (str.upper maps ß→SS, İ has a 2-char lowercase).",
+      "rust": "&str is UTF-8 bytes; len() is bytes, indexing is forbidden, chars() iterates code points — the byte/code-point split is explicit in the type system.",
       "go": "string is bytes; len is bytes; range decodes code points; for/i indexing is bytes.",
-      "swift": "String is extended-grapheme-cluster based; utf8/utf16 views expose the bytes \u2014 the opposite default from archx (views in native, not the default type)."
+      "swift": "String is extended-grapheme-cluster based; utf8/utf16 views expose the bytes — the opposite default from archx (views in native, not the default type)."
     },
-    "current_state": "%ArchxStr stores UTF-8 (short strings <= 12 bytes pack inline into the two words; long strings carry a tagged heap pointer; w0 low32 = BYTE length). len(s) extracts byte length; s[i] -> @archx_str_byte_at (byte unit; dynamic negative indices trap via unsigned compare \u2014 a latent bug); s[a:b:c] -> @archx_str_slice (byte units over @archx_slice_bounds); for c in s / zip over str iterate bytes; upper/lower -> @archx_str_case (ASCII-only); ord requires byte-len 1; chr caps at 255; archx_any_len str case is byte len; StrIndexUnit matrix row exists (compat=CodePoints, native=Bytes) but enforced=false.",
+    "current_state": "%ArchxStr stores UTF-8 (short strings <= 12 bytes pack inline into the two words; long strings carry a tagged heap pointer; w0 low32 = BYTE length). len(s) extracts byte length; s[i] -> @archx_str_byte_at (byte unit; dynamic negative indices trap via unsigned compare — a latent bug); s[a:b:c] -> @archx_str_slice (byte units over @archx_slice_bounds); for c in s / zip over str iterate bytes; upper/lower -> @archx_str_case (ASCII-only); ord requires byte-len 1; chr caps at 255; archx_any_len str case is byte len; StrIndexUnit matrix row exists (compat=CodePoints, native=Bytes) but enforced=false.",
     "design": [
       "Keep UTF-8 byte storage (per the backlog); compat changes the UNIT, not the bytes. Native is untouched everywhere.",
       "len: count bytes with (b & 0xC0) != 0x80 (code point count). Literal len folds to chars().count() in compat.",
-      "index: @archx_str_cp_at \u2014 cp count, negative normalization (fixes the dynamic-negative trap for the compat path), bounds trap in cp units, one scan to the cp start, 1-4 byte copy. byte_at gains the same negative handling (native keeps byte units but stops trapping on dynamic negatives \u2014 latent bug fix).",
-      "slice: @archx_str_cp_slice \u2014 cp count -> @archx_slice_bounds in cp units (exact CPython clamping incl. negative step) -> malloc a cp->byte offset table (n+1 entries) -> gather selected cps' bytes. s[::-1] falls out of slice_bounds' negative-step path.",
-      "in/replace/split: byte search is code-point-safe for valid UTF-8 (self-synchronizing: a needle's lead byte can only match at a cp boundary) \u2014 no change. find: compat converts the byte hit to a cp index by counting cps in the prefix.",
-      "upper/lower: full Unicode case mapping via tables GENERATED FROM PYTHON 3.11 ITSELF (tools/gen_unicode_case.py -> src/codegen/unicode_case.rs): sorted (lo,hi,delta) ranges for 1:1 simple mappings + an explicit (cp -> expansion) table for multi-char mappings (\u00df->SS, \u0130->i+combining dot). Runtime decodes UTF-8, binary-searches the range table, re-encodes; two-pass for exact output length. ASCII input stays on the existing fast @archx_str_case.",
-      "ord: decode the single code point (cp count must be 1, else the existing parse trap \u2014 CPython raises TypeError). chr: encode a code point 0..0x10FFFF rejecting surrogates (CPython ValueError); native keeps the byte contract (<=255).",
-      "iteration: for c in s and zip-over-str call cp_len + cp_at in compat (O(n^2) worst case; strings in the corpus are small \u2014 noted as a perf gap, correctness first).",
+      "index: @archx_str_cp_at — cp count, negative normalization (fixes the dynamic-negative trap for the compat path), bounds trap in cp units, one scan to the cp start, 1-4 byte copy. byte_at gains the same negative handling (native keeps byte units but stops trapping on dynamic negatives — latent bug fix).",
+      "slice: @archx_str_cp_slice — cp count -> @archx_slice_bounds in cp units (exact CPython clamping incl. negative step) -> malloc a cp->byte offset table (n+1 entries) -> gather selected cps' bytes. s[::-1] falls out of slice_bounds' negative-step path.",
+      "in/replace/split: byte search is code-point-safe for valid UTF-8 (self-synchronizing: a needle's lead byte can only match at a cp boundary) — no change. find: compat converts the byte hit to a cp index by counting cps in the prefix.",
+      "upper/lower: full Unicode case mapping via tables GENERATED FROM PYTHON 3.11 ITSELF (tools/gen_unicode_case.py -> src/codegen/unicode_case.rs): sorted (lo,hi,delta) ranges for 1:1 simple mappings + an explicit (cp -> expansion) table for multi-char mappings (ß->SS, İ->i+combining dot). Runtime decodes UTF-8, binary-searches the range table, re-encodes; two-pass for exact output length. ASCII input stays on the existing fast @archx_str_case.",
+      "ord: decode the single code point (cp count must be 1, else the existing parse trap — CPython raises TypeError). chr: encode a code point 0..0x10FFFF rejecting surrogates (CPython ValueError); native keeps the byte contract (<=255).",
+      "iteration: for c in s and zip-over-str call cp_len + cp_at in compat (O(n^2) worst case; strings in the corpus are small — noted as a perf gap, correctness first).",
       "any: boxed str len and str index inside %ArchxAny route through the cp helpers when the module is compat (body chosen at emission time from self.dialect).",
       "documented gaps (xfail/LIMITATIONS): strip()/split() whitespace is ASCII-only (CPython strips Unicode whitespace); title()/capitalize()/swapcase() not implemented; case folding (str.casefold) absent; normalization (unicodedata) absent; string comparison is byte-wise which equals code-point order for UTF-8 (lexicographic order is preserved by UTF-8) so ==/</> are already correct."
     ],
-    "acceptance": "len('\u0645\u06cc\u06ba') == 3; '\u0645\u06cc\u06ba'[0] == '\u0645'; s[::-1] reversal; negative/dynamic indices; for-c iteration; in/find with Unicode needles; upper/lower on Latin/Greek/Cyrillic + \u00df->SS + \u0130; ord/chr round-trip; f-string Unicode; all byte-identical to CPython 3.11.2. Native examples unchanged (byte semantics). Matrix row StrIndexUnit flips to enforced; DIALECTS.md regenerated."
+    "acceptance": "len('میں') == 3; 'میں'[0] == 'م'; s[::-1] reversal; negative/dynamic indices; for-c iteration; in/find with Unicode needles; upper/lower on Latin/Greek/Cyrillic + ß->SS + İ; ord/chr round-trip; f-string Unicode; all byte-identical to CPython 3.11.2. Native examples unchanged (byte semantics). Matrix row StrIndexUnit flips to enforced; DIALECTS.md regenerated."
+  },
+  "exceptions_ax047": {
+    "item": "AX-047 - Compat `try`/`except`/`finally`/`raise` exceptions",
+    "date": "2026-12-26",
+    "comparison": {
+      "itaneum_eh": "LLVM invoke/landingpad + Itanium personality is zero-cost on Unix but needs C++/unwind runtime, changes every call to invoke and fails on Windows MSVC (SEH funclets/catchswitch, different ABI); hand-written runtime helpers are heavily nounwind and would need landingpads/cleanup audits.",
+      "seh": "Windows SEH/funclets are target-specific and much harder to emit correctly across MSVC and MinGW; no portable catch/rethrow model.",
+      "setjmp": "setjmp/longjmp is portable-ish but skips RAII drops/finally, makes post-setjmp locals indeterminate under LLVM -O2, and cannot implement finally override semantics without rebuilding a cleanup stack anyway.",
+      "explicit": "Explicit pending-exception pointer + ordinary CFG cleanup with completion records: portable across all four targets, deterministic RAII and ASan/LSan behavior, no ABI signature change for fastcc functions, one predicted branch per fallible call/failure; cost is codegen state for finally/cleanup."
+    },
+    "chosen": "Explicit propagation with shared linkonce_odr pending/active slots, ordinary CFG cleanup, per-statement finally completion records, refcounted heap %ArchxExc with traceback frames, and post-call pending checks. Safety first (no unwinding over unknown frames, explicit drops, heap exceptions outside regions), then speed (only fallible sites check, predictable null test, native untouched), then flexibility (hierarchy masks, typed catches, bare re-raise, finally override, built-in failure mapping).",
+    "acceptance": "12 differential CPython programs in tests/exceptions.rs, uncaught traceback frame/exit comparison, IR no-LLVM-EH assertions, parser diagnostics, native exit-101 regression, ASan/LSan stress when available; probes 082-087 pass.",
+    "documented_gaps": [
+      "raise ... from / implicit exception chaining",
+      "source excerpt and caret lines in tracebacks",
+      "user-defined exception subclasses (AX-052)",
+      "C-ABI wrappers/native callers around compat raising functions",
+      "some dynamic any helper failures still trap"
+    ]
+  },
+  "functions_ax049": {
+    "item": "AX-049 - First-class function values and Fn[...]",
+    "date": "2026-12-26",
+    "options_considered": [
+      "raw function pointer (no captures)",
+      "stack capture env",
+      "executable trampolines",
+      "LLVM EH/setjmp cleanup",
+      "deep-copy env",
+      "boxed raw {fn, env} in any",
+      "refcounted heap env + immortal static env + typed/erased thunks (chosen)"
+    ],
+    "chosen": "One pointer to a refcounted environment with rc, typed_thunk, any_thunk, drop_fn, sig_id and captures; static immortal env for named/captureless functions; fastcc internal thunks; C externs rejected as values; compat callable Any tag 9 with arity/signature guards; native typed Fn unboxed pointer.",
+    "evidence": "docs/AX049_FN_VALUES.md; tests/function_values.rs; probes 116-118; direct/typed/lambda/capturing native timings; IR verifies devirtualization and refcount drops."
+  },
+  "io_errors_ax064": {
+    "item": "AX-064 - IoError enum, errno mapping, Result-returning stdlib I/O",
+    "date": "2026-12-26",
+    "options_considered": [
+      "replace sentinel APIs (breaks callers)",
+      "errno mapping in Archx source",
+      "duplicate IoError per module",
+      "public re-export syntax",
+      "runtime enum ABI",
+      "canonical std.fs IoError + target errno switch tables + native try_* Result APIs + legacy sentinel compatibility (chosen)"
+    ],
+    "chosen": "Shared runtime_errno target tables (Linux/macOS/Windows UCRT) returning portable IoError kind; std.fs owns canonical IoError and try_* Result APIs; std.io reuses it for streams; legacy sentinel APIs unchanged.",
+    "evidence": "docs/IO_ERRORS.md; tests/io_errors.rs (7 tests incl. all four target seams); cross-module Result enum graft fix."
+  },
+  "entrypoint_ax067": {
+    "item": "AX-067 - if __name__ and multi-file entry-point model",
+    "date": "2026-12-26",
+    "options_considered": [
+      "parse-time constant __name__ + static guard pruning (chosen)",
+      "runtime per-module global",
+      "ExprKind::ModuleName",
+      "post-parse literal rewrite (unsafe)",
+      "token substitution (unsafe)",
+      "LLVM global_ctors (unsafe ordering)",
+      "single merged module"
+    ],
+    "chosen": "Compile-time per-module __name__ and parser role/pruning: root bin = \"__main__\", imports = canonical dotted name, library roots = own module name; guard-only dependencies emit no init; archx run <module>; cache role separation.",
+    "evidence": "docs/AX067_ENTRY_POINT.md; tests/entrypoint.rs (11 tests); IR shows zero init calls for guard-only deps."
+  },
+  "numeric_ax069": {
+    "item": "AX-069 - Integer/float semantic spec and tests",
+    "date": "2026-12-26",
+    "options_considered": [
+      "direct sdiv/srem (incorrect floor semantics)",
+      "bias udiv (overflow risk)",
+      "f80/f128 (portability/double-rounding)",
+      "decimal strtod for division (slow)",
+      "fast-math variants (unsafe/rejected)",
+      "exact integer floor correction + bitwise long division + CPython float_divmod + snprintf/strtod rounding (chosen)"
+    ],
+    "chosen": "Safe deterministic integer/FP lowerings per dialect: guarded sdiv/srem + branchless sign correction; fast <=2^53 int division with exact bitwise long-division helper for large operands; CPython float // and % in compat, plain IEEE/native documented differences; llvm.pow with compat guards; decimal-exact round and shortest round-trip formatting; no fast-math attributes.",
+    "evidence": "docs/SPEC.md; tests/numeric_semantics.rs (4 tests, 60+ edge cases, no-fast-math IR); probe 121; measured 3M division probe fast 18.4ms vs exact helper 54.7ms only for huge operands."
   }
 }

@@ -1,0 +1,7 @@
+== AX-098 sanitizer profile: shadow-call-stack ==
+host: x86_64-windows
+archx: C:\Users\Dua\AppData\Local\Temp\archx-wt-ax098-sanitizers\target\release\archx.exe
+description: ShadowCallStack (AArch64): return addresses on a shadow stack in x18; Archx IR marks every function `shadowcallstack`. Compiler-rt has no runtime and Linux does not reserve x18, so execution requires the ci/sanitizers.py harness runtime (x18 init + x18-preserving libc call wrappers)
+flags: opt=-O1 compile=[-fsanitize=shadow-call-stack -ffixed-x18 -fno-omit-frame-pointer -g] link=[-fsanitize=shadow-call-stack -ffixed-x18] env=(none)
+STATUS: UNAVAILABLE - profile `shadow-call-stack` requires `aarch64-linux`; this host is `x86_64-windows` (CI-gated on the matching Linux runner); AArch64 Linux also needs ci/scs_runtime.c + x18-preserving libc wrappers
+TARGETS RUN: 0 of 11 (not run on this host)

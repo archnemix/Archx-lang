@@ -18,8 +18,11 @@ ir: build
 # (`--check` fails on drift), so a doc that was edited by hand instead of regenerated is caught before
 # the push rather than after it.
 check: build
+	./target/release/archx fmt --check
 	python3 tools/gen_dialect_matrix.py --check
 	python3 tools/gen_error_codes.py --check
+	python3 tools/grammar_gen.py --check
+	python3 tools/test_grammar.py
 	python3 tools/gen_limitations.py --check
 	python3 tools/gen_tracker.py --check
 	python3 tools/check_test_count.py

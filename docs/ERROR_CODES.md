@@ -76,6 +76,12 @@ Manifest (E02xx)
   E0206  unknown manifest key
   E0207  manifest value has the wrong type
   E0208  manifest feature not supported yet
+  E0209  package not found in registry
+  E0210  invalid dependency requirement
+  E0211  dependency version conflict
+  E0212  dependency cycle
+  E0213  `archx.lock` is out of date
+  E0214  vendored package checksum mismatch
 
 Parsing (E03xx)
   E0301  unexpected token

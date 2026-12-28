@@ -1,0 +1,43 @@
+== AX-098 sanitizer profile: ubsan ==
+host: x86_64-windows
+archx: C:\Users\Dua\AppData\Local\Temp\archx-wt-ax098-sanitizers\target\release\archx.exe
+description: Archx IR UBSan checks: signed/unsigned overflow (nsw/nuw), div/rem by zero and INT_MIN/-1, shift counts, float-to-int casts (Clang's -fsanitize=undefined is frontend-only and a no-op on LLVM IR input)
+flags: opt=-O1 compile=[-fno-omit-frame-pointer -g] link=[] env=(none)
+cc: C:\Users\Dua\AppData\Local\Temp\zigbin\clang.exe
+targets: 11; work: C:\Users\Dua\AppData\Local\Temp\archx-sanitizers-g52qc_b_\ubsan
+SELFTEST: PASS - planted division-by-zero caught (exit 1)
+== ubsan: examples/arrays.archx.lang ==
+   IR: 23 UBSan check calls, 8 helper definitions
+CLEAN: examples/arrays.archx.lang (exit 0, 0 findings (checks=23 helpers=8))
+== ubsan: examples/structs_regions.archx.lang ==
+   IR: 37 UBSan check calls, 8 helper definitions
+CLEAN: examples/structs_regions.archx.lang (exit 0, 0 findings (checks=37 helpers=8))
+== ubsan: examples/pythonic.archx.lang ==
+   IR: 76 UBSan check calls, 13 helper definitions
+CLEAN: examples/pythonic.archx.lang (exit 0, 0 findings (checks=76 helpers=13))
+== ubsan: examples/collections_dynamic.archx.lang ==
+   IR: 191 UBSan check calls, 16 helper definitions
+CLEAN: examples/collections_dynamic.archx.lang (exit 0, 0 findings (checks=191 helpers=16))
+== ubsan: examples/enums_matching.archx.lang ==
+   IR: 38 UBSan check calls, 7 helper definitions
+CLEAN: examples/enums_matching.archx.lang (exit 0, 0 findings (checks=38 helpers=7))
+== ubsan: examples/comparison/full_tour_pythonic.archx.lang ==
+   IR: 550 UBSan check calls, 17 helper definitions
+CLEAN: examples/comparison/full_tour_pythonic.archx.lang (exit 0, 0 findings (checks=550 helpers=17))
+== ubsan: examples/comparison/full_tour_speed.archx.lang ==
+   IR: 425 UBSan check calls, 16 helper definitions
+CLEAN: examples/comparison/full_tour_speed.archx.lang (exit 0, 0 findings (checks=425 helpers=16))
+== ubsan: benchmarks/composite.archx.lang ==
+   IR: 56 UBSan check calls, 11 helper definitions
+CLEAN: benchmarks/composite.archx.lang (exit 0, 0 findings (checks=56 helpers=11))
+== ubsan: benchmarks/nbody_float.archx.lang ==
+   IR: 14 UBSan check calls, 3 helper definitions
+CLEAN: benchmarks/nbody_float.archx.lang (exit 0, 0 findings (checks=14 helpers=3))
+== ubsan: benchmarks/dict_bench.archx.lang ==
+   IR: 88 UBSan check calls, 10 helper definitions
+CLEAN: benchmarks/dict_bench.archx.lang (exit 0, 0 findings (checks=88 helpers=10))
+== ubsan: benchmarks/dict_dynamic.archx.lang ==
+   IR: 165 UBSan check calls, 16 helper definitions
+CLEAN: benchmarks/dict_dynamic.archx.lang (exit 0, 0 findings (checks=165 helpers=16))
+SUMMARY: ubsan: 11/11 targets clean, 0 findings (27.6s)
+STATUS: CLEAN

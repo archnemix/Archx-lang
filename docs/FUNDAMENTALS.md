@@ -1,5 +1,7 @@
 # Archx Fundamentals
 
+> Normative semantics, data layouts, the UB boundary and CPython divergence traceability are in [`docs/SPEC.md`](SPEC.md). This essay explains the design rationale; where prose and `docs/SPEC.md` differ, the specification and tests are authoritative.
+
 Archx is built around a simple premise: **you should not have to choose between code a human enjoys reading and code a CPU enjoys executing.**
 
 Most languages pick a side early and spend the next twenty years trying to bolt the other side on. Dynamic languages start friendly and later add JITs, type hints, C extensions, and native bundlers. Systems languages start close to the metal and accumulate punctuation, undefined-behavior footguns, or lifetime ceremony that every line of ordinary logic has to pay for.
@@ -7,8 +9,8 @@ Most languages pick a side early and spend the next twenty years trying to bolt 
 This document sets down the five fundamentals guiding Archx:
 
 1. **What is broken in existing languages** — the specific trade-offs Archx refuses to inherit.
-2. **Memory** — how scalars, value `struct`s, SoA planes, 16-byte prefix-SSO strings, RAII containers, and `region:` bump arenas work together without a garbage collector or `'a` lifetime annotations.
-3. **Binary size & speed** — why an Archx executable is **14 KB stripped** while matching or beating C and Rust across scalar, array, and composite struct/arena/string workloads.
+2. **Memory** — how scalars, value `struct`s, SoA planes, 16-byte prefix-SSO strings, RAII containers, `region:` bump arenas, escape promotion, and refcounted class/closure/generator identities work together without a tracing garbage collector or `'a` lifetime annotations.
+3. **Binary size & speed** — why a small Archx executable can be **~14 KB stripped** (benchmark-dependent; see measured tables) while matching or beating C and Rust across scalar, array, and composite struct/arena/string workloads.
 4. **Readability** — concrete syntax choices that keep code scannable.
 5. **Straightforwardness & safety** — checked arithmetic, bounds safety, zero implicit conversions, and inspectable `--emit-ir` output.
 
@@ -46,13 +48,13 @@ On a modern CPU, arithmetic is nearly free and **moving cache lines + calling ge
 | Contiguous 16B-aligned SoA planes / 64 KB `region:` slab | ~4–30 cycles (hardware prefetcher + SIMD) | Local `[Struct]` planarized per field; temporary buffers/strings bump-allocated in `region:` |
 | General heap (`malloc`/`calloc`) | ~40–250 cycles + allocator metadata | Long-lived growable `[T]` arrays and `> 12 B` heap-owned strings, freed deterministically via RAII |
 
-### How Archx memory works today (Milestone 5)
+### How Archx memory works today
 
 1. **Direct SSA (`VarStorage::Imm`) + entry-block `alloca`s.**
    Immutable parameters and `let` bindings (`int`, `bool`, `str`, `struct`, and fixed `[T]`) stay directly in LLVM SSA registers with zero stack traffic. Mutable bindings use entry-block `alloca` slots that LLVM's `mem2reg` / `SROA` passes promote into registers at `-O2`.
 
 2. **Value `struct`s + Transparent AoS-to-SoA Planarization.**
-   A `struct Body` is an unboxed value type — never implicitly heap-boxed behind an object pointer. Better still, because Archx does not expose raw C interior pointers (`&bodies[i].x`), when you allocate a local fixed-length `[Body]` array (`let bodies = [Body(...); n]`), the compiler transparently stores each field in its own contiguous 16-byte-aligned plane (`x[]`, `y[]`, `z[]`, `vx[]`, `vy[]`, `vz[]`). Loops that touch 4 of 6 fields load **zero** wasted bytes per cache line and vectorize cleanly without gather/blend overhead.
+   A `struct Body` is an unboxed value type — never implicitly heap-boxed behind an object pointer. (Polymorphic `class`/`trait` instances are a separate, explicitly reference-semantic feature added by AX-052: refcounted heap objects with `{ptr}` handles and vtables; plain native structs keep the value path.) Because Archx does not expose raw C interior pointers (`&bodies[i].x`), when you allocate a local fixed-length `[Body]` array (`let bodies = [Body(...); n]`), the compiler transparently stores each field in its own contiguous 16-byte-aligned plane (`x[]`, `y[]`, `z[]`, `vx[]`, `vy[]`, `vz[]`). Loops that touch 4 of 6 fields load **zero** wasted bytes per cache line and vectorize cleanly without gather/blend overhead.
 
 3. **16-Byte German/Umbra Prefix-SSO Strings (`str`).**
    Every string is a 16-byte `{ len_and_prefix4: i64, inline8_or_tagged_ptr: i64 }` value in two registers:
@@ -64,6 +66,9 @@ On a modern CPU, arithmetic is nearly free and **moving cache lines + calling ge
    - **Batch/request temporaries (`region:`)** bump a single pointer inside a cached 64 KB slab (2 instructions per allocation) and rewind in O(1) at the end of the `region:` block. Compile-time **escape analysis** prevents dangling region references in outer variables, while `return expr` from inside a `region:` automatically promotes escaping buffers to heap ownership before tearing down the region.
    - **Verified leak-free**: CI compiles and runs Archx suites under **AddressSanitizer + LeakSanitizer** (`0` leaks, `0` invalid accesses in `ci/logs/asan_lsan.log`).
 
+5. **Escape promotion and refcounted identities (AX-094/AX-052/AX-051).**
+   Non-escaping fixed-size lists become entry-block stack allocas (up to 4 KiB, negative capacity marker) and non-escaping dynamic lists/strings promote to an implicit per-frame region; escaping `return`/`?` values deep-clone into heap ownership with proof records. Boxed class objects, closure environments and generator coroutine wrappers use non-atomic reference counts with deterministic destructors; reference cycles leak (no cycle collector). See `docs/AX094_ESCAPE.md`, `docs/AX052_INHERITANCE.md`, `docs/AX051_GENERATORS.md` and SPEC.md sections 16-17.
+
 ---
 
 ## 3. Binary size & speed
@@ -72,7 +77,7 @@ Small binaries mean instant startup, minimal instruction-cache footprint, tiny c
 
 ### Measured numbers (`ci/out/benchmarks.txt`)
 
-Across all three CI benchmark suites (`x86_64-pc-linux-gnu`, `clang 21.1.8 -O2`, `rustc 1.100.0 -O`, best of 7 runs):
+Historical reference numbers from the measured CI benchmark record (the current table and exact toolchain versions are in `ci/out/benchmarks.txt`, `ci/out/toolchain.txt` and `README.md`):
 
 | Suite | C (`clang -O2`) | Rust (`rustc -O`) | **Archx (`archx -O2`)** | Archx Stripped (vs Rust) |
 |---|---:|---:|---:|---:|
@@ -113,11 +118,11 @@ Readability is treated as an engineering constraint, not an aesthetic preference
 
 ## 5. Straightforwardness & safety
 
-"Straightforward" means **local reasoning always works** and **bugs fail loudly instead of corrupting memory**:
+"Straightforward" means **local reasoning always works** and **bugs fail loudly instead of corrupting memory** in the safe subset (explicit unsafe boundaries are listed in SPEC.md section 20):
 
-- **Zero C signed-overflow or division UB**: `int` `+`, `-`, `*`, unary `-`, `/`, and `%` check for `i64` overflow, division by zero, and `i64::MIN / -1` (eliding checks automatically when loop bounds or constant divisors prove safety).
+- **Zero C signed-overflow or division UB in the safe subset**: `int` `+`, `-`, `*`, unary `-`, `/`, and `%` check for `i64` overflow, division by zero, and `i64::MIN / -1` (eliding checks only with emitted `archx.proof` evidence, or explicitly opting out in native with `@archx.unsafe` + `@archx.overflow(assume)` where wrapping is defined).
 - **Zero out-of-bounds memory corruption**: every `arr[i]` is bounds-safe, with checks proven away at compile time on canonical `for` / `step` / `foreach` / monotonic `while` loops.
-- **No implicit conversions or "truthiness"**: `if`, `while`, `and`, `or`, `not` require `bool`; `x = expr` requires an existing `let` binding of the exact type.
+- **No implicit conversions or "truthiness"**: `if`, `while`, `and`, `or`, `not` require `bool` (compat Python truthiness is a tracked gap); a typed binding stays typed, while a type-changing rebinding is explicitly boxed as dynamic `any` with runtime guards. `let` is accepted but optional.
 - **Inspectable compilation (`--emit-ir`)**: at any moment you can run `archx file.archx.lang --emit-ir` (or inspect `ci/out/*.opt.ll`) to see the exact LLVM IR your code lowers to.
 
 **You write the straightforward code; the compiler writes the clever machine code.**

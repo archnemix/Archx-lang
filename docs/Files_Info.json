@@ -169,7 +169,7 @@
       ]
     },
     "src/codegen/io.rs": {
-      "purpose": "Pythonic console I/O & formatting lowering: print(*args, sep=..., end=...), input([prompt]), str(x), and f-strings.",
+      "purpose": "Pythonic I/O & formatting lowering: print(*args, sep=..., end=..., file=handle), input([prompt]), str(x), and f-string interpolation.",
       "inputs": [
         "I/O & FStr AST nodes"
       ],
@@ -366,6 +366,219 @@
       "inputs": [],
       "outputs": [
         "5333140919445"
+      ]
+    },
+    "src/codegen/runtime_time.rs": {
+      "purpose": "AX-040 std.time runtime: compiler-emitted __archx_time_* intrinsics (POSIX clock_gettime/nanosleep vs Windows QPC/FILETIME/Sleep, UTC gmtime+strftime).",
+      "inputs": [
+        "std.time wrappers",
+        "host OS clock APIs"
+      ],
+      "outputs": [
+        "__archx_time_* LLVM IR definitions"
+      ]
+    },
+    "src/codegen/runtime_io.rs": {
+      "purpose": "AX-041 std.io runtime: compiler-emitted __archx_io_* stream intrinsics (fwrite/fread/fgetc/feof/setvbuf, POSIX globals vs UCRT __acrt_iob_func + binary _setmode) and the private print(file=...) stream helper.",
+      "inputs": [
+        "std.io wrappers",
+        "print(file=...) lowering"
+      ],
+      "outputs": [
+        "__archx_io_* LLVM IR definitions",
+        "@__archx_print_to_stream helper"
+      ]
+    },
+    "stdlib/time.archx.lang": {
+      "purpose": "Bundled native-dialect std.time module (AX-040): monotonic_ns/time_ns/perf_counter/sleep/sleep_ms/sleep_ns/strftime wrappers over __archx_time_* intrinsics.",
+      "inputs": [
+        "from std.time import ...",
+        "from time import ..."
+      ],
+      "outputs": [
+        "Public clock, sleep, and UTC formatting functions"
+      ]
+    },
+    "stdlib/io.archx.lang": {
+      "purpose": "Bundled native-dialect std.io module (AX-041): stdin/stdout/stderr handles, write/writeln/flush/set_buffer, read/read_all/read_line/eof wrappers over __archx_io_* intrinsics.",
+      "inputs": [
+        "from std.io import ...",
+        "from io import ..."
+      ],
+      "outputs": [
+        "Public stream I/O functions"
+      ]
+    },
+    "tests/stdlib_io_time.rs": {
+      "purpose": "End-to-end integration tests for AX-040 std.time and AX-041 std.io, including the 1 MiB byte-identical piped round-trip acceptance test.",
+      "inputs": [
+        "archx compiler binary",
+        "temp projects using bundled stdlib modules"
+      ],
+      "outputs": [
+        "Pass/fail assertions for timing, formatting, streams, and print(file=...)"
+      ]
+    },
+    "src/codegen/result.rs": {
+      "purpose": "AX-048 Result[T, E] lowering: compact tagged-union construction, `?` error propagation with cleanup/region promotion, and per-type active-arm drop/clone helpers.",
+      "inputs": [
+        "native Result type annotations and Ok/Err/? expressions"
+      ],
+      "outputs": [
+        "LLVM IR for %ArchxResult_* layouts, constructors, propagation branches and nounwind helpers"
+      ]
+    },
+    "tests/result.rs": {
+      "purpose": "AX-048 acceptance tests: Result file-not-found recovery via std.fs, owned payload propagation, generics/matching, coded diagnostics, compact-layout/no-unwind IR, region promotion and ASan/LSan stress when supported.",
+      "inputs": [
+        "archx compiler binary",
+        "temp native programs"
+      ],
+      "outputs": [
+        "Pass/fail assertions and emitted IR checks"
+      ]
+    },
+    "src/exceptions.rs": {
+      "purpose": "AX-047 built-in compat exception hierarchy, stable ids, ancestor bitmasks and name lookup shared by parser/codegen/runtime.",
+      "inputs": [
+        "exception name / kind id"
+      ],
+      "outputs": [
+        "ExcClass table",
+        "ancestor masks",
+        "kind names"
+      ]
+    },
+    "src/codegen/exception.rs": {
+      "purpose": "AX-047 compat exception lowering: try/except/else/finally completion records, raise, pending checks, cleanup transfers, traceback frame push and return/break/continue routing.",
+      "inputs": [
+        "StmtKind::Try/Raise",
+        "ExprKind exception constructors",
+        "runtime failure kinds"
+      ],
+      "outputs": [
+        "LLVM CFG with explicit exception transfers and RAII drops"
+      ]
+    },
+    "src/codegen/runtime_exc.rs": {
+      "purpose": "AX-047 exceptions runtime IR: linkonce_odr pending/active slots, refcounted %ArchxExc, frame list, hierarchy masks, class names, stderr traceback printer, helper raise entry points.",
+      "inputs": [
+        "target platform",
+        "class table",
+        "message literals"
+      ],
+      "outputs": [
+        "private runtime helper IR",
+        "stderr traceback/exit(1)"
+      ]
+    },
+    "tests/exceptions.rs": {
+      "purpose": "AX-047 integration tests: 12 CPython differential programs, traceback/exit checks, no-LLVM-EH IR assertions, coded diagnostics, native trap regression and ASan/LSan unwind stress.",
+      "inputs": [
+        "archx binary",
+        "python (optional)",
+        "clang ASan (optional)"
+      ],
+      "outputs": [
+        "cargo test results"
+      ]
+    },
+    "src/codegen/fn_values.rs": {
+      "purpose": "AX-049 first-class function values: Fn type lowering, closure environments refcount/thunks, calls, boxing/any adapters, diagnostics.",
+      "inputs": [
+        "AST Fn values/lambdas",
+        "runtime ownership"
+      ],
+      "outputs": [
+        "LLVM thunks/indirect calls/env structs",
+        "compat Any callable tag"
+      ]
+    },
+    "src/codegen/runtime_errno.rs": {
+      "purpose": "AX-064 portable errno helpers and per-target errno-to-IoError-kind switch tables.",
+      "inputs": [
+        "target OS",
+        "errno values"
+      ],
+      "outputs": [
+        "errno read/clear/set/ensure helpers",
+        "IoError kind mapping"
+      ]
+    },
+    "tests/function_values.rs": {
+      "purpose": "AX-049 first-class function/Fn/closure tests including CPython acceptance, IR and clang -O1 stress.",
+      "inputs": [
+        "archx binary",
+        "clang"
+      ],
+      "outputs": [
+        "9 integration tests"
+      ]
+    },
+    "tests/io_errors.rs": {
+      "purpose": "AX-064 IoError/Result stdlib I/O tests including all four target runtime seams.",
+      "inputs": [
+        "archx binary",
+        "fixtures"
+      ],
+      "outputs": [
+        "7 integration tests"
+      ]
+    },
+    "tests/entrypoint.rs": {
+      "purpose": "AX-067 __name__/entry-point/multi-file/archx run tests.",
+      "inputs": [
+        "archx binary",
+        "temp projects"
+      ],
+      "outputs": [
+        "11 integration tests"
+      ]
+    },
+    "tests/numeric_semantics.rs": {
+      "purpose": "AX-069 numeric spec differential tests and native trap/no-fast-math assertions.",
+      "inputs": [
+        "archx binary",
+        "python"
+      ],
+      "outputs": [
+        "4 integration tests"
+      ]
+    },
+    "docs/AX049_FN_VALUES.md": {
+      "purpose": "AX-049 function-value representation design comparison and benchmarks.",
+      "inputs": [
+        "design notes"
+      ],
+      "outputs": [
+        "dedicated feature doc"
+      ]
+    },
+    "docs/IO_ERRORS.md": {
+      "purpose": "AX-064 IoError API, errno mapping tables and compatibility reference.",
+      "inputs": [
+        "runtime tables"
+      ],
+      "outputs": [
+        "dedicated feature doc"
+      ]
+    },
+    "docs/AX067_ENTRY_POINT.md": {
+      "purpose": "AX-067 entry-point and __name__ semantics reference.",
+      "inputs": [
+        "design notes"
+      ],
+      "outputs": [
+        "dedicated feature doc"
+      ]
+    },
+    "docs/SPEC.md": {
+      "purpose": "AX-069 normative integer/float semantic spec by dialect.",
+      "inputs": [
+        "numeric rules"
+      ],
+      "outputs": [
+        "specification"
       ]
     }
   }
