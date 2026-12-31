@@ -130,3 +130,16 @@ what was tested, and the CI run id or where its logs landed in `ci/`.
 
 - 2026-12-31: Repository commit+push is mandatory after every change (owner has remote-only
   access). No temp dumps in the repo unless absolutely needed and justified in the commit.
+- 2026-12-31 (multi-agent method, full text in `docs/MULTI_AGENT_WORKFLOW.md`, prompts in
+  `docs/BUILDER_PROMPTS.md`): five builder agents on own branches branched from the integrator
+  tip (never `main`), each using **exactly one** GitHub Action (the existing CI via
+  `ci/trigger`); the integrator agent fixes broken things, optimises start-to-end, and
+  integrates builder branches after independent re-testing. For every feature/refinement:
+  **(1)** research *all* ways LLVM provides for it — never just the default; **(2)** rule out
+  anything unsafe first (both dialects); **(3)** then by dialect priority — native:
+  Safety > Speed > Flexibility (flexibility welcome, never at speed's cost); compat:
+  Safety > Flexibility > Speed (flexibility-led, but still speedy — Python is flexible but
+  slow, compat must be both); **(4)** one language, two dialects, minimal syntax divergence
+  (a future AI dialect is later, not now); **(5)** test the candidate ways and choose by
+  evidence — sandbox if it can run them, GitHub Actions if it cannot or is faster, sandbox
+  if test times are equal. Builders copy these instructions verbatim (prompts embed them).

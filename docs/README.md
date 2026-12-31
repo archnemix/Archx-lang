@@ -47,6 +47,8 @@ the forward plan is [`Roadmap.md`](Roadmap.md). Generated files are marked *(gen
 
 - [`Rules.md`](Rules.md) — **standing rules for every contributor/agent**: structure, testing, CI, and §5 agent working rules (search-before-coding, evidence, no dumps, commit+push). Read first.
 - [`Workaround.md`](Workaround.md) — sandbox/GitHub Actions workaround: repo-committed logs/outputs, trigger file, ≤5 runners, secrets-by-name.
+- [`MULTI_AGENT_WORKFLOW.md`](MULTI_AGENT_WORKFLOW.md) — integrator + 5-builder operating model, branch rules, one-Action rule, and the research→dialect-priority→test→choose method binding every agent.
+- [`BUILDER_PROMPTS.md`](BUILDER_PROMPTS.md) — the five copy-paste builder prompts (B1 PGO · B2 LTO/lld · B3 stack overflow · B4 HWASan/CI logs · B5 conformance batch).
 - [`Secrets.md`](Secrets.md) — registry of GitHub secret **names** (never values) used by workflows.
 - [`REVIEW.md`](REVIEW.md) — review notes and audit dispositions.
 - [`Research.json`](Research.json) — keyed external-research summaries (Rust/C/Python/LLVM comparisons) recorded before implementing features.
