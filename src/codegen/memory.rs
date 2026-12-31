@@ -560,9 +560,21 @@ impl Codegen {
         count_expr: &Expr,
         count_val: &str,
         out: &mut String,
-    ) -> Result<()> {
+        python_repetition: bool,
+    ) -> Result<String> {
         if let Some(c) = eval_const_int(count_expr) {
             if c < 0 {
+                if python_repetition {
+                    self.emit_proof_comment(
+                        out,
+                        "repeat_count:python-negative",
+                        Proof::range(0, 0),
+                        "repeat-check-elided",
+                        "Python list repetition clamps a negative count to zero",
+                        Some(count_expr.span),
+                    );
+                    return Ok("0".to_string());
+                }
                 return Err(Diagnostic::new(
                     format!("array repeat count cannot be negative (`{c}`)"),
                     count_expr.span,
@@ -582,7 +594,7 @@ impl Codegen {
                 &format!("constant repeat count {c} lies in [0, MAX_ARRAY_LEN]"),
                 Some(count_expr.span),
             );
-            return Ok(());
+            return Ok(count_val.to_string());
         }
 
         if let ExprKind::Call { name, args } = &count_expr.kind {
@@ -595,22 +607,37 @@ impl Codegen {
                     "len(...) is a live container size; allocation bounds hold it in [0, MAX_ARRAY_LEN]",
                     Some(count_expr.span),
                 );
-                return Ok(());
+                return Ok(count_val.to_string());
             }
         }
+
+        // Python's list repetition defines every count <= 0 as an empty list. Keep the
+        // explicit [value; n] constructor's checked-negative behavior unchanged.
+        let effective_count = if python_repetition {
+            let positive = self.next_tmp();
+            let _ = writeln!(out, "  {positive} = icmp sgt i64 {count_val}, 0");
+            let effective = self.next_tmp();
+            let _ = writeln!(
+                out,
+                "  {effective} = select i1 {positive}, i64 {count_val}, i64 0"
+            );
+            effective
+        } else {
+            count_val.to_string()
+        };
 
         self.used_neg_len_fail = true;
         let out_of_range = self.next_tmp();
         let _ = writeln!(
             out,
-            "  {out_of_range} = icmp ugt i64 {count_val}, {MAX_ARRAY_LEN}"
+            "  {out_of_range} = icmp ugt i64 {effective_count}, {MAX_ARRAY_LEN}"
         );
         let ok_lbl = self.fresh_label("repeat.ok");
         let bad_lbl = self.fresh_label("repeat.bad");
         self.emit_cond_br(&out_of_range, &bad_lbl, &ok_lbl, out);
 
         self.start_block(&bad_lbl, out);
-        let _ = writeln!(out, "  call void @archx_neg_len_fail(i64 {count_val})");
+        let _ = writeln!(out, "  call void @archx_neg_len_fail(i64 {effective_count})");
         let _ = writeln!(out, "  unreachable");
         self.terminated = true;
 
@@ -620,7 +647,7 @@ impl Codegen {
                 self.scopes.last_mut().unwrap().bounded_vars.insert(v.clone());
             }
         }
-        Ok(())
+        Ok(effective_count)
     }
 
     pub(super) fn is_bounded_var(&self, name: &str) -> bool {
@@ -1229,7 +1256,7 @@ impl Codegen {
                 self.scan_expr_for_iv_arrays(iv, loop_body, cond, out);
                 self.scan_expr_for_iv_arrays(iv, loop_body, else_expr, out);
             }
-            ExprKind::ArrayRepeat { value, count } => {
+            ExprKind::ArrayRepeat { value, count, .. } => {
                 self.scan_expr_for_iv_arrays(iv, loop_body, value, out);
                 self.scan_expr_for_iv_arrays(iv, loop_body, count, out);
             }

@@ -319,7 +319,7 @@ pub(super) fn expr_escapes_soa(
             expr_escapes_soa(k, var, mutating_methods)
                 || expr_escapes_soa(v, var, mutating_methods)
         }),
-        ExprKind::ArrayRepeat { value, count } => {
+        ExprKind::ArrayRepeat { value, count, .. } => {
             expr_escapes_soa(value, var, mutating_methods)
                 || expr_escapes_soa(count, var, mutating_methods)
         }

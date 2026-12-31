@@ -655,6 +655,9 @@ pub enum ExprKind {
     ArrayRepeat {
         value: Box<Expr>,
         count: Box<Expr>,
+        /// Python `*` repetition returns `[]` for negative counts; the explicit
+        /// `[value; n]` constructor instead retains checked native allocation semantics.
+        python_repetition: bool,
     },
     DictLit(Vec<(Expr, Expr)>),
     SetLit(Vec<Expr>),
@@ -882,7 +885,7 @@ pub fn expr_contains_yield(expr: &Expr) -> bool {
         ExprKind::ArrayLit(es) | ExprKind::SetLit(es) | ExprKind::TupleLit(es) => {
             es.iter().any(expr_contains_yield)
         }
-        ExprKind::ArrayRepeat { value, count } => {
+        ExprKind::ArrayRepeat { value, count, .. } => {
             expr_contains_yield(value) || expr_contains_yield(count)
         }
         ExprKind::DictLit(pairs) => pairs

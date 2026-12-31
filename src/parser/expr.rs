@@ -601,17 +601,11 @@ impl Parser {
                 }
             }
 
-            // Python list repetition `[val] * n` or `n * [val]` -> zero-overhead `ArrayRepeat`
-            // only for a known nonnegative count. Dynamic and negative counts must use the
-            // general list-repeat lowering: unlike the explicit `[val; n]` constructor, Python
-            // defines every count <= 0 as an empty list.
-            let repeatable_literal_count = |expr: &Expr| {
-                matches!(&expr.kind, ExprKind::Int(n) if *n >= 0)
-            };
+            // Python list repetition `[val] * n` or `n * [val]` -> zero-overhead `ArrayRepeat`.
+            // Keep the marker so codegen can give Python's negative counts empty-list semantics
+            // without changing the explicit `[val; n]` constructor.
             if op == BinOp::Mul {
-                if matches!(&lhs.kind, ExprKind::ArrayLit(es) if es.len() == 1)
-                    && repeatable_literal_count(&rhs)
-                {
+                if matches!(&lhs.kind, ExprKind::ArrayLit(es) if es.len() == 1) {
                     let elem = match lhs.kind {
                         ExprKind::ArrayLit(mut es) => es.remove(0),
                         _ => unreachable!(),
@@ -620,14 +614,13 @@ impl Parser {
                         kind: ExprKind::ArrayRepeat {
                             value: Box::new(elem),
                             count: Box::new(rhs),
+                            python_repetition: true,
                         },
                         origin: self.tag(span),
                     };
                     continue;
                 }
-                if matches!(&rhs.kind, ExprKind::ArrayLit(es) if es.len() == 1)
-                    && repeatable_literal_count(&lhs)
-                {
+                if matches!(&rhs.kind, ExprKind::ArrayLit(es) if es.len() == 1) {
                     let elem = match rhs.kind {
                         ExprKind::ArrayLit(mut es) => es.remove(0),
                         _ => unreachable!(),
@@ -636,6 +629,7 @@ impl Parser {
                         kind: ExprKind::ArrayRepeat {
                             value: Box::new(elem),
                             count: Box::new(lhs),
+                            python_repetition: true,
                         },
                         origin: self.tag(span),
                     };
@@ -1066,6 +1060,7 @@ impl Parser {
                         kind: ExprKind::ArrayRepeat {
                             value: Box::new(first),
                             count: Box::new(count),
+                            python_repetition: false,
                         },
                         origin: self.tag(span),
                     });

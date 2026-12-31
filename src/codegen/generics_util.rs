@@ -125,7 +125,7 @@ pub(super) fn collect_free(expr: &Expr, out: &mut Vec<String>) {
                 collect_free(v, out);
             }
         }
-        ExprKind::ArrayRepeat { value, count } => {
+        ExprKind::ArrayRepeat { value, count, .. } => {
             collect_free(value, out);
             collect_free(count, out);
         }
@@ -733,7 +733,7 @@ fn scan_direct_usage_expr(
                 scan_direct_usage_expr(v, name, in_nested_fn, in_own_body, escaped);
             }
         }
-        ExprKind::ArrayRepeat { value, count } => {
+        ExprKind::ArrayRepeat { value, count, .. } => {
             scan_direct_usage_expr(value, name, in_nested_fn, in_own_body, escaped);
             scan_direct_usage_expr(count, name, in_nested_fn, in_own_body, escaped);
         }
@@ -1226,7 +1226,7 @@ pub(super) fn mutable_locals_of(params: &[Param], stmts: &[Stmt]) -> HashSet<Str
                     scan_expr(v, mutable);
                 }
             }
-            ExprKind::ArrayRepeat { value, count } => {
+            ExprKind::ArrayRepeat { value, count, .. } => {
                 scan_expr(value, mutable);
                 scan_expr(count, mutable);
             }

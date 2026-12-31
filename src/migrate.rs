@@ -913,8 +913,18 @@ impl Migrator {
                 "]",
                 &elems.iter().map(|e| self.expr(e)).collect::<Vec<_>>(),
             ),
-            ExprKind::ArrayRepeat { value, count } => {
-                format!("[{}; {}]", self.expr(value), self.expr(count))
+            ExprKind::ArrayRepeat {
+                value,
+                count,
+                python_repetition,
+            } => {
+                let value = self.expr(value);
+                let count = self.expr(count);
+                if *python_repetition {
+                    format!("[{value}] * ({count})")
+                } else {
+                    format!("[{value}; {count}]")
+                }
             }
             ExprKind::DictLit(pairs) => {
                 let items = pairs

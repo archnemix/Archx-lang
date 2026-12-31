@@ -856,7 +856,7 @@ fn rewrite_main_calls_in_expr(expr: &mut Expr) {
                 rewrite_main_calls_in_expr(v);
             }
         }
-        ExprKind::ArrayRepeat { value, count } => {
+        ExprKind::ArrayRepeat { value, count, .. } => {
             rewrite_main_calls_in_expr(value);
             rewrite_main_calls_in_expr(count);
         }

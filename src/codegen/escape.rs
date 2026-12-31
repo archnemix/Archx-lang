@@ -292,7 +292,7 @@ impl<'a> Analyzer<'a> {
                     self.mark_refs_escaped(v);
                 }
             }
-            ExprKind::ArrayRepeat { value, count } => {
+            ExprKind::ArrayRepeat { value, count, .. } => {
                 self.mark_refs_escaped(value);
                 self.mark_refs_escaped(count);
             }
@@ -407,7 +407,7 @@ impl<'a> Analyzer<'a> {
                     }
                 }
             }
-            ExprKind::ArrayRepeat { value, count } => {
+            ExprKind::ArrayRepeat { value, count, .. } => {
                 self.mark_direct_value_escape(value);
                 self.walk_expr(value);
                 self.walk_expr(count);
@@ -588,7 +588,7 @@ impl<'a> Analyzer<'a> {
                     self.walk_expr(v);
                 }
             }
-            ExprKind::ArrayRepeat { value, count } => {
+            ExprKind::ArrayRepeat { value, count, .. } => {
                 self.walk_expr(value);
                 self.walk_expr(count);
             }

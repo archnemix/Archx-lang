@@ -1679,9 +1679,14 @@ impl<'a> Monomorphizer<'a> {
             ExprKind::TupleLit(es) => ExprKind::TupleLit(
                 es.iter().map(|e| self.rewrite_expr(e)).collect::<Result<_>>()?,
             ),
-            ExprKind::ArrayRepeat { value, count } => ExprKind::ArrayRepeat {
+            ExprKind::ArrayRepeat {
+                value,
+                count,
+                python_repetition,
+            } => ExprKind::ArrayRepeat {
                 value: Box::new(self.rewrite_expr(value)?),
                 count: Box::new(self.rewrite_expr(count)?),
+                python_repetition: *python_repetition,
             },
             ExprKind::DictLit(ps) => {
                 let mut out = Vec::with_capacity(ps.len());

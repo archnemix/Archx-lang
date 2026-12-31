@@ -800,7 +800,7 @@ pub(super) fn walk_expr_mutations(
                 walk_expr_mutations(v, set, mutating_methods);
             }
         }
-        ExprKind::ArrayRepeat { value, count } => {
+        ExprKind::ArrayRepeat { value, count, .. } => {
             walk_expr_mutations(value, set, mutating_methods);
             walk_expr_mutations(count, set, mutating_methods);
         }

@@ -1041,6 +1041,7 @@ impl Codegen {
         let ExprKind::ArrayRepeat {
             value: elem_expr,
             count: count_expr,
+            python_repetition,
         } = &value.kind
         else {
             return Ok(None);
@@ -1114,7 +1115,8 @@ impl Codegen {
             ));
         }
 
-        self.emit_repeat_count_check(count_expr, &count_val, out)?;
+        let count_val =
+            self.emit_repeat_count_check(count_expr, &count_val, out, *python_repetition)?;
 
         if let Some(known) = self.infer_known_array_len(value) {
             self.scopes
