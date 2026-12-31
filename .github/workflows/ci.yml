@@ -222,6 +222,7 @@ jobs:
           set -o pipefail
           cargo build --release 2>&1 | tee ci/logs/build.log
 
+
       - name: Unit & integration tests (Linux)
         run: |
           set -o pipefail
