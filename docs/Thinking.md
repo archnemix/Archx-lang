@@ -1044,3 +1044,15 @@ suite is 161/162 with `pgo_single_file_roundtrip` — the PGO lane's failure —
 lesson that generalises: the artifact a builder produces is the *evidence chain*, not the diff; a
 green line in a log nobody can attribute to a run is worth less than a red one that can be.
 
+**One more stale artifact, and the line I drew around it.** With the record fixed, `ci/out/lto-ab.txt`
+was still the AX-035 acceptance table from `680f2bc`, because the step that regenerates it sits below
+`cargo test`, which the PGO lane keeps red — a skipped step is again indistinguishable from an
+unchanged one. `Build release` moved above the test step and the A/B step got `if: always()`: the
+record needs only the release compiler, and `ci/lto_ab.sh` already exits non-zero when that binary is
+missing, so making the step unconditional cannot turn a missing measurement into a silent pass. The
+steps that genuinely *verify* something (reproducibility, sanitizer matrix, benchmarks, verify-ir) stay
+gated on a green suite: forcing those to run after a failed test would report on a tree whose tests do
+not pass, which is a different kind of misleading, and unblocking them is the PGO lane's job, not a
+workflow's. That is the boundary I applied — refresh records that are pure measurements, keep gates
+conditional.
+

@@ -214,6 +214,14 @@ jobs:
               emit("exited non-zero without a diagnostic; tail: " + " | ".join(lines[-8:]))
           PY
 
+      - name: Build release
+        # Moved above the Linux test step: the release binary is an input to the AX-035 LTO A/B
+        # record, which has to be producible even while an unrelated test is red (that record had
+        # been stale since 680f2bc precisely because `cargo test` failing skipped every step after it).
+        run: |
+          set -o pipefail
+          cargo build --release 2>&1 | tee ci/logs/build.log
+
       - name: Unit & integration tests (Linux)
         run: |
           set -o pipefail
@@ -230,11 +238,6 @@ jobs:
           set -o pipefail
           cargo build 2>&1 | tee -a ci/logs/build.log
           cargo test --test conformance -- --nocapture 2>&1 | tee ci/logs/conformance.log
-
-      - name: Build release
-        run: |
-          set -o pipefail
-          cargo build --release 2>&1 | tee ci/logs/build.log
 
       - name: Hardened release profile (AX-097)
         # AX-097: verifies the opt-in hardened profile end to end — IR attributes/module flags
@@ -415,6 +418,11 @@ jobs:
       - name: LTO A/B record (AX-035)
         # Informational, not a gate: records off/thin/full wall-clock for the suites plus the
         # cross-module micro-benchmark LTO exists for. Lands in ci/out/lto-ab.txt.
+        # `if: always()` because the record's whole value is being current: it needs only the release
+        # compiler (built above the test step now), and skipping it because some other suite went red
+        # is what left ci/out/lto-ab.txt describing a seven-day-old tree. The script still fails loudly
+        # if that binary is missing, so this cannot turn into a silent skip.
+        if: always()
         run: |
           set -o pipefail
           bash ci/lto_ab.sh 2>&1 | tee ci/logs/lto_ab.log
