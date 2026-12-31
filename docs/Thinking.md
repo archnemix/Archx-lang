@@ -973,16 +973,58 @@ after mine because the pre-existing `run_compiled_output`/`write_exclusive_temp_
 inconsistent for a lint the whole repo otherwise respects. The other four rewrites in 2cc7c71 were
 precautionary and unneeded — they stay because they match existing idioms, not because clippy asked.
 
-**The collector taught the harder lesson: a copy rule you cannot see failing is not a copy rule.**
-Run 52917089878 landed a flattened `ci/out/report.json` (matching `-path '*/out/*'`) but did *not*
-refresh `ci/logs/test.log` (matching `-path '*/logs/*'`) — so the artifact's internal layout has an
-`out` component without a `logs` component, which none of my three hypotheses predicted, and the
-only reason I know that is that one file appeared. Guessing an artifact prefix is precisely the
-failure mode being fixed, so the copy now matches Linux logs by file name (`-name '*.log'`) — the
-spelling the AArch64 branch of the same step has used successfully for every run — and the step
-publishes what it found (`::notice::` with the collected paths and the resulting `test.log` md5),
-because a record that cannot be verified is a record that will be cited wrongly. Two more guards
-from the same evidence: the flatten excludes `conformance*`, since the stray `ci/out/report.json` is
-the `conformance-matrix` report's twin and AX-115's self-poisoning bug was caused by exactly that
-kind of duplication; and the gate/verdict steps default to *failure* when no verdict was recorded,
-so a skipped gate can never read as a pass.
+**The collector taught the harder lesson, and I drew the wrong conclusion from it first.** Run
+52917089878 landed a flattened `ci/out/report.json` while `ci/logs/test.log` did not change, and I
+concluded the artifact layout had an `out` component without a `logs` component — one of the three
+prefix hypotheses must be wrong, so match by name instead. Round 39 shows the inference was bad: the
+glob was fine, the copy worked, and a *later* block in the same step overwrote the result. The
+transferable lesson is narrower and harsher — a record whose failure you cannot observe is not a
+record, so the step now publishes its own md5s; and when a single run contradicts a hypothesis you
+built on it, the hypothesis goes, not the contradiction. Two guards from that run do stand: the
+flatten excludes `conformance*` (the stray `ci/out/report.json` is the `conformance-matrix` report's
+twin, the same duplication class as AX-115's self-poisoning bug), and the gate/verdict steps default
+to *failure* when no verdict was recorded, so a skipped gate can never read as a pass.
+
+## Round 39 - The stale log was not a wrong glob: a leg re-uploads the tree it checked out
+
+Run 52922133172 made the AX-004 gate do its new job — clippy clean, `cargo test` executed on Linux
+— and the committed `ci/logs/test.log` still did not change. My first diagnosis (wrong artifact
+prefix) had already been fixed and *verified* by the step's own output: the notice printed a fresh
+`test.log` containing all four `emit_opt_ir` tests, and the commit nevertheless carried the previous
+run's file. A copy that succeeds and then disappears means something copied *over* it, and the only
+other log copy in the step was the AArch64 one, written before it in the file and after it in
+execution order.
+
+**The structural defect:** every leg job checks out this repository, which *contains* `ci/logs/*`
+(that is the whole design — logs are committed as the record), and then uploads `ci/logs/**`. So each
+leg's artifact is a mix of files it produced and stale copies of files it never ran, and any
+collection step that copies "all logs from artifact X" is a mechanism for turning fresh evidence into
+stale evidence, with the outcome decided by block order. The AArch64 leg had been doing this to the
+Linux leg on every run since `ci/logs` became the record — which is exactly why `ci/logs/test.log`
+could read `lto_opt_ll_proves_cross_module_inlining ... ok` for runs whose test step was skipped.
+
+**Fix, in the order the failure demanded.** (1) Copy the Linux logs last, so the leg that produces
+them wins. (2) Stop the AArch64 block from touching anything it did not produce: name its five files
+explicitly instead of globbing `*.log`. (3) Publish the provenance in the one channel that is
+readable from outside the Actions UI — md5 of `test.log`/`warnings.log`, the count of emit/lto test
+lines, the `emitted via` mechanism line, each `---- <test> stdout ----` header and the
+`test result:` summaries — so "the log says it passed" is checkable against the run id rather than
+taken on faith. (4) Keep the `conformance*` exclusion, because the stray `ci/out/report.json` from
+52917089878 was the same class of bug as the AX-115 self-poisoning one: a *copy* of a report becoming
+an *input* to the next report.
+
+**Two implementation traps caught before pushing, both invisible to a YAML parser.** Inside
+`run: |`, a heredoc delimiter has to be at column 0 of the *generated script*, which is the block's
+base indentation — my first rewrite put `PY` and the python body at the shell's nesting level, and
+the whole step then ran with an unterminated heredoc that silently swallowed the rest of the script
+(detected only by replaying the extracted step body against a mock `/tmp/ci-collected` tree). And
+python inside that heredoc is real code: its indentation is semantic, so the body cannot be indented
+with the surrounding shell either. Both then verified by simulation: the Linux logs come out fresh,
+the AArch64 names still land, `runtime-corpus` and `conformance*` stay out of `ci/out`, and the
+notice renders the mechanism line.
+
+**Why this was in scope.** The task forbids "silent skips that hide a real compile path", and the
+skip that mattered was not in the driver — it was in the record: a committed green line attributed to
+a run that never compiled the test. Fixing the emit path without fixing the evidence chain would
+have left the next builder reading a lie.
+

@@ -139,12 +139,17 @@ clean `-D warnings` build and ran the new `emit_opt_ir_*` tests green, leaving o
 and still let `cargo test` run, and the check annotations carried the message — `error: items after
 a test module --> src/toolchain.rs:1210`, lint `clippy::items_after_test_module`, the one shape in
 the new code that nothing else in the tree uses (a `#[cfg(test)] mod tests` before four more
-functions). Fixed by moving the module to the end of `src/toolchain.rs`. That run also showed the
-collector missing the `ci-linux` layout a second time (only a flattened `ci/out/report.json` landed;
-`ci/logs/test.log` unchanged), so Linux logs are now copied by file name — like the AArch64 copies
-that do land — and the collector annotates what it found. The next run's `ci/logs/test.log` is the
-first genuine Linux `cargo test` record on this branch, and its step-14 failure (if any) will be
-attributable instead of invisible.
+functions). Fixed by moving the module to the end of `src/toolchain.rs`. That run also showed the real reason Linux logs never landed: the step's own notice printed a fresh `test.log` with all four `emit_opt_ir` tests in it, and the commit still carried the old file, because the AArch64 `-name '*.log'` copy runs after the Linux one and that leg's artifact contains the stale `ci/logs/*.log` it had checked out. Linux collection is now last, the AArch64 copy is limited to its own file names, and the step publishes a provenance annotation.
+**52922133172** (`75521da`) then showed the gate green (so `clippy::items_after_test_module` was
+the last lint) and `cargo test` executing, yet `ci/logs/test.log` *still* did not update: the
+AArch64 block below the Linux copy runs `find … -name '*.log' -exec cp`, and because every leg
+checks out this tree its artifact carries the committed copy of every other log — the stale
+`test.log` overwrote the fresh one the same step had just reported. Linux collection now runs
+last, the AArch64 copy is limited to its own five file names, and the step publishes the
+`test.log`/`warnings.log` md5s, the `emit_lines` count, the mechanism line and each failing test
+header as a `::notice::` annotation. The next run's `ci/logs/test.log` is the first genuine
+Linux `cargo test` record on this branch, and its step-14 failure (if any) will be attributable
+instead of invisible.
 
 These are **pre-existing Wave-2-era defects**, not regressions from the cleanup commit
 (the cleanup touched no compiler code; the YAML fix only let CI start). They are recorded
