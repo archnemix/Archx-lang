@@ -523,9 +523,22 @@ impl<'a> Lexer<'a> {
     fn lex_number(&mut self) -> Result<TokenKind> {
         let start_span = self.span();
         let mut clean = String::new();
-        self.lex_digits_with_underscores(&mut clean, start_span)?;
-
         let mut is_float = false;
+        if self.peek() == Some(b'.') {
+            // Leading-dot float (`.5`), dispatched from the `.` arm when a digit follows.
+            self.bump();
+            clean.push_str("0.");
+            is_float = true;
+            self.lex_digits_with_underscores(&mut clean, start_span)?;
+        } else {
+            self.lex_digits_with_underscores(&mut clean, start_span)?;
+            if clean == "0" {
+                if let Some(kind) = self.lex_radix_literal(start_span)? {
+                    return Ok(kind);
+                }
+            }
+        }
+
         if self.peek() == Some(b'.')
             && self.src.get(self.pos + 1) != Some(&b'.')
             && !self
@@ -878,7 +891,7 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    fn lex_string(&mut self, quote: u8) -> Result<String> {
+    fn lex_string(&mut self, quote: u8, raw: bool) -> Result<String> {
         let start_span = self.span();
         // Triple-quoted strings (`"""..."""` / `'''...'''`) may span lines; they are lexed by
         // the same loop, with the terminator being three quotes instead of one.
