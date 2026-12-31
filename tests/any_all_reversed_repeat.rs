@@ -50,7 +50,7 @@ fn run_source(tag: &str, source: &str) -> String {
     let src = dir.join(format!("{tag}.archx.lang"));
     let py_src = dir.join(format!("{tag}.py"));
     fs::write(&src, &source).unwrap();
-    fs::write(&py_src, &source).unwrap();
+    fs::write(&py_src, source).unwrap();
     let exe = exe_path(&dir, tag);
     let build = Command::new(archx())
         .arg(&src)
