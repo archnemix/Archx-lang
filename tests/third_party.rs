@@ -215,7 +215,13 @@ fn taskctl_cli_lifecycle_and_error_paths() {
     assert_eq!(out.status.code(), Some(2));
     assert_eq!(norm(&out.stderr), "taskctl: unknown command `bogus`\n");
     let out = run(&p, &["--file"], None);
-    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "stdout: {}\nstderr: {}",
+        norm(&out.stdout),
+        norm(&out.stderr)
+    );
     assert_eq!(norm(&out.stderr), "taskctl: missing value after --file\n");
 
     fs::write(p.dir.join("bad.db"), "bad\n").unwrap();
