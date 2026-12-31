@@ -14,7 +14,7 @@
 //! no startup handshake.
 //!
 //! On POSIX the three standard streams are the libc extern globals `@stdin`/`@stdout`/`@stderr`
-//! — except Darwin, where libSystem exports `@__stdin`/`@__stdout`/`@__stderr` (the C headers
+//! — except Darwin, where libSystem exports `@__stdinp`/`@__stdoutp`/`@__stderrp` (the C headers
 //! macro-map `stdin` to `__stdin`; raw IR bypasses the headers, so `@stderr` fails to link
 //! on macOS). Each a `ptr` holding a `FILE*`, so each stream intrinsic loads the pointer and widens it to
 //! `int` with `ptrtoint`. On Windows the UCRT does not export those globals; the portable accessor
@@ -46,12 +46,14 @@ use super::*;
 
 impl Codegen {
     /// The IR global name for a C standard stream (`stdin`/`stdout`/`stderr`) on this target.
-    /// Darwin's libSystem exports `__stdin`/`__stdout`/`__stderr`; every other POSIX target
-    /// exports the plain names. Raw IR must use the exported spelling — `@stderr` is an
-    /// undefined symbol on macOS (found by CI run 52895109267, any_hardening link failures).
+    /// Darwin's libSystem exports them as `__stdinp`/`__stdoutp`/`__stderrp` (SDK spelling;
+    /// Mach-O symbols `___stderrp` etc. — verified against Apple `nm` behaviour and the
+    /// libSystem `.tbd` names). Every other POSIX target exports the plain names. Raw IR must
+    /// use the exported spelling — `@stderr` and `@__stderr` are both undefined symbols on
+    /// macOS (CI runs 52895109267 and 52897806039, any_hardening link failures).
     pub(super) fn std_stream_global(&self, name: &str) -> String {
         if self.target.is_macos() {
-            format!("__{name}")
+            format!("__{name}p")
         } else {
             name.to_string()
         }
@@ -79,7 +81,7 @@ impl Codegen {
         self.emit_errno_helpers(out, "io");
 
         // Standard streams. POSIX exposes `@stdin`/`@stdout`/`@stderr` as extern globals holding
-        // the `FILE*` (Darwin: `@__stdin`/`@__stdout`/`@__stderr` — see module docs); Windows gets
+        // the `FILE*` (Darwin: `@__stdinp`/`@__stdoutp`/`@__stderrp` — see module docs); Windows gets
         // them through `__acrt_iob_func` and switches each descriptor to binary mode so no CRLF
         // translation happens.
         if self.target.is_windows() {

@@ -214,12 +214,13 @@ fn target_selects_platform_runtime_ir() {
     let io_linux = runtime_ir(&dir, "std.io", "x86_64-linux");
     assert!(io_linux.contains("@stdin = external global ptr"), "{io_linux}");
     assert!(!io_linux.contains("@__acrt_iob_func"), "{io_linux}");
-    // Darwin exports the streams as __stdin/__stdout/__stderr; plain @stderr
-    // is an undefined symbol there (CI run 52895109267 link failures).
+    // Darwin exports the streams as __stdinp/__stdoutp/__stderrp; plain
+    // @stderr/@__stderr are undefined symbols there (CI runs 52895109267,
+    // 52897806039 link failures).
     let io_mac = runtime_ir(&dir, "std.io", "arm64-macos");
-    assert!(io_mac.contains("@__stdin = external global ptr"), "{io_mac}");
-    assert!(io_mac.contains("@__stdout = external global ptr"), "{io_mac}");
-    assert!(io_mac.contains("@__stderr = external global ptr"), "{io_mac}");
+    assert!(io_mac.contains("@__stdinp = external global ptr"), "{io_mac}");
+    assert!(io_mac.contains("@__stdoutp = external global ptr"), "{io_mac}");
+    assert!(io_mac.contains("@__stderrp = external global ptr"), "{io_mac}");
     assert!(!io_mac.contains("@stdin = external global ptr"), "{io_mac}");
     assert!(!io_mac.contains("@stderr = external global ptr"), "{io_mac}");
 
