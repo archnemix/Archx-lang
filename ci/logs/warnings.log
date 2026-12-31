@@ -1,25 +1,4 @@
 [1m[92m   Compiling[0m archx v0.9.1 (/home/runner/work/Archx-lang/Archx-lang)
-[1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 12.73s
+[1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 16.79s
 [1m[92m    Checking[0m archx v0.9.1 (/home/runner/work/Archx-lang/Archx-lang)
-[1m[91merror[0m[1m: the loop variable `k` is used to index `main_lines`[0m
-   [1m[94m--> [0mtests/third_party.rs:270:38
-    [1m[94m|[0m
-[1m[94m270[0m [1m[94m|[0m [1m[94m...[0m                   for k in lo..hi.min(main_lines.len()) {
-    [1m[94m|[0m                                [1m[91m^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
-    [1m[94m|[0m
-[1m[92mnote[0m: for this index operation
-   [1m[94m--> [0mtests/third_party.rs:273:75
-    [1m[94m|[0m
-[1m[94m273[0m [1m[94m|[0m [1m[94m...[0m                   report.push_str(&format!("{k}: {}\n", main_lines[k]));
-    [1m[94m|[0m                                                             [1m[92m^^^^^^^^^^^^^[0m
-    [1m[94m= [0m[1mhelp[0m: for further information visit https://clippy.rust-lang.org/rust-1.101.0/index.html#needless_range_loop
-    [1m[94m= [0m[1mnote[0m: `-D clippy::needless-range-loop` implied by `-D warnings`
-    [1m[94m= [0m[1mhelp[0m: to override `-D warnings` add `#[allow(clippy::needless_range_loop)]`
-[1m[96mhelp[0m: consider using an iterator and `.enumerate()`
-    [1m[94m|[0m
-[1m[94m270[0m [91m- [0m                            for [91mk[0m in [91mlo..hi.min(main_lines.len())[0m {
-[1m[94m270[0m [92m+ [0m                            for [92m(k, <item>)[0m in [92mmain_lines.iter().enumerate().take(hi.min(main_lines.len())).skip(lo)[0m {
-    [1m[94m|[0m
-
-[1m[91merror[0m: could not compile `archx` (test "third_party") due to 1 previous error
-[1m[33mwarning[0m: build failed, waiting for other jobs to finish...
+[1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 7.25s
