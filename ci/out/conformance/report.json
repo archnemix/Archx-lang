@@ -146,8 +146,10 @@
       "reason": "`+=` with a float right-hand side on an int bound before the loop is a compile error (E0402): the promotion cannot be applied per-iteration, so Archx rejects it and asks for an explicit float binding (`s = 0.0`)"
     }
   ],
-  "exit_code": 0,
-  "issues": [],
+  "exit_code": 1,
+  "issues": [
+    "ci/out/conformance-collected/report.json: missing `python` object"
+  ],
   "require_target": false,
   "required_python_versions": [
     "3.11",
@@ -155,7 +157,7 @@
     "3.13"
   ],
   "schema": 1,
-  "status": "BELOW_TARGET",
+  "status": "FAILED",
   "target_percent": 95.0,
   "versions": {
     "3.11": {

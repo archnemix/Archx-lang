@@ -2,9 +2,9 @@
 
 Target: **>= 95.0%** strict pass rate per Python version (matched / all probes; documented xfail gaps count as not passing).
 
-Status: **BELOW_TARGET**
+Status: **FAILED**
 
-**Target not met.** The honest strict pass rate is below 95.0% on at least one required CPython version. The documented ratchet floor in `tests/conformance/baseline.json` is 84.1726%; CI fails on any regression or integrity violation and fails the target once that floor reaches the acceptance threshold. xfail gaps are never counted as passes.
+**Gate failed.** See the issues below; no failure is silently tolerated.
 
 ## Per-version results
 
@@ -77,3 +77,7 @@ Documented ratchet floor: **84.1726%** per version.
 | 3.11 | 3.11.18 | 0.9.1 | Ubuntu clang version 18.1.3 (1ubuntu1) (`clang-18`) |
 | 3.12 | 3.12.16 | 0.9.1 | Ubuntu clang version 18.1.3 (1ubuntu1) (`clang-18`) |
 | 3.13 | 3.13.18 | 0.9.1 | Ubuntu clang version 18.1.3 (1ubuntu1) (`clang-18`) |
+
+## Issues (fail closed)
+
+- ci/out/conformance-collected/report.json: missing `python` object
