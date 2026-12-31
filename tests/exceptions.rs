@@ -760,10 +760,14 @@ print(len(fin_return()))
         "clang failed to link exception stress test:\n{}",
         norm(&linked.stderr)
     );
-    let run = Command::new(&exe)
-        .env("ASAN_OPTIONS", "detect_leaks=1:halt_on_error=1")
-        .output()
-        .unwrap();
+    // LeakSanitizer is unsupported on macOS (its runtime aborts on detect_leaks=1);
+    // the unwind-cleanliness checks below still run there.
+    let asan_options = if cfg!(target_os = "macos") {
+        "detect_leaks=0:halt_on_error=1"
+    } else {
+        "detect_leaks=1:halt_on_error=1"
+    };
+    let run = Command::new(&exe).env("ASAN_OPTIONS", asan_options).output().unwrap();
     let stdout = norm(&run.stdout);
     let stderr = norm(&run.stderr);
     assert!(
