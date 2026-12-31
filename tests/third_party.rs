@@ -215,79 +215,60 @@ fn taskctl_cli_lifecycle_and_error_paths() {
     let out = run(&p, &["--file", "tasks.db", "bogus"], None);
     assert_eq!(out.status.code(), Some(2));
     assert_eq!(norm(&out.stderr), "taskctl: unknown command `bogus`\n");
-    // DIAGNOSTIC PROBE (run 52995279330): all minimal catch-print-exit
-    // variants pass; taskctl segfaults (SIGSEGV) after the print. Escalate
-    // toward the real shape: argv loop + split_global_options callee.
+    // DIAGNOSTIC PROBE (run 52997568355): shape-faithful minimal variants
+    // all exit 2; real taskctl segfaults after printing. Build the real
+    // source at -O0 and under ASan via --emit-ir + clang.
     let probe_report: String = {
-        let head = "from std.sys import argv, exit\nfrom std.io import stderr\n";
-        let split_fn = concat!(
-            "def split_global_options(args: list[str]) -> tuple[str, list[str]]:\n",
-            "    path = \"tasks.db\"\n    rest: list[str] = []\n    i = 0\n",
-            "    while i < len(args):\n        a = args[i]\n",
-            "        if a == \"--file\":\n            if i + 1 >= len(args):\n",
-            "                raise ValueError(\"missing value after --file\")\n",
-            "            path = args[i + 1]\n            i += 2\n",
-            "        else:\n            rest.append(a)\n            i += 1\n",
-            "    return path, rest\n\n"
-        );
-        let main_pre = concat!(
-            "def main() -> int:\n    raw = argv()\n    args: list[str] = []\n",
-            "    for i, a in enumerate(raw):\n        if i > 0:\n            args.append(a)\n",
-            "    try:\n        path, rest = split_global_options(args)\n",
-            "        return 0\n    except ValueError as e:\n",
-            "        print(f\"taskctl: {e}\", file=stderr())\n        return 2\n\n"
-        );
-        let exit_tail = concat!(
-            "if __name__ == \"__main__\":\n    code = main()\n",
-            "    if code != 0:\n        exit(code)\n"
-        );
-        let with_args = |argvline: &str| {
-            format!("{split_fn}{main_pre}{exit_tail}")
-                .replace("raw = argv()", argvline)
-        };
-        let boom_main = concat!(
-            "def boom() -> None:\n    raise ValueError(\"missing value after --file\")\n\n",
-            "def main() -> int:\n    try:\n        boom()\n        return 0\n",
-            "    except ValueError as e:\n        print(f\"taskctl: {e}\", file=stderr())\n",
-            "        return 2\n\n"
-        );
-        let variants: Vec<(&str, String)> = vec![
-            ("boom-minimal", format!("{boom_main}{exit_tail}")),
-            ("argv+split", with_args("raw = argv()")),
-            ("split-noargv", with_args("raw = [\"probe\", \"--file\"]")),
-        ];
+        let clang = std::env::var("ARCHX_CC").unwrap_or_else(|_| "clang".to_string());
+        let src = p.dir.join("taskctl.archx.lang");
+        let ir = Command::new(archx()).arg(&src).arg("--emit-ir").output().unwrap();
         let mut report = String::new();
-        for (name, body) in variants {
-            let dir =
-                std::env::temp_dir().join(format!("archx-probe-{name}-{}", std::process::id()));
-            let _ = fs::remove_dir_all(&dir);
-            fs::create_dir_all(&dir).unwrap();
-            let src = dir.join("probe.archx.lang");
-            let full = format!("# archx: dialect=compat, version=1\n{head}{body}");
-            fs::write(&src, full).unwrap();
-            let exe = exe_path(&dir, "probe");
-            let build = Command::new(archx())
-                .arg(&src)
-                .arg("-o")
-                .arg(&exe)
-                .output()
-                .unwrap();
-            if !build.status.success() {
-                let se = String::from_utf8_lossy(&build.stderr).to_string();
-                report.push_str(&format!("{name}: BUILD FAILED {se}\n"));
-                continue;
+        if !ir.status.success() {
+            let se = String::from_utf8_lossy(&ir.stderr).to_string();
+            report.push_str(&format!("emit-ir FAILED {se}\n"));
+        } else {
+            let ll = p.dir.join("taskctl_probe.ll");
+            fs::write(&ll, &ir.stdout).unwrap();
+            let variants: Vec<(&str, Vec<String>)> = vec![
+                ("taskctl-o0", vec!["-O0".to_string()]),
+                (
+                    "taskctl-asan",
+                    vec![
+                        "-O1".to_string(),
+                        "-g".to_string(),
+                        "-fsanitize=address".to_string(),
+                        "-fno-omit-frame-pointer".to_string(),
+                    ],
+                ),
+            ];
+            for (name, flags) in variants {
+                let exe = exe_path(&p.dir, name);
+                let mut cmd = Command::new(&clang);
+                cmd.args(&flags)
+                    .arg("-Wno-override-module")
+                    .arg(&ll)
+                    .arg("-o")
+                    .arg(&exe);
+                let build = cmd.output().unwrap();
+                if !build.status.success() {
+                    let se = String::from_utf8_lossy(&build.stderr).to_string();
+                    let head: String = se.chars().take(600).collect();
+                    report.push_str(&format!("{name}: BUILD FAILED {head}\n"));
+                    continue;
+                }
+                let out = Command::new(&exe)
+                    .args(["--file"])
+                    .env("ASAN_OPTIONS", "detect_leaks=0")
+                    .output()
+                    .unwrap();
+                let so = String::from_utf8_lossy(&out.stdout).to_string();
+                let se = String::from_utf8_lossy(&out.stderr).to_string();
+                let head: String = se.chars().take(2400).collect();
+                report.push_str(&format!(
+                    "{name}: status={:?} stdout={so:?} stderr={head:?}\n",
+                    out.status
+                ));
             }
-            let out = Command::new(&exe)
-                .args(["--file"])
-                .output()
-                .unwrap();
-            let so = String::from_utf8_lossy(&out.stdout).to_string();
-            let se = String::from_utf8_lossy(&out.stderr).to_string();
-            report.push_str(&format!(
-                "{name}: status={:?} stdout={so:?} stderr={se:?}\n",
-                out.status
-            ));
-            let _ = fs::remove_dir_all(&dir);
         }
         report
     };
