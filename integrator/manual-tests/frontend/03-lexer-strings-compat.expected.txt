@@ -1,0 +1,18 @@
+AB
+é
+😀
+4
+AB
+5
+\d+
+it's "ok"
+say "hi"
+\n
+4
+\d+
+2
+abcd
+line1
+line2
+A=1
+raw=\n

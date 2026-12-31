@@ -729,3 +729,43 @@ The row now reads the matrix at both call sites (`expr_arith.rs`,
 `assign.rs`), `enforced: true`, and `tests/cli.rs` pins native rejection +
 compat widening + native exact comparisons. The user guide's native-mixed-arithmetic
 line, previously wrong, is now correct.
+
+## Round 39 — Lexer Python-surface parity (Phase A manual-test findings)
+
+Phase A's lexer manual tests (integrator/manual-tests/frontend/03-09) went in
+expecting the roadmap's listed surface — escapes, raw strings, hex/oct/bin,
+leading-dot floats — and found none of it beyond a six-escape table that
+*errored* on everything else, including `"\d+"`. That contradicts compat's
+defining promise (byte-identical stdout to CPython) for extremely ordinary
+Python code, so the fix went in with the tests instead of just recording the
+gap (Research: `lexer_python_surface_parity_2026_12_31`).
+
+Effect on the code, precisely: `src/lexer.rs` only. One shared `lex_escape`
+decoder now serves plain and f-string literals (full CPython table: `\a\b\f\v`,
+up-to-three-digit octal, `\xhh`/`\uhhhh`/`\Uhhhhhhhh` with exact digit counts,
+backslash-newline joining, unrecognized escapes kept literally as CPython does).
+Raw strings (`r"`, `rf"`, `fr"`) keep backslashes literal while an escaped
+quote stays in the value without terminating — including backslash-newline,
+which CPython keeps as two characters and continues the literal. Radix
+literals (`0x`/`0o`/`0b`, underscores after the prefix or between digits)
+decode through `u128` into the existing `Int`/`BigInt(decimal-string)` tokens,
+so the established compat-grows/native-rejects split (parser, E0202) needed no
+change. `.5` floats dispatch from the `.` arm only when a digit follows, so
+`1..5` ranges are untouched. No token kinds, parser, codegen, or runtime
+changes; the f-string raw scanner already skipped backslash+char uniformly.
+
+Safety of the change: every previously-compiling program keeps its values —
+the recognized escapes are unchanged (`\0` is still NUL). The single
+deliberate correction is octal arity: `"\0123"` read as NUL+"123" before and
+now reads as CPython's `"\n3"`. Programs that used to error (`"\x41"`,
+`r"\d+"`, `0xFF`) now compile with CPython's meaning; nothing that compiled
+can silently change except that one octal case, which was already wrong
+against the compat contract.
+
+Recorded omissions, all loud errors rather than silent divergences:
+`\N{...}` Unicode names (needs a name database), lone-surrogate `\uD800`
+values (unrepresentable in a Rust `String`), radix literals past `u128`,
+`b"..."` bytes literals (Archx has no bytes type yet), and triple-quoted
+f-strings (plain triple strings already work). CPython 3.12 warns
+(SyntaxWarning) where Archx now silently keeps an unrecognized escape,
+because Archx has no warning channel — the *value* matches CPython.

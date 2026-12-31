@@ -233,6 +233,10 @@ impl<'a> Lexer<'a> {
                         tokens.push(Token::new(TokenKind::Gt, span));
                     }
                 }
+                b'.' if matches!(self.src.get(self.pos + 1), Some(b'0'..=b'9')) => {
+                    let kind = self.lex_number()?;
+                    tokens.push(Token::new(kind, span));
+                }
                 b'.' => {
                     self.bump();
                     if self.peek() == Some(b'.') {
@@ -267,19 +271,47 @@ impl<'a> Lexer<'a> {
                     tokens.push(Token::new(TokenKind::Question, span));
                 }
                 b'"' | b'\'' => {
-                    let value = self.lex_string(c)?;
+                    let value = self.lex_string(c, false)?;
                     tokens.push(Token::new(TokenKind::Str(value), span));
                 }
                 b'0'..=b'9' => {
                     let kind = self.lex_number()?;
                     tokens.push(Token::new(kind, span));
                 }
+                b'r' | b'R'
+                    if matches!(self.src.get(self.pos + 1), Some(b'"') | Some(b'\'')) =>
+                {
+                    self.bump();
+                    let quote = self.peek().unwrap();
+                    let value = self.lex_string(quote, true)?;
+                    tokens.push(Token::new(TokenKind::Str(value), span));
+                }
                 b'f' | b'F'
                     if matches!(self.src.get(self.pos + 1), Some(b'"') | Some(b'\'')) =>
                 {
                     self.bump();
                     let quote = self.peek().unwrap();
-                    let parts = self.lex_fstring(quote, span)?;
+                    let parts = self.lex_fstring(quote, span, false)?;
+                    tokens.push(Token::new(TokenKind::FStr(parts), span));
+                }
+                b'r' | b'R'
+                    if matches!(self.src.get(self.pos + 1), Some(b'f') | Some(b'F'))
+                        && matches!(self.src.get(self.pos + 2), Some(b'"') | Some(b'\'')) =>
+                {
+                    self.bump();
+                    self.bump();
+                    let quote = self.peek().unwrap();
+                    let parts = self.lex_fstring(quote, span, true)?;
+                    tokens.push(Token::new(TokenKind::FStr(parts), span));
+                }
+                b'f' | b'F'
+                    if matches!(self.src.get(self.pos + 1), Some(b'r') | Some(b'R'))
+                        && matches!(self.src.get(self.pos + 2), Some(b'"') | Some(b'\'')) =>
+                {
+                    self.bump();
+                    self.bump();
+                    let quote = self.peek().unwrap();
+                    let parts = self.lex_fstring(quote, span, true)?;
                     tokens.push(Token::new(TokenKind::FStr(parts), span));
                 }
                 c if is_ident_start(c) => {
@@ -551,7 +583,200 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    fn lex_fstring(&mut self, quote: u8, start_span: Span) -> Result<Vec<FStrTokenPart>> {
+    /// Lexes the digits of a `0x`/`0o`/`0b` literal after the leading `0`, returning the
+    /// token, or `None` when the next character is not a radix prefix. Python's rules:
+    /// underscores may sit between digits (or right after the prefix), at least one digit
+    /// is required, and a digit outside the radix (`0b102`) is an error rather than a
+    /// second token. Values past `i64` become the same decimal `BigInt` token the decimal
+    /// path emits, so compat grows them and native rejects them in the parser; past
+    /// `u128` is a compile error (recorded in `docs/LIMITATIONS.md`).
+    fn lex_radix_literal(&mut self, start_span: Span) -> Result<Option<TokenKind>> {
+        let (radix, name): (u32, &str) = match self.peek() {
+            Some(b'x' | b'X') => (16, "hexadecimal"),
+            Some(b'o' | b'O') => (8, "octal"),
+            Some(b'b' | b'B') => (2, "binary"),
+            _ => return Ok(None),
+        };
+        self.bump();
+        let mut value: u128 = 0;
+        let mut any_digit = false;
+        let mut prev_underscore = false;
+        while let Some(c) = self.peek() {
+            if c == b'_' {
+                if prev_underscore {
+                    return Err(Diagnostic::new(
+                        format!("invalid {name} literal"),
+                        start_span,
+                    ));
+                }
+                prev_underscore = true;
+                self.bump();
+                continue;
+            }
+            match (c as char).to_digit(radix) {
+                Some(d) => {
+                    value = value
+                        .checked_mul(radix as u128)
+                        .and_then(|v| v.checked_add(u128::from(d)))
+                        .ok_or_else(|| {
+                            Diagnostic::new("integer literal too large", start_span)
+                        })?;
+                    any_digit = true;
+                    prev_underscore = false;
+                    self.bump();
+                }
+                None => break,
+            }
+        }
+        if !any_digit || prev_underscore {
+            return Err(Diagnostic::new(format!("invalid {name} literal"), start_span));
+        }
+        // A digit outside the radix or a letter glued to the literal (`0b102`, `0x1Fg`)
+        // is one bad literal, not a valid literal followed by a second token.
+        if matches!(self.peek(), Some(c) if c.is_ascii_digit() || is_ident_start(c)) {
+            return Err(Diagnostic::new(format!("invalid {name} literal"), start_span));
+        }
+        Ok(Some(if value <= i64::MAX as u128 {
+            TokenKind::Int(value as i64)
+        } else {
+            TokenKind::BigInt(value.to_string())
+        }))
+    }
+
+    /// Decodes one escape sequence whose backslash has just been consumed, following the
+    /// Python lexical grammar (§2.4.1.1): the simple escapes, up-to-three-digit octal,
+    /// exactly two/four/eight hex digits for `\x`/`\u`/`\U`, backslash-newline line
+    /// joining, and — like CPython — unrecognized escapes kept literally (backslash
+    /// included) instead of rejected, so `"\d+"` means `\d+`. `\N{name}` is the one
+    /// omission: it needs the Unicode name database, and a loud error beats a silently
+    /// wrong literal value.
+    ///
+    /// Effect on the code: this and the raw-string branch are the whole escape change.
+    /// Every program that compiled before keeps its values (the recognised escapes are
+    /// unchanged, including `\0`); programs that errored on `\x41`-style escapes now
+    /// compile with CPython's values. The one deliberate meaning change is octal:
+    /// `"\0123"` used to read as NUL + `"123"` and now reads as CPython does, `"\n3"`.
+    fn lex_escape(&mut self, out: &mut String, start_span: Span) -> Result<()> {
+        let Some(esc) = self.peek() else {
+            return Err(Diagnostic::new("unterminated string literal", start_span));
+        };
+        match esc {
+            b'\n' => {
+                self.bump();
+            }
+            b'n' => {
+                self.bump();
+                out.push('\n');
+            }
+            b't' => {
+                self.bump();
+                out.push('\t');
+            }
+            b'r' => {
+                self.bump();
+                out.push('\r');
+            }
+            b'a' => {
+                self.bump();
+                out.push('\x07');
+            }
+            b'b' => {
+                self.bump();
+                out.push('\x08');
+            }
+            b'f' => {
+                self.bump();
+                out.push('\x0c');
+            }
+            b'v' => {
+                self.bump();
+                out.push('\x0b');
+            }
+            b'\\' => {
+                self.bump();
+                out.push('\\');
+            }
+            b'\'' => {
+                self.bump();
+                out.push('\'');
+            }
+            b'"' => {
+                self.bump();
+                out.push('"');
+            }
+            b'0'..=b'7' => {
+                let mut value: u32 = 0;
+                for _ in 0..3 {
+                    match self.peek() {
+                        Some(c @ b'0'..=b'7') => {
+                            value = value * 8 + u32::from(c - b'0');
+                            self.bump();
+                        }
+                        _ => break,
+                    }
+                }
+                // At most 0o777 = 511, always a valid scalar value.
+                out.push(char::from_u32(value).unwrap());
+            }
+            b'x' => {
+                self.bump();
+                self.lex_unicode_escape(out, 2, b'x')?;
+            }
+            b'u' => {
+                self.bump();
+                self.lex_unicode_escape(out, 4, b'u')?;
+            }
+            b'U' => {
+                self.bump();
+                self.lex_unicode_escape(out, 8, b'U')?;
+            }
+            b'N' => {
+                return Err(Diagnostic::new(
+                    "unsupported escape sequence `\\N{...}`: Unicode character names are not implemented",
+                    self.span(),
+                ));
+            }
+            _ => {
+                out.push('\\');
+                out.push(self.next_char());
+            }
+        }
+        Ok(())
+    }
+
+    /// Reads exactly `digits` hex digits for a `\x`/`\u`/`\U` escape and pushes the scalar.
+    fn lex_unicode_escape(&mut self, out: &mut String, digits: usize, esc: u8) -> Result<()> {
+        let mut value: u32 = 0;
+        for _ in 0..digits {
+            match self.peek().and_then(|c| (c as char).to_digit(16)) {
+                Some(d) => {
+                    value = value * 16 + d;
+                    self.bump();
+                }
+                None => {
+                    return Err(Diagnostic::new(
+                        format!(
+                            "invalid \\{} escape (exactly {} hex digits required)",
+                            esc as char, digits
+                        ),
+                        self.span(),
+                    ));
+                }
+            }
+        }
+        match char::from_u32(value) {
+            Some(ch) => {
+                out.push(ch);
+                Ok(())
+            }
+            None => Err(Diagnostic::new(
+                format!("invalid \\{} escape: value is not a Unicode scalar value", esc as char),
+                self.span(),
+            )),
+        }
+    }
+
+    fn lex_fstring(&mut self, quote: u8, start_span: Span, raw: bool) -> Result<Vec<FStrTokenPart>> {
         self.bump(); // opening quote
         let mut parts = Vec::new();
         let mut lit = String::new();
@@ -626,25 +851,27 @@ impl<'a> Lexer<'a> {
             }
             if c == b'\\' {
                 self.bump();
-                let Some(esc) = self.peek() else {
-                    return Err(Diagnostic::new("unterminated f-string literal", start_span));
-                };
-                self.bump();
-                match esc {
-                    b'n' => lit.push('\n'),
-                    b't' => lit.push('\t'),
-                    b'r' => lit.push('\r'),
-                    b'\\' => lit.push('\\'),
-                    b'\'' => lit.push('\''),
-                    b'"' => lit.push('"'),
-                    b'0' => lit.push('\0'),
-                    _ => {
-                        return Err(Diagnostic::new(
-                            format!("unknown escape sequence `\\{}`", esc as char),
-                            self.span(),
-                        ));
+                if raw {
+                    // Same raw rules as `lex_string`: backslash literal, escaped quote
+                    // kept as two characters and does not end the f-string.
+                    lit.push('\\');
+                    match self.peek() {
+                        Some(q) if q == quote => {
+                            lit.push(quote as char);
+                            self.bump();
+                        }
+                        Some(b'\n') => {
+                            lit.push('\n');
+                            self.bump();
+                        }
+                        _ => {}
                     }
+                    continue;
                 }
+                if self.peek().is_none() {
+                    return Err(Diagnostic::new("unterminated f-string literal", start_span));
+                }
+                self.lex_escape(&mut lit, start_span)?;
             } else {
                 lit.push(self.next_char());
             }
@@ -695,25 +922,29 @@ impl<'a> Lexer<'a> {
 
             if c == b'\\' {
                 self.bump();
-                let Some(esc) = self.peek() else {
-                    return Err(Diagnostic::new("unterminated string literal", start_span));
-                };
-                self.bump();
-                match esc {
-                    b'n' => value.push('\n'),
-                    b't' => value.push('\t'),
-                    b'r' => value.push('\r'),
-                    b'\\' => value.push('\\'),
-                    b'\'' => value.push('\''),
-                    b'"' => value.push('"'),
-                    b'0' => value.push('\0'),
-                    _ => {
-                        return Err(Diagnostic::new(
-                            format!("unknown escape sequence `\\{}`", esc as char),
-                            self.span(),
-                        ));
+                if raw {
+                    // Raw string: the backslash is an ordinary character, except that an
+                    // escaped quote does not terminate the literal (both characters stay
+                    // in the value) and backslash-newline stays as two characters while
+                    // the literal continues on the next line — CPython's raw rules.
+                    value.push('\\');
+                    match self.peek() {
+                        Some(q) if q == quote => {
+                            value.push(quote as char);
+                            self.bump();
+                        }
+                        Some(b'\n') => {
+                            value.push('\n');
+                            self.bump();
+                        }
+                        _ => {}
                     }
+                    continue;
                 }
+                if self.peek().is_none() {
+                    return Err(Diagnostic::new("unterminated string literal", start_span));
+                }
+                self.lex_escape(&mut value, start_span)?;
             } else {
                 let ch = self.next_char();
                 value.push(ch);
@@ -1262,5 +1493,68 @@ mod tests {
         assert!(k.contains(&TokenKind::Bool(true)));
         assert!(k.contains(&TokenKind::Bool(false)));
         assert!(k.iter().any(|t| matches!(t, TokenKind::FStr(parts) if parts.len() == 3)));
+    }
+
+    #[test]
+    fn python_escape_sequences() {
+        // \xhh, \uhhhh, \Uhhhhhhhh, \a, and three-digit octal all decode; an
+        // unrecognized escape (\d) is kept literally, backslash included (CPython).
+        let k = kinds("\"\\x41\\u00e9\\U0001F600\\a\\101\\d\"");
+        assert!(
+            k.contains(&TokenKind::Str("A\u{e9}\u{1f600}\x07A\\d".into())),
+            "escapes: {k:?}"
+        );
+        // Octal takes at most three digits: "\0123" is "\n" + "3", not NUL + "123".
+        let k = kinds("\"\\0123\"");
+        assert!(k.contains(&TokenKind::Str("\u{a}3".into())), "octal: {k:?}");
+        // Backslash-newline is a line continuation inside a plain string.
+        let k = kinds("\"ab\\\ncd\"");
+        assert!(k.contains(&TokenKind::Str("abcd".into())), "continuation: {k:?}");
+        // \x needs exactly two hex digits.
+        assert!(Lexer::new("\"\\x4g\"").tokenize().is_err());
+        assert!(Lexer::new("\"\\x41\"").tokenize().is_ok());
+    }
+
+    #[test]
+    fn raw_string_prefixes() {
+        let k = kinds("r\"\\n\\d+\"");
+        assert!(k.contains(&TokenKind::Str("\\n\\d+".into())), "raw: {k:?}");
+        // An escaped quote stays in the value and does not end a raw string.
+        let k = kinds("r\"\\\"\"");
+        assert!(k.contains(&TokenKind::Str("\\\"".into())), "raw quote: {k:?}");
+        // rf/fr dispatch to the f-string lexer with raw literal parts.
+        let k = kinds("rf\"\\n{x}\"");
+        assert!(
+            k.iter().any(|t| matches!(t, TokenKind::FStr(parts)
+                if matches!(parts.first(), Some(FStrTokenPart::Lit(l)) if l == "\\n"))),
+            "raw f-string: {k:?}"
+        );
+    }
+
+    #[test]
+    fn radix_literals() {
+        let k = kinds("0xFF 0o17 0b101 0xFF_FF 0x_FF 0X1f");
+        for want in [255, 15, 5, 65535, 31] {
+            assert!(k.contains(&TokenKind::Int(want)), "radix {want}: {k:?}");
+        }
+        // A digit outside the radix, no digits, and a trailing underscore all error.
+        for bad in ["0b102", "0x", "0o8", "0xFF_", "0x1Fg"] {
+            assert!(Lexer::new(bad).tokenize().is_err(), "{bad} must be rejected");
+        }
+        // Past i64 the token is the decimal BigInt string, like oversized decimals.
+        let k = kinds("0xFFFFFFFFFFFFFFFFF");
+        assert!(
+            k.contains(&TokenKind::BigInt("295147905179352825855".into())),
+            "big radix: {k:?}"
+        );
+    }
+
+    #[test]
+    fn leading_dot_floats() {
+        let k = kinds(".5");
+        assert!(k.contains(&TokenKind::Float(0.5)), "leading dot: {k:?}");
+        // `..` still lexes as the range operator, never as a float start.
+        let k = kinds("1..5");
+        assert!(k.contains(&TokenKind::DotDot), "range: {k:?}");
     }
 }

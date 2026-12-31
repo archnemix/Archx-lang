@@ -1,0 +1,14 @@
+# archx: dialect=compat, version=1
+def main():
+    print(0xFF)
+    print(0o17)
+    print(0b101)
+    print(0xFF_FF)
+    print(0x_FF)
+    print(1_000_000)
+    print(.5)
+    print(5.)
+    print(1e3)
+    print(1.5e-2)
+    print(0X1f)
+main()

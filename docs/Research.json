@@ -387,5 +387,21 @@
       "https://go.dev/ref/spec",
       "https://docs.swift.org/swift-book/documentation/the-swift-programming-language/numerics/"
     ]
+  },
+  "lexer_python_surface_parity_2026_12_31": {
+    "question": "Phase A lexer audit: escapes beyond \\n\\t\\r\\\\ were a hard error (CPython accepts \\x41, \\u..., octal, unknown-kept-literal), r\"...\" raw strings and rf/fr did not lex, 0x/0o/0b literals and .5 floats did not exist. Implement Python surface parity or keep strict errors?",
+    "options_considered": [
+      "Keep erroring on unknown escapes (typo-catching) and document the rest as unsupported",
+      "Full CPython lexical parity for strings/numbers: complete escape table incl. \\x/\\u/\\U/octal/continuation, unknown escapes kept literally, raw + rf/fr prefixes, radix literals, leading-dot floats",
+      "Middle: decode recognised escapes but still error on unrecognized ones"
+    ],
+    "chosen": "Full parity (option 2), with three recorded omissions: \\N{...} Unicode names (needs unicodedata; loud error instead), b\"...\" bytes literals (no bytes type exists yet), triple-quoted f-strings.",
+    "why": "Compat's defining promise is byte-identical stdout to CPython; the most common real-world casualty is regex strings like \"\\d+\" \u2014 erroring there breaks the promise for a typo-catching benefit CPython itself gave up (3.12 warns, still accepts). Safety: no program that compiled before changes value (recognised escapes identical; octal reading of \"\\0123\" is the one deliberate correction toward CPython). Native shares the lexer, so native gains the same spellings with its own string semantics unchanged. Failures stay loud where parity is impossible (\\N, lone surrogates \\uD800 cannot exist in a Rust String, >u128 radix literals).",
+    "scope": "src/lexer.rs only: shared lex_escape decoder for lex_string/lex_fstring, raw branches, r/rf/fr dispatch, lex_radix_literal (0x/0o/0b -> Int or decimal BigInt token so compat-grows/native-rejects keeps working), leading-dot float dispatch. No token, parser, codegen or runtime change. FStrRawScan scanner already skips backslash+char uniformly, so nested-string scanning needed no change.",
+    "evidence": "CPython lexical grammar \u00a72.4.1.1 (escape table, unrecognized-kept-literal, raw quote/backslash rules) and \u00a72.4.2 numeric literals, verified behaviourally with sandbox CPython (raw backslash-newline keeps both chars and continues; \"\\0123\" == '\\n3'). Manual tests integrator/manual-tests/frontend/03-09 with CPython-generated expected output; unit tests in lexer.rs (python_escape_sequences, raw_string_prefixes, radix_literals, leading_dot_floats).",
+    "sources": [
+      "https://docs.python.org/3.12/reference/lexical_analysis.html",
+      "https://docs.python.org/3.12/reference/lexical_analysis.html#escape-sequences"
+    ]
   }
 }

@@ -1,0 +1,23 @@
+# archx: dialect=compat, version=1
+def main():
+    print("\x41\x42")
+    print("é")
+    print("\U0001F600")
+    print(len("\a\b\f\v"))
+    print("\101\102")
+    print(len("\d+\w"))
+    print("\d+")
+    print('it\'s "ok"')
+    print("say \"hi\"")
+    print("\\n")
+    print(len(r"\n\t"))
+    print(r"\d+")
+    print(len(r"\""))
+    print("ab\
+cd")
+    s = """line1
+line2"""
+    print(s)
+    print(f"\x41={1}")
+    print(f"raw={r'\n'}")
+main()
