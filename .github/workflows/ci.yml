@@ -149,7 +149,17 @@ jobs:
           mkdir -p ci/logs
           # Tee to a committed log: a bare failing step hid which files drifted for a whole
           # cycle (run 52944352970) because the runner log is not readable from outside the UI.
-          ./target/debug/archx fmt --check 2>&1 | tee ci/logs/fmt-check.log
+          ./target/debug/archx fmt --check 2>&1 | tee ci/logs/fmt-check.log || true
+          # Diagnostic pass (the gate above governs pass/fail): the aggregate error span carries
+          # no file name, so name every file that fails on its own. Run 52945843540's log showed
+          # only "expected `)`, found string literal" with no file, costing a blind cycle.
+          for f in $(find . -path ./target -prune -o -path ./.git -prune -o -type f \( -name '*.archx.lang' -o -name '*.ax.lang' -o -path './tests/*.py' -o -path './examples/*.py' \) -print | sort); do
+            if ! ./target/debug/archx fmt --check "$f" >/dev/null 2>&1; then
+              echo "FMT-FAIL: $f" >> ci/logs/fmt-check.log
+              ./target/debug/archx fmt --check "$f" >> ci/logs/fmt-check.log 2>&1 || true
+            fi
+          done
+          ./target/debug/archx fmt --check
 
       - name: Validate conformance probes and matrix gate (AX-115)
         # Probe markers must carry a real failure code and the cross-version gate script is tested
