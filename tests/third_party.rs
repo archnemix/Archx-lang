@@ -215,77 +215,60 @@ fn taskctl_cli_lifecycle_and_error_paths() {
     let out = run(&p, &["--file", "tasks.db", "bogus"], None);
     assert_eq!(out.status.code(), Some(2));
     assert_eq!(norm(&out.stderr), "taskctl: unknown command `bogus`\n");
-    // DIAGNOSTIC PROBE (run 53006449989): LTO tier-2 fails multi-module
-    // (archx.dialect module-flag conflict). Instead: ASan-compile every
-    // per-module .ll the driver left under .archx-obj and link them.
+    // DIAGNOSTIC PROBE (run 53009237974): driver cleans .ll files, so ASan
+    // relink is impossible. Bisect the REAL source text instead: stub the
+    // try-body dispatch, the self-test call, and the second except clause.
     let probe_report: String = {
-        fn collect_ll(dir: &Path, out: &mut Vec<PathBuf>, depth: u32) {
-            if depth > 6 {
-                return;
-            }
-            if let Ok(rd) = fs::read_dir(dir) {
-                for e in rd.flatten() {
-                    let pth = e.path();
-                    if pth.is_dir() {
-                        collect_ll(&pth, out, depth + 1);
-                    } else if pth.extension().map(|x| x == "ll").unwrap_or(false) {
-                        out.push(pth);
-                    }
-                }
-            }
-        }
+        let repo_src = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("examples/third_party/cli_tool/taskctl.archx.lang");
+        let real = fs::read_to_string(&repo_src).unwrap();
+        let stub_dispatch = |s: &str| {
+            s.replace("return run_add(path, tail)", "return 2")
+                .replace("return run_list(path, tail)", "return 2")
+                .replace("return run_done(path, tail)", "return 2")
+                .replace("return run_remove(path, tail)", "return 2")
+                .replace("return run_search(path, tail)", "return 2")
+                .replace("return run_stats(path)", "return 2")
+        };
+        let w2 = stub_dispatch(&real);
+        let w3 = w2.replace("return run_self_test()", "return 0");
+        let w4 = w3.replace(
+            "    except RuntimeError as e:\n        print(f\"taskctl: {e}\", file=stderr())\n        return 3\n",
+            "",
+        );
+        let w5 = w4.replace("print(usage())", "print(\"usage\")");
+        let variants: Vec<(&str, String)> = vec![
+            ("w1-verbatim", real.clone()),
+            ("w2-dispatch", w2),
+            ("w3-selftest", w3),
+            ("w4-one-except", w4),
+            ("w5-nousage", w5),
+        ];
         let mut report = String::new();
-        let mut lls = Vec::new();
-        collect_ll(&p.dir.join(".archx-obj"), &mut lls, 0);
-        report.push_str(&format!("found {} .ll files\n", lls.len()));
-        if !lls.is_empty() {
-            let clang = std::env::var("ARCHX_CC").unwrap_or_else(|_| "clang".to_string());
-            let mut objs: Vec<PathBuf> = Vec::new();
-            let mut build_err = String::new();
-            for (idx, ll) in lls.iter().enumerate() {
-                let obj = p.dir.join(format!("asan_mod{idx}.o"));
-                let cb = Command::new(&clang)
-                    .args(["-O1", "-g", "-fsanitize=address", "-fno-omit-frame-pointer"])
-                    .arg("-c")
-                    .arg(ll)
-                    .arg("-o")
-                    .arg(&obj)
-                    .output()
-                    .unwrap();
-                if !cb.status.success() {
-                    let se = String::from_utf8_lossy(&cb.stderr).to_string();
-                    build_err = format!("compile {} FAILED {}", ll.display(), se);
-                    break;
-                }
-                objs.push(obj);
+        for (name, text) in variants {
+            let dir =
+                std::env::temp_dir().join(format!("archx-probe-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            let src = dir.join("taskctl.archx.lang");
+            fs::write(&src, &text).unwrap();
+            let exe = exe_path(&dir, "taskctl");
+            let build = Command::new(archx())
+                .arg(&src)
+                .arg("-o")
+                .arg(&exe)
+                .output()
+                .unwrap();
+            if !build.status.success() {
+                let se = String::from_utf8_lossy(&build.stderr).to_string();
+                let head: String = se.chars().take(400).collect();
+                report.push_str(&format!("{name}: BUILD FAILED {head}\n"));
+                continue;
             }
-            if !build_err.is_empty() {
-                let head: String = build_err.chars().take(1200).collect();
-                report.push_str(&format!("{head}\n"));
-            } else {
-                let exe = exe_path(&p.dir, "taskctl_asan");
-                let mut cmd = Command::new(&clang);
-                cmd.args(["-fsanitize=address"]).args(&objs).arg("-o").arg(&exe);
-                let lb = cmd.output().unwrap();
-                if !lb.status.success() {
-                    let se = String::from_utf8_lossy(&lb.stderr).to_string();
-                    let head: String = se.chars().take(1200).collect();
-                    report.push_str(&format!("link FAILED {head}\n"));
-                } else {
-                    let out = Command::new(&exe)
-                        .args(["--file"])
-                        .env("ASAN_OPTIONS", "detect_leaks=0")
-                        .output()
-                        .unwrap();
-                    let so = String::from_utf8_lossy(&out.stdout).to_string();
-                    let se = String::from_utf8_lossy(&out.stderr).to_string();
-                    let head: String = se.chars().take(3000).collect();
-                    report.push_str(&format!(
-                        "asan: status={:?} stdout={so:?} stderr={head:?}\n",
-                        out.status
-                    ));
-                }
-            }
+            let out = Command::new(&exe).args(["--file"]).output().unwrap();
+            let se = String::from_utf8_lossy(&out.stderr).to_string();
+            report.push_str(&format!("{name}: status={:?} stderr={se:?}\n", out.status));
+            let _ = fs::remove_dir_all(&dir);
         }
         report
     };
