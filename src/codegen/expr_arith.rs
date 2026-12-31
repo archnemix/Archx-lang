@@ -13,9 +13,16 @@ use super::expr_binary::ipow_checked;
 use super::*;
 
 impl Codegen {
-    /// Python numeric promotion: `int` and `float` mix freely (`1 + 1.5`, `2 < 2.5`, `1 == 1.0`).
-    /// Returns the two operands widened to `double` when the pair is `int`/`float`; `None` when
-    /// the operands are not a numeric mix and the caller should keep its own diagnostics.
+    /// Mixed `int`/`float` arithmetic promotion, decided by the dialect matrix row
+    /// `MixedNumericArithmetic` (AX-016): compat widens (`1 + 1.5 == 2.5`, Python semantics);
+    /// native requires matching operands and the caller falls through to the `E0401`
+    /// matching-operands diagnostic (explicit `float(x)` conversion, the Rust/Go/Swift
+    /// precedent). Integrator audit #2 (2026-12-31) changed native from widening to
+    /// rejecting: `sitofp` widening is silently lossy for `|int| > 2^53`
+    /// (`9007199254740993 + 0.0` rounds), which violates native's safety-first priority
+    /// and contradicted the decided row (hence its old `enforced: false`). Mixed
+    /// *comparisons* are unaffected: they use the exact `emit_i64_f64_cmp` helper in
+    /// both dialects (AX-069) and never widen.
     pub(super) fn coerce_numeric_pair(
         &mut self,
         lhs_ty: &Type,
@@ -35,6 +42,15 @@ impl Codegen {
         };
         if *lhs_ty == *rhs_ty || (!matches!(lhs_ty, Type::Int | Type::Float))
             || (!matches!(rhs_ty, Type::Int | Type::Float))
+        {
+            return None;
+        }
+        // Matrix row: native RequireMatching rejects the mix here (caller diagnoses
+        // E0401); compat Widens. See the doc comment above for the audit reason.
+        if crate::dialect_rules::value(
+            crate::dialect_rules::Rule::MixedNumericArithmetic,
+            self.dialect,
+        ) == crate::dialect_rules::RuleValue::RequireMatching
         {
             return None;
         }

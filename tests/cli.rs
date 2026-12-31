@@ -2608,6 +2608,66 @@ fn dialect_matrix_is_the_table_the_compiler_obeys() {
         assert!(section.contains("native: available"), "{row} native cell:\n{text}");
         assert!(section.contains("status: enforced"), "{row} must be enforced:\n{text}");
     }
+
+    // Mixed numeric arithmetic (integrator audit #2, 2026-12-31): compat widens,
+    // native requires matching operands. The row has been enforced since the audit —
+    // `coerce_numeric_pair` and int-`+=`-float promotion read it — and stays honest
+    // because the sibling rejection test below pins the behaviour it claims.
+    let mixed = text
+        .split("mixed numeric arithmetic")
+        .nth(1)
+        .unwrap_or_else(|| panic!("missing row mixed numeric arithmetic:\n{text}"));
+    let mixed = mixed.split("\n\n").next().unwrap();
+    assert!(mixed.contains("compat: widens to `float`"), "mixed compat cell:\n{text}");
+    assert!(mixed.contains("native: rejected: both operands must match (`E0401`)"), "mixed native cell:\n{text}");
+    assert!(mixed.contains("status: enforced"), "mixed must be enforced:\n{text}");
+}
+
+/// Mixed `int`/`float` arithmetic is matrix row `MixedNumericArithmetic` (integrator
+/// audit #2, 2026-12-31): compat follows Python and widens; native rejects with the
+/// matching-operands diagnostic, because `sitofp` widening is silently lossy above
+/// 2^53 (Rust/Go/Swift all refuse the implicit conversion). Mixed *comparisons*
+/// stay exact in both dialects (AX-069) and are behaviour-pinned alongside.
+#[test]
+fn mixed_numeric_arithmetic_obeys_the_matrix_row() {
+    if !has_clang() {
+        eprintln!("skipping: clang not found");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("archx-mixed-num-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let compile = |name: &str, source: &str| {
+        let path = dir.join(format!("{name}.archx.lang"));
+        fs::write(&path, source).unwrap();
+        Command::new(archx()).arg(&path).arg("--emit-ir").output().unwrap()
+    };
+
+    // Native rejects binary mixes, true division, and int+=float promotion.
+    for (name, body) in [
+        ("n_add", "def main():\n    print(1 + 1.5)\nmain()\n"),
+        ("n_sub", "def main():\n    print(2.5 - 1)\nmain()\n"),
+        ("n_mul", "def main():\n    print(3 * 1.5)\nmain()\n"),
+        ("n_div", "def main():\n    print(3 / 2.0)\nmain()\n"),
+        ("n_aug", "def main():\n    x: int = 1\n    x += 1.5\n    print(x)\nmain()\n"),
+    ] {
+        let out = compile(name, &format!("# archx: dialect=native, version=1\n{body}"));
+        assert!(!out.status.success(), "native {name} must reject the mix");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("E0401") || err.contains("requires matching"), "native {name} must name the matching-operands rule, got: {err}");
+    }
+    // Native comparisons of mixed operands stay legal and exact (AX-069).
+    let cmp = compile("n_cmp", "# archx: dialect=native, version=1\ndef main():\n    print(2 < 2.5)\nmain()\n");
+    assert!(cmp.status.success(), "native mixed comparison must compile, got: {}", String::from_utf8_lossy(&cmp.stderr));
+
+    // Compat widens (Python promotion), including augmented promotion.
+    for (name, body) in [
+        ("c_add", "def main():\n    print(1 + 1.5)\nmain()\n"),
+        ("c_div", "def main():\n    print(3 / 2.0)\nmain()\n"),
+        ("c_aug", "def main():\n    x = 1\n    x += 1.5\n    print(x)\nmain()\n"),
+    ] {
+        let out = compile(name, &format!("# archx: dialect=compat, version=1\n{body}"));
+        assert!(out.status.success(), "compat {name} must widen, got: {}", String::from_utf8_lossy(&out.stderr));
+    }
 }
 
 /// Writes `source` into a fresh temp directory under `name` and returns the directory.

@@ -206,7 +206,11 @@ pub const ROWS: &[Row] = &[
         rule: Rule::MixedNumericArithmetic,
         compat: RuleValue::Widens,
         native: RuleValue::RequireMatching,
-        enforced: false,
+        // Enforced since integrator audit #2 (2026-12-31): binary arithmetic reads
+        // this row in `coerce_numeric_pair`, augmented int+=float in `assign.rs`;
+        // native rejects the mix (E0401), compat widens. Mixed comparisons stay
+        // exact in both dialects (AX-069) and are not this row's arithmetic.
+        enforced: true,
     },
     Row {
         rule: Rule::RuntimeFailure,

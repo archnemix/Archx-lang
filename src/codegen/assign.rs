@@ -327,6 +327,22 @@ impl Codegen {
                     // as `x = x + 0.25` reuses the (now promoting) binary-operator path instead of
                     // rejecting the mix.
                     if rhs_ty == Type::Float {
+                        // Same matrix row as binary arithmetic (integrator audit #2):
+                        // native rejects the int/float mix instead of promoting the
+                        // binding; compat keeps Python's rebind-to-float promotion.
+                        if crate::dialect_rules::value(
+                            crate::dialect_rules::Rule::MixedNumericArithmetic,
+                            self.dialect,
+                        ) == crate::dialect_rules::RuleValue::RequireMatching
+                        {
+                            return Err(Diagnostic::new(
+                                format!(
+                                    "operator `{}=` requires matching `int` or `float` operands, found `int` and `float`",
+                                    bin_op.symbol()
+                                ),
+                                span,
+                            ));
+                        }
                         let widened = self.next_tmp();
                         let _ = writeln!(out, "  {widened} = sitofp i64 {old_val} to double");
                         let promoted = self.emit_float_arith(bin_op, &widened, &raw_rhs, out);

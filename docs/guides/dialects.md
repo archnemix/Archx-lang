@@ -140,9 +140,9 @@ Run `archx explain E0801` for the full text of any code.
   proof requirement and dialect gate (see above).
 
 Known limits of *our* approach today (full list in `IMPLEMENTATION_STATUS.md`): cross-dialect
-ABI still partial (AX-015); two matrix rows are decided but flagged unenforced
-(`MixedNumericArithmetic` — native mixed arithmetic is in fact rejected in code today, the
-row just isn't read through the table yet); compat bigint stops at the `i64` boundary for
-`+ - * // %` instead of growing everywhere CPython does (AX-027); block-level safety
-opt-outs missing (AX-022). None of these change behaviour silently — each is a coded
-rejection or a documented divergence.
+ABI still partial (AX-015); the int-division matrix row is a shared placeholder (both
+dialects do true division today; false-division probing is AX-086's open work); compat
+bigint stops at the `i64` boundary for `+ - * // %` instead of growing everywhere CPython
+does (AX-027); block-level safety opt-outs missing (AX-022). Mixed numeric arithmetic
+**is** enforced (native rejects `1 + 1.5` with `E0401`; write `float(1) + 1.5`). None of
+these change behaviour silently — each is a coded rejection or a documented divergence.

@@ -96,7 +96,7 @@ str index unit — indexing or slicing a `str`
 mixed numeric arithmetic — an arithmetic operator with one `int` and one `float`
   compat: widens to `float`
   native: rejected: both operands must match (`E0401`)
-  status: planned
+  status: enforced
 
 runtime failure — division by zero, an out-of-range index, or a missing dict key
   compat: raises a Python exception
