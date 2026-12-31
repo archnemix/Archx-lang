@@ -124,7 +124,17 @@ fn assert_matches_cpython(tag: &str, code: &str) {
     );
     assert_eq!(
         got_out, want_out,
-        "`{tag}` stdout differs\narchx stderr: {}\npython stderr: {}",
+        "`{tag}` stdout differs (python: {})\narchx stderr: {}\npython stderr: {}",
+        python_cmd()
+            .map(|c| {
+                let v = Command::new(&c).arg("--version").output().map(|o| {
+                    let s = String::from_utf8_lossy(&o.stdout).to_string()
+                        + &String::from_utf8_lossy(&o.stderr);
+                    s.trim().to_string()
+                }).unwrap_or_default();
+                format!("{c} {v}")
+            })
+            .unwrap_or_else(|| "?".to_string()),
         norm(&out.stderr),
         norm(&py.stderr)
     );

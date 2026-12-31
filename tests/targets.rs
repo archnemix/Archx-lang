@@ -308,8 +308,21 @@ fn ar_objects(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
         if start + size > bytes.len() {
             break;
         }
+        // BSD-style long names (`#1/<len>`): the real name precedes the payload and is
+        // counted in `size` (Darwin-flavoured archives, e.g. arm64-macos: run 52981235876
+        // showed six `#1/12` members and zero parseable `.o` names).
+        let (name, data) = if let Some(rest) = name.strip_prefix("#1/") {
+            let nlen: usize = rest.trim().parse().unwrap_or(0);
+            let name_end = (start + nlen).min(start + size);
+            (
+                String::from_utf8_lossy(&bytes[start..name_end]).to_string(),
+                bytes[name_end..start + size].to_vec(),
+            )
+        } else {
+            (name, bytes[start..start + size].to_vec())
+        };
         if name != "/" && name != "/SYM64/" && name != "//" && !name.starts_with("__.SYMDEF") {
-            out.push((name.trim_end_matches('/').to_string(), bytes[start..start + size].to_vec()));
+            out.push((name.trim_end_matches('/').to_string(), data));
         }
         pos = start + size;
         if pos % 2 == 1 {
