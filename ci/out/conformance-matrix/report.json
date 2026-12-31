@@ -25,10 +25,10 @@
   },
   "code_counts": {
     "C0001": 2,
-    "E0401": 2,
+    "E0401": 1,
     "E0402": 6,
     "E0403": 2,
-    "E0502": 3,
+    "E0502": 1,
     "E0504": 3,
     "E0507": 2,
     "E0602": 1,
@@ -81,16 +81,6 @@
       "reason": "arguments to one call are formatted before later ones run, so `print(xs, xs.pop())` shows the post-pop list"
     },
     {
-      "code": "E0502",
-      "probe": "064-list_reverse",
-      "reason": "`reversed()` is not implemented"
-    },
-    {
-      "code": "E0401",
-      "probe": "065-list_concat_repeat",
-      "reason": "`list * int` repetition is not implemented"
-    },
-    {
       "code": "E0901",
       "probe": "066-list_index_count",
       "reason": "internal error: `list.index`/`list.count` reject a list that has no storage slot"
@@ -104,11 +94,6 @@
       "code": "E0602",
       "probe": "077-tuple_basic",
       "reason": "tuple slicing is not implemented"
-    },
-    {
-      "code": "E0502",
-      "probe": "080-sum_any_all",
-      "reason": "`any`/`all` are not implemented"
     },
     {
       "code": "E0402",
@@ -166,13 +151,13 @@
       "executable": "/opt/hostedtoolcache/Python/3.11.18/x64/bin/python",
       "implementation": "CPython",
       "invalid": 0,
-      "matched": 117,
-      "pass_rate_percent": 84.172662,
+      "matched": 120,
+      "pass_rate_percent": 86.330935,
       "probes": 139,
       "reproducible_percent": 100.0,
       "skipped": 0,
       "version": "3.11.18",
-      "xfail": 22,
+      "xfail": 19,
       "xpass": 0
     },
     "3.12": {
@@ -183,13 +168,13 @@
       "executable": "/opt/hostedtoolcache/Python/3.12.16/x64/bin/python",
       "implementation": "CPython",
       "invalid": 0,
-      "matched": 117,
-      "pass_rate_percent": 84.172662,
+      "matched": 120,
+      "pass_rate_percent": 86.330935,
       "probes": 139,
       "reproducible_percent": 100.0,
       "skipped": 0,
       "version": "3.12.16",
-      "xfail": 22,
+      "xfail": 19,
       "xpass": 0
     },
     "3.13": {
@@ -200,13 +185,13 @@
       "executable": "/opt/hostedtoolcache/Python/3.13.18/x64/bin/python",
       "implementation": "CPython",
       "invalid": 0,
-      "matched": 117,
-      "pass_rate_percent": 84.172662,
+      "matched": 120,
+      "pass_rate_percent": 86.330935,
       "probes": 139,
       "reproducible_percent": 100.0,
       "skipped": 0,
       "version": "3.13.18",
-      "xfail": 22,
+      "xfail": 19,
       "xpass": 0
     }
   }
