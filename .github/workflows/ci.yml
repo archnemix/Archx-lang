@@ -409,9 +409,14 @@ jobs:
             sudo apt-get install -y lld "libclang-rt-${CLANG_MAJOR}-dev" || sudo apt-get install -y lld libclang-rt-dev
           fi
           test -f "$RESOURCE_DIR/lib/linux/libclang_rt.hwasan-aarch64.a"
+          # AX-098 diagnosis: gdb records the faulting PC/disassembly when a sanitized binary dies
+          # by signal (run 52894601299: SIGILL with no sanitizer report).
+          command -v gdb >/dev/null 2>&1 || sudo apt-get install -y gdb
           {
             uname -a
+            grep -m1 -E "model name|CPU part|Features" /proc/cpuinfo || true
             clang --version
+            gdb --version | head -n 1
             python3 --version
             echo "clang resource dir: $RESOURCE_DIR"
             ls "$RESOURCE_DIR/lib/linux"/libclang_rt.hwasan-aarch64.a 2>/dev/null || true
@@ -424,9 +429,25 @@ jobs:
 
       - name: "Sanitizer matrix (AX-098): HWASan + ShadowCallStack on AArch64 Linux"
         run: |
-          set -o pipefail
-          python3 ci/sanitizers.py --archx ./target/release/archx \
-            --profiles hwasan,shadow-call-stack 2>&1 | tee ci/logs/sanitizers-arm64.log
+          # The harness writes straight into the repo-bound log (no pipe): a stale checkout copy
+          # must never masquerade as this run's output, and the exit code is recorded in the file.
+          mkdir -p ci/logs
+          rm -f ci/logs/sanitizers-arm64.log
+          set +e
+          python3 -u ci/sanitizers.py --archx ./target/release/archx \
+            --profiles hwasan,shadow-call-stack > ci/logs/sanitizers-arm64.log 2>&1
+          rc=$?
+          echo "harness exit code: $rc" >> ci/logs/sanitizers-arm64.log
+          cat ci/logs/sanitizers-arm64.log
+          exit "$rc"
+
+      # Integrator (B4 follow-up): stamp the log with its own staging listing so that if this
+      # file ever again fails to reach the repo, the absence/presence of this trailer in the
+      # committed copy distinguishes "job cancelled before upload" from "save job dropped it".
+      - name: Stamp sanitizer log for persistence check
+        if: always()
+        run: |
+          { echo "--- staging stamp (integrator) ---"; ls -la ci/logs/ 2>&1; } >> ci/logs/sanitizers-arm64.log 2>/dev/null || true
 
       - name: Stage AArch64 sanitizer logs
         if: always()
@@ -458,9 +479,25 @@ jobs:
       - name: Cross-compile and verify all four targets (AX-046)
         run: |
           set -euo pipefail
-          mkdir -p ci/out/cross-targets
+          mkdir -p ci/out/cross-targets ci/logs
+          # Every line of this step (stdout + stderr) is teed into the repo-bound log so a failure
+          # is diagnosable from ci/logs/cross-targets.log even when job logs are unreachable.
+          exec > >(tee ci/logs/cross-targets.log) 2>&1
           cat > "$RUNNER_TEMP/zigcc" <<'EOF'
           #!/bin/sh
+          # archx passes LLVM/GNU triples (src/target.rs: x86_64-w64-windows-gnu); zig spells the
+          # same target x86_64-windows-gnu. Rewrite every argument (`-target X` or `--target=X`).
+          n=$#
+          i=0
+          while [ "$i" -lt "$n" ]; do
+            a=$1
+            shift
+            case "$a" in
+              *-w64-windows*) a=$(printf '%s' "$a" | sed 's/-w64-windows/-windows/g') ;;
+            esac
+            set -- "$@" "$a"
+            i=$((i + 1))
+          done
           exec "$ZIG" cc "$@"
           EOF
           chmod +x "$RUNNER_TEMP/zigcc"
@@ -514,11 +551,32 @@ jobs:
           mkdir -p ci/logs
           cat > "$RUNNER_TEMP/zigcc" <<'EOF'
           #!/bin/sh
+          # archx passes LLVM/GNU triples (src/target.rs: x86_64-w64-windows-gnu); zig spells the
+          # same target x86_64-windows-gnu. Rewrite every argument (`-target X` or `--target=X`).
+          n=$#
+          i=0
+          while [ "$i" -lt "$n" ]; do
+            a=$1
+            shift
+            case "$a" in
+              *-w64-windows*) a=$(printf '%s' "$a" | sed 's/-w64-windows/-windows/g') ;;
+            esac
+            set -- "$@" "$a"
+            i=$((i + 1))
+          done
           exec "$ZIG" cc "$@"
           EOF
           chmod +x "$RUNNER_TEMP/zigcc"
           export ARCHX_CC="$RUNNER_TEMP/zigcc"
           python3 tools/hardened_check.py --archx ./target/debug/archx --mode cross 2>&1 | tee ci/logs/hardened-cross.log
+
+      - name: Stage cross-target logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-cross-targets
+          path: ci/logs/**
+          if-no-files-found: warn
 
   cross-platform-test:
     strategy:
@@ -756,7 +814,7 @@ jobs:
           if-no-files-found: warn
 
   save-ci-records:
-    needs: [build-and-test, cross-platform-test, conformance-report, sanitizers-arm64]
+    needs: [build-and-test, cross-platform-test, conformance-report, sanitizers-arm64, cross-targets]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -786,6 +844,10 @@ jobs:
           # sanitizers-arm64.log, toolchain-arm64.log, build-arm64.log).
           if [ -d /tmp/ci-collected/ci-sanitizers-arm64 ]; then
             find /tmp/ci-collected/ci-sanitizers-arm64 -type f -name '*.log' -exec cp {} ci/logs/ \;
+          fi
+          # AX-046: cross-targets.log (captured stdout/stderr of the four-triple cross build).
+          if [ -d /tmp/ci-collected/ci-cross-targets ]; then
+            find /tmp/ci-collected/ci-cross-targets -type f -name '*.log' -exec cp {} ci/logs/ \;
           fi
           if [ -f /tmp/ci-collected/ci-macos/macos-test.log ]; then
             cp /tmp/ci-collected/ci-macos/macos-test.log "$VDIR/macos-test.log"

@@ -791,3 +791,29 @@ because Archx has no warning channel — the *value* matches CPython.
 **Chosen fix.** (1) Parser: `parse_if_tail_inner` now collects `elif` branches on the heap and folds them into the same nested-`If` shape; each extra branch still charges one `MAX_NESTING` level, so the bound and error message are unchanged. (2) Generics/lambda rewrite: the `StmtKind::If` arm walks the `else_body = [If]` chain by reference, rewrites branches in source order (identical `env_types` side-effect order and per-branch origins), and folds bottom-up. (3) Safety net: `main` runs the driver on a thread named `main` with a 64MiB stack (`DRIVER_STACK_BYTES`), falling back to inline execution if spawn fails and resuming panics unchanged. Sizing: 22 levels already overflowed ~1MiB, so the walks cost tens of KiB per level in debug; the parser caps nesting at 128, giving ~13MiB worst case at a pathological 100KiB/level — 64MiB leaves >4x margin for the remaining recursive walks (escape analysis, codegen `gen_stmt`, AST drop). Both dialects share the fix; safety-first in native and compat alike, with no speed or flexibility change for ordinary programs.
 
 **Verification.** Regression tests ship with the fix: `deep_elif_chain_and_nesting_compile_without_stack_overflow` (60-branch `elif` in `try`/`for` plus 40-deep nesting, differentially vs CPython) and the parser unit test `elif_chains_are_iterative_and_keep_the_nesting_bound` (60 branches parse; 200 branches produce the exact `maximum nesting depth (128) exceeded` diagnostic, not an overflow). Diagnostic instrumentation from the two locating runs was removed before landing. Known limitation, stated exactly: nesting is still bounded at 128 by design (parser and codegen `MAX_NESTING`); inside that bound the remaining recursive walks rely on the 64MiB worker stack — a future conversion of those walks to explicit worklists would remove even that reliance.
+
+## Round 42 - AX-098 HWASan on AArch64 + AX-046 cross-targets logging (builder)
+
+**Question.** Why do 5/11 HWASan targets die with SIGILL on the AArch64 runner while
+ShadowCallStack and the self-test pass, and why does the cross-targets job leave no in-repo log?
+
+**Options compared** (full table in `docs/Research.json` → `ax098_hwasan_llvm_ways`):
+1. Declare HWASan UNAVAILABLE because the runner "lacks tagging". Rejected: the runner is aarch64
+   Linux 7.0 with clang 18.1.3 and the HWASan runtime; TBI is architectural. That would be a fake
+   skip, not evidence.
+2. Relax the sanitizer (`no_sanitize`, `HWASAN_OPTIONS`, drop stack tagging) on the failing
+   targets. Rejected: it hides the fault and does not change a SIGILL that bypasses the HWASan
+   handler.
+3. Record the faulting PC/symbol/disassembly under gdb on any signal death, then fix the faulting
+   site. Chosen (safety first). Evidence against an Archx IR fault: the same five targets are clean
+   under Archx UBSan on x86_64.
+
+**Cross-targets.** Captured the step output with `exec > >(tee ci/logs/cross-targets.log) 2>&1` and
+an `if: always()` staging artifact copied by `save-ci-records`. The captured log showed the real
+error: archx passes the GNU triple `x86_64-w64-windows-gnu` (`src/target.rs`), which zig rejects.
+The zig wrapper now rewrites `-w64-windows` to `-windows`. Run 52912162725: job SUCCESS, all four
+triples verified.
+
+**Open.** The gdb diagnosis for the HWASan SIGILL did not reach `ci/logs` in run 52912162725:
+the `ci-sanitizers-arm64` artifact was not copied (`toolchain-arm64.log` unchanged). The profile
+stays FAIL (honest) until that evidence is in-repo and the faulting site is fixed.

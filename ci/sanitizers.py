@@ -27,6 +27,7 @@ import platform
 import re
 import shlex
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -487,6 +488,49 @@ def verify_binary(profile: Profile, exe: Path, ir_stats: dict[str, int]) -> tupl
     return True, "", 0
 
 
+def signal_name(code: int) -> str:
+    try:
+        return signal.Signals(-code).name
+    except ValueError:
+        return f"signal {-code}"
+
+
+def diagnose_signal(exe: Path, env: dict[str, str], work: Path, log: Log) -> None:
+    """Records where a sanitized binary died (faulting PC, symbol, disassembly) via gdb.
+
+    Without this, a signal death (e.g. SIGILL) leaves no in-repo evidence of the faulting
+    instruction. Requires `gdb` on PATH (installed by the AArch64 CI job); if absent the log says so.
+    """
+    gdb = shutil.which("gdb")
+    if gdb is None:
+        log("   diagnosis: gdb not on PATH; faulting PC not captured (install gdb)")
+        return
+    cmds_file = work / "gdb-diagnose.cmd"
+    cmds_file.write_text(
+        "set pagination off\n"
+        "set confirm off\n"
+        "run\n"
+        "info registers pc\n"
+        "info symbol $pc\n"
+        "x/12i $pc-24\n"
+        "bt 8\n"
+        "kill\n",
+        encoding="utf-8",
+    )
+    try:
+        result = run([gdb, "-batch", "-x", str(cmds_file), str(exe)], cwd=work, env=env, timeout=180)
+    except subprocess.TimeoutExpired:
+        log("   diagnosis: gdb timed out")
+        return
+    keep = [
+        line for line in (result.stdout + "\n" + result.stderr).splitlines()
+        if line.strip() and not line.startswith("[Thread")
+    ]
+    log("   diagnosis (gdb):")
+    for line in keep[-60:]:
+        log(f"     {line}")
+
+
 def run_target(profile: Profile, exe: Path, env: dict[str, str], timeout: int,
                log: Log) -> tuple[int | None, str, str, str]:
     """Runs the sanitized binary; retries TSan under `setarch -R` on high-entropy ASLR hosts."""
@@ -850,8 +894,10 @@ def profile_work(profile: Profile, args: argparse.Namespace, host: str, log: Log
             failures += 1
             continue
         if code != 0:
-            log(f"FAIL: non-zero exit {code}")
+            log(f"FAIL: non-zero exit {code}" + (f" (killed by {signal_name(code)})" if code < 0 else ""))
             log(tail(combined))
+            if code < 0:
+                diagnose_signal(exe, env, work, log)
             failures += 1
             continue
         suffix = f" ({', '.join(detail_bits)})" if detail_bits else ""

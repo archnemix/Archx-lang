@@ -428,5 +428,55 @@
     ],
     "chosen": "Safety>Speed>Flexibility (native) and Safety>Flexibility>Speed (compat) agree here: unbounded recursion on user input is unsafe in both dialects. Parser elif chains and the generics/lambda rewrite elif walk are iterative (heap Vec collect + reverse fold into the existing nested-If AST shape, identical origins/errors). The driver additionally runs on a 64MiB-stack worker thread: measured basis - a 22-branch chain overflowed the ~1MiB Windows main-thread stack in debug builds (CI 52912017083/52912563279), tens of KiB of frame per nesting level; the parser bound is 128 levels, so ~13MiB worst-case at a pathological 100KiB/level, and 64MiB gives >4x margin for the remaining recursive walks.",
     "evidence": "Windows CI 52912017083: parser depth trace reaches 16 then overflow, no codegen trace. CI 52912563279 phase markers: parsed -> resolve-types -> expanded(pre) then overflow inside expand_generics_and_lambdas (no expand-done). Regression: tests/any_hardening.rs deep_elif_chain_and_nesting_compile_without_stack_overflow (60-branch elif in try/for + 40-deep nesting vs CPython); parser unit elif_chains_are_iterative_and_keep_the_nesting_bound."
+  },
+  "ax098_hwasan_llvm_ways": {
+    "question": "What does LLVM/clang require for -fsanitize=hwaddress on AArch64 Linux, and how can the five SIGILL targets be diagnosed or the profile reported honestly?",
+    "sources": [
+      "https://clang.llvm.org/docs/HardwareAssistedAddressSanitizer.html",
+      "https://clang.llvm.org/docs/HardwareAssistedAddressSanitizerDesign.html"
+    ],
+    "requirements": [
+      "AArch64 Top-Byte-Ignore (address tagging), architectural in ARMv8; Linux tagged-address ABI needs kernel 5.4+",
+      "Errors raised by HLT and handled by the HWASan runtime signal handler; an unhandled SIGILL death means the handler did not take the fault",
+      "Heap tagged by malloc, stack by prologue/epilogue, globals by static tag + hwasan_globals section",
+      "x86_64 HWASan is experimental (Intel LAM; page aliasing heap-only, unsafe with fork)"
+    ],
+    "ways_enumerated": [
+      {
+        "way": "Treat as runner CPU lacking tagging (report UNAVAILABLE)",
+        "verdict": "rejected: runner is aarch64 Linux 7.0, clang 18.1.3, libclang_rt.hwasan-aarch64.a present; TBI is architectural"
+      },
+      {
+        "way": "Disable tagging/stack instrumentation or no_sanitize on failing functions",
+        "verdict": "rejected for now: hides the fault and is a fake-clean risk; needs root cause"
+      },
+      {
+        "way": "Use HWASAN_OPTIONS to relax (halt_on_error=0, random_tags=0)",
+        "verdict": "rejected: does not change a SIGILL that bypasses the handler"
+      },
+      {
+        "way": "Diagnose signal deaths under gdb (PC, symbol, disassembly) and fix the faulting site",
+        "verdict": "chosen (safety first): harness runs gdb -batch on negative exit codes; gdb installed on the AArch64 job"
+      },
+      {
+        "way": "x86_64 HWASan via LAM or page aliasing",
+        "verdict": "rejected: experimental, unsafe with fork, not the CI target"
+      }
+    ],
+    "cross_target_verification_logging": [
+      {
+        "way": "tee stdout/stderr into ci/logs and upload if: always()",
+        "verdict": "chosen; cross-targets.log now captured and saved by save-ci-records"
+      },
+      {
+        "way": "exec > >(tee file) 2>&1 inside the step",
+        "verdict": "chosen for the single-step form (used in the cross-targets step)"
+      },
+      {
+        "way": "artifact-only logs",
+        "verdict": "rejected by repo rules (outputs in-repo); artifact copy is a secondary path only"
+      }
+    ],
+    "status": "HWASan: root cause pending in-repo gdb evidence (artifact not copied in run 52912162725). cross-targets: fixed, run 52912162725."
   }
 }

@@ -284,3 +284,31 @@ pre-existing stale and untouched because README is outside AX-098's allowed file
   package matching the default clang major version; on Windows zig-clang only UBSan ran locally,
   and all non-UBSan local logs are intentionally `UNAVAILABLE` (CI-gated), not claims of zero
   findings. The AArch64 job requires the `ubuntu-24.04-arm` GitHub-hosted runner.
+
+## AArch64 HWASan status and LLVM/clang requirements (AX-098 follow-up)
+
+Requirements checked against the Clang HWASan design and user docs
+(clang.llvm.org/docs/HardwareAssistedAddressSanitizer.html and ...Design.html):
+
+* AArch64 HWASan needs Top-Byte-Ignore (address tagging), which is architectural in ARMv8; the
+  Linux tagged-address ABI needs kernel 5.4+. Errors are raised by `HLT` and handled by the
+  HWASan runtime's signal handler; an unhandled signal death (here SIGILL) therefore means the
+  runtime handler did not take the fault, not that the sanitizer is absent.
+* Heap is tagged by malloc, stack by the prologue/epilogue, globals by a static tag in the symbol
+  address plus the `hwasan_globals` section. Functions can be excluded with
+  `__attribute__((no_sanitize("hwaddress")))` or an ignorelist.
+* x86_64 HWASan is experimental (Intel LAM, or page aliasing for heap only and unsafe with fork).
+
+Current evidence (CI run 52912162725, commit 2b8be93): HWASan self-test PASS, 6/11 CLEAN, 5/11 die
+with SIGILL. The runner is aarch64 Linux 7.0 with clang 18.1.3 and `libclang_rt.hwasan-aarch64.a`,
+so the profile is not honestly UNAVAILABLE; it stays FAIL until the faulting site is known.
+Archx UBSan (x86_64) is clean on the same five targets, so the fault is HWASan-specific.
+
+Harness change: a sanitized binary that dies by signal is now re-run under `gdb -batch` and the
+faulting PC, symbol and disassembly are logged (`diagnose_signal` in `ci/sanitizers.py`). gdb is
+installed by the AArch64 job. The AArch64 sanitizer step now writes its log directly (no pipe)
+after deleting any stale copy, and appends `harness exit code`.
+
+Limitation (open): the gdb diagnosis did not reach `ci/logs` in run 52912162725 because the
+`ci-sanitizers-arm64` artifact was not copied by `save-ci-records`. Next step: capture it in-repo
+and fix the faulting codegen/runtime site, or keep the profile FAIL.
