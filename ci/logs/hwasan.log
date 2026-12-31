@@ -4,7 +4,7 @@ archx: /home/runner/work/Archx-lang/Archx-lang/target/release/archx
 description: Hardware-assisted AddressSanitizer using AArch64 top-byte-ignore (Linux AArch64, kernel 5.4+ tagged address ABI)
 flags: opt=-O1 compile=[-fsanitize=hwaddress -fno-omit-frame-pointer -g] link=[-fsanitize=hwaddress] env=HWASAN_OPTIONS=halt_on_error=1:exitcode=1
 cc: clang
-targets: 11; work: /tmp/archx-sanitizers-m4o_ktsw/hwasan
+targets: 11; work: /tmp/archx-sanitizers-cnicyubw/hwasan
 SELFTEST: PASS - planted hwasan finding caught (exit 1)
 == hwasan: examples/arrays.archx.lang ==
    binary marker present (166 matches)
@@ -44,4 +44,4 @@ FAIL: non-zero exit -4
    binary marker present (166 matches)
 FAIL: non-zero exit -4
 
-STATUS: FAIL - 5 target(s) failed; 11 of 11 ran (54.2s)
+STATUS: FAIL - 5 target(s) failed; 11 of 11 ran (55.5s)
