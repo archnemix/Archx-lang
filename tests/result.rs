@@ -502,13 +502,13 @@ fn main():
             ] {
                 let obj = dir.join(format!("rr_{label}.o"));
                 let exe = exe_path(&dir, &format!("rr_{label}"));
-                let mut cargs: Vec<String> = extra.clone();
-                cargs.extend(["-g".into(), "-Wno-override-module".into(), "-c".into(), ll.to_string_lossy().into(), "-o".into(), obj.to_string_lossy().into()]);
+                let mut cargs: Vec<String> = extra.iter().map(|s| s.to_string()).collect();
+                cargs.extend(["-g".into(), "-Wno-override-module".into(), "-c".into(), ll.to_string_lossy().into_owned(), "-o".into(), obj.to_string_lossy().into_owned()]);
                 let compiled = Command::new(&clang).args(&cargs).output();
                 let built = match compiled {
                     Ok(o) if o.status.success() => {
-                        let mut largs: Vec<String> = extra.clone();
-                        largs.extend([obj.to_string_lossy().into(), "-o".into(), exe.to_string_lossy().into()]);
+                        let mut largs: Vec<String> = extra.iter().map(|s| s.to_string()).collect();
+                        largs.extend([obj.to_string_lossy().into_owned(), "-o".into(), exe.to_string_lossy().into_owned()]);
                         Command::new(&clang).args(&largs).output()
                     }
                     Ok(o) => { report.push_str(&format!("{label}: COMPILE FAILED\n{}\n", String::from_utf8_lossy(&o.stderr))); continue; }
