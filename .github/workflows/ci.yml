@@ -855,6 +855,13 @@ jobs:
           # AX-098: AArch64 HWASan + ShadowCallStack logs (hwasan.log, shadow_call_stack.log,
           # sanitizers-arm64.log, toolchain-arm64.log, build-arm64.log).
           if [ -d /tmp/ci-collected/ci-sanitizers-arm64 ]; then
+            # Remove destinations first: observed (runs 52924616961/52926822530/52927377904,
+            # zz-save-debug.log md5s) that cp onto pre-existing checkout copies of these names
+            # silently keeps the stale file, while brand-new names land fine. rm+cp cannot
+            # lose that race regardless of mechanism.
+            rm -f ci/logs/hwasan.log ci/logs/shadow_call_stack.log \
+                  ci/logs/sanitizers-arm64.log ci/logs/sanitizers-arm64-run.log \
+                  ci/logs/toolchain-arm64.log ci/logs/build-arm64.log
             find /tmp/ci-collected/ci-sanitizers-arm64 -type f -name '*.log' -exec cp {} ci/logs/ \;
           fi
           # AX-046: cross-targets.log (captured stdout/stderr of the four-triple cross build).
