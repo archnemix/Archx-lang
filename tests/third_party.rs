@@ -219,35 +219,46 @@ fn taskctl_cli_lifecycle_and_error_paths() {
     // catch-print-return-exit tail around the --file-no-value crash.
     let probe_report: String = {
         let head = "from std.sys import argv, exit\nfrom std.io import stderr\n";
-        let tail_exit = "\nif __name__ == \"__main__\":\n    code = main()\n    if code != 0:\n        exit(code)\n";
-        let defs = "def boom() -> None:\n    raise ValueError(\"missing value after --file\")\n\ndef main() -> int:\n    try:\n        boom()\n        return 0\n    except ValueError as e:\n";
-        let variants: &[(&str, String)] = &[
-            (
-                "full",
-                format!("{defs}        print(f\"taskctl: {e}\", file=stderr())\n        return 2\n{tail_exit}"),
-            ),
+        let defs = concat!(
+            "def boom() -> None:\n    raise ValueError(\"missing value after --file\")\n\n",
+            "def main() -> int:\n    try:\n        boom()\n        return 0\n",
+            "    except ValueError as e:\n"
+        );
+        let exit_tail = concat!(
+            "\nif __name__ == \"__main__\":\n    code = main()\n",
+            "    if code != 0:\n        exit(code)\n"
+        );
+        let plain_tail = "\nif __name__ == \"__main__\":\n    main()\n";
+        let f_stderr = "        print(f\"taskctl: {e}\", file=stderr())\n";
+        let mk = |handler: &str, tail: &str| format!("{defs}{handler}        return 2\n{tail}");
+        let variants: Vec<(&str, String)> = vec![
+            ("full", mk(f_stderr, exit_tail)),
             (
                 "plain-print",
-                format!("{defs}        print(\"taskctl: x\", file=stderr())\n        return 2\n{tail_exit}"),
+                mk("        print(\"taskctl: x\", file=stderr())\n", exit_tail),
             ),
-            (
-                "no-exit",
-                format!("{defs}        print(f\"taskctl: {e}\", file=stderr())\n        return 2\n\nif __name__ == \"__main__\":\n    main()\n"),
-            ),
+            ("no-exit", mk(f_stderr, plain_tail)),
             (
                 "stdout",
-                format!("{defs}        print(f\"taskctl: {e}\")\n        return 2\n{tail_exit}"),
+                mk("        print(f\"taskctl: {e}\")\n", exit_tail),
             ),
         ];
         let mut report = String::new();
         for (name, body) in variants {
-            let dir = std::env::temp_dir().join(format!("archx-probe-{name}-{}", std::process::id()));
+            let dir =
+                std::env::temp_dir().join(format!("archx-probe-{name}-{}", std::process::id()));
             let _ = fs::remove_dir_all(&dir);
             fs::create_dir_all(&dir).unwrap();
             let src = dir.join("probe.archx.lang");
-            fs::write(&src, format!("# archx: dialect=compat, version=1\n{head}{body}")).unwrap();
+            let full = format!("# archx: dialect=compat, version=1\n{head}{body}");
+            fs::write(&src, full).unwrap();
             let exe = exe_path(&dir, "probe");
-            let build = Command::new(archx()).arg(&src).arg("-o").arg(&exe).output().unwrap();
+            let build = Command::new(archx())
+                .arg(&src)
+                .arg("-o")
+                .arg(&exe)
+                .output()
+                .unwrap();
             if !build.status.success() {
                 let se = String::from_utf8_lossy(&build.stderr).to_string();
                 report.push_str(&format!("{name}: BUILD FAILED {se}\n"));
@@ -256,7 +267,10 @@ fn taskctl_cli_lifecycle_and_error_paths() {
             let out = Command::new(&exe).output().unwrap();
             let so = String::from_utf8_lossy(&out.stdout).to_string();
             let se = String::from_utf8_lossy(&out.stderr).to_string();
-            report.push_str(&format!("{name}: status={:?} stdout={so:?} stderr={se:?}\n", out.status));
+            report.push_str(&format!(
+                "{name}: status={:?} stdout={so:?} stderr={se:?}\n",
+                out.status
+            ));
             let _ = fs::remove_dir_all(&dir);
         }
         report
