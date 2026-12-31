@@ -215,9 +215,9 @@ fn taskctl_cli_lifecycle_and_error_paths() {
     let out = run(&p, &["--file", "tasks.db", "bogus"], None);
     assert_eq!(out.status.code(), Some(2));
     assert_eq!(norm(&out.stderr), "taskctl: unknown command `bogus`\n");
-    // DIAGNOSTIC PROBE (run 53009237974): driver cleans .ll files, so ASan
-    // relink is impossible. Bisect the REAL source text instead: stub the
-    // try-body dispatch, the self-test call, and the second except clause.
+    // DIAGNOSTIC PROBE (run 53010671746): W2 segfaults; stubbing EITHER the
+    // run_self_test() call OR the usage() calls fixes it — layout-sensitive.
+    // v8: isolate call-vs-body for both, plus dump main IR windows.
     let probe_report: String = {
         let repo_src = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("examples/third_party/cli_tool/taskctl.archx.lang");
@@ -231,18 +231,20 @@ fn taskctl_cli_lifecycle_and_error_paths() {
                 .replace("return run_stats(path)", "return 2")
         };
         let w2 = stub_dispatch(&real);
-        let w3 = w2.replace("return run_self_test()", "return 0");
-        let w4 = w3.replace(
-            "    except RuntimeError as e:\n        print(f\"taskctl: {e}\", file=stderr())\n        return 3\n",
-            "",
-        );
-        let w5 = w4.replace("print(usage())", "print(\"usage\")");
+        let x1 = w2.replace("print(usage())", "print(\"usage\")");
+        let x2 = real.replace("return \"\\n\".join(lines)", "return \"usage\"");
+        let x3 = {
+            let start = real.find("def run_self_test() -> int:\n").unwrap();
+            let body_start = start + "def run_self_test() -> int:\n".len();
+            let end = real[body_start..].find("\ndef ").unwrap() + body_start + 1;
+            let mut s = real.clone();
+            s.replace_range(body_start..end, "    return 0\n\n");
+            s
+        };
         let variants: Vec<(&str, String)> = vec![
-            ("w1-verbatim", real.clone()),
-            ("w2-dispatch", w2),
-            ("w3-selftest", w3),
-            ("w4-one-except", w4),
-            ("w5-nousage", w5),
+            ("x1-w2-nousage", x1),
+            ("x2-usage-nojoin", x2),
+            ("x3-selftest-stubbody", x3),
         ];
         let mut report = String::new();
         for (name, text) in variants {
@@ -270,7 +272,68 @@ fn taskctl_cli_lifecycle_and_error_paths() {
             report.push_str(&format!("{name}: status={:?} stderr={se:?}\n", out.status));
             let _ = fs::remove_dir_all(&dir);
         }
-        report
+        // IR windows from the verbatim source.
+        let ir = Command::new(archx())
+            .arg(&repo_src)
+            .arg("--emit-ir")
+            .output()
+            .unwrap();
+        if ir.status.success() {
+            let text = String::from_utf8_lossy(&ir.stdout).to_string();
+            let lines: Vec<&str> = text.lines().collect();
+            // main function span: define line mentioning "4main" .. next "^}"
+            let mut mstart: Option<usize> = None;
+            for (idx, ln) in lines.iter().enumerate() {
+                if ln.starts_with("define") && ln.contains("main") {
+                    mstart = Some(idx);
+                    break;
+                }
+            }
+            match mstart {
+                None => report.push_str("IR: no main define found\n"),
+                Some(ms) => {
+                    let mut mend = lines.len();
+                    for idx in ms + 1..lines.len() {
+                        if lines[idx] == "}" {
+                            mend = idx;
+                            break;
+                        }
+                    }
+                    report.push_str(&format!("IR main lines {}..{}\n", ms, mend));
+                    let upto = (ms + 130).min(mend);
+                    for ln in &lines[ms..upto] {
+                        report.push_str(ln);
+                        report.push_str("\n");
+                    }
+                    // window around first ValueError mention inside main
+                    let mut hit: Option<usize> = None;
+                    for idx in ms..mend {
+                        if lines[idx].contains("ValueError") {
+                            hit = Some(idx);
+                            break;
+                        }
+                    }
+                    match hit {
+                        Some(h) => {
+                            report.push_str(&format!("IR ValueError window at {h}:\n"));
+                            let lo = h.saturating_sub(20);
+                            let hi = (h + 45).min(mend);
+                            for ln in &lines[lo..hi] {
+                                report.push_str(ln);
+                                report.push_str("\n");
+                            }
+                        }
+                        None => report.push_str("IR: no ValueError in main\n"),
+                    }
+                }
+            }
+        } else {
+            let se = String::from_utf8_lossy(&ir.stderr).to_string();
+            let head: String = se.chars().take(400).collect();
+            report.push_str(&format!("emit-ir FAILED {head}\n"));
+        }
+        let capped: String = report.chars().take(14000).collect();
+        capped
     };
     let out = run(&p, &["--file"], None);
     assert_eq!(
