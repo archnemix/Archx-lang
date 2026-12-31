@@ -478,5 +478,22 @@
       }
     ],
     "status": "HWASan: root cause pending in-repo gdb evidence (artifact not copied in run 52912162725). cross-targets: fixed, run 52912162725."
+  },
+  "hwasan_mte_sigill_root_cause_2026_12_31": {
+    "question": "AX-098 HWASan arm64 job: 5/11 targets die SIGILL with no sanitizer report. Root cause and fix?",
+    "evidence": "gdb diagnosis captured in-repo (ci/logs/sanitizers-arm64-run.log, run 52924616961): fault at a printf call site, `.inst 0xb2e77fe0 ; undefined` \u2014 an MTE tag-arithmetic instruction (SUBG family) used by HWASan to tag a global's address (adrp/mov/SUBG/add-offset/printf sequence). Per ARM ARM, ADDG/SUBG/IRG are Decode_UNDEF when FEAT_MTE is not implemented. Identical signature reported for Pi 4 in google/sanitizers#1241 (0xb2e37fe8). Conclusion: the CI runner CPU has TBI but no FEAT_MTE; clang's generic AArch64 enables +mte, so HWASan emits MTE tag instructions for tagged globals; first execution SIGILLs. The 6 CLEAN targets simply never execute a tagged-global printf path.",
+    "options_considered": [
+      "Pin -march=armv8-a for the HWASan profile (src/sanitizer.rs): subtarget loses +mte, HWASan falls back to the MOVK tagged-globals sequence; identical instrumentation coverage, portable binary",
+      "-mllvm -hwasan-globals=false: stops tagging globals (no SUBG), but loses global out-of-bounds detection \u2014 strictly weaker coverage",
+      "Declare the profile UNAVAILABLE on non-MTE runners and skip: hides a working test matrix behind a fake skip (B4 already rejected this reasoning; TBI software mode needs no MTE)",
+      "Keep generic march and accept SIGILL as 'runner limitation': leaves 5 targets permanently red with no evidence value"
+    ],
+    "chosen": "Option 1: -march=armv8-a in the HWASan compile_flags (single source of truth read by ci/sanitizers.py via `archx sanitizer flags hwasan`). Fallback if SIGILL persists: hwasan-globals=false, then -mllvm -mattr=-mte.",
+    "why": "Safety first in both dialects: the flag touches only sanitizer-profile test builds, never shipped codegen. It removes an undefined instruction from the binary instead of skipping the check, keeping full HWASan coverage (heap/stack/globals) on every AArch64 host. No speed/flexibility trade-off for real programs (profile-only).",
+    "sources": [
+      "https://arm.jonpalmisc.com/latest_aarch64/addg",
+      "https://github.com/google/sanitizers/issues/1241",
+      "https://clang.llvm.org/docs/HardwareAssistedAddressSanitizer.html"
+    ]
   }
 }

@@ -840,3 +840,24 @@ the stale committed copy carried by the ci-linux artifact's `ci/logs/*` copy in
 save-ci-records. The combined log now writes to the collision-proof
 `sanitizers-arm64-run.log`; its landing (or not) on the next run decides the
 theory. HWASan's gdb evidence is blocked on this until then.
+
+## Round 44 — HWASan SIGILL root-caused: MTE tag instruction on a non-MTE runner (AX-098)
+
+The gdb evidence finally reached the repo (Round 43's collision-proof filename
+worked first try), and it names the fault exactly: `.inst 0xb2e77fe0` — a SUBG
+(MTE tag-arithmetic) in HWASan's tagged-global sequence (adrp / mov / SUBG /
+add-offset / bl printf) at a printf call site in `main`. Per the ARM ARM,
+ADDG/SUBG/IRG are Decode_UNDEF without FEAT_MTE. The runner has TBI (HWASan's
+actual requirement) but no MTE; clang's generic AArch64 profile enables +mte,
+so HWASan emits MTE tag instructions for globals and the first tagged printf
+SIGILLs. The 6 "clean" targets never execute that path. Identical signature:
+google/sanitizers#1241 (Pi 4, 0xb2e37fe8).
+
+Fix: `-march=armv8-a` in the HWASan profile (`src/sanitizer.rs`, the single
+source the harness reads via `archx sanitizer flags hwasan`). The subtarget
+loses +mte, HWASan falls back to the MOVK tagged-globals sequence, and the
+same fully-instrumented binary runs on any AArch64 host. Rejected:
+`-hwasan-globals=false` (weaker coverage — held as fallback only), declaring
+UNAVAILABLE (fake skip; TBI mode needs no MTE), and accepting the SIGILLs.
+Effect on the code: one flag in a sanitizer-profile table; no compiler,
+runtime, or dialect change. Verification is the arm64 CI job itself.

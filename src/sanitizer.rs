@@ -155,6 +155,14 @@ impl Sanitizer {
                 opt_level: "-O1",
                 compile_flags: &[
                     "-fsanitize=hwaddress",
+                    // Pin the baseline ISA: clang's generic AArch64 enables FEAT_MTE, and
+                    // HWASan then tags global addresses with SUBG/ADDG instructions. Those
+                    // decode as UNDEF (SIGILL) on any CPU without MTE — proven by gdb in CI
+                    // run 52924616961 (`.inst 0xb2e77fe0`, a SUBG, at a printf call site in
+                    // 5 of 11 targets; same signature as google/sanitizers#1241 on Pi 4).
+                    // armv8-a selects the MOVK-based tagged-globals sequence instead, so
+                    // the same fully-instrumented binary runs on MTE and non-MTE hosts.
+                    "-march=armv8-a",
                     "-fno-omit-frame-pointer",
                     "-g",
                 ],

@@ -312,3 +312,21 @@ after deleting any stale copy, and appends `harness exit code`.
 Limitation (open): the gdb diagnosis did not reach `ci/logs` in run 52912162725 because the
 `ci-sanitizers-arm64` artifact was not copied by `save-ci-records`. Next step: capture it in-repo
 and fix the faulting codegen/runtime site, or keep the profile FAIL.
+
+## Root cause found (integrator, 2026-12-31; run 52924616961)
+
+The gdb diagnosis reached the repo once the combined log was renamed to the
+collision-proof `ci/logs/sanitizers-arm64-run.log` (the old filename was
+overwritten in save-ci-records by the stale committed copy). Faulting
+instruction: `.inst 0xb2e77fe0` — a SUBG (MTE tag-arithmetic) in HWASan's
+tagged-global addressing sequence at a printf call site. ADDG/SUBG/IRG are
+Decode_UNDEF without FEAT_MTE (ARM ARM); the runner CPU has TBI but no MTE, and
+clang's generic AArch64 enables +mte, so HWASan emits them for globals. Same
+signature as google/sanitizers#1241 (Raspberry Pi 4).
+
+Fix integrated: `-march=armv8-a` added to the HWASan profile compile flags in
+`src/sanitizer.rs` (the harness reads flags via `archx sanitizer flags hwasan`).
+Without +mte the backend uses the MOVK tagged-globals sequence; instrumentation
+coverage is unchanged. Fallback if SIGILL persists: `-mllvm -hwasan-globals=false`.
+Verification: the next `sanitizers-arm64` CI job (expect 11/11 targets to run to
+completion instead of 5 SIGILL deaths).
