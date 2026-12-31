@@ -487,37 +487,43 @@ fn main():
         let src = dir.join("region_result.archx.lang");
         fs::write(&src, source).unwrap();
         let ir = emit_ir(&src);
-        // ASan replay: heap errors in the clone/drop chain only show up at runtime.
-        let mut asan_report = String::from("(clang/ASan unavailable)");
+        // Replay matrix: the driver build (-O2) garbles but an -O1 ASan build did not
+        // (run 52964539736), so isolate the optimisation level and sanitizer effect.
+        let mut asan_report = String::from("(clang unavailable)");
         if let Some(clang) = clang_program() {
             let ll = dir.join("region_result.ll");
-            let obj = dir.join("region_result.o");
-            let exe = exe_path(&dir, "region_result_asan");
             let _ = fs::write(&ll, &ir);
-            let steps: Vec<Vec<String>> = vec![
-                vec!["-O1".into(), "-g".into(), "-fsanitize=address".into(), "-fno-omit-frame-pointer".into(), "-Wno-override-module".into(), "-c".into(), ll.to_string_lossy().into(), "-o".into(), obj.to_string_lossy().into()],
-                vec!["-fsanitize=address".into(), obj.to_string_lossy().into(), "-o".into(), exe.to_string_lossy().into()],
-            ];
-            let mut ok = true;
-            for step in &steps {
-                match Command::new(&clang).args(step).output() {
-                    Ok(o) if o.status.success() => {}
-                    Ok(o) => { ok = false; asan_report = format!("step failed:\n{}", String::from_utf8_lossy(&o.stderr)); break; }
-                    Err(e) => { ok = false; asan_report = format!("spawn failed: {e}"); break; }
+            let mut report = String::new();
+            for (label, extra) in [
+                ("O0", vec!["-O0"]),
+                ("O2", vec!["-O2"]),
+                ("O1", vec!["-O1"]),
+                ("O2-asan", vec!["-O2", "-fsanitize=address", "-fno-omit-frame-pointer"]),
+            ] {
+                let obj = dir.join(format!("rr_{label}.o"));
+                let exe = exe_path(&dir, &format!("rr_{label}"));
+                let mut cargs: Vec<String> = extra.clone();
+                cargs.extend(["-g".into(), "-Wno-override-module".into(), "-c".into(), ll.to_string_lossy().into(), "-o".into(), obj.to_string_lossy().into()]);
+                let compiled = Command::new(&clang).args(&cargs).output();
+                let built = match compiled {
+                    Ok(o) if o.status.success() => {
+                        let mut largs: Vec<String> = extra.clone();
+                        largs.extend([obj.to_string_lossy().into(), "-o".into(), exe.to_string_lossy().into()]);
+                        Command::new(&clang).args(&largs).output()
+                    }
+                    Ok(o) => { report.push_str(&format!("{label}: COMPILE FAILED\n{}\n", String::from_utf8_lossy(&o.stderr))); continue; }
+                    Err(e) => { report.push_str(&format!("{label}: SPAWN FAILED {e}\n")); continue; }
+                };
+                match built {
+                    Ok(o) if o.status.success() => {
+                        let run = Command::new(&exe).env("ASAN_OPTIONS", "detect_leaks=0:halt_on_error=1").output().unwrap();
+                        report.push_str(&format!("{label}: exit={:?} stdout={:?} stderr_prefix={:.400}\n", run.status.code(), String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr)));
+                    }
+                    Ok(o) => report.push_str(&format!("{label}: LINK FAILED\n{}\n", String::from_utf8_lossy(&o.stderr))),
+                    Err(e) => report.push_str(&format!("{label}: SPAWN FAILED {e}\n")),
                 }
             }
-            if ok {
-                let run = Command::new(&exe)
-                    .env("ASAN_OPTIONS", "detect_leaks=0:halt_on_error=1")
-                    .output()
-                    .unwrap();
-                asan_report = format!(
-                    "exit={:?}\nstdout: {}\nstderr:\n{}",
-                    run.status.code(),
-                    String::from_utf8_lossy(&run.stdout),
-                    String::from_utf8_lossy(&run.stderr)
-                );
-            }
+            asan_report = report;
         }
         let _ = fs::remove_dir_all(&dir);
         panic!("stdout garbled: {stdout:?}\n--- ASAN ---\n{asan_report}\n--- IR ---\n{ir}");
