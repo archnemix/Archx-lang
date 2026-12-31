@@ -1,0 +1,25 @@
+hardened_check: FAIL: hardened slowdown exceeded the 3% acceptance gate:
+  benchmarks/dict_dynamic.archx.lang: hardened 4.49% slower CPU (release 65.59, hardened 68.54; wall 65.81->68.87 ms)
+== AX-097 hardened profile verification (full) ==
+archx:  /home/runner/work/Archx-lang/Archx-lang/target/release/archx
+host:   x86_64-linux
+clang:  clang-18
+  [IR] target-aware hardening attributes/module flags and proof invariants
+  [argv] ARCHX_TRACE=1 shows the hardening flags reaching clang
+  [runtime] hardened build runs and AX-002 integer overflow traps
+  [artifact] stack-canary object + PIE/RELRO/CET/ASLR headers
+  [project] `archx build/test --profile hardened`
+  [suites+bench] hardened output equality and slowdown gate
+  functional output equality: 14 examples/benchmarks identical
+  slowdown gate: best-of interleaved pairs (15, confirm 31), threshold <3.0% on CPU ms (wall shown for transparency)
+  program                                                rel wall ms hard wall ms   rel CPU  hard CPU CPU delta  verdict
+  benchmarks/primes.archx.lang                               141.00      140.88    140.63    140.31   -0.23%  ok
+  benchmarks/arrays.archx.lang                                74.82       76.40     74.56     76.06   +2.01%  ok
+  benchmarks/composite.archx.lang                             25.33       25.60     25.18     25.45   +1.07%  ok
+  benchmarks/nbody_float.archx.lang                           45.33       45.60     45.15     45.37   +0.48%  ok
+  benchmarks/dict_bench.archx.lang                            45.34       45.10     45.09     44.91   -0.38%  ok
+  benchmarks/dict_dynamic.archx.lang                          65.81       68.87     65.59     68.54   +4.49%  FAIL >3.0% (confirmed on 31 pairs)
+  benchmarks/pipelines.archx.lang                              8.16        8.13      8.03      8.00   -0.39%  ok
+  examples/comparison/full_tour_pythonic.archx.lang           18.85       19.04     18.71     18.89   +1.00%  ok
+  examples/comparison/full_tour_speed.archx.lang              14.55       14.16     14.39     14.00   -2.71%  ok
+  worst measured hardened CPU slowdown: +4.49%

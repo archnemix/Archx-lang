@@ -1,14 +1,1 @@
-Traceback (most recent call last):
-  File "/home/runner/work/Archx-lang/Archx-lang/tools/audit_proofs.py", line 384, in <module>
-    sys.exit(main())
-             ^^^^^^
-  File "/home/runner/work/Archx-lang/Archx-lang/tools/audit_proofs.py", line 347, in main
-    if Path(source_or_path).is_file():
-       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/usr/lib/python3.12/pathlib.py", line 894, in is_file
-    return S_ISREG(self.stat().st_mode)
-                   ^^^^^^^^^^^
-  File "/usr/lib/python3.12/pathlib.py", line 842, in stat
-    return os.stat(self, follow_symlinks=follow_symlinks)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-OSError: [Errno 36] File name too long: '# archx: dialect=native, version=1\nfn sum_squares(n: int) -> int:\n    let acc = 0\n    for i in 0..1000:\n        acc = acc + i * i\n    return acc\nfn total(xs: list[int]) -> int:\n    let s = 0\n    for i in 0..len(xs):\n        s = s + xs[i]\n    return s\nfn main() -> int:\n    let a = [1, 2, 3]\n    print(sum_squares(10), total(a), a[2])\n    return 0\n'
+audit_proofs: OK (nsw/nuw citations, bounds-elided proofs, metadata, source literals)
