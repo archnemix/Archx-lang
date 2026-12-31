@@ -528,8 +528,32 @@ fn main():
             }
             asan_report = report;
         }
+        // Feature bisect: drop one ingredient at a time (region / concat / Result / match).
+        let variants: [(&str, &str); 4] = [
+            ("V1-noregion", "# archx: dialect=native, version=1\nfn fail_in_region() -> Result[int, str]:\n    let msg = \"region-payload-\" + \"allocated-in-the-arena-buffer\"\n    return Err(msg)\n\nfn main():\n    match fail_in_region():\n        case Ok(v):\n            print(\"ok\", v)\n        case Err(e):\n            print(e)\n"),
+            ("V2-noconcat", "# archx: dialect=native, version=1\nfn fail_in_region() -> Result[int, str]:\n    with region:\n        let msg = \"region-payload-allocated-in-the-arena-buffer\"\n        return Err(msg)\n\nfn main():\n    match fail_in_region():\n        case Ok(v):\n            print(\"ok\", v)\n        case Err(e):\n            print(e)\n"),
+            ("V3-noresult", "# archx: dialect=native, version=1\nfn fail_in_region() -> str:\n    with region:\n        let msg = \"region-payload-\" + \"allocated-in-the-arena-buffer\"\n        return msg\n\nfn main():\n    print(fail_in_region())\n"),
+            ("V4-inregion-print", "# archx: dialect=native, version=1\nfn main():\n    with region:\n        let msg = \"region-payload-\" + \"allocated-in-the-arena-buffer\"\n        print(msg)\n"),
+        ];
+        let mut bisect_report = String::new();
+        for (label, code) in variants {
+            let vdir = temp_dir(&format!("rr_{label}"));
+            let vsrc = vdir.join(format!("{label}.archx.lang"));
+            let _ = fs::write(&vsrc, code);
+            let vexe = exe_path(&vdir, &format!("rr_{label}"));
+            let built = Command::new(archx()).arg(&vsrc).arg("-o").arg(&vexe).output();
+            match built {
+                Ok(b) if b.status.success() => {
+                    let run = Command::new(&vexe).output().unwrap();
+                    bisect_report.push_str(&format!("{label}: stdout={:?} stderr={:.200}\n", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr)));
+                }
+                Ok(b) => bisect_report.push_str(&format!("{label}: BUILD FAILED {:.300}\n", String::from_utf8_lossy(&b.stderr))),
+                Err(e) => bisect_report.push_str(&format!("{label}: SPAWN FAILED {e}\n")),
+            }
+            let _ = fs::remove_dir_all(&vdir);
+        }
         let _ = fs::remove_dir_all(&dir);
-        panic!("stdout garbled: {stdout:?}\n--- ASAN ---\n{asan_report}\n--- IR ---\n{ir}");
+        panic!("stdout garbled: {stdout:?}\n--- BISECT ---\n{bisect_report}\n--- ASAN ---\n{asan_report}\n--- IR ---\n{ir}");
     }
 }
 
