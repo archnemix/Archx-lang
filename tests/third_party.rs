@@ -215,85 +215,14 @@ fn taskctl_cli_lifecycle_and_error_paths() {
     let out = run(&p, &["--file", "tasks.db", "bogus"], None);
     assert_eq!(out.status.code(), Some(2));
     assert_eq!(norm(&out.stderr), "taskctl: unknown command `bogus`\n");
-    // DIAGNOSTIC PROBE (run 53012130327): crash toggles on unrelated
-    // bodies; main allocas %var.path/%var.rest have NO zeroinitializer.
-    // Dump every main-IR line touching those slots, with context.
-    let probe_report: String = {
-        let repo_src = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("examples/third_party/cli_tool/taskctl.archx.lang");
-        let mut report = String::new();
-        let ir = Command::new(archx())
-            .arg(&repo_src)
-            .arg("--emit-ir")
-            .output()
-            .unwrap();
-        if !ir.status.success() {
-            let se = String::from_utf8_lossy(&ir.stderr).to_string();
-            let head: String = se.chars().take(400).collect();
-            report.push_str(&format!("emit-ir FAILED {head}\n"));
-        } else {
-            let text = String::from_utf8_lossy(&ir.stdout).to_string();
-            let lines: Vec<&str> = text.lines().collect();
-            let mut mstart: Option<usize> = None;
-            for (idx, ln) in lines.iter().enumerate() {
-                if ln.starts_with("define") && ln.contains("main") {
-                    mstart = Some(idx);
-                    break;
-                }
-            }
-            match mstart {
-                None => report.push_str("IR: no main define\n"),
-                Some(ms) => {
-                    let mut mend = lines.len();
-                    for ln in lines.iter().skip(ms + 1) {
-                        if *ln == "}" {
-                            mend = ms + 1 + lines[ms + 1..].iter().position(|l| *l == "}").unwrap();
-                            break;
-                        }
-                    }
-                    let main_lines = &lines[ms..mend];
-                    // slot names for path/rest allocas
-                    let mut slots: Vec<String> = Vec::new();
-                    for ln in main_lines.iter() {
-                        if ln.contains("alloca") && (ln.contains(".path.") || ln.contains(".rest.")) {
-                            if let Some(tok) = ln.split_whitespace().nth(1) {
-                                slots.push(tok.to_string());
-                            }
-                        }
-                    }
-                    report.push_str(&format!("slots: {slots:?}\n"));
-                    let mut shown: Vec<usize> = Vec::new();
-                    for (i, ln) in main_lines.iter().enumerate() {
-                        if slots.iter().any(|s| ln.contains(s.as_str())) {
-                            let lo = i.saturating_sub(3);
-                            let hi = (i + 4).min(main_lines.len());
-                            for k in lo..hi.min(main_lines.len()) {
-                                if !shown.contains(&k) {
-                                    shown.push(k);
-                                    report.push_str(&format!("{k}: {}\n", main_lines[k]));
-                                }
-                            }
-                            report.push('\n');
-                            if report.len() > 9000 {
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        let capped: String = report.chars().take(11000).collect();
-        capped
-    };
     let out = run(&p, &["--file"], None);
     assert_eq!(
         out.status.code(),
         Some(2),
-        "status: {:?}\nstdout: {}\nstderr: {}\nprobe:\n{}",
+        "status: {:?}\nstdout: {}\nstderr: {}",
         out.status,
         norm(&out.stdout),
-        norm(&out.stderr),
-        probe_report
+        norm(&out.stderr)
     );
     assert_eq!(norm(&out.stderr), "taskctl: missing value after --file\n");
 

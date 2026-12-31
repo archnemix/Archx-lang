@@ -800,6 +800,16 @@ impl Codegen {
             let ty_ir = ir_type(&target_ty);
             let align = ir_align(&target_ty);
             let _ = writeln!(self.allocas, "  {ptr} = alloca {ty_ir}, align {align}");
+            if self.is_compat() {
+                // Keep drop-owning slots safe on exception edges that can reach scope
+                // cleanup before the unpack store executes (the RHS call may raise):
+                // dropping a zeroinitializer is a no-op, dropping garbage segfaults.
+                // Mirrors define_local in stmt.rs.
+                let _ = writeln!(
+                    self.allocas,
+                    "  store {ty_ir} zeroinitializer, ptr {ptr}, align {align}"
+                );
+            }
             let _ = writeln!(out, "  store {ty_ir} {owned_v}, ptr {ptr}, align {align}");
             if needs_drop {
                 self.scopes
