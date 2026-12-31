@@ -809,18 +809,334 @@ pub(super) fn compile_ir_to_temp_lto_object(
     }
 }
 
+/// Major version of the selected clang (`Ubuntu clang version 18.1.3 ...` -> 18). Used *only* to
+/// name Debian/Ubuntu's version-suffixed LLVM tool binaries; no behaviour decision is made from a
+/// version string, because vendor builds report whatever they like.
+fn clang_major_version(clang: &Path) -> Option<u32> {
+    let output = Command::new(clang).arg("--version").output().ok()?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let line = text.lines().find(|line| line.contains("clang version"))?;
+    let rest = line.split("version").nth(1)?.trim();
+    rest.split('.').next()?.parse::<u32>().ok()
+}
+
+/// The `bin` sibling of an LLVM resource directory: `clang -print-resource-dir` ends in
+/// `<llvm>/lib/clang/<version>`, and the LLVM tools live in `<llvm>/bin` (Debian/Ubuntu ship
+/// `/usr/lib/llvm-18/bin/llvm-dis` there even when no unversioned name is on PATH).
+fn resource_dir_to_bin_dir(resource_dir: &Path) -> Option<PathBuf> {
+    let llvm_root = resource_dir.parent()?.parent()?.parent()?;
+    Some(llvm_root.join("bin"))
+}
+
+/// The resource directory `clang` was built with, as an `llvm/bin` directory.
+fn llvm_bin_dir(clang: &Path) -> Option<PathBuf> {
+    let output = Command::new(clang).arg("-print-resource-dir").output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let line = text.lines().map(str::trim).find(|line| !line.is_empty())?;
+    resource_dir_to_bin_dir(Path::new(line))
+}
+
+/// Candidate paths for an LLVM helper tool (`llvm-dis`, `opt`) from the *same* installation as
+/// `clang`, so the bitcode-to-text step never mixes LLVM releases. Ordered by how likely a given
+/// packaging is to provide the name.
+fn llvm_tool_candidates(clang: &Path, tool: &str) -> Vec<PathBuf> {
+    let mut candidates = vec![PathBuf::from(tool)];
+    if let Some(major) = clang_major_version(clang) {
+        candidates.push(PathBuf::from(format!("{tool}-{major}")));
+    }
+    if let Some(bin) = clang.parent().filter(|bin| !bin.as_os_str().is_empty()) {
+        candidates.push(bin.join(tool));
+    }
+    if let Some(bin) = llvm_bin_dir(clang) {
+        candidates.push(bin.join(tool));
+    }
+    candidates
+}
+
+/// The last non-empty stderr line of a failed toolchain command — the linker's own words, which
+/// are the only useful part of the diagnostic.
+fn toolchain_failure_line(output: &std::process::Output) -> String {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let tail = stderr
+        .lines()
+        .rev()
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or("")
+        .trim();
+    if !tail.is_empty() {
+        return tail.chars().take(240).collect();
+    }
+    match output.status.code() {
+        Some(code) => format!("the tool exited with code {code} and wrote no message"),
+        None => "the tool terminated without an exit code".to_string(),
+    }
+}
+
+/// A fresh private temporary *directory* — the counterpart of `fresh_temp_path` for tools that
+/// write several files, so they can be found and removed as a set.
+fn fresh_temp_dir(suffix: &str) -> Result<PathBuf, String> {
+    let pid = std::process::id();
+    for _ in 0..1024u64 {
+        let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let candidate = env::temp_dir().join(format!("archx-{pid}-{seq}-{suffix}"));
+        match fs::create_dir(&candidate) {
+            Ok(()) => return Ok(candidate),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => {
+                return Err(format!(
+                    "cannot create temporary directory `{}`: {err}",
+                    candidate.display()
+                ))
+            }
+        }
+    }
+    Err("failed to allocate a unique temporary directory".to_string())
+}
+
+/// The clang link command for the post-LTO emit step: the real link's flags, so the module handed
+/// back is the module the program was actually built from, minus the emit switch and `-o`.
+fn post_lto_emit_command(
+    clang: &Path,
+    objects: &[PathBuf],
+    options: &CompileOptions,
+) -> Command {
+    let mut cmd = Command::new(clang);
+    for arg in crate::target::clang_target_args(options.target, options.sysroot.as_ref()) {
+        cmd.arg(arg);
+    }
+    for object in objects {
+        cmd.arg(object);
+    }
+    cmd.arg(&options.opt_level)
+        .arg("-ffp-contract=off")
+        .arg("-Wno-override-module")
+        .arg(options.lto.clang_flag())
+        // Both emit switches are lld switches; the `--lto` link already requires lld (AX-035).
+        .arg("-fuse-ld=lld");
+    add_link_flags(&mut cmd, options);
+    add_pgo_link_args(&mut cmd, options);
+    if !options.target.is_windows() {
+        cmd.arg("-lm");
+    }
+    for dir in &options.link_dirs {
+        cmd.arg(format!("-L{dir}"));
+    }
+    for lib in &options.link_libs {
+        cmd.arg(format!("-l{lib}"));
+    }
+    cmd
+}
+
+/// Emit mechanism 1 — `-Wl,--lto-emit-llvm` (added in lld 19, `lld/ELF/Options.td:lto_emit_llvm`).
+/// From LLVM 19 on the switch hooks `lto::Config::PreCodeGenModuleHook`, so lld writes the module
+/// *after* internalization, function import and the LTO optimization pipeline as bitcode to `-o`,
+/// then stops before codegen — no executable is produced, which is why this is a separate link.
+fn emit_bitcode_with_lto_emit_llvm(
+    clang: &Path,
+    objects: &[PathBuf],
+    bitcode: &Path,
+    options: &CompileOptions,
+) -> Result<(), String> {
+    let mut cmd = post_lto_emit_command(clang, objects, options);
+    cmd.arg("-Wl,--lto-emit-llvm").arg("-o").arg(bitcode);
+    trace_clang_command(&cmd);
+    let output = cmd
+        .output()
+        .map_err(|error| format!("failed to run `{}`: {error}", clang.display()))?;
+    if !output.status.success() {
+        return Err(toolchain_failure_line(&output));
+    }
+    if !bitcode.is_file() {
+        return Err("the linker reported success but wrote no bitcode".to_string());
+    }
+    Ok(())
+}
+
+/// True for the temp file lld names after the pre-codegen LTO stage (`<output>.0.5.precodegen.bc`).
+fn is_precodegen_temp(name: &str) -> bool {
+    name.ends_with(".precodegen.bc")
+}
+
+/// The pre-codegen temps lld wrote in `dir`, sorted so the result does not depend on readdir order.
+fn precodegen_temps(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut temps: Vec<PathBuf> = entries
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| {
+            path.file_name()
+                .map(|name| is_precodegen_temp(&name.to_string_lossy()))
+                .unwrap_or(false)
+        })
+        .collect();
+    temps.sort();
+    temps
+}
+
+/// Emit mechanism 2 — `-Wl,--save-temps=precodegen` (lld 15..18; still accepted by newer lld).
+/// `--lto-emit-llvm` does not exist before lld 19, but the same `PreCodeGenModuleHook` stage is
+/// already reachable through lld's `-save-temps` stage filter (`lld/ELF/Driver.cpp:saveTempsValues`
+/// -> `"precodegen"`), which writes the post-optimization module as `<output>.0.5.precodegen.bc`
+/// beside a *normal* link. The driver links into a private directory, takes that one bitcode file,
+/// and removes the throwaway binary and every temp with it.
+fn emit_bitcode_with_save_temps(
+    clang: &Path,
+    objects: &[PathBuf],
+    options: &CompileOptions,
+) -> Result<PathBuf, String> {
+    let dir = fresh_temp_dir("ltoemit")?;
+    let staged = dir.join("post-lto.bin");
+    let locate = || -> Result<PathBuf, String> {
+        let mut cmd = post_lto_emit_command(clang, objects, options);
+        cmd.arg("-Wl,--save-temps=precodegen").arg("-o").arg(&staged);
+        trace_clang_command(&cmd);
+        let output = cmd
+            .output()
+            .map_err(|error| format!("failed to run `{}`: {error}", clang.display()))?;
+        if !output.status.success() {
+            return Err(toolchain_failure_line(&output));
+        }
+        match precodegen_temps(&dir).as_slice() {
+            [only] => Ok(only.clone()),
+            [] => Err("the linker wrote no `.precodegen.bc` temp file".to_string()),
+            many => Err(format!(
+                "the linker split the LTO unit into {} pre-codegen modules (`--lto-partitions`); \
+                 --emit-opt-ir needs one whole-program module",
+                many.len()
+            )),
+        }
+    };
+    let located = locate();
+    let copied = located.and_then(|temp| {
+        let bitcode = fresh_temp_path("bc");
+        fs::copy(&temp, &bitcode)
+            .map(|_| bitcode)
+            .map_err(|error| {
+                format!(
+                    "cannot read the post-LTO bitcode `{}`: {error}",
+                    temp.display()
+                )
+            })
+    });
+    let _ = fs::remove_dir_all(&dir);
+    copied
+}
+
+/// One bitcode-to-text candidate. Success means the tool exited 0 *and* left a file at `out`;
+/// otherwise `out` is cleaned up and the reason recorded for the final diagnostic.
+fn try_bitcode_to_text(
+    cmd: &mut Command,
+    label: &str,
+    out: &Path,
+    failures: &mut Vec<String>,
+) -> bool {
+    trace_clang_command(cmd);
+    match cmd.output() {
+        Ok(output) if output.status.success() && out.is_file() => true,
+        Ok(output) => {
+            let _ = fs::remove_file(out);
+            failures.push(format!("{label}: {}", toolchain_failure_line(&output)));
+            false
+        }
+        Err(error) => {
+            failures.push(format!("{label}: {error}"));
+            false
+        }
+    }
+}
+
+/// Renders the post-LTO bitcode as textual IR at `out`.
+///
+/// Three spellings, because which helper a given LLVM installation ships is not something a
+/// zero-dependency driver may assume: `clang -S -emit-llvm` on a bitcode input runs cc1's LLVM-IR
+/// output (the form CI's `ci/out/*.opt.ll` files use), and `llvm-dis` / `opt -S` from the *same*
+/// installation are the dedicated tools. Nothing is installed and nothing is downloaded.
+fn bitcode_to_text(clang: &Path, bitcode: &Path, out: &Path) -> Result<(), String> {
+    let mut failures: Vec<String> = Vec::new();
+
+    let mut via_clang = Command::new(clang);
+    via_clang
+        .arg("-S")
+        .arg("-emit-llvm")
+        .arg("-Wno-override-module")
+        .arg(bitcode)
+        .arg("-o")
+        .arg(out);
+    if try_bitcode_to_text(&mut via_clang, "`clang -S -emit-llvm`", out, &mut failures) {
+        return Ok(());
+    }
+
+    for tool in llvm_tool_candidates(clang, "llvm-dis") {
+        if tool.is_absolute() && !tool.exists() {
+            continue;
+        }
+        let mut cmd = Command::new(&tool);
+        cmd.arg("-o").arg(out).arg(bitcode);
+        if try_bitcode_to_text(
+            &mut cmd,
+            &format!("`{}`", tool.display()),
+            out,
+            &mut failures,
+        ) {
+            return Ok(());
+        }
+    }
+
+    for tool in llvm_tool_candidates(clang, "opt") {
+        if tool.is_absolute() && !tool.exists() {
+            continue;
+        }
+        let mut cmd = Command::new(&tool);
+        cmd.arg("-S").arg("-o").arg(out).arg(bitcode);
+        if try_bitcode_to_text(
+            &mut cmd,
+            &format!("`{} -S`", tool.display()),
+            out,
+            &mut failures,
+        ) {
+            return Ok(());
+        }
+    }
+
+    Err(format!(
+        "no available tool could render the bitcode as textual IR: {}",
+        failures.join("; ")
+    ))
+}
+
 /// AX-035 acceptance artifact: writes the post-LTO optimized module as textual IR to
 /// `<output>.opt.ll`.
 ///
-/// Mechanism: a second link of the same bitcode objects with lld's "emit the LTO result as IR
-/// instead of a finished binary" switch (`--lto-emit-llvm`), then `clang -S -emit-llvm`
-/// disassembles that bitcode — the same way CI's `ci/out/*.opt.ll` files are produced.
+/// The whole-program module exists only inside the linker's LTO pipeline, so the artifact comes
+/// from a second link of the same bitcode objects. Two linker mechanisms are tried in order —
+/// by *running* them, because what a linker accepts is the only capability test that cannot go
+/// stale against a vendor build (the comparison, including the options rejected, is recorded in
+/// `docs/Research.json` under `post_lto_llvm_emit_ax035`):
 ///
-/// Platform honesty: only ld.lld (ELF) implements the switch — Apple's ld64 has no equivalent,
-/// and lld-link *ignores* `--lto-emit-llvm` (verified on the CI runner: it warns "ignoring
-/// unknown argument" and links a normal PE, which the disassembler then rightly rejects). On
-/// both the flag fails with an explicit toolchain error instead of silently skipping the
-/// artifact; the `--lto` build itself works on all three OSes.
+/// 1. `-Wl,--lto-emit-llvm` — ld.lld's documented switch, added in lld 19.
+/// 2. `-Wl,--save-temps=precodegen` — the same pre-codegen module through lld's `-save-temps`
+///    stage filter, which lld 15..18 already implements. This is the path the CI-pinned
+///    clang/lld 18.1.3 takes: 18 rejects `--lto-emit-llvm` with `unknown argument`.
+///
+/// Deliberately unused: lld's older `--plugin-opt=emit-llvm`. On lld 18 and earlier it hooks
+/// `PostInternalizeModuleHook` — the module *before* import and inlining — so the artifact would be
+/// sold as the post-LTO module while still containing every un-inlined callee; it cannot satisfy
+/// `lto_opt_ll_proves_cross_module_inlining` and would be a lie in `--lto=full` builds.
+///
+/// The driver never assumes a linker version: it attempts 1, and only if that fails attempts 2, so
+/// a supported toolchain (lld 15 or newer on ELF) always gets the artifact. `--lto=full` is a
+/// precondition (`src/main.rs`): ThinLTO has no single post-LTO module, and on lld 19+ the switch
+/// would race every backend partition into writing the same bitcode path.
+///
+/// Platform honesty: only ld.lld's ELF driver implements either switch — Apple's ld64 has no
+/// equivalent, and lld-link *ignores* `--lto-emit-llvm` (verified on the CI runner: it warns
+/// "ignoring unknown argument" and links a normal PE). On both the flag fails with an explicit
+/// toolchain error instead of silently skipping the artifact; the `--lto` build itself works on all
+/// three OSes.
 pub(super) fn write_opt_ll(
     clang: &Path,
     objects: &[PathBuf],
@@ -830,52 +1146,109 @@ pub(super) fn write_opt_ll(
     if cfg!(target_os = "macos") || cfg!(windows) {
         return Err(DriverError::new(
             error_codes::Code::ToolchainFailed,
-            "--emit-opt-ir needs ld.lld to emit the post-LTO module (`--lto-emit-llvm`); Apple's \
-             ld64 has no equivalent and lld-link ignores the switch. The --lto build itself works \
-             here — build with --emit-opt-ir on Linux for the .opt.ll artifact",
-        ));
-    }
-    let bitcode = fresh_temp_path("bc");
-    let mut cmd = Command::new(clang);
-    for object in objects {
-        cmd.arg(object);
-    }
-    cmd.arg(options.lto.clang_flag())
-        .arg("-Wno-override-module")
-        .arg("-Wl,--lto-emit-llvm")
-        .arg("-o")
-        .arg(&bitcode);
-    // The macOS early-return above makes this unconditional: the emit-LLVM switch only exists on
-    // lld, so the link must use it (ld.lld on ELF, lld-link on COFF).
-    cmd.arg("-fuse-ld=lld");
-    let linked = cmd.status();
-    if !matches!(linked, Ok(status) if status.success()) {
-        let _ = fs::remove_file(&bitcode);
-        return Err(DriverError::new(
-            error_codes::Code::ToolchainFailed,
-            "the linker refused to emit the post-LTO module (the emit-LLVM switch requires lld; \
-             check that `ld.lld` is installed)",
+            "--emit-opt-ir needs ld.lld's ELF emit switch (`--lto-emit-llvm` on lld 19+, or \
+             `--save-temps=precodegen` on lld 15..18); Apple's ld64 has no equivalent and lld-link \
+             ignores the switch. The --lto build itself works here — build with --emit-opt-ir on \
+             Linux for the .opt.ll artifact",
         ));
     }
     let mut opt_ll = output.to_path_buf();
     opt_ll.set_extension("opt.ll"); // `app` or `app.exe` -> `app.opt.ll`
-    let disassembled = Command::new(clang)
-        .arg("-S")
-        .arg("-emit-llvm")
-        .arg(&bitcode)
-        .arg("-o")
-        .arg(&opt_ll)
-        .status();
+
+    let direct = fresh_temp_path("bc");
+    let mut attempts: Vec<String> = Vec::new();
+    let produced = match emit_bitcode_with_lto_emit_llvm(clang, objects, &direct, options) {
+        Ok(()) => Some(direct),
+        Err(detail) => {
+            let _ = fs::remove_file(&direct);
+            attempts.push(format!(
+                "`-Wl,--lto-emit-llvm` (needs lld 19 or newer): {detail}"
+            ));
+            match emit_bitcode_with_save_temps(clang, objects, options) {
+                Ok(bitcode) => Some(bitcode),
+                Err(detail) => {
+                    attempts.push(format!(
+                        "`-Wl,--save-temps=precodegen` (needs lld 15..18): {detail}"
+                    ));
+                    None
+                }
+            }
+        }
+    };
+    let Some(bitcode) = produced else {
+        let _ = fs::remove_file(&opt_ll);
+        return Err(DriverError::new(
+            error_codes::Code::ToolchainFailed,
+            format!(
+                "the linker refused to emit the post-LTO module: {} — the emit step needs \
+                 `ld.lld` (install `lld`); the --lto link itself succeeded, so building without \
+                 --emit-opt-ir still works",
+                attempts.join("; ")
+            ),
+        ));
+    };
+    let rendered = bitcode_to_text(clang, &bitcode, &opt_ll);
     let _ = fs::remove_file(&bitcode);
-    match disassembled {
-        Ok(status) if status.success() => {
+    match rendered {
+        Ok(()) => {
             println!("wrote `{}`", opt_ll.display());
             Ok(())
         }
-        _ => Err(DriverError::new(
-            error_codes::Code::ToolchainFailed,
-            "clang failed to disassemble the post-LTO bitcode",
-        )),
+        Err(detail) => {
+            let _ = fs::remove_file(&opt_ll);
+            Err(DriverError::new(
+                error_codes::Code::ToolchainFailed,
+                format!(
+                    "--emit-opt-ir obtained the post-LTO module but could not render it as \
+                     textual IR: {detail} — install the LLVM tools (`llvm-dis`) that match clang, \
+                     or build without --emit-opt-ir"
+                ),
+            ))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn llvm_bin_dir_is_the_sibling_of_the_resource_dir() {
+        // Debian/Ubuntu layout: the resource dir is <llvm>/lib/clang/<version>.
+        assert_eq!(
+            resource_dir_to_bin_dir(Path::new("/usr/lib/llvm-18/lib/clang/18")),
+            Some(PathBuf::from("/usr/lib/llvm-18/bin"))
+        );
+        // A macOS/Xcode-style layout resolves the same way.
+        assert_eq!(
+            resource_dir_to_bin_dir(Path::new(
+                "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/clang/16"
+            )),
+            Some(PathBuf::from(
+                "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin"
+            ))
+        );
+        // A path too short to have a `<llvm>` level yields no candidate rather than `/bin`.
+        assert_eq!(resource_dir_to_bin_dir(Path::new("clang/18")), None);
+    }
+
+    #[test]
+    fn precodegen_temp_names_are_recognised() {
+        // lld's stage file: <output> + "." + <task> + ".5.precodegen.bc".
+        assert!(is_precodegen_temp("post-lto.bin.0.5.precodegen.bc"));
+        // The other stages and the finished object must never be picked up.
+        assert!(!is_precodegen_temp("post-lto.bin.0.2.internalize.bc"));
+        assert!(!is_precodegen_temp("post-lto.bin.0.4.opt.bc"));
+        assert!(!is_precodegen_temp("post-lto.bin"));
+        assert!(!is_precodegen_temp("precodegen.bc"));
+    }
+
+    #[test]
+    fn missing_temp_directory_yields_no_temps() {
+        // The `--save-temps` probe reads a directory the linker may not have created; that is an
+        // empty result (then an honest diagnostic), never a panic.
+        let absent = env::temp_dir().join("archx-test-no-such-ltoemit-dir");
+        assert!(precodegen_temps(&absent).is_empty());
     }
 }
 

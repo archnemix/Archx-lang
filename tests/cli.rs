@@ -5882,6 +5882,30 @@ fn emit_opt_ir_requires_lto() {
 }
 
 #[test]
+fn emit_opt_ir_requires_full_lto() {
+    // ThinLTO has no single post-LTO module (one per partition), so the flag's artifact would be
+    // an arbitrary slice of the program — or, on lld 19+, every backend partition racing to write
+    // the same bitcode path. Rejected at flag parsing on every platform, before the toolchain runs.
+    let dir = lto_fixture("ax035-optir-needs-full");
+    let bin = exe_path(&dir, "main-thin");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("--lto=thin")
+        .arg("--emit-opt-ir")
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "--lto=thin --emit-opt-ir must be rejected");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0001"), "{stderr}");
+    assert!(stderr.contains("--lto=full"), "{stderr}");
+    let mut opt_ll = bin;
+    opt_ll.set_extension("opt.ll");
+    assert!(!opt_ll.exists(), "a rejected flag must not write an artifact");
+}
+
+#[test]
 fn lto_off_thin_and_full_binaries_agree() {
     if !has_clang() {
         return;
@@ -5929,35 +5953,54 @@ fn lto_off_thin_and_full_binaries_agree() {
 
 #[test]
 fn lto_opt_ll_proves_cross_module_inlining() {
-    // The post-LTO artifact comes from ld.lld's `--lto-emit-llvm`, which only the ELF driver
-    // implements: Apple's ld64 has no equivalent and lld-link ignores the switch (verified in CI —
-    // it warns and links a normal PE). The driver fails both with an explicit error, so the
-    // inlining *evidence* is asserted on Linux — the same platform-capability honesty the leak
-    // harness applies to GNU `--wrap`.
+    // The post-LTO artifact comes out of ld.lld, which only the ELF driver can be asked for:
+    // Apple's ld64 has no equivalent and lld-link ignores the switch (verified in CI — it warns
+    // and links a normal PE). The driver fails both with an explicit error, so the inlining
+    // *evidence* is asserted on Linux — the same platform-capability honesty the leak harness
+    // applies to GNU `--wrap`.
     if !cfg!(target_os = "linux") || !has_clang() {
         return;
     }
     let dir = lto_fixture("ax035-optll");
     let bin = exe_path(&dir, "main-opt");
-    let out = Command::new(archx())
+    // `ARCHX_TRACE=1` makes the driver print every clang command line, so the test can report
+    // *which* linker emit mechanism this toolchain accepted instead of assuming one: lld 19+ takes
+    // `--lto-emit-llvm`, the CI-pinned lld 18.1.3 falls through to `--save-temps=precodegen`.
+    let child = Command::new(archx())
         .arg(dir.join("main.ax.lang"))
         .arg("--lto=full")
         .arg("--emit-opt-ir")
         .arg("-o")
         .arg(&bin)
-        .output()
+        .env("ARCHX_TRACE", "1")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .unwrap();
+    let driver_pid = child.id();
+    let out = child.wait_with_output().unwrap();
     assert!(
         out.status.success(),
         "compile failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
+    let trace = String::from_utf8_lossy(&out.stderr);
+    let mechanism = if trace.contains("--save-temps=precodegen") {
+        "lld `--save-temps=precodegen` (the lld 15..18 path)"
+    } else if trace.contains("--lto-emit-llvm") {
+        "lld `--lto-emit-llvm` (lld 19+)"
+    } else {
+        panic!("no post-LTO emit switch reached the linker:\n{trace}");
+    };
+    eprintln!("lto_opt_ll_proves_cross_module_inlining: emitted via {mechanism}");
+
     let mut opt_ll = bin.clone();
     opt_ll.set_extension("opt.ll");
     let ir = fs::read_to_string(&opt_ll).unwrap_or_else(|e| panic!("missing {}: {e}", opt_ll.display()));
     // The acceptance: cross-module inlining is *visible* — the imported callee's symbol is gone
     // from the post-LTO module (internalized, inlined into `main`, dead-stripped), while the
-    // entry point survives.
+    // entry point survives. This is also what rules out lld's older `--plugin-opt=emit-llvm` on
+    // lld 18: that hook fires *before* import/inlining, so the callee would still be defined.
     assert!(
         !ir.contains("archx_fn_4_util_6_double"),
         "the imported callee must be inlined away in the post-LTO module: {ir}"
@@ -5966,6 +6009,100 @@ fn lto_opt_ll_proves_cross_module_inlining() {
         ir.contains("@main"),
         "the post-LTO module must keep the entry point: {ir}"
     );
+    // Textual IR, not the bitcode the linker produced: bitcode containers are full of NUL bytes,
+    // and a module with no `define` would mean the artifact is a header or a stub.
+    assert!(
+        !ir.contains('\0'),
+        "--emit-opt-ir must write textual IR, not raw bitcode: {}",
+        opt_ll.display()
+    );
+    assert!(ir.contains("define"), "the module has no definitions: {ir}");
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "42\n"
+    );
+    // The emit step is a temp-file user: its private directory and bitcode must not survive it,
+    // and no bitcode may leak next to the binary.
+    let leaked = driver_temp_leaks(driver_pid);
+    assert!(leaked.is_empty(), "--emit-opt-ir leaked driver temps: {leaked:?}");
+    let stray = fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.to_string_lossy().ends_with(".bc"))
+        .collect::<Vec<_>>();
+    assert!(stray.is_empty(), "--emit-opt-ir left bitcode beside the binary: {stray:?}");
+}
+
+/// Driver temporary files (`archx-<pid>-*`) belonging to one finished compiler process that still
+/// exist in the system temp directory. Only the kinds the post-LTO emit step creates are reported,
+/// so an unrelated `archx` process cannot make the assertion flaky.
+fn driver_temp_leaks(pid: u32) -> Vec<String> {
+    let prefix = format!("archx-{pid}-");
+    fs::read_dir(std::env::temp_dir())
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.file_name().to_string_lossy().to_string())
+                .filter(|name| {
+                    name.starts_with(&prefix)
+                        && (name.ends_with("-ltoemit") || name.ends_with(".bc"))
+                })
+                .collect::<Vec<String>>()
+        })
+        .unwrap_or_default()
+}
+
+#[test]
+#[cfg(unix)]
+fn emit_opt_ir_reports_both_lld_emit_paths_when_the_linker_refuses() {
+    // The degrade leg, tested rather than assumed: with a clang wrapper that rejects *both*
+    // post-LTO emit switches the way lld 18 rejects `--lto-emit-llvm`, the build must still
+    // produce the binary (the emit step is not allowed to hide the real compile path) and must
+    // fail loudly, naming both mechanisms it tried and writing no artifact.
+    if !cfg!(target_os = "linux") || !has_clang() {
+        return;
+    }
+    let dir = lto_fixture("ax035-optir-noldd");
+    let wrapper = dir.join("stub-clang.sh");
+    fs::write(
+        &wrapper,
+        "#!/bin/sh\nfor arg in \"$@\"; do\n  case \"$arg\" in\n    -Wl,--lto-emit-llvm|-Wl,--save-temps=precodegen)\n      echo \"ld.lld: error: unknown argument '$arg'\" >&2\n      exit 1;;\n  esac\ndone\nexec clang \"$@\"\n",
+    )
+    .unwrap();
+    let permissions = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    fs::set_permissions(&wrapper, permissions).unwrap();
+    let bin = exe_path(&dir, "main-stub");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("--lto=full")
+        .arg("--emit-opt-ir")
+        .arg("-o")
+        .arg(&bin)
+        .env("ARCHX_CC", &wrapper)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    if known_zig_lto_link_limitation(&stderr) {
+        eprintln!("skipping emit-opt-ir linker-leg test: zig-clang LTO runtime lacks math symbols");
+        return;
+    }
+    // A refused emit step is an error, never a silent skip — and it says so with both mechanisms it
+    // tried, so the user can tell "no lld" from "an lld too old for either switch".
+    assert!(!out.status.success(), "a refused emit step must fail loudly: {stderr}");
+    assert!(stderr.contains("E0007"), "{stderr}");
+    assert!(stderr.contains("--lto-emit-llvm"), "{stderr}");
+    assert!(stderr.contains("--save-temps=precodegen"), "{stderr}");
+    let mut opt_ll = bin.clone();
+    opt_ll.set_extension("opt.ll");
+    assert!(
+        !opt_ll.exists(),
+        "a refused emit step must not leave an artifact behind"
+    );
+    // The real compile path stays visible: the `--lto=full` link succeeded before the artifact
+    // step failed, so the binary exists and still runs.
+    assert!(bin.is_file(), "--lto=full must still have linked: {stderr}");
     let run = Command::new(&bin).output().unwrap();
     assert_eq!(
         String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
@@ -5975,9 +6112,10 @@ fn lto_opt_ll_proves_cross_module_inlining() {
 
 #[test]
 fn emit_opt_ir_fails_explicitly_without_lld() {
-    // Only ld.lld (ELF) implements `--lto-emit-llvm`; on ld64 and lld-link the driver must fail
-    // with a clear error rather than silently skipping the artifact. This test pins that honesty
-    // on the platforms where the artifact is unsupported.
+    // Only ld.lld's ELF driver implements either post-LTO emit switch (`--lto-emit-llvm` on 19+,
+    // `--save-temps=precodegen` on 15..18); on ld64 and lld-link the driver must fail with a clear
+    // error rather than silently skipping the artifact. This test pins that honesty on the
+    // platforms where the artifact is unsupported.
     if cfg!(target_os = "linux") || !has_clang() {
         return;
     }
@@ -5985,7 +6123,7 @@ fn emit_opt_ir_fails_explicitly_without_lld() {
     let bin = exe_path(&dir, "main-opt");
     let out = Command::new(archx())
         .arg(dir.join("main.ax.lang"))
-        .arg("--lto=thin")
+        .arg("--lto=full")
         .arg("--emit-opt-ir")
         .arg("-o")
         .arg(&bin)

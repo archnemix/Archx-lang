@@ -61,7 +61,7 @@ pub(super) fn print_help() {
     println!("    --lto <thin|full|off> link-time optimization across modules (default off; needs lld on Linux/Windows)");
     println!("    --pgo <generate|use|off>  instrumented IR PGO for project builds and single-file compiles");
     println!("                          (profiles stored per benchmark under `pgo/<stem>/`; use `llvm-profdata merge`)");
-    println!("    --emit-opt-ir         with --lto: also write the post-LTO optimized IR to <output>.opt.ll");
+    println!("    --emit-opt-ir         with --lto=full (single module build): also write the post-LTO optimized IR to <output>.opt.ll");
     println!("    --sanitizer <name>    sanitizer/hardening profile for a single-module build (AX-098):");
     println!("                          ubsan, msan, tsan, hwasan, cfi, safe-stack, shadow-call-stack");
     println!("    sanitizer list        list sanitizer profiles, targets, flags and runtime requirements");

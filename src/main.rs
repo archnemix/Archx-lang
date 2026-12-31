@@ -130,8 +130,9 @@ struct Options {
     profile: Option<String>,
     /// `--lto=thin|full|off` (AX-035). `off` unless the flag says otherwise.
     lto: LtoMode,
-    /// `--emit-opt-ir` (AX-035): after an LTO build, also write the post-LTO optimized module as
-    /// textual IR to `<output>.opt.ll`.
+    /// `--emit-opt-ir` (AX-035): after a `--lto=full` build, also write the post-LTO optimized
+    /// module as textual IR to `<output>.opt.ll`. Requires full LTO — ThinLTO has no single
+    /// post-LTO module (see the `--emit-opt-ir` validation in `run`).
     emit_opt_ir: bool,
     /// AX-045: `--crate-type=bin|lib|staticlib|cdylib` (default `bin`).
     crate_type: library::CrateType,
@@ -964,7 +965,19 @@ fn run(args: &[String], json: bool) -> DriverResult<i32> {
     if options.emit_opt_ir && !options.lto.enabled() {
         return Err(DriverError::new(
             error_codes::Code::UnknownOption,
-            "--emit-opt-ir requires --lto=thin or --lto=full: the artifact it writes is the post-LTO module",
+            "--emit-opt-ir requires --lto=full: the artifact it writes is the post-LTO module, \
+             and without `--lto` there is no LTO pipeline to produce one",
+        ));
+    }
+    if options.emit_opt_ir && options.lto == LtoMode::Thin {
+        // ThinLTO splits the program into one module per partition, so there is no single
+        // post-LTO module to write; on lld 19+ `--lto-emit-llvm` would additionally have every
+        // backend partition racing to write the same bitcode path. `--lto=full` keeps the
+        // artifact's documented meaning (`<output>.opt.ll` is the whole program).
+        return Err(DriverError::new(
+            error_codes::Code::UnknownOption,
+            "--emit-opt-ir requires --lto=full, not --lto=thin: ThinLTO optimizes one module per \
+             partition, so it has no single post-LTO module to write",
         ));
     }
     if options.emit_opt_ir && options.emit_ir {
