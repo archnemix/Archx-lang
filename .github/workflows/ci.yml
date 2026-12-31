@@ -841,7 +841,14 @@ jobs:
           if [ -d /tmp/ci-collected/ci-linux ]; then
             cp -r /tmp/ci-collected/ci-linux/logs/* ci/logs/ 2>/dev/null || true
             cp -r /tmp/ci-collected/ci-linux/out/* ci/out/ 2>/dev/null || true
-            cp -r /tmp/ci-collected/ci-linux/ci/logs/* ci/logs/ 2>/dev/null || true
+            # Arm64-owned logs must never come from this artifact: the Linux job's checkout
+            # carries stale committed copies of them, and copying ci/logs wholesale here has
+            # been observed to win over the later ci-sanitizers-arm64 copy for exactly those
+            # names (zz-save-debug.log below records the evidence; Round 44 follow-up).
+            find /tmp/ci-collected/ci-linux/ci/logs -maxdepth 1 -type f \
+              ! -name 'hwasan.log' ! -name 'shadow_call_stack.log' \
+              ! -name 'sanitizers-arm64*.log' ! -name 'toolchain-arm64.log' ! -name 'build-arm64.log' \
+              -exec cp {} ci/logs/ \; 2>/dev/null || true
             cp -r /tmp/ci-collected/ci-linux/ci/out/* ci/out/ 2>/dev/null || true
             cp ci/logs/test.log "$VDIR/linux-test.log" 2>/dev/null || true
           fi
