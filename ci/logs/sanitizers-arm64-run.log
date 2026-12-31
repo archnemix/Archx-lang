@@ -1,0 +1,248 @@
+== AX-098 sanitizer profile: hwasan ==
+host: aarch64-linux
+archx: /home/runner/work/Archx-lang/Archx-lang/target/release/archx
+description: Hardware-assisted AddressSanitizer using AArch64 top-byte-ignore (Linux AArch64, kernel 5.4+ tagged address ABI)
+flags: opt=-O1 compile=[-fsanitize=hwaddress -fno-omit-frame-pointer -g] link=[-fsanitize=hwaddress] env=HWASAN_OPTIONS=halt_on_error=1:exitcode=1
+cc: clang
+targets: 11; work: /tmp/archx-sanitizers-6x6vdyv9/hwasan
+SELFTEST: PASS - planted hwasan finding caught (exit 1)
+== hwasan: examples/arrays.archx.lang ==
+   binary marker present (166 matches)
+CLEAN: examples/arrays.archx.lang (exit 0, 0 findings)
+== hwasan: examples/structs_regions.archx.lang ==
+   binary marker present (166 matches)
+FAIL: non-zero exit -4 (killed by SIGILL)
+
+   diagnosis (gdb):
+     Using host libthread_db library "/lib/aarch64-linux-gnu/libthread_db.so.1".
+     Program received signal SIGILL, Illegal instruction.
+     0x0000aaaaaaaf9d18 in main ()
+     pc             0xaaaaaaaf9d18      0xaaaaaaaf9d18 <main+508>
+     main + 508 in section .text of /tmp/archx-sanitizers-6x6vdyv9/hwasan/structs_regions.archx
+        0xaaaaaaaf9d00 <main+484>:	ldr	x19, [x0]
+        0xaaaaaaaf9d04 <main+488>:	bl	0xaaaaaaabb90c <free>
+        0xaaaaaaaf9d08 <main+492>:	mov	x0, x19
+        0xaaaaaaaf9d0c <main+496>:	cbnz	x19, 0xaaaaaaaf9d00 <main+484>
+        0xaaaaaaaf9d10 <main+500>:	adrp	x0, 0xaaaaaab06000
+        0xaaaaaaaf9d14 <main+504>:	mov	x1, x21
+     => 0xaaaaaaaf9d18 <main+508>:	.inst	0xb2e77fe0 ; undefined
+        0xaaaaaaaf9d1c <main+512>:	add	x0, x0, #0x950
+        0xaaaaaaaf9d20 <main+516>:	bl	0xaaaaaaab3690 <printf@plt>
+        0xaaaaaaaf9d24 <main+520>:	movi	v0.2d, #0x0
+        0xaaaaaaaf9d28 <main+524>:	mov	x8, xzr
+        0xaaaaaaaf9d2c <main+528>:	mov	w9, #0x1                   	// #1
+     #0  0x0000aaaaaaaf9d18 in main ()
+     [Inferior 1 (process 4018) killed]
+== hwasan: examples/pythonic.archx.lang ==
+   binary marker present (166 matches)
+CLEAN: examples/pythonic.archx.lang (exit 0, 0 findings)
+== hwasan: examples/collections_dynamic.archx.lang ==
+   binary marker present (166 matches)
+CLEAN: examples/collections_dynamic.archx.lang (exit 0, 0 findings)
+== hwasan: examples/enums_matching.archx.lang ==
+   binary marker present (166 matches)
+CLEAN: examples/enums_matching.archx.lang (exit 0, 0 findings)
+== hwasan: examples/comparison/full_tour_pythonic.archx.lang ==
+   binary marker present (166 matches)
+FAIL: non-zero exit -4 (killed by SIGILL)
+
+   diagnosis (gdb):
+     Using host libthread_db library "/lib/aarch64-linux-gnu/libthread_db.so.1".
+     Program received signal SIGILL, Illegal instruction.
+     0x0000aaaaaaafb8dc in archx_fn_18_full_tour_pythonic_17___archx_user_main ()
+     pc             0xaaaaaaafb8dc      0xaaaaaaafb8dc <archx_fn_18_full_tour_pythonic_17___archx_user_main+192>
+     archx_fn_18_full_tour_pythonic_17___archx_user_main + 192 in section .text of /tmp/archx-sanitizers-6x6vdyv9/hwasan/full_tour_pythonic.archx
+        0xaaaaaaafb8c4 <archx_fn_18_full_tour_pythonic_17___archx_user_main+168>:	bl	0xaaaaaaabc408 <malloc>
+        0xaaaaaaafb8c8 <archx_fn_18_full_tour_pythonic_17___archx_user_main+172>:	cbz	x0, 0xaaaaaaaffab4 <archx_fn_18_full_tour_pythonic_17___archx_user_main+17048>
+        0xaaaaaaafb8cc <archx_fn_18_full_tour_pythonic_17___archx_user_main+176>:	add	x22, x29, #0x1
+        0xaaaaaaafb8d0 <archx_fn_18_full_tour_pythonic_17___archx_user_main+180>:	movi	v3.2d, #0x0
+        0xaaaaaaafb8d4 <archx_fn_18_full_tour_pythonic_17___archx_user_main+184>:	adrp	x8, 0xaaaaaab3f000
+        0xaaaaaaafb8d8 <archx_fn_18_full_tour_pythonic_17___archx_user_main+188>:	scvtf	d0, x22
+     => 0xaaaaaaafb8dc <archx_fn_18_full_tour_pythonic_17___archx_user_main+192>:	.inst	0xb2e5ffe8 ; undefined
+        0xaaaaaaafb8e0 <archx_fn_18_full_tour_pythonic_17___archx_user_main+196>:	mov	x19, x0
+        0xaaaaaaafb8e4 <archx_fn_18_full_tour_pythonic_17___archx_user_main+200>:	add	x8, x8, #0x970
+        0xaaaaaaafb8e8 <archx_fn_18_full_tour_pythonic_17___archx_user_main+204>:	stp	q3, q3, [x0]
+        0xaaaaaaafb8ec <archx_fn_18_full_tour_pythonic_17___archx_user_main+208>:	fmul	d1, d0, d8
+        0xaaaaaaafb8f0 <archx_fn_18_full_tour_pythonic_17___archx_user_main+212>:	fmul	d2, d0, d11
+     #0  0x0000aaaaaaafb8dc in archx_fn_18_full_tour_pythonic_17___archx_user_main ()
+     #1  0x0000aaaaaaaffadc in main ()
+     [Inferior 1 (process 4092) killed]
+== hwasan: examples/comparison/full_tour_speed.archx.lang ==
+   binary marker present (166 matches)
+CLEAN: examples/comparison/full_tour_speed.archx.lang (exit 0, 0 findings)
+== hwasan: benchmarks/composite.archx.lang ==
+   binary marker present (166 matches)
+CLEAN: benchmarks/composite.archx.lang (exit 0, 0 findings)
+== hwasan: benchmarks/nbody_float.archx.lang ==
+   binary marker present (166 matches)
+FAIL: non-zero exit -4 (killed by SIGILL)
+
+   diagnosis (gdb):
+     Using host libthread_db library "/lib/aarch64-linux-gnu/libthread_db.so.1".
+     Program received signal SIGILL, Illegal instruction.
+     0x0000aaaaaaaf9eac in main ()
+     pc             0xaaaaaaaf9eac      0xaaaaaaaf9eac <main+1040>
+     main + 1040 in section .text of /tmp/archx-sanitizers-6x6vdyv9/hwasan/nbody_float.archx
+        0xaaaaaaaf9e94 <main+1016>:	ldr	x19, [x0]
+        0xaaaaaaaf9e98 <main+1020>:	bl	0xaaaaaaabb88c <free>
+        0xaaaaaaaf9e9c <main+1024>:	mov	x0, x19
+        0xaaaaaaaf9ea0 <main+1028>:	cbnz	x19, 0xaaaaaaaf9e94 <main+1016>
+        0xaaaaaaaf9ea4 <main+1032>:	fcvtzs	x1, d9
+        0xaaaaaaaf9ea8 <main+1036>:	adrp	x0, 0xaaaaaab06000
+     => 0xaaaaaaaf9eac <main+1040>:	.inst	0xb2eb3fe0 ; undefined
+        0xaaaaaaaf9eb0 <main+1044>:	add	x0, x0, #0xe20
+        0xaaaaaaaf9eb4 <main+1048>:	bl	0xaaaaaaab3600 <printf@plt>
+        0xaaaaaaaf9eb8 <main+1052>:	movi	v0.2d, #0x0
+        0xaaaaaaaf9ebc <main+1056>:	mov	x0, sp
+        0xaaaaaaaf9ec0 <main+1060>:	mov	w1, #0x200                 	// #512
+     #0  0x0000aaaaaaaf9eac in main ()
+     [Inferior 1 (process 4357) killed]
+== hwasan: benchmarks/dict_bench.archx.lang ==
+   binary marker present (166 matches)
+FAIL: non-zero exit -4 (killed by SIGILL)
+
+   diagnosis (gdb):
+     Using host libthread_db library "/lib/aarch64-linux-gnu/libthread_db.so.1".
+     Program received signal SIGILL, Illegal instruction.
+     0x0000aaaaaaaf9aec in main ()
+     pc             0xaaaaaaaf9aec      0xaaaaaaaf9aec <main+16>
+     main + 16 in section .text of /tmp/archx-sanitizers-6x6vdyv9/hwasan/dict_bench.archx
+        0xaaaaaaaf9ad4 <_ZNK7__ubsan5Value13getFloatValueEv+288>:	mov	x4, xzr
+        0xaaaaaaaf9ad8 <_ZNK7__ubsan5Value13getFloatValueEv+292>:	bl	0xaaaaaaae0210 <_ZN11__sanitizer11CheckFailedEPKciS1_yy>
+        0xaaaaaaaf9adc <main>:	sub	sp, sp, #0x130
+        0xaaaaaaaf9ae0 <main+4>:	stp	x22, x21, [sp, #272]
+        0xaaaaaaaf9ae4 <main+8>:	adrp	x22, 0xaaaaaab08000
+        0xaaaaaaaf9ae8 <main+12>:	mov	x21, xzr
+     => 0xaaaaaaaf9aec <main+16>:	.inst	0xb2ed3ff6 ; undefined
+        0xaaaaaaaf9af0 <main+20>:	stp	x28, x27, [sp, #224]
+        0xaaaaaaaf9af4 <main+24>:	mov	x27, xzr
+        0xaaaaaaaf9af8 <main+28>:	stp	x26, x25, [sp, #240]
+        0xaaaaaaaf9afc <main+32>:	mov	x25, xzr
+        0xaaaaaaaf9b00 <main+36>:	add	x22, x22, #0x570
+     #0  0x0000aaaaaaaf9aec in main ()
+     [Inferior 1 (process 4505) killed]
+== hwasan: benchmarks/dict_dynamic.archx.lang ==
+   binary marker present (166 matches)
+FAIL: non-zero exit -4 (killed by SIGILL)
+
+   diagnosis (gdb):
+     Using host libthread_db library "/lib/aarch64-linux-gnu/libthread_db.so.1".
+     Program received signal SIGILL, Illegal instruction.
+     0x0000aaaaaaaf9bc4 in main ()
+     pc             0xaaaaaaaf9bc4      0xaaaaaaaf9bc4 <main+40>
+     main + 40 in section .text of /tmp/archx-sanitizers-6x6vdyv9/hwasan/dict_dynamic.archx
+        0xaaaaaaaf9bac <main+16>:	stp	x24, x23, [sp, #240]
+        0xaaaaaaaf9bb0 <main+20>:	stp	x22, x21, [sp, #256]
+        0xaaaaaaaf9bb4 <main+24>:	stp	x20, x19, [sp, #272]
+        0xaaaaaaaf9bb8 <main+28>:	adrp	x22, 0xaaaaaab0e000
+        0xaaaaaaaf9bbc <main+32>:	mov	x20, xzr
+        0xaaaaaaaf9bc0 <main+36>:	mov	x21, xzr
+     => 0xaaaaaaaf9bc4 <main+40>:	.inst	0xb2ec7ff6 ; undefined
+        0xaaaaaaaf9bc8 <main+44>:	mov	x29, xzr
+        0xaaaaaaaf9bcc <main+48>:	mov	x28, xzr
+        0xaaaaaaaf9bd0 <main+52>:	add	x22, x22, #0x200
+        0xaaaaaaaf9bd4 <main+56>:	b	0xaaaaaaaf9bf0 <main+84>
+        0xaaaaaaaf9bd8 <main+60>:	mov	x29, x24
+     #0  0x0000aaaaaaaf9bc4 in main ()
+     [Inferior 1 (process 4653) killed]
+STATUS: FAIL - 5 target(s) failed; 11 of 11 ran (56.9s)
+== AX-098 sanitizer profile: shadow-call-stack ==
+host: aarch64-linux
+archx: /home/runner/work/Archx-lang/Archx-lang/target/release/archx
+description: ShadowCallStack (AArch64): return addresses on a shadow stack in x18; Archx IR marks every function `shadowcallstack`. Compiler-rt has no runtime and Linux does not reserve x18, so execution requires the ci/sanitizers.py harness runtime (x18 init + x18-preserving libc call wrappers)
+flags: opt=-O1 compile=[-fsanitize=shadow-call-stack -ffixed-x18 -fno-omit-frame-pointer -g] link=[-fsanitize=shadow-call-stack -ffixed-x18] env=(none)
+cc: clang
+targets: 11; work: /tmp/archx-sanitizers-6x6vdyv9/shadow-call-stack
+SELFTEST: PASS - ShadowCallStack instrumentation is verified per target via x18 assembly scan
+== shadow-call-stack: examples/arrays.archx.lang ==
+   IR: `shadowcallstack` attribute on 17/17 definitions
+   SCS: 10 x18 save/restore instructions; wrapped 8 external symbols
+CLEAN: examples/arrays.archx.lang (exit 0, 0 findings (defines=17 marked=17 x18_instructions=10))
+== shadow-call-stack: examples/structs_regions.archx.lang ==
+   IR: `shadowcallstack` attribute on 16/16 definitions
+   SCS: 9 x18 save/restore instructions; wrapped 7 external symbols
+CLEAN: examples/structs_regions.archx.lang (exit 0, 0 findings (defines=16 marked=16 x18_instructions=9))
+== shadow-call-stack: examples/pythonic.archx.lang ==
+   IR: `shadowcallstack` attribute on 26/26 definitions
+   SCS: 14 x18 save/restore instructions; wrapped 12 external symbols
+CLEAN: examples/pythonic.archx.lang (exit 0, 0 findings (defines=26 marked=26 x18_instructions=14))
+== shadow-call-stack: examples/collections_dynamic.archx.lang ==
+   IR: `shadowcallstack` attribute on 108/108 definitions
+   SCS: 56 x18 save/restore instructions; wrapped 14 external symbols
+CLEAN: examples/collections_dynamic.archx.lang (exit 0, 0 findings (defines=108 marked=108 x18_instructions=56))
+== shadow-call-stack: examples/enums_matching.archx.lang ==
+   IR: `shadowcallstack` attribute on 23/23 definitions
+   SCS: 7 x18 save/restore instructions; wrapped 11 external symbols
+CLEAN: examples/enums_matching.archx.lang (exit 0, 0 findings (defines=23 marked=23 x18_instructions=7))
+== shadow-call-stack: examples/comparison/full_tour_pythonic.archx.lang ==
+   IR: `shadowcallstack` attribute on 133/133 definitions
+   SCS: 44 x18 save/restore instructions; wrapped 18 external symbols
+CLEAN: examples/comparison/full_tour_pythonic.archx.lang (exit 0, 0 findings (defines=133 marked=133 x18_instructions=44))
+== shadow-call-stack: examples/comparison/full_tour_speed.archx.lang ==
+   IR: `shadowcallstack` attribute on 72/72 definitions
+   SCS: 14 x18 save/restore instructions; wrapped 13 external symbols
+CLEAN: examples/comparison/full_tour_speed.archx.lang (exit 0, 0 findings (defines=72 marked=72 x18_instructions=14))
+== shadow-call-stack: benchmarks/composite.archx.lang ==
+   IR: `shadowcallstack` attribute on 17/17 definitions
+   SCS: 9 x18 save/restore instructions; wrapped 6 external symbols
+CLEAN: benchmarks/composite.archx.lang (exit 0, 0 findings (defines=17 marked=17 x18_instructions=9))
+== shadow-call-stack: benchmarks/nbody_float.archx.lang ==
+   IR: `shadowcallstack` attribute on 11/11 definitions
+   SCS: 9 x18 save/restore instructions; wrapped 6 external symbols
+CLEAN: benchmarks/nbody_float.archx.lang (exit 0, 0 findings (defines=11 marked=11 x18_instructions=9))
+== shadow-call-stack: benchmarks/dict_bench.archx.lang ==
+   IR: `shadowcallstack` attribute on 37/37 definitions
+   SCS: 16 x18 save/restore instructions; wrapped 11 external symbols
+CLEAN: benchmarks/dict_bench.archx.lang (exit 0, 0 findings (defines=37 marked=37 x18_instructions=16))
+== shadow-call-stack: benchmarks/dict_dynamic.archx.lang ==
+   IR: `shadowcallstack` attribute on 85/85 definitions
+   SCS: 39 x18 save/restore instructions; wrapped 11 external symbols
+CLEAN: benchmarks/dict_dynamic.archx.lang (exit 0, 0 findings (defines=85 marked=85 x18_instructions=39))
+SUMMARY: shadow-call-stack: 11/11 targets clean, 0 findings (4.9s)
+STATUS: CLEAN
+
+== sanitizer matrix summary ==
+  hwasan               fail
+  shadow-call-stack    clean
+harness exit code: 1
+--- staging stamp (integrator) ---
+total 204
+drwxr-xr-x 2 runner runner  4096 Dec 31 07:37 .
+drwxr-xr-x 5 runner runner  4096 Dec 31 07:36 ..
+-rw-r--r-- 1 runner runner   649 Dec 31 07:36 README.md
+-rw-r--r-- 1 runner runner  1478 Dec 31 07:36 asan_lsan.log
+-rw-r--r-- 1 runner runner  8597 Dec 31 07:36 benchmarks.log
+-rw-r--r-- 1 runner runner   157 Dec 31 07:37 build-arm64.log
+-rw-r--r-- 1 runner runner   157 Dec 31 07:36 build.log
+-rw-r--r-- 1 runner runner   639 Dec 31 07:36 cfi.log
+-rw-r--r-- 1 runner runner    52 Dec 31 07:36 compat-gate.log
+-rw-r--r-- 1 runner runner    61 Dec 31 07:36 compile-arrays.log
+-rw-r--r-- 1 runner runner    87 Dec 31 07:36 compile-collections_dynamic.log
+-rw-r--r-- 1 runner runner    77 Dec 31 07:36 compile-enums_matching.log
+-rw-r--r-- 1 runner runner    67 Dec 31 07:36 compile-functions.log
+-rw-r--r-- 1 runner runner    59 Dec 31 07:36 compile-hello.log
+-rw-r--r-- 1 runner runner    53 Dec 31 07:36 compile-if.log
+-rw-r--r-- 1 runner runner    59 Dec 31 07:36 compile-loops.log
+-rw-r--r-- 1 runner runner    65 Dec 31 07:36 compile-pythonic.log
+-rw-r--r-- 1 runner runner    79 Dec 31 07:36 compile-structs_regions.log
+-rw-r--r-- 1 runner runner   444 Dec 31 07:36 conformance.log
+-rw-r--r-- 1 runner runner   699 Dec 31 07:36 cross-targets.log
+-rw-r--r-- 1 runner runner  2349 Dec 31 07:36 examples.log
+-rw-r--r-- 1 runner runner   524 Dec 31 07:36 hardened-cross.log
+-rw-r--r-- 1 runner runner  8613 Dec 31 07:38 hwasan.log
+-rw-r--r-- 1 runner runner  1748 Dec 31 07:36 leakcheck.log
+-rw-r--r-- 1 runner runner   913 Dec 31 07:36 lto_ab.log
+-rw-r--r-- 1 runner runner   623 Dec 31 07:36 msan.log
+-rw-r--r-- 1 runner runner  1130 Dec 31 07:36 perf_gate.log
+-rw-r--r-- 1 runner runner    97 Dec 31 07:36 reproducibility.log
+-rw-r--r-- 1 runner runner   590 Dec 31 07:36 safe_stack.log
+-rw-r--r-- 1 runner runner 12832 Dec 31 07:38 sanitizers-arm64-run.log
+-rw-r--r-- 1 runner runner  6221 Dec 31 07:36 sanitizers-arm64.log
+-rw-r--r-- 1 runner runner  4074 Dec 31 07:38 shadow_call_stack.log
+-rw-r--r-- 1 runner runner 18361 Dec 31 07:36 test.log
+-rw-r--r-- 1 runner runner   694 Dec 31 07:36 toolchain-arm64.log
+-rw-r--r-- 1 runner runner   279 Dec 31 07:36 toolchain.log
+-rw-r--r-- 1 runner runner   542 Dec 31 07:36 tsan.log
+-rw-r--r-- 1 runner runner  2759 Dec 31 07:36 ubsan.log
+-rw-r--r-- 1 runner runner   107 Dec 31 07:36 verify_ir.log
+-rw-r--r-- 1 runner runner   166 Dec 31 07:36 warnings.log
