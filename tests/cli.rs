@@ -4609,6 +4609,29 @@ fn an_aliased_import_calls_the_defining_module_symbol() {
     );
 }
 
+
+/// Diagnostic for the Windows graft link failures (exit 1227, no linker
+/// detail): recursive file listing of the project dir, bounded.
+fn list_tree(dir: &Path) -> String {
+    fn walk(dir: &Path, depth: u32, out: &mut String) {
+        if depth > 5 || out.len() > 3000 {
+            return;
+        }
+        if let Ok(rd) = fs::read_dir(dir) {
+            for e in rd.flatten() {
+                let pth = e.path();
+                out.push_str(&format!("{} ({})\n", pth.display(), pth.is_dir()));
+                if pth.is_dir() {
+                    walk(&pth, depth + 1, out);
+                }
+            }
+        }
+    }
+    let mut s = String::new();
+    walk(dir, 0, &mut s);
+    s
+}
+
 #[test]
 fn imported_defaults_fill_at_the_call_site() {
     // `def f(a, b=3)` imported from another module: the default evaluates in the importer.
@@ -4633,12 +4656,14 @@ fn imported_defaults_fill_at_the_call_site() {
         .arg(dir.join("main.ax.lang"))
         .arg("-o")
         .arg(&bin)
+        .env("ARCHX_TRACE", "1")
         .output()
         .unwrap();
     assert!(
         out.status.success(),
-        "compile failed: {}",
-        String::from_utf8_lossy(&out.stderr)
+        "compile failed: {}\nfiles:\n{}",
+        String::from_utf8_lossy(&out.stderr),
+        list_tree(&dir)
     );
     let run = Command::new(&bin).output().unwrap();
     assert_eq!(
@@ -4852,12 +4877,14 @@ fn a_signature_type_is_grafted_without_being_imported_by_name() {
         .arg(dir.join("main.ax.lang"))
         .arg("-o")
         .arg(&bin)
+        .env("ARCHX_TRACE", "1")
         .output()
         .unwrap();
     assert!(
         out.status.success(),
-        "compile failed: {}",
-        String::from_utf8_lossy(&out.stderr)
+        "compile failed: {}\nfiles:\n{}",
+        String::from_utf8_lossy(&out.stderr),
+        list_tree(&dir)
     );
     let run = Command::new(&bin).output().unwrap();
     assert_eq!(
