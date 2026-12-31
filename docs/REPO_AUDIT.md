@@ -151,6 +151,13 @@ header as a `::notice::` annotation. The next run's `ci/logs/test.log` is the fi
 Linux `cargo test` record on this branch, and its step-14 failure (if any) will be attributable
 instead of invisible.
 
+**52923418697** (`e32b164`) closes the lane: the gate is green, `cargo test` runs on Linux, and the
+genuine committed `ci/logs/test.log` shows `lto_opt_ll_proves_cross_module_inlining` **ok** on
+`Ubuntu LLD 18.1.3` via the `--save-temps=precodegen` tier (its own trace line names the mechanism),
+all four `emit_opt_ir_*` tests ok on Linux/macOS/Windows, `lto_off_thin_and_full_binaries_agree` ok,
+and 161/162 CLI with `pgo_single_file_roundtrip` as the only Linux failure — so §3a's remaining Linux
+red is the PGO lane, not AX-035.
+
 These are **pre-existing Wave-2-era defects**, not regressions from the cleanup commit
 (the cleanup touched no compiler code; the YAML fix only let CI start). They are recorded
 in `IMPLEMENTATION_STATUS.md` §3a with repro test names. Fixing them (lld flag probing,

@@ -1028,3 +1028,19 @@ skip that mattered was not in the driver — it was in the record: a committed g
 a run that never compiled the test. Fixing the emit path without fixing the evidence chain would
 have left the next builder reading a lie.
 
+**Outcome of round 39 (run 52923418697, head `e32b164`).** The record fix worked and the lane closed
+on the same run: the gate is green, and the committed `ci/logs/test.log` — md5 `55e3a0db`, matching
+the provenance annotation the collector itself published — contains
+
+> `lto_opt_ll_proves_cross_module_inlining: emitted via lld \`--save-temps=precodegen\` (the lld 15..18 path)`
+> `test lto_opt_ll_proves_cross_module_inlining ... ok`
+
+on the pinned `Ubuntu LLD 18.1.3`. That single line answers the design question the lane started
+with: the capability probe took tier 2 exactly where the version assumption used to break, the
+artifact is textual IR in which the imported callee is gone, the binary it was linked from still
+prints `42`, and no driver temp survived the build. All four `emit_opt_ir_*` tests are green on
+Linux, macOS and Windows, `lto_off_thin_and_full_binaries_agree` stayed green, and the Linux CLI
+suite is 161/162 with `pgo_single_file_roundtrip` — the PGO lane's failure — as the only red. The
+lesson that generalises: the artifact a builder produces is the *evidence chain*, not the diff; a
+green line in a log nobody can attribute to a run is worth less than a red one that can be.
+
