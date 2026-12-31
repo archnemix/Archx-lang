@@ -487,8 +487,40 @@ fn main():
         let src = dir.join("region_result.archx.lang");
         fs::write(&src, source).unwrap();
         let ir = emit_ir(&src);
+        // ASan replay: heap errors in the clone/drop chain only show up at runtime.
+        let mut asan_report = String::from("(clang/ASan unavailable)");
+        if let Some(clang) = clang_program() {
+            let ll = dir.join("region_result.ll");
+            let obj = dir.join("region_result.o");
+            let exe = exe_path(&dir, "region_result_asan");
+            let _ = fs::write(&ll, &ir);
+            let steps: Vec<Vec<String>> = vec![
+                vec!["-O1".into(), "-g".into(), "-fsanitize=address".into(), "-fno-omit-frame-pointer".into(), "-Wno-override-module".into(), "-c".into(), ll.to_string_lossy().into(), "-o".into(), obj.to_string_lossy().into()],
+                vec!["-fsanitize=address".into(), obj.to_string_lossy().into(), "-o".into(), exe.to_string_lossy().into()],
+            ];
+            let mut ok = true;
+            for step in &steps {
+                match Command::new(&clang).args(step).output() {
+                    Ok(o) if o.status.success() => {}
+                    Ok(o) => { ok = false; asan_report = format!("step failed:\n{}", String::from_utf8_lossy(&o.stderr)); break; }
+                    Err(e) => { ok = false; asan_report = format!("spawn failed: {e}"); break; }
+                }
+            }
+            if ok {
+                let run = Command::new(&exe)
+                    .env("ASAN_OPTIONS", "detect_leaks=0:halt_on_error=1")
+                    .output()
+                    .unwrap();
+                asan_report = format!(
+                    "exit={:?}\nstdout: {}\nstderr:\n{}",
+                    run.status.code(),
+                    String::from_utf8_lossy(&run.stdout),
+                    String::from_utf8_lossy(&run.stderr)
+                );
+            }
+        }
         let _ = fs::remove_dir_all(&dir);
-        panic!("stdout garbled: {stdout:?}\n--- IR ---\n{ir}");
+        panic!("stdout garbled: {stdout:?}\n--- ASAN ---\n{asan_report}\n--- IR ---\n{ir}");
     }
 }
 
