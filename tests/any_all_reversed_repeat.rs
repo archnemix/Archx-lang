@@ -136,21 +136,44 @@ print(ss, tt)
 }
 
 #[test]
-fn list_repeat_runtime_negative_count_is_empty() {
+fn list_repeat_runtime_negative_count_traps() {
     if !has_clang() {
         eprintln!("skipping: no clang");
         return;
     }
     // A non-constant negative count reaches the runtime repeat guard (a literal
     // negative count is rejected earlier by the constant ArrayRepeat check E0601).
-    let got = run_source(
-        "neg_repeat",
+    // Native traps on invalid array sizes; compat reports a catchable ValueError.
+    let dir = temp_dir("neg_repeat");
+    let src = dir.join("neg_repeat.archx.lang");
+    fs::write(
+        &src,
         r"# archx: dialect=native, version=1
 def neg() -> int:
     return -3
 
-print([0] * neg(), [] * neg(), [1, 2] * 2)
+print([0] * neg())
 ",
+    )
+    .unwrap();
+    let exe = exe_path(&dir, "neg_repeat");
+    let build = Command::new(archx())
+        .arg(&src)
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "archx failed to build neg_repeat:\n{}",
+        String::from_utf8_lossy(&build.stderr)
     );
-    assert_eq!(got, "[] [] [1, 2, 1, 2]\n");
+    let out = Command::new(&exe).current_dir(&dir).output().unwrap();
+    assert_eq!(out.status.code(), Some(101), "expected native trap");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("invalid array/step size"),
+        "unexpected stderr: {stderr}"
+    );
+    let _ = fs::remove_dir_all(&dir);
 }
