@@ -215,33 +215,46 @@ fn taskctl_cli_lifecycle_and_error_paths() {
     let out = run(&p, &["--file", "tasks.db", "bogus"], None);
     assert_eq!(out.status.code(), Some(2));
     assert_eq!(norm(&out.stderr), "taskctl: unknown command `bogus`\n");
-    // DIAGNOSTIC PROBE (run 52990847434): peel ingredients from main()'s
-    // catch-print-return-exit tail around the --file-no-value crash.
+    // DIAGNOSTIC PROBE (run 52995279330): all minimal catch-print-exit
+    // variants pass; taskctl segfaults (SIGSEGV) after the print. Escalate
+    // toward the real shape: argv loop + split_global_options callee.
     let probe_report: String = {
         let head = "from std.sys import argv, exit\nfrom std.io import stderr\n";
-        let defs = concat!(
-            "def boom() -> None:\n    raise ValueError(\"missing value after --file\")\n\n",
-            "def main() -> int:\n    try:\n        boom()\n        return 0\n",
-            "    except ValueError as e:\n"
+        let split_fn = concat!(
+            "def split_global_options(args: list[str]) -> tuple[str, list[str]]:\n",
+            "    path = \"tasks.db\"\n    rest: list[str] = []\n    i = 0\n",
+            "    while i < len(args):\n        a = args[i]\n",
+            "        if a == \"--file\":\n            if i + 1 >= len(args):\n",
+            "                raise ValueError(\"missing value after --file\")\n",
+            "            path = args[i + 1]\n            i += 2\n",
+            "        else:\n            rest.append(a)\n            i += 1\n",
+            "    return path, rest\n\n"
+        );
+        let main_pre = concat!(
+            "def main() -> int:\n    raw = argv()\n    args: list[str] = []\n",
+            "    for i, a in enumerate(raw):\n        if i > 0:\n            args.append(a)\n",
+            "    try:\n        path, rest = split_global_options(args)\n",
+            "        return 0\n    except ValueError as e:\n",
+            "        print(f\"taskctl: {e}\", file=stderr())\n        return 2\n\n"
         );
         let exit_tail = concat!(
-            "\nif __name__ == \"__main__\":\n    code = main()\n",
+            "if __name__ == \"__main__\":\n    code = main()\n",
             "    if code != 0:\n        exit(code)\n"
         );
-        let plain_tail = "\nif __name__ == \"__main__\":\n    main()\n";
-        let f_stderr = "        print(f\"taskctl: {e}\", file=stderr())\n";
-        let mk = |handler: &str, tail: &str| format!("{defs}{handler}        return 2\n{tail}");
+        let with_args = |argvline: &str| {
+            format!("{split_fn}{main_pre}{exit_tail}")
+                .replace("raw = argv()", argvline)
+        };
+        let boom_main = concat!(
+            "def boom() -> None:\n    raise ValueError(\"missing value after --file\")\n\n",
+            "def main() -> int:\n    try:\n        boom()\n        return 0\n",
+            "    except ValueError as e:\n        print(f\"taskctl: {e}\", file=stderr())\n",
+            "        return 2\n\n"
+        );
         let variants: Vec<(&str, String)> = vec![
-            ("full", mk(f_stderr, exit_tail)),
-            (
-                "plain-print",
-                mk("        print(\"taskctl: x\", file=stderr())\n", exit_tail),
-            ),
-            ("no-exit", mk(f_stderr, plain_tail)),
-            (
-                "stdout",
-                mk("        print(f\"taskctl: {e}\")\n", exit_tail),
-            ),
+            ("boom-minimal", format!("{boom_main}{exit_tail}")),
+            ("argv+split", with_args("raw = argv()")),
+            ("split-noargv", with_args("raw = [\"probe\", \"--file\"]")),
         ];
         let mut report = String::new();
         for (name, body) in variants {
@@ -264,7 +277,10 @@ fn taskctl_cli_lifecycle_and_error_paths() {
                 report.push_str(&format!("{name}: BUILD FAILED {se}\n"));
                 continue;
             }
-            let out = Command::new(&exe).output().unwrap();
+            let out = Command::new(&exe)
+                .args(["--file"])
+                .output()
+                .unwrap();
             let so = String::from_utf8_lossy(&out.stdout).to_string();
             let se = String::from_utf8_lossy(&out.stderr).to_string();
             report.push_str(&format!(
