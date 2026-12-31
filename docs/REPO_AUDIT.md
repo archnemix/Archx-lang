@@ -156,7 +156,11 @@ genuine committed `ci/logs/test.log` shows `lto_opt_ll_proves_cross_module_inlin
 `Ubuntu LLD 18.1.3` via the `--save-temps=precodegen` tier (its own trace line names the mechanism),
 all four `emit_opt_ir_*` tests ok on Linux/macOS/Windows, `lto_off_thin_and_full_binaries_agree` ok,
 and 161/162 CLI with `pgo_single_file_roundtrip` as the only Linux failure — so §3a's remaining Linux
-red is the PGO lane, not AX-035.
+red is the PGO lane, not AX-035. **52925340612** and **52926480186**
+repeated the same Linux result (`161 passed; 1 failed`, `pgo_single_file_roundtrip`) and made the
+record self-proving: the collector's notice md5 for `ci/logs/test.log` equals the md5 of the file in
+the commit that follows, and `ci/out/lto-ab.txt` was refreshed on the same run after `Build release`
+moved above the test step and the A/B step became `if: always()` (that record now shows 2.15x for `crossmod`, the cross-module case LTO exists for, and ~1.00x for the single-module suites).
 
 These are **pre-existing Wave-2-era defects**, not regressions from the cleanup commit
 (the cleanup touched no compiler code; the YAML fix only let CI start). They are recorded

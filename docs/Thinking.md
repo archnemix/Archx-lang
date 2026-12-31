@@ -1056,3 +1056,23 @@ not pass, which is a different kind of misleading, and unblocking them is the PG
 workflow's. That is the boundary I applied — refresh records that are pure measurements, keep gates
 conditional.
 
+**Closing the chain (runs 52925340612, 52926480186).** Two things had to hold before I could call the
+lane verified rather than merely green-on-paper. First, reproducibility: the second consecutive run
+produced the same Linux result — 152 unit, CLI 161 passed / 1 failed (`pgo_single_file_roundtrip`),
+`lto_opt_ll_proves_cross_module_inlining` emitted via the `--save-temps=precodegen` tier — which also
+confirmed the collector fix, because a clobbering copy would have reverted `test.log` to the previous
+run's content instead of advancing its md5. Second, attributability: run 52926480186's notice reported
+`test.log[5c03fc89]`, and the file in the commit that run produced has that md5, so the log in the tree
+provably belongs to the run that is cited for it — the property whose absence created the stale
+passing line this whole detour was about.
+
+**Where I stopped.** `ci/out/lto-ab.txt` was still describing the tree at `680f2bc`, because the step
+that writes it sat below `cargo test`, and this branch's PGO failure has kept that step red for every
+run on the branch. I moved `Build release` above the test step and made the A/B record `if: always()`:
+a measurement has no reason to be conditional on someone else's red test, and `ci/lto_ab.sh` exits 1
+when its compiler is missing, so it cannot degrade into a silent skip. I did *not* un-gate the
+verifying steps — reproducibility, ASan/LSan, sanitizer matrix, benchmarks, verify-IR, perf gate — because
+reporting that a tree passed its leak or reproducibility checks when its test suite is red would be
+its own misleading record, and the honest fix for them is the PGO lane landing. The distinction I used
+is measurement versus verification: refresh records, keep gates.
+

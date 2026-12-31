@@ -129,6 +129,10 @@ CPython 3.11/3.12/3.13 (117/139, §4).
   mechanism. This is also the first run whose `ci/logs/test.log` is genuine: the collector's notice
   published `test.log[55e3a0db] warnings.log[a48d2db6] emit_lines=6`, and the committed file's md5 is
   that value, so the AArch64 overwrite is gone.
+- **52925340612** (`b79a17b`) repeated it and **52926480186** (`5c47975`, `Build release` moved above
+  the test step + `if: always()` on the A/B record) closed the last gap: `ci/out/lto-ab.txt` is now
+  current (`date: 2026-12-31T07:53:07Z`): the six single-module suites land at 0.98x-1.02x thin-vs-off — honestly no gain, one module is already whole-program to clang — while `crossmod` (50M calls of `util.score` across a module boundary) measures **2.15x** (84 ms -> 39 ms), which is the effect AX-035 exists to deliver. The collector's notice md5 `test.log[5c03fc89]` also equals the md5 of the file in the resulting commit — the record chain is verifiable from outside the Actions UI, which is what makes
+  the green line above citable at all.
 - Stale-record warning: `ci/logs/test.log` and `ci/test-history/v0.9.1/linux-test.log` up to and
   including `e9e0e5b` advertise `lto_opt_ll_proves_cross_module_inlining ... ok` for runs whose test
   step never ran (the file was the checked-out copy re-uploaded by a leg, then re-clobbered by the
