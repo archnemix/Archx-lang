@@ -432,13 +432,13 @@ jobs:
           # The harness writes straight into the repo-bound log (no pipe): a stale checkout copy
           # must never masquerade as this run's output, and the exit code is recorded in the file.
           mkdir -p ci/logs
-          rm -f ci/logs/sanitizers-arm64.log
+          rm -f ci/logs/sanitizers-arm64-run.log
           set +e
           python3 -u ci/sanitizers.py --archx ./target/release/archx \
-            --profiles hwasan,shadow-call-stack > ci/logs/sanitizers-arm64.log 2>&1
+            --profiles hwasan,shadow-call-stack > ci/logs/sanitizers-arm64-run.log 2>&1
           rc=$?
-          echo "harness exit code: $rc" >> ci/logs/sanitizers-arm64.log
-          cat ci/logs/sanitizers-arm64.log
+          echo "harness exit code: $rc" >> ci/logs/sanitizers-arm64-run.log
+          cat ci/logs/sanitizers-arm64-run.log
           exit "$rc"
 
       # Integrator (B4 follow-up): stamp the log with its own staging listing so that if this
@@ -447,7 +447,7 @@ jobs:
       - name: Stamp sanitizer log for persistence check
         if: always()
         run: |
-          { echo "--- staging stamp (integrator) ---"; ls -la ci/logs/ 2>&1; } >> ci/logs/sanitizers-arm64.log 2>/dev/null || true
+          { echo "--- staging stamp (integrator) ---"; ls -la ci/logs/ 2>&1; } >> ci/logs/sanitizers-arm64-run.log 2>/dev/null || true
 
       - name: Stage AArch64 sanitizer logs
         if: always()

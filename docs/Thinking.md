@@ -817,3 +817,26 @@ triples verified.
 **Open.** The gdb diagnosis for the HWASan SIGILL did not reach `ci/logs` in run 52912162725:
 the `ci-sanitizers-arm64` artifact was not copied (`toolchain-arm64.log` unchanged). The profile
 stays FAIL (honest) until that evidence is in-repo and the faulting site is fixed.
+
+## Round 43 — Builder integrations B1/B3/B4 verified; HWASan log-transfer bug isolated
+
+B1 (AX-090 PGO test fix), B3 (AX-060 iterative elif + worker thread) and B4
+(AX-098 gdb diagnosis + AX-046 cross-targets) were integrated onto the
+integrator branch from their stated bases and independently re-verified there:
+run 52922473646 (`pgo_single_file_roundtrip ... ok` on macOS), run 52923034559
+(`any_10k_fuzz_matches_cpython ... ok` and the deep-chain regression ok on
+Windows + macOS), run 52924002286 (`cross-targets` job SUCCESS; conformance
+green throughout). Remaining red is exactly the recorded pre-existing set:
+HWASan SIGILL (unrootcaused), two Windows graft-link failures unmasked by B3
+(clang exit 1227, bisect-proven pre-existing), one macOS entrypoint failure
+(AX-067 area), and LTO/lld (B2's item, no handoff yet).
+
+One new diagnosed-but-unfixed transfer bug: the arm64 sanitizer job's combined
+log does not reach the repo faithfully. In run 52924002286 the stamp and upload
+steps both succeeded, yet the committed `ci/logs/sanitizers-arm64.log` is
+old-format (no `(killed by SIGILL)`, no stamp trailer) — i.e. what the save job
+copied was not what the job produced. Prime suspect: filename collision with
+the stale committed copy carried by the ci-linux artifact's `ci/logs/*` copy in
+save-ci-records. The combined log now writes to the collision-proof
+`sanitizers-arm64-run.log`; its landing (or not) on the next run decides the
+theory. HWASan's gdb evidence is blocked on this until then.
