@@ -910,7 +910,7 @@ jobs:
           mkdir -p ci/logs ci/out "$VDIR"
 
           if [ -d /tmp/ci-collected/ci-linux ]; then
-# B2: search by directory component instead of assuming an artifact-internal prefix —
+            # B2: search by directory component instead of assuming an artifact-internal prefix —
             # multi-path upload resolution made the old `ci-linux/logs/` + `ci-linux/ci/logs/`
             # assumptions unreliable (Linux logs silently never landed here).
             # Integrator (Round 45): arm64-owned names excluded — this artifact carries stale
