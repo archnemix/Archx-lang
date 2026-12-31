@@ -960,3 +960,29 @@ sufficient, the Linux leg reaches `cargo test` and prints the emit mechanism; if
 names the lint. The alternative that was rejected first — silencing clippy (`-A clippy::all`) or
 dropping `-D warnings` — turns a defect into a policy, which is precisely what AX-004 exists to
 prevent.
+
+**Round 38 confirmed, not guessed.** The reworked gate answered the question in the same run: clippy
+exited 101 at `src/toolchain.rs:1210` with **`clippy::items_after_test_module`** (`error: items after
+a test module`) and the job still ran `cargo test`, published the diagnostic as check annotations
+(`gh api repos/archnemix/Archx-lang/check-runs/163828112655/annotations`), and went red at the end —
+the exact behaviour the reorder was for. The lint is positional, so the fix is to move the module to
+the end of the file rather than silence it: the tree's convention (21 files, every one of them) is
+that `#[cfg(test)] mod tests` is the last item, and `toolchain.rs` had four `pub(super)` functions
+after mine because the pre-existing `run_compiled_output`/`write_exclusive_temp_ir`/`find_clang`/
+`clang_uses_msvc_target` block sits at the bottom. A file-local `#[allow]` would have kept the tree
+inconsistent for a lint the whole repo otherwise respects. The other four rewrites in 2cc7c71 were
+precautionary and unneeded — they stay because they match existing idioms, not because clippy asked.
+
+**The collector taught the harder lesson: a copy rule you cannot see failing is not a copy rule.**
+Run 52917089878 landed a flattened `ci/out/report.json` (matching `-path '*/out/*'`) but did *not*
+refresh `ci/logs/test.log` (matching `-path '*/logs/*'`) — so the artifact's internal layout has an
+`out` component without a `logs` component, which none of my three hypotheses predicted, and the
+only reason I know that is that one file appeared. Guessing an artifact prefix is precisely the
+failure mode being fixed, so the copy now matches Linux logs by file name (`-name '*.log'`) — the
+spelling the AArch64 branch of the same step has used successfully for every run — and the step
+publishes what it found (`::notice::` with the collected paths and the resulting `test.log` md5),
+because a record that cannot be verified is a record that will be cited wrongly. Two more guards
+from the same evidence: the flatten excludes `conformance*`, since the stray `ci/out/report.json` is
+the `conformance-matrix` report's twin and AX-115's self-poisoning bug was caused by exactly that
+kind of duplication; and the gate/verdict steps default to *failure* when no verdict was recorded,
+so a skipped gate can never read as a pass.

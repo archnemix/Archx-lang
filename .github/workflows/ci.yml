@@ -909,22 +909,41 @@ jobs:
           VDIR="ci/test-history/v${VERSION}"
           mkdir -p ci/logs ci/out "$VDIR"
 
+          # Layout of every downloaded artifact, published as an annotation. Run 52917089878 showed
+          # the `*/out/*` copy land a file while the `*/logs/*` copy changed nothing, and neither the
+          # job log nor the artifact zip is readable from outside the Actions UI, so the copy rules
+          # have to carry their own evidence.
+          python3 - <<'PY'
+          import subprocess
+
+          found = subprocess.run(
+              ["find", "/tmp/ci-collected", "-type", "f"], capture_output=True, text=True
+          ).stdout.splitlines()
+          rel = [p.replace("/tmp/ci-collected/", "") for p in found]
+          msg = f"{len(found)} collected files; sample: " + " | ".join(rel[:30])
+          msg = msg.replace("%", "%25").replace("#", "%23").replace("\n", "%0A")
+          print(f"::notice::{msg[:6000]}")
+          PY
+
           if [ -d /tmp/ci-collected/ci-linux ]; then
-            # B2: search by directory component instead of assuming an artifact-internal prefix —
-            # multi-path upload resolution made the old `ci-linux/logs/` + `ci-linux/ci/logs/`
-            # assumptions unreliable (Linux logs silently never landed here).
-            # Integrator (Round 45): arm64-owned names excluded — this artifact carries stale
-            # checkout copies of them; they must only come from ci-sanitizers-arm64.
-            find /tmp/ci-collected/ci-linux -type f -path '*/logs/*' -name '*.log' \
+            # Match by file name, the way the AArch64 artifact's copies (which do land every run)
+            # already do — layout-independent (B2). Arm64-owned names are excluded
+            # (Round 45): this artifact carries stale checkout copies of them, and they
+            # must only come from ci-sanitizers-arm64.
+            find /tmp/ci-collected/ci-linux -type f -name '*.log' \
               ! -name 'hwasan.log' ! -name 'shadow_call_stack.log' \
               ! -name 'sanitizers-arm64*.log' ! -name 'toolchain-arm64.log' ! -name 'build-arm64.log' \
               -exec cp {} ci/logs/ \; 2>/dev/null || true
-            # `-runtime-corpus`: `cargo test` regenerates one IR module per runtime subsystem there
-            # and it is gitignored; a flattened copy would commit dozens of generated files.
-            find /tmp/ci-collected/ci-linux -type f -path '*/out/*' -not -path '*runtime-corpus*' \
+            # `runtime-corpus` is generated IR (gitignored) and `conformance*` keeps its own
+            # subdirectory: flattening those into ci/out/ would commit duplicates.
+            find /tmp/ci-collected/ci-linux -type f -path '*/out/*' \
+              -not -path '*runtime-corpus*' -not -path '*conformance*' \
               \( -name '*.txt' -o -name '*.ll' -o -name '*.md' -o -name '*.json' -o -name '*.csv' \) \
               -exec cp {} ci/out/ \; 2>/dev/null || true
             cp ci/logs/test.log "$VDIR/linux-test.log" 2>/dev/null || true
+            echo "::notice::post-copy test.log=$(md5sum ci/logs/test.log | cut -c1-8) \
+            warnings.log=$(md5sum ci/logs/warnings.log | cut -c1-8) \
+            emit_tests=$(grep -c emit_opt_ir ci/logs/test.log)"
           fi
           # AX-098: AArch64 HWASan + ShadowCallStack logs (hwasan.log, shadow_call_stack.log,
           # sanitizers-arm64.log, toolchain-arm64.log, build-arm64.log).

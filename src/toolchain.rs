@@ -1206,50 +1206,6 @@ pub(super) fn write_opt_ll(
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn llvm_bin_dir_is_the_sibling_of_the_resource_dir() {
-        // Debian/Ubuntu layout: the resource dir is <llvm>/lib/clang/<version>.
-        assert_eq!(
-            resource_dir_to_bin_dir(Path::new("/usr/lib/llvm-18/lib/clang/18")),
-            Some(PathBuf::from("/usr/lib/llvm-18/bin"))
-        );
-        // A macOS/Xcode-style layout resolves the same way.
-        assert_eq!(
-            resource_dir_to_bin_dir(Path::new(
-                "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/clang/16"
-            )),
-            Some(PathBuf::from(
-                "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin"
-            ))
-        );
-        // A path too short to have a `<llvm>` level yields no candidate rather than `/bin`.
-        assert_eq!(resource_dir_to_bin_dir(Path::new("clang/18")), None);
-    }
-
-    #[test]
-    fn precodegen_temp_names_are_recognised() {
-        // lld's stage file: <output> + "." + <task> + ".5.precodegen.bc".
-        assert!(is_precodegen_temp("post-lto.bin.0.5.precodegen.bc"));
-        // The other stages and the finished object must never be picked up.
-        assert!(!is_precodegen_temp("post-lto.bin.0.2.internalize.bc"));
-        assert!(!is_precodegen_temp("post-lto.bin.0.4.opt.bc"));
-        assert!(!is_precodegen_temp("post-lto.bin"));
-        assert!(!is_precodegen_temp("precodegen.bc"));
-    }
-
-    #[test]
-    fn missing_temp_directory_yields_no_temps() {
-        // The `--save-temps` probe reads a directory the linker may not have created; that is an
-        // empty result (then an honest diagnostic), never a panic.
-        let absent = env::temp_dir().join("archx-test-no-such-ltoemit-dir");
-        assert!(precodegen_temps(&absent).is_empty());
-    }
-}
-
 /// Runs a freshly compiled binary (`--run`), forwarding any program arguments after `--`.
 pub(super) fn run_compiled_output(
     input: &Path,
@@ -1356,3 +1312,46 @@ pub(super) fn clang_uses_msvc_target(clang: &Path) -> bool {
         .unwrap_or(false)
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn llvm_bin_dir_is_the_sibling_of_the_resource_dir() {
+        // Debian/Ubuntu layout: the resource dir is <llvm>/lib/clang/<version>.
+        assert_eq!(
+            resource_dir_to_bin_dir(Path::new("/usr/lib/llvm-18/lib/clang/18")),
+            Some(PathBuf::from("/usr/lib/llvm-18/bin"))
+        );
+        // A macOS/Xcode-style layout resolves the same way.
+        assert_eq!(
+            resource_dir_to_bin_dir(Path::new(
+                "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/clang/16"
+            )),
+            Some(PathBuf::from(
+                "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin"
+            ))
+        );
+        // A path too short to have a `<llvm>` level yields no candidate rather than `/bin`.
+        assert_eq!(resource_dir_to_bin_dir(Path::new("clang/18")), None);
+    }
+
+    #[test]
+    fn precodegen_temp_names_are_recognised() {
+        // lld's stage file: <output> + "." + <task> + ".5.precodegen.bc".
+        assert!(is_precodegen_temp("post-lto.bin.0.5.precodegen.bc"));
+        // The other stages and the finished object must never be picked up.
+        assert!(!is_precodegen_temp("post-lto.bin.0.2.internalize.bc"));
+        assert!(!is_precodegen_temp("post-lto.bin.0.4.opt.bc"));
+        assert!(!is_precodegen_temp("post-lto.bin"));
+        assert!(!is_precodegen_temp("precodegen.bc"));
+    }
+
+    #[test]
+    fn missing_temp_directory_yields_no_temps() {
+        // The `--save-temps` probe reads a directory the linker may not have created; that is an
+        // empty result (then an honest diagnostic), never a panic.
+        let absent = env::temp_dir().join("archx-test-no-such-ltoemit-dir");
+        assert!(precodegen_temps(&absent).is_empty());
+    }
+}

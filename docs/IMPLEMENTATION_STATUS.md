@@ -91,14 +91,33 @@ CPython 3.11/3.12/3.13 (117/139, §4).
   steps above it (including AX-004) passed, which is what proves the warning failure below is new.
 - **52913344256** (`db249a5`, the driver/test fix): `conformance-python` ×3, `conformance-report`
   and `save-ci-records` passed. `build-and-test` failed at the AX-004 gate (step 12 of 29) and so
-  skipped `cargo test` — no Linux LTO evidence yet, and the exact lint is still unknown because
-  neither the runner log nor the artifact log host is reachable from the sandbox (`EOF`) and the
-  ci-linux artifact was never collected (both fixed above). The macOS leg *did* compile and run the
-  new tests: 152 unit and `emit_opt_ir_requires_full_lto`,
+  skipped `cargo test` — no Linux LTO evidence at all. The macOS leg *did* compile and run the new
+  tests: 152 unit and `emit_opt_ir_requires_full_lto`,
   `emit_opt_ir_reports_both_lld_emit_paths_when_the_linker_refuses`,
   `emit_opt_ir_fails_explicitly_without_lld` all `ok`; its only CLI failure is the pre-existing
   `pgo_single_file_roundtrip`. The Windows leg's warning gate was clean too and failed on the
   pre-existing `any_10k_fuzz_matches_cpython` stack overflow.
+- Because rustc `-D warnings` passed on both other legs with the same toolchain (1.101.0) and the
+  same sources, the Linux failure had to be **clippy-only** — and that was confirmed rather than
+  guessed. **52917089878** (`2cc7c71`, the CI-rework commit): the gate step recorded its verdict
+  instead of aborting, `cargo test` therefore executed on Linux for the first time on this branch,
+  and the check annotations published the message — `error: items after a test module` at
+  `src/toolchain.rs:1210`, lint `clippy::items_after_test_module`: the new `#[cfg(test)] mod tests`
+  was not the file's last item (`run_compiled_output`, `write_exclusive_temp_ir`, `find_clang` and
+  `clang_uses_msvc_target` followed it). Fixed by moving the module to the end of the file; the
+  other `2cc7c71` rewrites (let-else, no shared trailing match arm, lookup table instead of an
+  if-chain, `filter_map(|e| e.path())`) were precautionary and stay because they match the tree's
+  existing idioms.
+- That run's residual gap: its step 14 (`cargo test`) exited 101, and *which* Linux test failed is
+  still unknown — the collector's copy rules missed the `ci-linux` artifact layout a second time
+  (only a flattened `ci/out/report.json` arrived, and `ci/logs/test.log` was unchanged), so no
+  Linux log exists. The collector now matches Linux logs by file name the way the AArch64 copies
+  (which do land every run) already do, excludes `conformance*` from flattening, and publishes what
+  it found as annotations; the next run's `ci/logs/test.log` is the first genuine Linux record on
+  this branch.
+- Stale-record warning: `ci/logs/test.log` and `ci/test-history/v0.9.1/linux-test.log` up to and
+  including `e9e0e5b` advertise `lto_opt_ll_proves_cross_module_inlining ... ok` for runs whose test
+  step never ran. Do not cite them as evidence.
 - Since rustc `-D warnings` passed on both other legs with the same toolchain (1.101.0) and the
   same sources, the Linux failure is a **clippy-only** diagnostic. The new code was therefore
   rewritten onto idioms the tree already uses (`let-else` instead of

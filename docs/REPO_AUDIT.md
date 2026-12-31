@@ -135,6 +135,17 @@ committed `ci/logs/*.log` disagreed with the runs named above. Both are in
 clean `-D warnings` build and ran the new `emit_opt_ir_*` tests green, leaving only the pre-existing
 `pgo_single_file_roundtrip` (macOS) and `any_10k_fuzz_matches_cpython` (Windows) failures.
 
+**52917089878** (`2cc7c71`) proved the reworked gate: clippy failed, the step recorded the verdict
+and still let `cargo test` run, and the check annotations carried the message — `error: items after
+a test module --> src/toolchain.rs:1210`, lint `clippy::items_after_test_module`, the one shape in
+the new code that nothing else in the tree uses (a `#[cfg(test)] mod tests` before four more
+functions). Fixed by moving the module to the end of `src/toolchain.rs`. That run also showed the
+collector missing the `ci-linux` layout a second time (only a flattened `ci/out/report.json` landed;
+`ci/logs/test.log` unchanged), so Linux logs are now copied by file name — like the AArch64 copies
+that do land — and the collector annotates what it found. The next run's `ci/logs/test.log` is the
+first genuine Linux `cargo test` record on this branch, and its step-14 failure (if any) will be
+attributable instead of invisible.
+
 These are **pre-existing Wave-2-era defects**, not regressions from the cleanup commit
 (the cleanup touched no compiler code; the YAML fix only let CI start). They are recorded
 in `IMPLEMENTATION_STATUS.md` §3a with repro test names. Fixing them (lld flag probing,
