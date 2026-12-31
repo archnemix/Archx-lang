@@ -861,3 +861,31 @@ same fully-instrumented binary runs on any AArch64 host. Rejected:
 UNAVAILABLE (fake skip; TBI mode needs no MTE), and accepting the SIGILLs.
 Effect on the code: one flag in a sanitizer-profile table; no compiler,
 runtime, or dialect change. Verification is the arm64 CI job itself.
+
+## Round 45 — AX-098 closed: hwasan-globals=0 + the stale-copy transfer bug
+
+Two stacked bugs kept HWASan red. The visible one is Round 44's: clang 18
+emits SUBG (MTE tag arithmetic) for HWASan tagged globals, SIGILL on the
+non-MTE runner. `-march=armv8-a` did not stop it (run 52928658039, identical
+0xb2e77fe0 with the flag present — the driver/pass emission is not march-gated);
+`-mllvm -hwasan-globals=0` did (run 52930792719: job SUCCESS, self-test PASS,
+11/11 clean). Trade-off stated plainly: tagged globals are no longer checked;
+heap/stack/UAF detection is unaffected (the planted-UAF self-test proves it).
+
+The hidden bug took longer: fresh arm64 logs existed in the job workspace and
+in the artifact (proof listings + md5s in ci/logs/zz-save-debug.log), yet the
+repo kept stale copies. Root cause: the ci-cross-targets job uploaded
+ci/logs/** wholesale — including stale checkout copies of hwasan.log and
+sanitizers-arm64-run.log — and save-ci-records' wholesale find-copy from that
+artifact ran after the sanitizers copy, overwriting fresh files with stale
+ones. Brand-new filenames (zz-*) were immune, which is why the probes landed
+while real logs didn't. Fixed structurally, not by ordering tricks: per-job
+allowlist uploads (cross-targets ships only its two logs) and allowlist copies
+in save-ci-records (sanitizers-owned names excluded from the ci-linux copy;
+cross copy restricted to its own two logs; rm-before-copy for arm64-owned
+destinations). md5s now match artifact vs landed every run.
+
+Effect on the code: one pass option in the HWASan sanitizer profile
+(src/sanitizer.rs) and the CI log plumbing (.github/workflows/ci.yml). No
+compiler, runtime, or dialect change. AX-098's remaining note is the recorded
+trade-off above, revisit if clang learns non-MTE tagged-globals codegen.

@@ -155,19 +155,19 @@ impl Sanitizer {
                 opt_level: "-O1",
                 compile_flags: &[
                     "-fsanitize=hwaddress",
-                    // Pin the baseline ISA: clang's generic AArch64 enables FEAT_MTE, and
-                    // HWASan then tags global addresses with SUBG/ADDG instructions. Those
-                    // decode as UNDEF (SIGILL) on any CPU without MTE — proven by gdb in CI
-                    // run 52924616961 (`.inst 0xb2e77fe0`, a SUBG, at a printf call site in
-                    // 5 of 11 targets; same signature as google/sanitizers#1241 on Pi 4).
-                    // armv8-a selects the MOVK-based tagged-globals sequence instead, so
-                    // the same fully-instrumented binary runs on MTE and non-MTE hosts.
+                    // Pin the baseline ISA (defence in depth; see below): clang's generic
+                    // AArch64 enables FEAT_MTE, and HWASan tags global addresses with
+                    // SUBG/ADDG instructions that decode as UNDEF (SIGILL) on any CPU
+                    // without MTE — gdb-proven in CI run 52924616961 (`.inst 0xb2e77fe0`
+                    // at a printf call site in 5 of 11 targets; same signature as
+                    // google/sanitizers#1241 on Pi 4).
                     "-march=armv8-a",
-                    // ...but -march alone does not stop clang 18's driver/HWASan pass from
-                    // emitting SUBG for tagged globals on AArch64 (CI run 52928658039: same
-                    // 0xb2e77fe0 SIGILL with the flag present). Disabling globals tagging
-                    // removes the emission site; heap/stack instrumentation is unaffected.
-                    // Trade-off recorded: HWASan stops checking tagged globals (AX-098).
+                    // -march alone does NOT stop clang 18 emitting SUBG for tagged globals
+                    // (run 52928658039: identical SIGILL with the flag present). Disabling
+                    // globals tagging (-hwasan-globals=0) removes the emission site;
+                    // heap/stack instrumentation is unaffected — the planted-UAF self-test
+                    // still catches. Trade-off: HWASan no longer checks tagged globals.
+                    // Verified green: run 52930792719, 11/11 targets clean (AX-098).
                     "-mllvm",
                     "-hwasan-globals=0",
                     "-fno-omit-frame-pointer",

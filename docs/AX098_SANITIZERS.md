@@ -330,3 +330,17 @@ Without +mte the backend uses the MOVK tagged-globals sequence; instrumentation
 coverage is unchanged. Fallback if SIGILL persists: `-mllvm -hwasan-globals=false`.
 Verification: the next `sanitizers-arm64` CI job (expect 11/11 targets to run to
 completion instead of 5 SIGILL deaths).
+
+## Resolution (integrator, 2026-12-31; run 52930792719 — job SUCCESS)
+
+`-march=armv8-a` alone did not stop the SUBG emission (run 52928658039). The
+operative fix is `-mllvm -hwasan-globals=0` in the HWASan profile
+(`src/sanitizer.rs`): no tagged globals, no SUBG, heap/stack instrumentation
+unchanged (planted-UAF self-test still PASS, 11/11 targets clean). Trade-off:
+global-variable bounds are not checked by this profile.
+
+En route, a CI transfer bug masked all of this for several runs: the
+ci-cross-targets artifact shipped stale checkout copies of the arm64 logs
+(wholesale ci/logs/** upload) and save-ci-records copied them back over the
+fresh files. Fixed with per-job allowlisted uploads/copies; zz-save-debug.log
+now proves artifact==landed by md5 on every run.

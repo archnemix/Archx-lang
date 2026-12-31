@@ -495,5 +495,11 @@
       "https://github.com/google/sanitizers/issues/1241",
       "https://clang.llvm.org/docs/HardwareAssistedAddressSanitizer.html"
     ]
+  },
+  "hwasan_sigill_resolved_2026_12_31": {
+    "outcome": "sanitizers-arm64 CI job SUCCESS (run 52930792719): HWASan self-test PASS (planted UAF caught), 11/11 targets clean, 0 SIGILL. ShadowCallStack also 11/11 clean.",
+    "what_worked": "-mllvm -hwasan-globals=0 in the HWASan profile (src/sanitizer.rs). -march=armv8-a alone was insufficient (run 52928658039, same 0xb2e77fe0 SUBG SIGILL with flag present): clang 18 emits the MTE tag sequence for tagged globals regardless of the march pin.",
+    "tradeoff": "Tagged globals are no longer checked by HWASan (global out-of-bounds detection off for this profile). Heap/stack/use-after-free detection unaffected, proven by the self-test. Revisit if a future clang gains proper non-MTE tagged-globals codegen (MOVK sequence without +mte).",
+    "transfer_bug": "Separate CI plumbing bug found and fixed en route: fresh arm64 logs were overwritten in save-ci-records by stale checkout copies shipped inside the ci-cross-targets artifact (wholesale ci/logs/** upload + find-copy). Fixed with per-job allowlist uploads/copies (Round 45); md5s in zz-save-debug.log now match artifact vs landed."
   }
 }

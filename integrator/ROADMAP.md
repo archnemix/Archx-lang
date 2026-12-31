@@ -167,10 +167,12 @@ rule out unsafe → apply dialect priorities → test candidates → keep only p
 - 2026-12-31: **Builder integrations B1/B3/B4 done and independently verified** on the
   integrator branch: B1 PGO test fix (run 52922473646, macOS ok), B3 AX-060 stack fix
   (run 52923034559, Windows any_10k + deep regression ok), B4 cross-targets fix + gdb
-  diagnosis harness (run 52924002286, cross-targets SUCCESS). HWASan root cause still
-  open: its gdb log does not survive the artifact→save transfer (Round 43; collision-proof
-  filename experiment running). B2 (LTO/lld) and B5 (conformance probes) handoffs not yet
-  received. Test count now 459 (154+299+2+4, tools/check_test_count.py).
+  diagnosis harness (run 52924002286, cross-targets SUCCESS). HWASan AX-098 RESOLVED
+  2026-12-31 (runs 52928658039→52930792719): root cause = MTE SUBG emission for tagged
+  globals on a non-MTE runner (fix: -hwasan-globals=0; trade-off: globals unchecked) +
+  a CI transfer bug (cross-targets artifact overwriting fresh logs with stale copies;
+  fixed by allowlists, Round 45). B2 (LTO/lld) and B5 (conformance probes) handoffs not
+  yet received. Test count now 459 (154+299+2+4, tools/check_test_count.py).
 - 2026-12-31: **Audit #2 (MixedNumericArithmetic) done — behaviour change, reason recorded.**
   The matrix row was `planned` while code widened silently in both dialects. Enforced the
   decided row instead of rewriting it: native now rejects mixed `int`/`float` arithmetic
