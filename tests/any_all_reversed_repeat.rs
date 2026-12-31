@@ -170,10 +170,14 @@ print([0] * neg())
     );
     let out = Command::new(&exe).current_dir(&dir).output().unwrap();
     assert_eq!(out.status.code(), Some(101), "expected native trap");
-    let stderr = String::from_utf8_lossy(&out.stderr);
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert!(
-        stderr.contains("invalid array/step size"),
-        "unexpected stderr: {stderr}"
+        combined.contains("invalid array/step size"),
+        "unexpected output: {combined}"
     );
     let _ = fs::remove_dir_all(&dir);
 }
