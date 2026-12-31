@@ -480,7 +480,16 @@ fn main():
     let (stdout, stderr, status) = build_and_run("region_result", source);
     assert!(status.success(), "stdout={stdout} stderr={stderr}");
     assert_eq!(stderr, "");
-    assert_eq!(stdout, "region-payload-allocated-in-the-arena-buffer\n");
+    if stdout != "region-payload-allocated-in-the-arena-buffer\n" {
+        // Keep the IR in the failure log: the promotion/clone chain is codegen-internal
+        // and the garbled bytes alone do not say which copy went wrong.
+        let dir = temp_dir("region_result_ir");
+        let src = dir.join("region_result.archx.lang");
+        fs::write(&src, source).unwrap();
+        let ir = emit_ir(&src);
+        let _ = fs::remove_dir_all(&dir);
+        panic!("stdout garbled: {stdout:?}\n--- IR ---\n{ir}");
+    }
 }
 
 #[test]
