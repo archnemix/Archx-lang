@@ -353,7 +353,8 @@ fn cross_staticlib_compiles_for_all_four_targets() {
         let members = ar_objects(&archive);
         assert!(
             members.iter().any(|(n, _)| n.ends_with(".o")),
-            "no object member in archive for {target}"
+            "no object member in archive for {target}; members: {:?}",
+            members.iter().map(|(n, d)| (n.clone(), d.len())).collect::<Vec<_>>()
         );
         let root_obj = members
             .iter()
