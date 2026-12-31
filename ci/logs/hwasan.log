@@ -2,17 +2,37 @@
 host: aarch64-linux
 archx: /home/runner/work/Archx-lang/Archx-lang/target/release/archx
 description: Hardware-assisted AddressSanitizer using AArch64 top-byte-ignore (Linux AArch64, kernel 5.4+ tagged address ABI)
-flags: opt=-O1 compile=[-fsanitize=hwaddress -fno-omit-frame-pointer -g] link=[-fsanitize=hwaddress] env=HWASAN_OPTIONS=halt_on_error=1:exitcode=1
+flags: opt=-O1 compile=[-fsanitize=hwaddress -march=armv8-a -fno-omit-frame-pointer -g] link=[-fsanitize=hwaddress] env=HWASAN_OPTIONS=halt_on_error=1:exitcode=1
 cc: clang
-targets: 11; work: /tmp/archx-sanitizers-h3ifrqou/hwasan
+targets: 11; work: /tmp/archx-sanitizers-7bbnv7py/hwasan
 SELFTEST: PASS - planted hwasan finding caught (exit 1)
 == hwasan: examples/arrays.archx.lang ==
    binary marker present (166 matches)
 CLEAN: examples/arrays.archx.lang (exit 0, 0 findings)
 == hwasan: examples/structs_regions.archx.lang ==
    binary marker present (166 matches)
-FAIL: non-zero exit -4
+FAIL: non-zero exit -4 (killed by SIGILL)
 
+   diagnosis (gdb):
+     Using host libthread_db library "/lib/aarch64-linux-gnu/libthread_db.so.1".
+     Program received signal SIGILL, Illegal instruction.
+     0x0000aaaaaaaf9d18 in main ()
+     pc             0xaaaaaaaf9d18      0xaaaaaaaf9d18 <main+508>
+     main + 508 in section .text of /tmp/archx-sanitizers-7bbnv7py/hwasan/structs_regions.archx
+        0xaaaaaaaf9d00 <main+484>:	ldr	x19, [x0]
+        0xaaaaaaaf9d04 <main+488>:	bl	0xaaaaaaabb90c <free>
+        0xaaaaaaaf9d08 <main+492>:	mov	x0, x19
+        0xaaaaaaaf9d0c <main+496>:	cbnz	x19, 0xaaaaaaaf9d00 <main+484>
+        0xaaaaaaaf9d10 <main+500>:	adrp	x0, 0xaaaaaab06000
+        0xaaaaaaaf9d14 <main+504>:	mov	x1, x21
+     => 0xaaaaaaaf9d18 <main+508>:	.inst	0xb2e77fe0 ; undefined
+        0xaaaaaaaf9d1c <main+512>:	add	x0, x0, #0x950
+        0xaaaaaaaf9d20 <main+516>:	bl	0xaaaaaaab3690 <printf@plt>
+        0xaaaaaaaf9d24 <main+520>:	movi	v0.2d, #0x0
+        0xaaaaaaaf9d28 <main+524>:	mov	x8, xzr
+        0xaaaaaaaf9d2c <main+528>:	mov	w9, #0x1                   	// #1
+     #0  0x0000aaaaaaaf9d18 in main ()
+     [Inferior 1 (process 3838) killed]
 == hwasan: examples/pythonic.archx.lang ==
    binary marker present (166 matches)
 CLEAN: examples/pythonic.archx.lang (exit 0, 0 findings)
@@ -24,8 +44,29 @@ CLEAN: examples/collections_dynamic.archx.lang (exit 0, 0 findings)
 CLEAN: examples/enums_matching.archx.lang (exit 0, 0 findings)
 == hwasan: examples/comparison/full_tour_pythonic.archx.lang ==
    binary marker present (166 matches)
-FAIL: non-zero exit -4
+FAIL: non-zero exit -4 (killed by SIGILL)
 
+   diagnosis (gdb):
+     Using host libthread_db library "/lib/aarch64-linux-gnu/libthread_db.so.1".
+     Program received signal SIGILL, Illegal instruction.
+     0x0000aaaaaaafb8dc in archx_fn_18_full_tour_pythonic_17___archx_user_main ()
+     pc             0xaaaaaaafb8dc      0xaaaaaaafb8dc <archx_fn_18_full_tour_pythonic_17___archx_user_main+192>
+     archx_fn_18_full_tour_pythonic_17___archx_user_main + 192 in section .text of /tmp/archx-sanitizers-7bbnv7py/hwasan/full_tour_pythonic.archx
+        0xaaaaaaafb8c4 <archx_fn_18_full_tour_pythonic_17___archx_user_main+168>:	bl	0xaaaaaaabc408 <malloc>
+        0xaaaaaaafb8c8 <archx_fn_18_full_tour_pythonic_17___archx_user_main+172>:	cbz	x0, 0xaaaaaaaffab4 <archx_fn_18_full_tour_pythonic_17___archx_user_main+17048>
+        0xaaaaaaafb8cc <archx_fn_18_full_tour_pythonic_17___archx_user_main+176>:	add	x22, x29, #0x1
+        0xaaaaaaafb8d0 <archx_fn_18_full_tour_pythonic_17___archx_user_main+180>:	movi	v3.2d, #0x0
+        0xaaaaaaafb8d4 <archx_fn_18_full_tour_pythonic_17___archx_user_main+184>:	adrp	x8, 0xaaaaaab3f000
+        0xaaaaaaafb8d8 <archx_fn_18_full_tour_pythonic_17___archx_user_main+188>:	scvtf	d0, x22
+     => 0xaaaaaaafb8dc <archx_fn_18_full_tour_pythonic_17___archx_user_main+192>:	.inst	0xb2e5ffe8 ; undefined
+        0xaaaaaaafb8e0 <archx_fn_18_full_tour_pythonic_17___archx_user_main+196>:	mov	x19, x0
+        0xaaaaaaafb8e4 <archx_fn_18_full_tour_pythonic_17___archx_user_main+200>:	add	x8, x8, #0x970
+        0xaaaaaaafb8e8 <archx_fn_18_full_tour_pythonic_17___archx_user_main+204>:	stp	q3, q3, [x0]
+        0xaaaaaaafb8ec <archx_fn_18_full_tour_pythonic_17___archx_user_main+208>:	fmul	d1, d0, d8
+        0xaaaaaaafb8f0 <archx_fn_18_full_tour_pythonic_17___archx_user_main+212>:	fmul	d2, d0, d11
+     #0  0x0000aaaaaaafb8dc in archx_fn_18_full_tour_pythonic_17___archx_user_main ()
+     #1  0x0000aaaaaaaffadc in main ()
+     [Inferior 1 (process 4006) killed]
 == hwasan: examples/comparison/full_tour_speed.archx.lang ==
    binary marker present (166 matches)
 CLEAN: examples/comparison/full_tour_speed.archx.lang (exit 0, 0 findings)
@@ -34,14 +75,74 @@ CLEAN: examples/comparison/full_tour_speed.archx.lang (exit 0, 0 findings)
 CLEAN: benchmarks/composite.archx.lang (exit 0, 0 findings)
 == hwasan: benchmarks/nbody_float.archx.lang ==
    binary marker present (166 matches)
-FAIL: non-zero exit -4
+FAIL: non-zero exit -4 (killed by SIGILL)
 
+   diagnosis (gdb):
+     Using host libthread_db library "/lib/aarch64-linux-gnu/libthread_db.so.1".
+     Program received signal SIGILL, Illegal instruction.
+     0x0000aaaaaaaf9eac in main ()
+     pc             0xaaaaaaaf9eac      0xaaaaaaaf9eac <main+1040>
+     main + 1040 in section .text of /tmp/archx-sanitizers-7bbnv7py/hwasan/nbody_float.archx
+        0xaaaaaaaf9e94 <main+1016>:	ldr	x19, [x0]
+        0xaaaaaaaf9e98 <main+1020>:	bl	0xaaaaaaabb88c <free>
+        0xaaaaaaaf9e9c <main+1024>:	mov	x0, x19
+        0xaaaaaaaf9ea0 <main+1028>:	cbnz	x19, 0xaaaaaaaf9e94 <main+1016>
+        0xaaaaaaaf9ea4 <main+1032>:	fcvtzs	x1, d9
+        0xaaaaaaaf9ea8 <main+1036>:	adrp	x0, 0xaaaaaab06000
+     => 0xaaaaaaaf9eac <main+1040>:	.inst	0xb2eb3fe0 ; undefined
+        0xaaaaaaaf9eb0 <main+1044>:	add	x0, x0, #0xe20
+        0xaaaaaaaf9eb4 <main+1048>:	bl	0xaaaaaaab3600 <printf@plt>
+        0xaaaaaaaf9eb8 <main+1052>:	movi	v0.2d, #0x0
+        0xaaaaaaaf9ebc <main+1056>:	mov	x0, sp
+        0xaaaaaaaf9ec0 <main+1060>:	mov	w1, #0x200                 	// #512
+     #0  0x0000aaaaaaaf9eac in main ()
+     [Inferior 1 (process 4168) killed]
 == hwasan: benchmarks/dict_bench.archx.lang ==
    binary marker present (166 matches)
-FAIL: non-zero exit -4
+FAIL: non-zero exit -4 (killed by SIGILL)
 
+   diagnosis (gdb):
+     Using host libthread_db library "/lib/aarch64-linux-gnu/libthread_db.so.1".
+     Program received signal SIGILL, Illegal instruction.
+     0x0000aaaaaaaf9aec in main ()
+     pc             0xaaaaaaaf9aec      0xaaaaaaaf9aec <main+16>
+     main + 16 in section .text of /tmp/archx-sanitizers-7bbnv7py/hwasan/dict_bench.archx
+        0xaaaaaaaf9ad4 <_ZNK7__ubsan5Value13getFloatValueEv+288>:	mov	x4, xzr
+        0xaaaaaaaf9ad8 <_ZNK7__ubsan5Value13getFloatValueEv+292>:	bl	0xaaaaaaae0210 <_ZN11__sanitizer11CheckFailedEPKciS1_yy>
+        0xaaaaaaaf9adc <main>:	sub	sp, sp, #0x130
+        0xaaaaaaaf9ae0 <main+4>:	stp	x22, x21, [sp, #272]
+        0xaaaaaaaf9ae4 <main+8>:	adrp	x22, 0xaaaaaab08000
+        0xaaaaaaaf9ae8 <main+12>:	mov	x21, xzr
+     => 0xaaaaaaaf9aec <main+16>:	.inst	0xb2ed3ff6 ; undefined
+        0xaaaaaaaf9af0 <main+20>:	stp	x28, x27, [sp, #224]
+        0xaaaaaaaf9af4 <main+24>:	mov	x27, xzr
+        0xaaaaaaaf9af8 <main+28>:	stp	x26, x25, [sp, #240]
+        0xaaaaaaaf9afc <main+32>:	mov	x25, xzr
+        0xaaaaaaaf9b00 <main+36>:	add	x22, x22, #0x570
+     #0  0x0000aaaaaaaf9aec in main ()
+     [Inferior 1 (process 4317) killed]
 == hwasan: benchmarks/dict_dynamic.archx.lang ==
    binary marker present (166 matches)
-FAIL: non-zero exit -4
+FAIL: non-zero exit -4 (killed by SIGILL)
 
-STATUS: FAIL - 5 target(s) failed; 11 of 11 ran (56.2s)
+   diagnosis (gdb):
+     Using host libthread_db library "/lib/aarch64-linux-gnu/libthread_db.so.1".
+     Program received signal SIGILL, Illegal instruction.
+     0x0000aaaaaaaf9bc4 in main ()
+     pc             0xaaaaaaaf9bc4      0xaaaaaaaf9bc4 <main+40>
+     main + 40 in section .text of /tmp/archx-sanitizers-7bbnv7py/hwasan/dict_dynamic.archx
+        0xaaaaaaaf9bac <main+16>:	stp	x24, x23, [sp, #240]
+        0xaaaaaaaf9bb0 <main+20>:	stp	x22, x21, [sp, #256]
+        0xaaaaaaaf9bb4 <main+24>:	stp	x20, x19, [sp, #272]
+        0xaaaaaaaf9bb8 <main+28>:	adrp	x22, 0xaaaaaab0e000
+        0xaaaaaaaf9bbc <main+32>:	mov	x20, xzr
+        0xaaaaaaaf9bc0 <main+36>:	mov	x21, xzr
+     => 0xaaaaaaaf9bc4 <main+40>:	.inst	0xb2ec7ff6 ; undefined
+        0xaaaaaaaf9bc8 <main+44>:	mov	x29, xzr
+        0xaaaaaaaf9bcc <main+48>:	mov	x28, xzr
+        0xaaaaaaaf9bd0 <main+52>:	add	x22, x22, #0x200
+        0xaaaaaaaf9bd4 <main+56>:	b	0xaaaaaaaf9bf0 <main+84>
+        0xaaaaaaaf9bd8 <main+60>:	mov	x29, x24
+     #0  0x0000aaaaaaaf9bc4 in main ()
+     [Inferior 1 (process 4464) killed]
+STATUS: FAIL - 5 target(s) failed; 11 of 11 ran (56.5s)
