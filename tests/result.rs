@@ -497,6 +497,9 @@ fn main():
             for (label, extra) in [
                 ("O0", vec!["-O0"]),
                 ("O2", vec!["-O2"]),
+                ("O2-fno-inline", vec!["-O2", "-fno-inline"]),
+                ("O2-fno-builtin", vec!["-O2", "-fno-builtin"]),
+                ("O2-fno-vectorize", vec!["-O2", "-fno-vectorize-loops", "-fno-vectorize-slp", "-fno-slp-vectorize"]),
                 ("O1", vec!["-O1"]),
                 ("O2-asan", vec!["-O2", "-fsanitize=address", "-fno-omit-frame-pointer"]),
             ] {
