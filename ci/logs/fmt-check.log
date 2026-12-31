@@ -1,0 +1,5 @@
+error[E0901]: formatted output failed syntax validation: expected `)`, found string literal
+  --> 1:1
+   |
+  1 | # archx: dialect=compat, version=1
+   | ^
