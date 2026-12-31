@@ -163,9 +163,18 @@ rule out unsafe → apply dialect priorities → test candidates → keep only p
   Cython/TypeScript recorded in `docs/Research.json` (`dialect_system_audit_2026_12_31`) +
   Thinking Round 37. Verdict: current design is the best of the compared options under both
   dialect priority orders; keep it. Debts recorded (AX-015/022/027, unenforced-row bookkeeping).
-  User guide shipped: `docs/guides/dialects.md`. Next single thing: Phase A continues —
-  lexer manual tests (docstrings/strings edge cases) OR the `MixedNumericArithmetic`
-  enforced-flag cleanup in `dialect_rules.rs` (small, integrator-owned, closes the audit debt).
+  User guide shipped: `docs/guides/dialects.md`.
+- 2026-12-31: **Audit #2 (MixedNumericArithmetic) done — behaviour change, reason recorded.**
+  The matrix row was `planned` while code widened silently in both dialects. Enforced the
+  decided row instead of rewriting it: native now rejects mixed `int`/`float` arithmetic
+  (`E0401`, binary ops + true division + int+=float promotion) because `sitofp` widening is
+  silently lossy above 2^53 — a wrong answer with no trap, breaking native's safety-first
+  contract; compat keeps Python widening untouched. Exact mixed comparisons (AX-069)
+  deliberately unchanged. `IntDivision` stays the sole `planned` row (shared placeholder,
+  AX-086). Research `mixed_numeric_arithmetic_audit_2026_12_31`, Thinking Round 38, test
+  `mixed_numeric_arithmetic_obeys_the_matrix_row`. CI run 52916138455: new test ok (macOS
+  cli 160 passed, only known PGO fail), matrix test ok (Linux), conformance 117/0/22
+  unchanged on 3.11/3.12/3.13. Next single thing: Phase A — lexer manual tests.
 - 2026-12-31: Audit #1 CI verification run 52913033961: all dialect tests pass
   (unit `dialect::`/`dialect_rules::`, CLI `dialect_directive_*`, `E0102` mismatch,
   matrix-obeys, any-dialect semantics); conformance legs + report green. Remaining red
