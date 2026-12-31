@@ -153,3 +153,8 @@ rule out unsafe → apply dialect priorities → test candidates → keep only p
   f-string, expected output generated under CPython 3.11: `sum=0..4 -> 10`) and `02`
   (native range loop, expected `10`) written; Archx-side execution pending promotion into
   the CI suites (sandbox has no cargo/clang). All other items intentionally unticked.
+
+- 2026-12-31 (ops lesson): a new session may restart local HEAD at the base commit while
+  carrying file changes over — first commit duplicated history and was rejected. **Every
+  session: `git fetch` + reset to `origin/arena/2980ada0-archx-lang` before committing**,
+  then re-apply only the new files. Recovered cleanly; remote tip `b43d0d5`.
