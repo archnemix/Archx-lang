@@ -1091,7 +1091,7 @@ are the known pre-existing rows only: Windows 2x graft-link, macOS script_body.
 AX-035 emit path closed on the pinned toolchain; tier 1 (lld 19+) remains
 implemented-but-unexecuted anywhere (no lld >=19 runner).
 
-## Round 37 - Conformance gaps 080 (`any`/`all`), 064 (`reversed`), 065 (`list * int`)
+## Round 48 - Conformance gaps 080 (`any`/`all`), 064 (`reversed`), 065 (`list * int`)
 
 **Research before implementation (recorded in `docs/Research.json` under `builtin_any_all_reversed_list_repeat`).** Compared Rust (`Iterator::any/all` short-circuit, `DoubleEndedIterator::rev`, `Vec::repeat` with `T: Clone` and capacity overflow), C (early-exit loops, reverse indexing, `malloc`+`memcpy` with manual ownership), and CPython (`PyObject_IsTrue` per element, lazy `reversed` consumed by `list()`, `PySequence_Repeat` with `j % len` and overflow checks) against raw LLVM IR poison/UB rules (`nsw`/`nuw` overflow, `getelementptr inbounds` provenance, `udiv` by zero, `llvm.memcpy` non-overlap, `malloc` null check).
 
