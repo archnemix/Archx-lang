@@ -1,61 +1,25 @@
 [1m[92m   Compiling[0m archx v0.9.1 (/home/runner/work/Archx-lang/Archx-lang)
-[1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 11.55s
+[1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 12.73s
 [1m[92m    Checking[0m archx v0.9.1 (/home/runner/work/Archx-lang/Archx-lang)
-[1m[91merror[0m[1m: the loop variable `idx` is used to index `lines`[0m
-   [1m[94m--> [0mtests/third_party.rs:296:32
+[1m[91merror[0m[1m: the loop variable `k` is used to index `main_lines`[0m
+   [1m[94m--> [0mtests/third_party.rs:270:38
     [1m[94m|[0m
-[1m[94m296[0m [1m[94m|[0m                     for idx in ms + 1..lines.len() {
-    [1m[94m|[0m                                [1m[91m^^^^^^^^^^^^^^^^^^^[0m
+[1m[94m270[0m [1m[94m|[0m [1m[94m...[0m                   for k in lo..hi.min(main_lines.len()) {
+    [1m[94m|[0m                                [1m[91m^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
     [1m[94m|[0m
 [1m[92mnote[0m: for this index operation
-   [1m[94m--> [0mtests/third_party.rs:297:28
+   [1m[94m--> [0mtests/third_party.rs:273:75
     [1m[94m|[0m
-[1m[94m297[0m [1m[94m|[0m                         if lines[idx] == "}" {
-    [1m[94m|[0m                            [1m[92m^^^^^^^^^^[0m
+[1m[94m273[0m [1m[94m|[0m [1m[94m...[0m                   report.push_str(&format!("{k}: {}\n", main_lines[k]));
+    [1m[94m|[0m                                                             [1m[92m^^^^^^^^^^^^^[0m
     [1m[94m= [0m[1mhelp[0m: for further information visit https://clippy.rust-lang.org/rust-1.101.0/index.html#needless_range_loop
     [1m[94m= [0m[1mnote[0m: `-D clippy::needless-range-loop` implied by `-D warnings`
     [1m[94m= [0m[1mhelp[0m: to override `-D warnings` add `#[allow(clippy::needless_range_loop)]`
 [1m[96mhelp[0m: consider using an iterator and `.enumerate()`
     [1m[94m|[0m
-[1m[94m296[0m [91m- [0m                    for [91midx[0m in [91mms + 1..lines.len()[0m {
-[1m[94m296[0m [92m+ [0m                    for [92m(idx, <item>)[0m in [92mlines.iter().enumerate().skip(ms + 1)[0m {
+[1m[94m270[0m [91m- [0m                            for [91mk[0m in [91mlo..hi.min(main_lines.len())[0m {
+[1m[94m270[0m [92m+ [0m                            for [92m(k, <item>)[0m in [92mmain_lines.iter().enumerate().take(hi.min(main_lines.len())).skip(lo)[0m {
     [1m[94m|[0m
 
-[1m[91merror[0m[1m: calling `push_str()` using a single-character string literal[0m
-   [1m[94m--> [0mtests/third_party.rs:306:25
-    [1m[94m|[0m
-[1m[94m306[0m [1m[94m|[0m                         report.push_str("\n");
-    [1m[94m|[0m                         [1m[91m^^^^^^^^^^^^^^^^^^^^^[0m [1m[91mhelp: consider using `push` with a character literal: `report.push('\n')`[0m
-    [1m[94m|[0m
-    [1m[94m= [0m[1mhelp[0m: for further information visit https://clippy.rust-lang.org/rust-1.101.0/index.html#single_char_add_str
-    [1m[94m= [0m[1mnote[0m: `-D clippy::single-char-add-str` implied by `-D warnings`
-    [1m[94m= [0m[1mhelp[0m: to override `-D warnings` add `#[allow(clippy::single_char_add_str)]`
-
-[1m[91merror[0m[1m: the loop variable `idx` is used to index `lines`[0m
-   [1m[94m--> [0mtests/third_party.rs:310:32
-    [1m[94m|[0m
-[1m[94m310[0m [1m[94m|[0m                     for idx in ms..mend {
-    [1m[94m|[0m                                [1m[91m^^^^^^^^[0m
-    [1m[94m|[0m
-[1m[92mnote[0m: for this index operation
-   [1m[94m--> [0mtests/third_party.rs:311:28
-    [1m[94m|[0m
-[1m[94m311[0m [1m[94m|[0m                         if lines[idx].contains("ValueError") {
-    [1m[94m|[0m                            [1m[92m^^^^^^^^^^[0m
-    [1m[94m= [0m[1mhelp[0m: for further information visit https://clippy.rust-lang.org/rust-1.101.0/index.html#needless_range_loop
-[1m[96mhelp[0m: consider using an iterator and `.enumerate()`
-    [1m[94m|[0m
-[1m[94m310[0m [91m- [0m                    for [91midx[0m in [91mms..mend[0m {
-[1m[94m310[0m [92m+ [0m                    for [92m(idx, <item>)[0m in [92mlines.iter().enumerate().take(mend).skip(ms)[0m {
-    [1m[94m|[0m
-
-[1m[91merror[0m[1m: calling `push_str()` using a single-character string literal[0m
-   [1m[94m--> [0mtests/third_party.rs:323:33
-    [1m[94m|[0m
-[1m[94m323[0m [1m[94m|[0m [1m[94m...[0m                   report.push_str("\n");
-    [1m[94m|[0m                       [1m[91m^^^^^^^^^^^^^^^^^^^^^[0m [1m[91mhelp: consider using `push` with a character literal: `report.push('\n')`[0m
-    [1m[94m|[0m
-    [1m[94m= [0m[1mhelp[0m: for further information visit https://clippy.rust-lang.org/rust-1.101.0/index.html#single_char_add_str
-
-[1m[91merror[0m: could not compile `archx` (test "third_party") due to 4 previous errors
+[1m[91merror[0m: could not compile `archx` (test "third_party") due to 1 previous error
 [1m[33mwarning[0m: build failed, waiting for other jobs to finish...
