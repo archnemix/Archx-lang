@@ -668,8 +668,8 @@ fn asan_exception_unwind_is_clean_when_available() {
         let _ = fs::remove_dir_all(&dir);
         return;
     }
-    let code = r#"# archx: dialect=compat, version=1
-def risky(i):
+    // No directive here: `compile_source` prepends one (a second would be E0101).
+    let code = r#"def risky(i):
     s = "payload-" + str(i) + "-long-enough-to-heap-allocate"
     xs = [i, i + 1, i + 2]
     if i % 3 == 0:

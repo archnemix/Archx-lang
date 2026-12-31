@@ -315,11 +315,13 @@ impl Codegen {
             let ok_lbl = self.fresh_label("fdivzero.ok");
             self.emit_cond_br(&z, &bad_lbl, &ok_lbl, out);
             self.start_block(&bad_lbl, out);
-            self.emit_raise_builtin(
-                crate::exceptions::ZERO_DIVISION_ERROR,
-                "division by zero",
-                out,
-            );
+            // CPython distinguishes the float zero-divisor messages per operation.
+            let msg = match op {
+                BinOp::FloorDiv => "float floor division by zero",
+                BinOp::Mod => "float modulo",
+                _ => "float division by zero",
+            };
+            self.emit_raise_builtin(crate::exceptions::ZERO_DIVISION_ERROR, msg, out);
             self.start_block(&ok_lbl, out);
         }
         if self.is_compat() && op == BinOp::Pow {
@@ -796,7 +798,7 @@ impl Codegen {
             if self.is_compat() {
                 self.emit_raise_builtin(
                     crate::exceptions::ZERO_DIVISION_ERROR,
-                    "division by zero",
+                    "integer division or modulo by zero",
                     out,
                 );
             } else {
@@ -863,7 +865,7 @@ impl Codegen {
             if self.is_compat() {
                 self.emit_raise_builtin(
                     crate::exceptions::ZERO_DIVISION_ERROR,
-                    "division by zero",
+                    "integer modulo by zero",
                     out,
                 );
             } else {
