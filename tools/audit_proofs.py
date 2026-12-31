@@ -344,7 +344,14 @@ def main() -> int:
             return 2
         with tempfile.TemporaryDirectory(prefix="archx-audit-proofs-") as td:
             for name, source_or_path, expectations in sources:
-                if Path(source_or_path).is_file():
+                # A probe entry is either a real path or inlined source text;
+                # probing a >255-byte source string as a path raises
+                # ENAMETOOLONG instead of returning False (run 53018766338).
+                try:
+                    is_real_path = Path(source_or_path).is_file()
+                except OSError:
+                    is_real_path = False
+                if is_real_path:
                     src_path = Path(source_or_path)
                     label = src_path.name
                 else:

@@ -1136,3 +1136,20 @@ a false promise licensing the reorder. Fix: drop `noalias` from the three
 allocator definitions (malloc callsites keep theirs; they are true). This was a
 real memory-safety bug in shipped-codegen IR, latent since the region runtime
 gained the attribute, not a B5 regression.
+
+## Round 52 - full Linux suite green; AX-097 audit crash; tuple-unpack UAF closed
+
+Run 53018766338: Linux test step PASSED end-to-end for the first time
+(24 suites ok). Two latent bugs closed on the way: (1) tuple-unpack slots
+(`path, rest = f()`) were registered for drop without the zeroinitializer
+store define_local performs — an exception from the RHS dropped stack
+garbage (taskctl SIGSEGV; layout-sensitive, hence the bizarre toggle
+probes). Fixed in tuples_enums.rs, compat-gated like stmt.rs. (2)
+rewrite_kw_args applied the sort-key rewrite to EVERY `key=` kwarg,
+rejecting `pack(key=s)`; narrowed to sorted()/sort() callees in
+generics.rs (native+compat codegen; sort behavior unchanged).
+
+Next masked failures: AX-097 step dies in audit_proofs.py —
+Path(long_source).is_file() raises ENAMETOOLONG (not False) on py3.12;
+guarded with try/except OSError. macOS libraries test had its own BSD ar
+parser copy; given the same #1/<len> handling as targets.rs.
