@@ -253,6 +253,16 @@
         "docs/USAGE.md"
       ],
       "url": "https://llvm.org/docs/LangRef.html#exception-handling-intrinsics"
+    },
+    "pgo_single_file_one_step_ax090": {
+      "summary": "AX-090 single-file PGO roundtrip failure on Linux/macOS CI (profile dir never created). Enumerated LLVM/clang ways to instrument raw Archx IR (.ll): (a) compat driver IR-level one-step: single clang invocation '-fprofile-generate=<dir>'/'-fprofile-use=<profdata>' on the .ll (driver canonicalizes to cc1 -fprofile-instrument=llvm +/- -fprofile-instrument-path=<dir>/default_%m.profraw; compiler-rt profile lib added by needsProfileRT at link; for .ll the driver collapses Compile/Backend/Assemble into one cc1 -emit-obj job whose backend runs the PGO pipeline); (b) two-step: '-c' compile with the generate/use flag, then a separate link step carrying the flag (the project-graph shape via compile_object+link_objects); (c) explicit cc1 flags '-Xclang -fprofile-instrument=llvm -Xclang -fprofile-instrument-path=<dir>/default_%m.profraw' plus the driver generate flag for the runtime link; (d) frontend '-fprofile-instr-generate/-use' (rejected: no-op on .ll, no frontend runs); (e) gcov '-fprofile-arcs' (rejected: different runtime/format, no .ll support); (f) raw .profraw fed straight to -fprofile-use (rejected: needs llvm-profdata merge, required even for one file); (g) CSIR '-fcs-profile-generate' as default (deferred: post-link instrumentation pass, more moving parts, AX-091 territory); (h) sample PGO/AutoFDO (deferred to AX-091). None of (a)-(c) is unsafe or UB-prone; all keep the freshness-manifest stale check in Archx code before clang runs. A temporary CI probe (run 52912044278, Apple clang 17) executed shapes (a), (b) and (c) on the exact .ll Archx emits: ALL THREE wrote <dir>/default_%m.profraw with the baked-in default_%m.profraw filename visible in the binary, exonerating the clang invocation shape. The actual root cause was in the test: it built with a literal '-o main_gen.exe' but spawned exe_path(dir,main_gen) (no suffix on Unix), so the training binary was never executed and no profile could be written; Windows passed only because exe_path appends .exe there. Fix: pass the exe_path value itself as the '-o' argument in both legs (archx writes the literal -o path). Choice per dialect: identical driver-level flags for native and compat (PGO is IR/driver-level, dialects emit the same .ll pipeline; safety-first in both, speed second) — retain the existing one-step single-file shape (a) unchanged; two-step (b) remains the project-graph shape; (c) rejected as default because it bypasses driver canonicalization and owns the default_%m.profraw pattern itself. The temporary two-step main.rs variant was reverted on this evidence. llvm-profdata merge and stale-profile rejection are unchanged. Verified: CI run 52912931713 has pgo_single_file_roundtrip ok on Linux (clang 18) and macOS (Apple clang 17), with all other AX-090 tests green and stale-profile rejection intact.",
+      "applied_in": [
+        "tests/cli.rs",
+        "docs/AX090_PGO.md",
+        "docs/Research.json",
+        "docs/Thinking.md"
+      ],
+      "url": "https://clang.llvm.org/docs/UsersManual.html#profile-guided-optimization"
     }
   },
   "unicode_strings_ax028": {
