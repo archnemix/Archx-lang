@@ -587,7 +587,7 @@
         "chosen": "Fused nested load/clone/store loops with no division; CPython guards n<=0 -> [], len==0 -> [], and len > MAX_ARRAY_LEN / max(n,1) -> archx_oom_fail; total = mul nuw nsw len*eff proven by that guard; supports int*list and list*int."
       }
     },
-    "dialect_choice": "One lowering in native and compat for all three operations: native dialect keeps Safety > Speed > Flexibility (no aliasing, no UB, short-circuit), compat adds the same exact CPython semantics (short-circuit, non-mutating reversed, n<=0 repeat); no dialect-specific divergence is introduced.",
-    "evidence": "tests/conformance/080-sum_any_all.py, 064-list_reverse.py, 065-list_concat_repeat.py differential-tested against CPython 3.11/3.12/3.13 in CI; baseline compiler IR/diagnostics for the three xfails captured before the change."
+    "dialect_choice": "One lowering in native and compat for all three operations: native dialect keeps Safety > Speed > Flexibility (no aliasing, no UB, short-circuit), compat adds the same exact CPython semantics (short-circuit, non-mutating reversed, n<=0 repeat); no dialect-specific divergence is introduced. The parser retains the zero-overhead ArrayRepeat optimization only for nonnegative literal counts; dynamic/negative Python `*` uses the general list-repeat path, while explicit `[val; n]` remains checked native allocation.",
+    "evidence": "tests/conformance/080-sum_any_all.py, 064-list_reverse.py, 065-list_concat_repeat.py differential-tested against CPython 3.11/3.12/3.13 in CI; tests/any_all_reversed_repeat.rs covers empty/nested truthiness, non-mutating reverse, owned-element cloning, and literal/dynamic negative repetition; baseline compiler IR/diagnostics for the three xfails captured before the change."
   }
 }

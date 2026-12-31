@@ -602,8 +602,16 @@ impl Parser {
             }
 
             // Python list repetition `[val] * n` or `n * [val]` -> zero-overhead `ArrayRepeat`
+            // only for a known nonnegative count. Dynamic and negative counts must use the
+            // general list-repeat lowering: unlike the explicit `[val; n]` constructor, Python
+            // defines every count <= 0 as an empty list.
+            let repeatable_literal_count = |expr: &Expr| {
+                matches!(&expr.kind, ExprKind::Int(n) if *n >= 0)
+            };
             if op == BinOp::Mul {
-                if matches!(&lhs.kind, ExprKind::ArrayLit(es) if es.len() == 1) {
+                if matches!(&lhs.kind, ExprKind::ArrayLit(es) if es.len() == 1)
+                    && repeatable_literal_count(&rhs)
+                {
                     let elem = match lhs.kind {
                         ExprKind::ArrayLit(mut es) => es.remove(0),
                         _ => unreachable!(),
@@ -617,7 +625,9 @@ impl Parser {
                     };
                     continue;
                 }
-                if matches!(&rhs.kind, ExprKind::ArrayLit(es) if es.len() == 1) {
+                if matches!(&rhs.kind, ExprKind::ArrayLit(es) if es.len() == 1)
+                    && repeatable_literal_count(&lhs)
+                {
                     let elem = match rhs.kind {
                         ExprKind::ArrayLit(mut es) => es.remove(0),
                         _ => unreachable!(),

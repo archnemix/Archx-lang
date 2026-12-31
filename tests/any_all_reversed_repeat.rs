@@ -117,10 +117,13 @@ fn reversed_non_mutating_and_list_repeat_edges() {
     }
     let got = run_compat(
         "rev_repeat",
-        r#"xs = [1, 2, 3]
+        r#"def neg() -> int:
+    return -3
+
+xs = [1, 2, 3]
 ys = list(reversed(xs))
 print(xs, ys, list(reversed([])), list(reversed(["a", "b"])))
-print([0] * 0, [] * 5, [1, 2] * 3, 2 * ["a", "b"])
+print([0] * 0, [0] * -3, [0] * neg(), [] * 5, [1, 2] * 3, 2 * ["a", "b"])
 ss = ["a", "b"]
 tt = ss * 2
 tt[0] = "z"
@@ -130,20 +133,20 @@ print(ss, tt)
     assert_eq!(
         got,
         "[1, 2, 3] [3, 2, 1] [] ['b', 'a']\n\
-         [] [] [1, 2, 1, 2, 1, 2] ['a', 'b', 'a', 'b']\n\
+         [] [] [] [] [1, 2, 1, 2, 1, 2] ['a', 'b', 'a', 'b']\n\
          ['a', 'b'] ['z', 'b', 'a', 'b']\n"
     );
 }
 
 #[test]
-fn list_repeat_runtime_negative_count_traps() {
+fn array_repeat_runtime_negative_count_traps() {
     if !has_clang() {
         eprintln!("skipping: no clang");
         return;
     }
-    // A non-constant negative count reaches the runtime repeat guard (a literal
-    // negative count is rejected earlier by the constant ArrayRepeat check E0601).
-    // Native traps on invalid array sizes; compat reports a catchable ValueError.
+    // The explicit `[value; n]` constructor is checked native array allocation, not
+    // Python's `list * int` operator. Keep its negative-count trap distinct from the
+    // CPython-compatible empty-list result tested above.
     let dir = temp_dir("neg_repeat");
     let src = dir.join("neg_repeat.archx.lang");
     fs::write(
@@ -152,7 +155,7 @@ fn list_repeat_runtime_negative_count_traps() {
 def neg() -> int:
     return -3
 
-print([0] * neg())
+print([0; neg()])
 ",
     )
     .unwrap();
