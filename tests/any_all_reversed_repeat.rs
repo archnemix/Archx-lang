@@ -45,8 +45,7 @@ fn exe_path(dir: &Path, stem: &str) -> PathBuf {
     p
 }
 
-fn run_compat(tag: &str, body: &str) -> String {
-    let source = format!("# archx: dialect=compat, version=1\n{body}");
+fn run_source(tag: &str, source: &str) -> String {
     let dir = temp_dir(tag);
     let src = dir.join(format!("{tag}.archx.lang"));
     let py_src = dir.join(format!("{tag}.py"));
@@ -79,6 +78,10 @@ fn run_compat(tag: &str, body: &str) -> String {
     }
     let _ = fs::remove_dir_all(&dir);
     got
+}
+
+fn run_compat(tag: &str, body: &str) -> String {
+    run_source(tag, &format!("# archx: dialect=compat, version=1\n{body}"))
 }
 
 #[test]
@@ -114,13 +117,10 @@ fn reversed_non_mutating_and_list_repeat_edges() {
     }
     let got = run_compat(
         "rev_repeat",
-        r#"def neg():
-    return -3
-
-xs = [1, 2, 3]
+        r#"xs = [1, 2, 3]
 ys = list(reversed(xs))
 print(xs, ys, list(reversed([])), list(reversed(["a", "b"])))
-print([0] * 0, [0] * neg(), [] * 5, [1, 2] * 3, 2 * ["a", "b"])
+print([0] * 0, [] * 5, [1, 2] * 3, 2 * ["a", "b"])
 ss = ["a", "b"]
 tt = ss * 2
 tt[0] = "z"
@@ -130,7 +130,27 @@ print(ss, tt)
     assert_eq!(
         got,
         "[1, 2, 3] [3, 2, 1] [] ['b', 'a']\n\
-         [] [] [] [1, 2, 1, 2, 1, 2] ['a', 'b', 'a', 'b']\n\
+         [] [] [1, 2, 1, 2, 1, 2] ['a', 'b', 'a', 'b']\n\
          ['a', 'b'] ['z', 'b', 'a', 'b']\n"
     );
+}
+
+#[test]
+fn list_repeat_runtime_negative_count_is_empty() {
+    if !has_clang() {
+        eprintln!("skipping: no clang");
+        return;
+    }
+    // A non-constant negative count reaches the runtime repeat guard (a literal
+    // negative count is rejected earlier by the constant ArrayRepeat check E0601).
+    let got = run_source(
+        "neg_repeat",
+        r#"# archx: dialect=native, version=1
+def neg() -> int:
+    return -3
+
+print([0] * neg(), [] * neg(), [1, 2] * 2)
+"#,
+    );
+    assert_eq!(got, "[] [] [1, 2, 1, 2]\n");
 }
