@@ -87,8 +87,7 @@ the integrator, who verifies independently before integrating anything.
 
 - [x] Audit + cleanup + CI resurrection (see `docs/REPO_AUDIT.md`); macOS stdio fix verified
 - [x] This workflow + 5 builder prompts (`docs/BUILDER_PROMPTS.md`)
-- [ ] Fix conformance-report gate self-poisoning (committed matrix `report.json` inside the
-      leg-upload directory breaks later consolidations) — first integrator fix
+- [x] Fix conformance-report gate self-poisoning (verified CI run 52906131068: gate green, BELOW_TARGET)
 - [ ] Optimisation audit, subsystem by subsystem, starting at the front end
       (lexer → parser → resolve/check), then codegen/runtime, then driver/toolchain
 - [ ] Integrate builder branches as handoffs arrive (re-test everything, then merge)

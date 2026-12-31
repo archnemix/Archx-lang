@@ -76,7 +76,7 @@ Full notes live in `docs/backlog/status.json`; the decisive gaps are:
 | macOS leg of `cross-platform-test` | GitHub Actions | **Fixed during audit:** runner label `macos-14` retired by GitHub → `macos-15`; raw-IR `@stderr`/`@__stderr` undefined on Darwin → now emits libSystem's `__stdinp`/`__stdoutp`/`__stderrp`. Verified run 52898376583: leg executes fully, 159 passed / 1 failed (only the shared PGO failure below) |
 | HWASan profile (AX-098) | AArch64 Linux CI | 5/11 targets die with SIGILL (exit `-4`): `structs_regions`, `full_tour_pythonic`, `nbody_float`, `dict_bench`, `dict_dynamic`; ShadowCallStack is 11/11 clean |
 | `cross-targets` job (AX-046) | Linux CI | Fails in the cross-compile/verify step; exact error not captured in-repo (step tees no log — fix capture before debugging) |
-| `conformance-report` gate (AX-115) | GitHub Actions | Flipped pass→fail between runs 52894601299 (BELOW_TARGET, exit 0) and 52895109267+ (FAILED, exit 1) with identical checks (117/139 on 3.11/3.12/3.13; only the ≥95% target check fails) — gate exit logic inconsistent, needs investigation |
+| `conformance-report` gate (AX-115) | GitHub Actions | **Fixed by integrator (run 52906131068, SUCCESS):** self-poisoning — committed matrix `report.json` inside the leg-upload directory was re-uploaded by every leg and mis-loaded as a leg result. Legs now upload only their 3 files, report persists to `ci/out/conformance-matrix/`, collector skips matrix-report-shaped JSON. Status honestly BELOW_TARGET (117/139 ≥ floor, < 95% target) |
 
 Everything else in the Linux suite passed on that run (158/160 CLI tests + all other
 binaries), Windows passed except the fuzz crash above, and conformance matched on
