@@ -214,7 +214,8 @@ impl<'a> Monomorphizer<'a> {
         .collect();
         let builtin_names: HashSet<String> = [
             "print", "input", "len", "push", "pop", "int", "float", "str", "string", "bool",
-            "abs", "divmod", "round", "hex", "oct", "bin", "min", "max", "sum", "sqrt", "ord",
+            "abs", "divmod", "round", "hex", "oct", "bin", "min", "max", "sum", "any", "all",
+            "sqrt", "ord",
             "chr", "type", "isinstance", "dict", "set", "list", "map", "filter", "sorted",
             "zip", "range", "enumerate", "slice", "reversed", "wrapping_add", "wrapping_sub",
             "wrapping_mul",

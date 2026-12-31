@@ -1329,6 +1329,320 @@ impl Codegen {
         Ok((Type::Str, s1))
     }
 
+    /// `any(seq)` / `all(seq)` — fused short-circuit scan over a list (or `str`/`any`).
+    ///
+    /// The scan reads the `%ArchxVec` buffer directly: no materialisation, no per-element
+    /// call for typed elements (truthiness is inlined by element type, mirroring
+    /// `gen_conv_bool`), and the loop exits on the first decisive element exactly like
+    /// CPython (`any` stops at the first truthy, `all` at the first falsy). An empty
+    /// sequence yields `False` for `any` and `True` for `all`. Generator expressions
+    /// are handled earlier by `try_gen_reduction`; this is the standalone form.
+    pub(super) fn gen_builtin_any_all(
+        &mut self,
+        args: &[Expr],
+        is_any: bool,
+        span: Span,
+        out: &mut String,
+    ) -> Result<(Type, String)> {
+        let fn_name = if is_any { "any" } else { "all" };
+        if args.len() != 1 {
+            return Err(Diagnostic::new(
+                format!("`{fn_name}()` takes exactly 1 argument"),
+                span,
+            ));
+        }
+        let (ty, val) = self.eval_expr(&args[0], out)?;
+        match ty {
+            Type::Array(elem_ty) => {
+                let elem = (*elem_ty).clone();
+                self.emit_any_all_over_vec(&elem, &val, is_any, span, out)
+            }
+            Type::Str => {
+                // CPython iterates characters; every character is a non-empty string,
+                // so `any(s)` is `len(s) > 0` and `all(s)` is always `True`.
+                if is_any {
+                    let w0 = self.next_tmp();
+                    let _ = writeln!(out, "  {w0} = extractvalue %ArchxStr {val}, 0");
+                    let l = self.next_tmp();
+                    let _ = writeln!(out, "  {l} = and i64 {w0}, 4294967295");
+                    let r = self.next_tmp();
+                    let _ = writeln!(out, "  {r} = icmp ne i64 {l}, 0");
+                    Ok((Type::Bool, r))
+                } else {
+                    Ok((Type::Bool, "true".to_string()))
+                }
+            }
+            Type::Any => {
+                // Dynamic value: materialise to `list[Any]` (safety first), then scan
+                // with the runtime truthiness helper per element.
+                let vec = self.emit_dyn_iter_to_any_list(&val, span, out)?;
+                self.emit_any_all_over_vec(&Type::Any, &vec, is_any, span, out)
+            }
+            other => Err(Diagnostic::new(
+                format!(
+                    "`{fn_name}()` expects a `list`, `str` or `any`, found `{}`",
+                    other.name()
+                ),
+                args[0].span,
+            )),
+        }
+    }
+
+    /// Fused `any`/`all` scan over a materialised `%ArchxVec`. The list is never mutated
+    /// during the scan (the only call is the pure `archx_any_truthy`), so the length
+    /// extracted once before the loop stays valid — no iterator invalidation.
+    fn emit_any_all_over_vec(
+        &mut self,
+        elem_ty: &Type,
+        vec_val: &str,
+        is_any: bool,
+        span: Span,
+        out: &mut String,
+    ) -> Result<(Type, String)> {
+        match elem_ty {
+            Type::Bool
+            | Type::Int
+            | Type::Float
+            | Type::Str
+            | Type::Array(_)
+            | Type::Dict(_, _)
+            | Type::Set(_)
+            | Type::Tuple(_)
+            | Type::Any => {}
+            other => {
+                return Err(Diagnostic::new(
+                    format!(
+                        "`{}` elements of type `{}` have no defined truthiness",
+                        if is_any { "any" } else { "all" },
+                        other.name()
+                    ),
+                    span,
+                ));
+            }
+        }
+        self.used_vec_type = true;
+        let len_v = self.next_tmp();
+        let _ = writeln!(out, "  {len_v} = extractvalue %ArchxVec {vec_val}, 0");
+        let data_p = self.next_tmp();
+        let _ = writeln!(out, "  {data_p} = extractvalue %ArchxVec {vec_val}, 2");
+        let mem_ty = elem_mem_ir_type(elem_ty);
+        let acc_slot = self.next_slot("anyall.acc");
+        let _ = writeln!(self.allocas, "  {acc_slot} = alloca i1, align 1");
+        let init = if is_any { "false" } else { "true" };
+        let _ = writeln!(out, "  store i1 {init}, ptr {acc_slot}, align 1");
+        let islot = self.next_slot("anyall.idx");
+        let _ = writeln!(self.allocas, "  {islot} = alloca i64, align 8");
+        let _ = writeln!(out, "  store i64 0, ptr {islot}, align 8");
+
+        let cl = self.fresh_label("anyall.cond");
+        let bl = self.fresh_label("anyall.body");
+        let hit = self.fresh_label("anyall.hit");
+        let miss = self.fresh_label("anyall.miss");
+        let el = self.fresh_label("anyall.end");
+        self.emit_br(&cl, out);
+        self.start_block(&cl, out);
+        let ci = self.next_tmp();
+        let _ = writeln!(out, "  {ci} = load i64, ptr {islot}, align 8");
+        let mc = self.next_tmp();
+        let _ = writeln!(out, "  {mc} = icmp slt i64 {ci}, {len_v}");
+        self.emit_cond_br(&mc, &bl, &el, out);
+
+        self.start_block(&bl, out);
+        let ep = self.next_tmp();
+        let _ = writeln!(
+            out,
+            "  {ep} = getelementptr inbounds {mem_ty}, ptr {data_p}, i64 {ci}"
+        );
+        let cur = self.emit_elem_load(elem_ty, &ep, out);
+        let truthy = self.emit_elem_truthy(elem_ty, &cur, span, out)?;
+        // `any` is decisive on truthy, `all` on falsy; the other case advances.
+        let (hit_lbl, miss_lbl) = if is_any {
+            (&hit, &miss)
+        } else {
+            (&miss, &hit)
+        };
+        self.emit_cond_br(&truthy, hit_lbl, miss_lbl, out);
+
+        self.start_block(&hit, out);
+        let decisive = if is_any { "true" } else { "false" };
+        let _ = writeln!(out, "  store i1 {decisive}, ptr {acc_slot}, align 1");
+        self.emit_br(&el, out);
+
+        self.start_block(&miss, out);
+        let ni = self.next_tmp();
+        self.emit_proven_arith(
+            out, &ni, "add", "nuw nsw", &ci, "1",
+            Proof::loop_bound("any/all loop index", "len <= MAX_ARRAY_LEN"),
+            "any/all loop index is guarded by i < len and live lengths are <= MAX_ARRAY_LEN (2^47); i + 1 fits i64",
+        );
+        let _ = writeln!(out, "  store i64 {ni}, ptr {islot}, align 8");
+        self.emit_br(&cl, out);
+
+        self.start_block(&el, out);
+        let res = self.next_tmp();
+        let _ = writeln!(out, "  {res} = load i1, ptr {acc_slot}, align 1");
+        Ok((Type::Bool, res))
+    }
+
+    /// CPython truthiness of one already-loaded element, mirroring `gen_conv_bool`.
+    fn emit_elem_truthy(
+        &mut self,
+        elem_ty: &Type,
+        cur: &str,
+        span: Span,
+        out: &mut String,
+    ) -> Result<String> {
+        match elem_ty {
+            Type::Bool => Ok(cur.to_string()),
+            Type::Int => {
+                let r = self.next_tmp();
+                let _ = writeln!(out, "  {r} = icmp ne i64 {cur}, 0");
+                Ok(r)
+            }
+            Type::Float => {
+                let r = self.next_tmp();
+                let _ = writeln!(out, "  {r} = fcmp une double {cur}, 0x0000000000000000");
+                Ok(r)
+            }
+            Type::Str => {
+                let w0 = self.next_tmp();
+                let _ = writeln!(out, "  {w0} = extractvalue %ArchxStr {cur}, 0");
+                let l = self.next_tmp();
+                let _ = writeln!(out, "  {l} = and i64 {w0}, 4294967295");
+                let r = self.next_tmp();
+                let _ = writeln!(out, "  {r} = icmp ne i64 {l}, 0");
+                Ok(r)
+            }
+            Type::Array(_) => {
+                let l = self.next_tmp();
+                let _ = writeln!(out, "  {l} = extractvalue %ArchxVec {cur}, 0");
+                let r = self.next_tmp();
+                let _ = writeln!(out, "  {r} = icmp sgt i64 {l}, 0");
+                Ok(r)
+            }
+            Type::Dict(_, _) | Type::Set(_) => {
+                let l = self.emit_dict_len(cur, out);
+                let r = self.next_tmp();
+                let _ = writeln!(out, "  {r} = icmp sgt i64 {l}, 0");
+                Ok(r)
+            }
+            Type::Tuple(items) => Ok((!items.is_empty()).to_string()),
+            Type::Any => {
+                self.mark_runtime_type(&Type::Any);
+                self.used_any_rt = true;
+                let r = self.next_tmp();
+                let _ = writeln!(out, "  {r} = call fastcc i1 @archx_any_truthy(%ArchxAny {cur})");
+                Ok(r)
+            }
+            other => Err(Diagnostic::new(
+                format!(
+                    "`any()`/`all()` elements of type `{}` have no defined truthiness",
+                    other.name()
+                ),
+                span,
+            )),
+        }
+    }
+
+    /// `reversed(seq)` — a fresh materialised reversed copy (`list[T]`).
+    ///
+    /// CPython returns a lazy reverse iterator; Archx has no iterator value for this, so
+    /// the copy is materialised here (the same shape as `sorted(...)`): a new buffer
+    /// filled with `dst[i] = clone(src[len - 1 - i])`. The source is never mutated and
+    /// owned elements are cloned, so the result aliases nothing. `list(reversed(xs))`
+    /// is then the usual identity copy, and the printed bytes match CPython exactly.
+    pub(super) fn gen_builtin_reversed(
+        &mut self,
+        args: &[Expr],
+        span: Span,
+        out: &mut String,
+    ) -> Result<(Type, String)> {
+        if args.len() != 1 {
+            return Err(Diagnostic::new("`reversed()` takes exactly 1 argument", span));
+        }
+        let (ty, val) = self.eval_expr(&args[0], out)?;
+        let Type::Array(elem_ty) = ty else {
+            return Err(Diagnostic::new(
+                format!("`reversed()` expects a `list`, found `{}`", ty.name()),
+                args[0].span,
+            ));
+        };
+        let elem_ty = (*elem_ty).clone();
+        self.used_vec_type = true;
+        let len_v = self.next_tmp();
+        let _ = writeln!(out, "  {len_v} = extractvalue %ArchxVec {val}, 0");
+        let data_p = self.next_tmp();
+        let _ = writeln!(out, "  {data_p} = extractvalue %ArchxVec {val}, 2");
+        let elem_sz = self.emit_elem_sizeof(&elem_ty, out);
+        let bytes = self.emit_elem_bytes_val_mul(&len_v, &elem_sz, out);
+        let dst = self.emit_checked_malloc(&bytes, out);
+        let mem_ty = elem_mem_ir_type(&elem_ty);
+        let needs_drop = self.type_needs_drop(&elem_ty);
+
+        let islot = self.next_slot("revv.i");
+        let _ = writeln!(self.allocas, "  {islot} = alloca i64, align 8");
+        let _ = writeln!(out, "  store i64 0, ptr {islot}, align 8");
+        let cl = self.fresh_label("revv.cond");
+        let bl = self.fresh_label("revv.body");
+        let el = self.fresh_label("revv.end");
+        self.emit_br(&cl, out);
+        self.start_block(&cl, out);
+        let ci = self.next_tmp();
+        let _ = writeln!(out, "  {ci} = load i64, ptr {islot}, align 8");
+        let mc = self.next_tmp();
+        let _ = writeln!(out, "  {mc} = icmp slt i64 {ci}, {len_v}");
+        self.emit_cond_br(&mc, &bl, &el, out);
+
+        self.start_block(&bl, out);
+        // Body runs only when i < len, so len >= 1 and len - 1 - i is in [0, len).
+        let last = self.next_tmp();
+        self.emit_proven_arith(
+            out, &last, "sub", "nsw", &len_v, "1",
+            Proof::range(0, MAX_ARRAY_LEN),
+            "reversed copy body runs only when i < len, so len >= 1; len - 1 fits i64",
+        );
+        let src_idx = self.next_tmp();
+        self.emit_proven_arith(
+            out, &src_idx, "sub", "nsw", &last, &ci,
+            Proof::range(0, MAX_ARRAY_LEN),
+            "reversed source index len-1-i with i < len is in [0, len) <= MAX_ARRAY_LEN; subtraction fits i64",
+        );
+        let sp = self.next_tmp();
+        let _ = writeln!(
+            out,
+            "  {sp} = getelementptr inbounds {mem_ty}, ptr {data_p}, i64 {src_idx}"
+        );
+        let raw_v = self.emit_elem_load(&elem_ty, &sp, out);
+        let v = if needs_drop {
+            self.emit_clone_value(&elem_ty, &raw_v, out)
+        } else {
+            raw_v
+        };
+        let dp = self.next_tmp();
+        let _ = writeln!(
+            out,
+            "  {dp} = getelementptr inbounds {mem_ty}, ptr {dst}, i64 {ci}"
+        );
+        self.emit_elem_store(&elem_ty, &v, &dp, out);
+        let ni = self.next_tmp();
+        self.emit_proven_arith(
+            out, &ni, "add", "nuw nsw", &ci, "1",
+            Proof::loop_bound("reversed copy index", "len <= MAX_ARRAY_LEN"),
+            "reversed copy loop index is guarded by i < len and live lengths are <= MAX_ARRAY_LEN (2^47); i + 1 fits i64",
+        );
+        let _ = writeln!(out, "  store i64 {ni}, ptr {islot}, align 8");
+        self.emit_br(&cl, out);
+
+        self.start_block(&el, out);
+        let vec = self.build_vec_val(&len_v, &len_v, &dst, out);
+        let arr_ty = Type::Array(Box::new(elem_ty));
+        self.stmt_temps.push(TempDrop {
+            val: vec.clone(),
+            ty: arr_ty.clone(),
+        });
+        Ok((arr_ty, vec))
+    }
+
     // ---------------- Core `len` / `push` / `pop` ----------------------------
 
 }

@@ -235,6 +235,22 @@ impl Codegen {
             }
 
             BinOp::Mul
+                if (matches!(lhs_ty, Type::Array(_)) && rhs_ty == Type::Int)
+                    || (lhs_ty == Type::Int && matches!(rhs_ty, Type::Array(_))) =>
+            {
+                let (list_ty, list_val, count_val) = if matches!(lhs_ty, Type::Array(_)) {
+                    (lhs_ty.clone(), lhs_val.clone(), rhs_val.clone())
+                } else {
+                    (rhs_ty.clone(), rhs_val.clone(), lhs_val.clone())
+                };
+                let Type::Array(elem_ty) = list_ty else {
+                    unreachable!()
+                };
+                let res = self.emit_list_repeat(&elem_ty, &list_val, &count_val, out);
+                Ok((Type::Array(elem_ty), res))
+            }
+
+            BinOp::Mul
                 if (lhs_ty == Type::Str && rhs_ty == Type::Int)
                     || (lhs_ty == Type::Int && rhs_ty == Type::Str) =>
             {
@@ -829,6 +845,162 @@ impl Codegen {
         vec
     }
 
+    /// `list * int` (and `int * list`) — a fresh repeated copy of `src`, CPython-exact.
+    ///
+    /// LLVM lowering options considered: (1) `memcpy`/geometric doubling is fastest for
+    /// trivially-copyable elements but shallow-copies owned elements (Str/Array/Any/BigInt)
+    /// into double-free aliasing; (2) `memset` zero-fill only works for zero-constant
+    /// scalars; (3) materialising a comprehension adds a temporary; (4) the fused nested
+    /// load/clone/store loop below is safe for every element type, needs no division
+    /// (inner index `i`, outer repetition `k`, destination `k * len + i`), and never
+    /// mutates or aliases `src`. Same lowering in native and compat dialects.
+    pub(super) fn emit_list_repeat(
+        &mut self,
+        elem_ty: &Type,
+        src_val: &str,
+        count: &str,
+        out: &mut String,
+    ) -> String {
+        self.used_vec_type = true;
+        let len = self.next_tmp();
+        let _ = writeln!(out, "  {len} = extractvalue %ArchxVec {src_val}, 0");
+        let src_p = self.next_tmp();
+        let _ = writeln!(out, "  {src_p} = extractvalue %ArchxVec {src_val}, 2");
+        // CPython: `n <= 0` (or an empty source) yields `[]`; no source elements are read.
+        let pos = self.next_tmp();
+        let _ = writeln!(out, "  {pos} = icmp sgt i64 {count}, 0");
+        let eff = self.next_tmp();
+        let _ = writeln!(out, "  {eff} = select i1 {pos}, i64 {count}, i64 0");
+        let divisor = self.next_tmp();
+        let _ = writeln!(out, "  {divisor} = select i1 {pos}, i64 {count}, i64 1");
+        let limit = self.next_tmp();
+        let _ = writeln!(out, "  {limit} = udiv i64 {MAX_ARRAY_LEN}, {divisor}");
+        let bad = self.next_tmp();
+        let _ = writeln!(out, "  {bad} = icmp ugt i64 {len}, {limit}");
+        self.used_oom_fail = true;
+        let bad_lbl = self.fresh_label("lrep.oom");
+        let ok_lbl = self.fresh_label("lrep.ok");
+        self.emit_cond_br(&bad, &bad_lbl, &ok_lbl, out);
+        self.start_block(&bad_lbl, out);
+        let _ = writeln!(out, "  call void @archx_oom_fail()");
+        let _ = writeln!(out, "  unreachable");
+        self.terminated = true;
+        self.start_block(&ok_lbl, out);
+
+        let total = self.next_tmp();
+        self.emit_proven_binop(
+            out,
+            &total,
+            "mul",
+            "nuw nsw",
+            &len,
+            &eff,
+            Proof::NoOverflow,
+            "allocation",
+            "the guarded check len <= MAX_ARRAY_LEN / eff (or eff = 0) proves len * eff <= MAX_ARRAY_LEN (2^47), so it fits i64",
+            None,
+        );
+        let elem_sz = self.emit_elem_sizeof(elem_ty, out);
+        let bytes = self.emit_elem_bytes_val_mul(&total, &elem_sz, out);
+        let dst = self.emit_checked_malloc(&bytes, out);
+        let mem_ty = elem_mem_ir_type(elem_ty);
+        let needs_drop = self.type_needs_drop(elem_ty);
+
+        // Outer loop over repetitions; skip entirely when len == 0 (an empty source
+        // repeated any positive number of times is still `[]`, including huge counts).
+        let kslot = self.next_slot("lrep.k");
+        let _ = writeln!(self.allocas, "  {kslot} = alloca i64, align 8");
+        let _ = writeln!(out, "  store i64 0, ptr {kslot}, align 8");
+        let ocl = self.fresh_label("lrep.outer.cond");
+        let obl = self.fresh_label("lrep.outer.body");
+        let oel = self.fresh_label("lrep.outer.end");
+        self.emit_br(&ocl, out);
+        self.start_block(&ocl, out);
+        let ck = self.next_tmp();
+        let _ = writeln!(out, "  {ck} = load i64, ptr {kslot}, align 8");
+        let kl = self.next_tmp();
+        let _ = writeln!(out, "  {kl} = icmp slt i64 {ck}, {eff}");
+        let nonempty = self.next_tmp();
+        let _ = writeln!(out, "  {nonempty} = icmp ne i64 {len}, 0");
+        let ogo = self.next_tmp();
+        let _ = writeln!(out, "  {ogo} = and i1 {kl}, {nonempty}");
+        self.emit_cond_br(&ogo, &obl, &oel, out);
+
+        self.start_block(&obl, out);
+        let islot = self.next_slot("lrep.i");
+        let _ = writeln!(self.allocas, "  {islot} = alloca i64, align 8");
+        let _ = writeln!(out, "  store i64 0, ptr {islot}, align 8");
+        let icl = self.fresh_label("lrep.inner.cond");
+        let ibl = self.fresh_label("lrep.inner.body");
+        let iel = self.fresh_label("lrep.inner.end");
+        self.emit_br(&icl, out);
+        self.start_block(&icl, out);
+        let ci = self.next_tmp();
+        let _ = writeln!(out, "  {ci} = load i64, ptr {islot}, align 8");
+        let il = self.next_tmp();
+        let _ = writeln!(out, "  {il} = icmp slt i64 {ci}, {len}");
+        self.emit_cond_br(&il, &ibl, &iel, out);
+
+        self.start_block(&ibl, out);
+        let sp = self.next_tmp();
+        let _ = writeln!(
+            out,
+            "  {sp} = getelementptr inbounds {mem_ty}, ptr {src_p}, i64 {ci}"
+        );
+        let raw_v = self.emit_elem_load(elem_ty, &sp, out);
+        let v = if needs_drop {
+            self.emit_clone_value(elem_ty, &raw_v, out)
+        } else {
+            raw_v
+        };
+        let base = self.next_tmp();
+        let _ = writeln!(out, "  {base} = mul i64 {ck}, {len}");
+        let di = self.next_tmp();
+        let _ = writeln!(out, "  {di} = add i64 {base}, {ci}");
+        let dp = self.next_tmp();
+        let _ = writeln!(
+            out,
+            "  {dp} = getelementptr inbounds {mem_ty}, ptr {dst}, i64 {di}"
+        );
+        self.emit_elem_store(elem_ty, &v, &dp, out);
+        let ni = self.next_tmp();
+        self.emit_proven_arith(
+            out,
+            &ni,
+            "add",
+            "nuw nsw",
+            &ci,
+            "1",
+            Proof::loop_bound("list repeat inner index", "len <= MAX_ARRAY_LEN"),
+            "inner index is guarded by i < len and live lengths are <= MAX_ARRAY_LEN (2^47); i + 1 fits i64",
+        );
+        let _ = writeln!(out, "  store i64 {ni}, ptr {islot}, align 8");
+        self.emit_br(&icl, out);
+        self.start_block(&iel, out);
+
+        let nk = self.next_tmp();
+        self.emit_proven_arith(
+            out,
+            &nk,
+            "add",
+            "nuw nsw",
+            &ck,
+            "1",
+            Proof::loop_bound("list repeat outer index", "eff <= MAX_ARRAY_LEN"),
+            "outer loop runs only when len != 0 and k < eff; len * eff <= MAX_ARRAY_LEN (2^47) proves eff <= MAX_ARRAY_LEN, so k + 1 fits i64",
+        );
+        let _ = writeln!(out, "  store i64 {nk}, ptr {kslot}, align 8");
+        self.emit_br(&ocl, out);
+        self.start_block(&oel, out);
+
+        let vec = self.build_vec_val(&total, &total, &dst, out);
+        let arr_ty = Type::Array(Box::new(elem_ty.clone()));
+        self.stmt_temps.push(TempDrop {
+            val: vec.clone(),
+            ty: arr_ty,
+        });
+        vec
+    }
 }
 
 /// `base ** exp` for a non-negative `exp`, or `None` when the exact result does not fit in an
