@@ -7337,6 +7337,33 @@ fn pgo_generate_train_merge_use_is_byte_identical_and_rejects_stale_profiles() {
     assert!(stderr.contains("--pgo=generate"), "{stderr}");
 }
 
+/// Collects a sorted, depth-limited recursive listing for PGO failure diagnostics.
+fn pgo_recursive_listing(root: &Path, max_depth: usize) -> String {
+    fn walk(dir: &Path, depth: usize, out: &mut Vec<String>) {
+        if depth == 0 {
+            return;
+        }
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        let mut paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+        paths.sort();
+        for path in paths {
+            out.push(path.display().to_string());
+            if path.is_dir() {
+                walk(&path, depth - 1, out);
+            }
+        }
+    }
+    let mut lines = Vec::new();
+    walk(root, max_depth, &mut lines);
+    if lines.is_empty() {
+        "<empty or missing>".to_string()
+    } else {
+        lines.join("\n")
+    }
+}
+
 #[test]
 fn pgo_single_file_roundtrip() {
     if !has_clang() {
@@ -7351,12 +7378,16 @@ fn pgo_single_file_roundtrip() {
     );
     // With no ARCHX_PGO_PROFILE override the single-file default is cwd/pgo/<stem>/.
     let profile_dir = dir.join("pgo").join("main");
+    // Pass the exact exe_path as `-o`: archx writes the literal output path, so a hardcoded
+    // `main_gen.exe` suffix would leave the binary at a path `exe_path` never looks for on
+    // Unix (and the training run would fail to spawn before any profile could be written).
+    let gen_bin = exe_path(&dir, "main_gen");
     let gen = Command::new(archx())
         .current_dir(&dir)
         .arg("main.ax.lang")
         .arg("--pgo=generate")
         .arg("-o")
-        .arg("main_gen.exe")
+        .arg(&gen_bin)
         .output()
         .unwrap();
     if !gen.status.success() {
@@ -7367,8 +7398,15 @@ fn pgo_single_file_roundtrip() {
         }
         panic!("single-file --pgo=generate failed: {stderr}");
     }
-    let gen_bin = exe_path(&dir, "main_gen");
-    let trained = Command::new(&gen_bin).output().unwrap();
+    let trained = match Command::new(&gen_bin).output() {
+        Ok(output) => output,
+        Err(error) => panic!(
+            "single-file --pgo=generate exited 0 but the instrumented binary {gen_bin:?} cannot be run: {error}\narchx stdout: {}\narchx stderr: {}\ntemp tree:\n{}",
+            String::from_utf8_lossy(&gen.stdout),
+            String::from_utf8_lossy(&gen.stderr),
+            pgo_recursive_listing(&dir, 4)
+        ),
+    };
     assert!(trained.status.success());
     let raws: Vec<PathBuf> = fs::read_dir(&profile_dir)
         .unwrap()
@@ -7389,12 +7427,13 @@ fn pgo_single_file_roundtrip() {
         .output()
         .unwrap();
     assert!(merge.status.success(), "{}", String::from_utf8_lossy(&merge.stderr));
+    let use_bin = exe_path(&dir, "main_use");
     let use_build = Command::new(archx())
         .current_dir(&dir)
         .arg("main.ax.lang")
         .arg("--pgo=use")
         .arg("-o")
-        .arg("main_use.exe")
+        .arg(&use_bin)
         .output()
         .unwrap();
     assert!(
@@ -7402,7 +7441,7 @@ fn pgo_single_file_roundtrip() {
         "single-file --pgo=use failed: {}",
         String::from_utf8_lossy(&use_build.stderr)
     );
-    let used = Command::new(exe_path(&dir, "main_use")).output().unwrap();
+    let used = Command::new(&use_bin).output().unwrap();
     assert!(used.status.success());
     assert_eq!(used.stdout, trained.stdout);
 }
