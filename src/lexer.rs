@@ -610,6 +610,14 @@ impl<'a> Lexer<'a> {
             Some(b'b' | b'B') => (2, "binary"),
             _ => return Ok(None),
         };
+        // Precise per-radix message (not `format!("invalid {name} literal")`): a template
+        // with a hole cannot classify in `diagnose.rs`, whose fragments must appear verbatim
+        // in both the template and the rendered message (`tests/error_codes.rs`).
+        let invalid_msg = match name {
+            "hexadecimal" => "invalid hexadecimal literal",
+            "octal" => "invalid octal literal",
+            _ => "invalid binary literal",
+        };
         self.bump();
         let mut value: u128 = 0;
         let mut any_digit = false;
@@ -618,7 +626,7 @@ impl<'a> Lexer<'a> {
             if c == b'_' {
                 if prev_underscore {
                     return Err(Diagnostic::new(
-                        format!("invalid {name} literal"),
+                        invalid_msg,
                         start_span,
                     ));
                 }
@@ -642,12 +650,12 @@ impl<'a> Lexer<'a> {
             }
         }
         if !any_digit || prev_underscore {
-            return Err(Diagnostic::new(format!("invalid {name} literal"), start_span));
+            return Err(Diagnostic::new(invalid_msg, start_span));
         }
         // A digit outside the radix or a letter glued to the literal (`0b102`, `0x1Fg`)
         // is one bad literal, not a valid literal followed by a second token.
         if matches!(self.peek(), Some(c) if c.is_ascii_digit() || is_ident_start(c)) {
-            return Err(Diagnostic::new(format!("invalid {name} literal"), start_span));
+            return Err(Diagnostic::new(invalid_msg, start_span));
         }
         Ok(Some(if value <= i64::MAX as u128 {
             TokenKind::Int(value as i64)
