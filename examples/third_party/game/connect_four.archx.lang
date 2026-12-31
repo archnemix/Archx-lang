@@ -1,0 +1,499 @@
+# archx: dialect=compat, version=1
+# connect_four.archx.lang - a playable Connect Four game with an alpha-beta AI (third-party style).
+#
+# Usage:
+#   connect_four [--ai-first]
+#   connect_four --self-test
+#   connect_four --help
+#
+# Interactive mode reads column numbers (0-6) from stdin, one per line; `q` quits. The AI uses
+# immediate win/block checks plus alpha-beta minimax over explicit Board copies.
+# Board is a Python-style class; each search node calls `board.copy()` so the game works
+# under compat's reference semantics (AX-052) while remaining valid Python syntax.
+
+from std.sys import argv, exit
+from std.io import stdin, read_line, eof, stderr
+
+ROWS = 6
+COLS = 7
+EMPTY = 0
+HUMAN = 1
+AI = 2
+WIN_SCORE = 100000
+
+
+class TestRunner:
+    passed: int
+    failed: int
+
+    def __init__(self):
+        self.passed = 0
+        self.failed = 0
+
+    def check(self, name: str, cond: bool) -> None:
+        if cond:
+            self.passed += 1
+        else:
+            self.failed += 1
+            print(f"FAIL: {name}")
+
+    def eq(self, name: str, got: str, want: str) -> None:
+        if got == want:
+            self.passed += 1
+        else:
+            self.failed += 1
+            print(f"FAIL: {name}: got {got!r} expected {want!r}")
+
+
+class Board:
+    cells: list[list[int]]
+
+    def __init__(self):
+        rows: list[list[int]] = []
+        r = 0
+        while r < ROWS:
+            row: list[int] = []
+            c = 0
+            while c < COLS:
+                row.append(EMPTY)
+                c += 1
+            rows.append(row)
+            r += 1
+        self.cells = rows
+
+    def copy(self) -> Board:
+        c = Board()
+        rows: list[list[int]] = []
+        r = 0
+        while r < ROWS:
+            rows.append(self.cells[r][:])
+            r += 1
+        c.cells = rows
+        return c
+
+    def drop(self, col: int, player: int) -> int:
+        if col < 0 or col >= COLS:
+            return -1
+        if player != HUMAN and player != AI:
+            return -1
+        r = ROWS - 1
+        while r >= 0:
+            if self.cells[r][col] == EMPTY:
+                self.cells[r][col] = player
+                return r
+            r -= 1
+        return -1
+
+    def cell(self, r: int, c: int) -> int:
+        return self.cells[r][c]
+
+    def valid_moves(self) -> list[int]:
+        cols: list[int] = []
+        c = 0
+        while c < COLS:
+            if self.cells[0][c] == EMPTY:
+                cols.append(c)
+            c += 1
+        return cols
+
+    def is_full(self) -> bool:
+        c = 0
+        while c < COLS:
+            if self.cells[0][c] == EMPTY:
+                return false
+            c += 1
+        return true
+
+    def winner(self) -> int:
+        r = 0
+        while r < ROWS:
+            c = 0
+            while c < COLS:
+                v = self.cells[r][c]
+                if v != EMPTY:
+                    if c + 3 < COLS and self.cells[r][c + 1] == v and self.cells[r][c + 2] == v and self.cells[r][c + 3] == v:
+                        return v
+                    if r + 3 < ROWS and self.cells[r + 1][c] == v and self.cells[r + 2][c] == v and self.cells[r + 3][c] == v:
+                        return v
+                    if r + 3 < ROWS and c + 3 < COLS and self.cells[r + 1][c + 1] == v and self.cells[r + 2][c + 2] == v and self.cells[r + 3][c + 3] == v:
+                        return v
+                    if r + 3 < ROWS and c - 3 >= 0 and self.cells[r + 1][c - 1] == v and self.cells[r + 2][c - 2] == v and self.cells[r + 3][c - 3] == v:
+                        return v
+                c += 1
+            r += 1
+        return EMPTY
+
+    def is_draw(self) -> bool:
+        return self.winner() == EMPTY and self.is_full()
+
+
+def cell_char(v: int) -> str:
+    if v == HUMAN:
+        return "X"
+    if v == AI:
+        return "O"
+    return "."
+
+
+def render_board(board: Board) -> str:
+    lines: list[str] = ["  0 1 2 3 4 5 6"]
+    r = 0
+    while r < ROWS:
+        line = f"{r} "
+        c = 0
+        while c < COLS:
+            line = line + cell_char(board.cell(r, c))
+            if c < COLS - 1:
+                line = line + " "
+            c += 1
+        lines.append(line)
+        r += 1
+    return "\n".join(lines)
+
+
+def evaluate_window(a: int, b: int, c: int, d: int) -> int:
+    ai = 0
+    human = 0
+    if a == AI:
+        ai += 1
+    elif a == HUMAN:
+        human += 1
+    if b == AI:
+        ai += 1
+    elif b == HUMAN:
+        human += 1
+    if c == AI:
+        ai += 1
+    elif c == HUMAN:
+        human += 1
+    if d == AI:
+        ai += 1
+    elif d == HUMAN:
+        human += 1
+    if ai == 4:
+        return 1000
+    if human == 4:
+        return -1000
+    if ai > 0 and human > 0:
+        return 0
+    if ai == 3:
+        return 25
+    if ai == 2:
+        return 5
+    if human == 3:
+        return -30
+    if human == 2:
+        return -6
+    return 0
+
+
+def evaluate_board(board: Board) -> int:
+    score = 0
+    r = 0
+    while r < ROWS:
+        if board.cell(r, 3) == AI:
+            score += 4
+        elif board.cell(r, 3) == HUMAN:
+            score -= 4
+        r += 1
+    r = 0
+    while r < ROWS:
+        c = 0
+        while c < COLS:
+            if c + 3 < COLS:
+                score += evaluate_window(board.cell(r, c), board.cell(r, c + 1), board.cell(r, c + 2), board.cell(r, c + 3))
+            if r + 3 < ROWS:
+                score += evaluate_window(board.cell(r, c), board.cell(r + 1, c), board.cell(r + 2, c), board.cell(r + 3, c))
+            if r + 3 < ROWS and c + 3 < COLS:
+                score += evaluate_window(board.cell(r, c), board.cell(r + 1, c + 1), board.cell(r + 2, c + 2), board.cell(r + 3, c + 3))
+            if r + 3 < ROWS and c - 3 >= 0:
+                score += evaluate_window(board.cell(r, c), board.cell(r + 1, c - 1), board.cell(r + 2, c - 2), board.cell(r + 3, c - 3))
+            c += 1
+        r += 1
+    return score
+
+
+def ordered_moves(board: Board) -> list[int]:
+    center = [3, 2, 4, 1, 5, 0, 6]
+    out: list[int] = []
+    valid = board.valid_moves()
+    for c in center:
+        if c in valid:
+            out.append(c)
+    return out
+
+
+def minimax(board: Board, depth: int, alpha: int, beta: int, maximizing: bool) -> int:
+    w = board.winner()
+    if w == AI:
+        return WIN_SCORE + depth
+    if w == HUMAN:
+        return -WIN_SCORE - depth
+    if depth <= 0 or board.is_full():
+        return evaluate_board(board)
+    moves = ordered_moves(board)
+    if maximizing:
+        best = -200000
+        a = alpha
+        for c in moves:
+            child = board.copy()
+            child.drop(c, AI)
+            score = minimax(child, depth - 1, a, beta, false)
+            if score > best:
+                best = score
+            if score > a:
+                a = score
+            if a >= beta:
+                break
+        return best
+    best = 200000
+    b = beta
+    for c in moves:
+        child = board.copy()
+        child.drop(c, HUMAN)
+        score = minimax(child, depth - 1, alpha, b, true)
+        if score < best:
+            best = score
+        if score < b:
+            b = score
+        if alpha >= b:
+            break
+    return best
+
+
+def immediate_win(board: Board, player: int) -> int:
+    moves = ordered_moves(board)
+    for c in moves:
+        child = board.copy()
+        child.drop(c, player)
+        if child.winner() == player:
+            return c
+    return -1
+
+
+def choose_move(board: Board, depth: int) -> int:
+    win = immediate_win(board, AI)
+    if win >= 0:
+        return win
+    block = immediate_win(board, HUMAN)
+    if block >= 0:
+        return block
+    moves = ordered_moves(board)
+    if len(moves) == 0:
+        return -1
+    best_col = moves[0]
+    best_score = -200000
+    alpha = -200000
+    beta = 200000
+    for c in moves:
+        child = board.copy()
+        child.drop(c, AI)
+        score = minimax(child, depth - 1, alpha, beta, false)
+        if score > best_score:
+            best_score = score
+            best_col = c
+        if score > alpha:
+            alpha = score
+    return best_col
+
+
+def check_finished(board: Board) -> int:
+    w = board.winner()
+    if w == HUMAN:
+        print("You win!")
+        return 1
+    if w == AI:
+        print("AI wins!")
+        return 1
+    if board.is_full():
+        print("Draw.")
+        return 1
+    return 0
+
+
+def play(ai_first: bool) -> int:
+    board = Board()
+    print("Connect Four: you are X, AI is O. Columns 0-6.")
+    print(render_board(board))
+    ai_turn = ai_first
+    while true:
+        if ai_turn:
+            col = choose_move(board, 3)
+            if col < 0:
+                print("Draw.")
+                return 0
+            board.drop(col, AI)
+            print(f"AI plays column {col}")
+            print(render_board(board))
+            if check_finished(board) != 0:
+                return 0
+            ai_turn = false
+        else:
+            print("Your move (0-6, q to quit):")
+            line = read_line()
+            if len(line) == 0:
+                if eof(stdin()):
+                    return 0
+                continue
+            move = line.strip().lower()
+            if move == "q" or move == "quit":
+                print("Bye.")
+                return 0
+            if len(move) != 1 or not move.isdigit():
+                print("Invalid move: enter a column number 0-6.")
+                continue
+            col = int(move)
+            if col < 0 or col >= COLS:
+                print("Invalid move: column out of range.")
+                continue
+            row = board.drop(col, HUMAN)
+            if row < 0:
+                print("That column is full.")
+                continue
+            print(render_board(board))
+            if check_finished(board) != 0:
+                return 0
+            ai_turn = true
+    return 0
+
+
+def run_self_test() -> int:
+    r = TestRunner()
+    b = Board()
+    r.check("initial empty", b.winner() == EMPTY and not b.is_full() and not b.is_draw())
+    r.check("initial valid moves", b.valid_moves() == [0, 1, 2, 3, 4, 5, 6])
+    r.eq(
+        "initial render",
+        render_board(b),
+        "  0 1 2 3 4 5 6\n0 . . . . . . .\n1 . . . . . . .\n2 . . . . . . .\n3 . . . . . . .\n4 . . . . . . .\n5 . . . . . . .",
+    )
+
+    r.check("gravity first row", b.drop(3, HUMAN) == 5)
+    r.check("gravity stack", b.drop(3, AI) == 4)
+    r.check("cell readback", b.cell(5, 3) == HUMAN and b.cell(4, 3) == AI)
+    r.check("bad left column", b.drop(-1, HUMAN) == -1)
+    r.check("bad right column", b.drop(7, HUMAN) == -1)
+    r.check("bad player", b.drop(0, 9) == -1)
+    c = 0
+    while c < ROWS:
+        b.drop(0, AI)
+        c += 1
+    r.check("full column rejects", b.drop(0, AI) == -1)
+    r.check("valid moves skips full", 0 not in b.valid_moves())
+
+    orig = Board()
+    orig.drop(2, HUMAN)
+    copy = orig.copy()
+    copy.drop(2, AI)
+    r.check("value copy independent", orig.cell(5, 2) == HUMAN and copy.cell(5, 2) == HUMAN and copy.cell(4, 2) == AI and orig.cell(4, 2) == EMPTY)
+
+    h = Board()
+    h.drop(0, HUMAN)
+    h.drop(1, HUMAN)
+    h.drop(2, HUMAN)
+    r.check("three is not a win", h.winner() == EMPTY)
+    h.drop(3, HUMAN)
+    r.check("horizontal win", h.winner() == HUMAN)
+    v = Board()
+    i = 0
+    while i < 4:
+        v.drop(6, AI)
+        i += 1
+    r.check("vertical win", v.winner() == AI)
+    d1 = Board()
+    d1.drop(0, HUMAN)
+    d1.drop(1, AI)
+    d1.drop(1, HUMAN)
+    d1.drop(2, AI)
+    d1.drop(2, AI)
+    d1.drop(2, HUMAN)
+    d1.drop(3, AI)
+    d1.drop(3, AI)
+    d1.drop(3, AI)
+    d1.drop(3, HUMAN)
+    r.check("diagonal win", d1.winner() == HUMAN)
+    d2 = Board()
+    d2.drop(6, AI)
+    d2.drop(5, HUMAN)
+    d2.drop(5, AI)
+    d2.drop(4, HUMAN)
+    d2.drop(4, HUMAN)
+    d2.drop(4, AI)
+    d2.drop(3, HUMAN)
+    d2.drop(3, HUMAN)
+    d2.drop(3, HUMAN)
+    d2.drop(3, AI)
+    r.check("anti-diagonal win", d2.winner() == AI)
+    d2.drop(3, AI)
+    r.check("full with winner not draw", d2.winner() == AI)
+
+    empty = Board()
+    r.check("opens in center", choose_move(empty, 2) == 3)
+    winb = Board()
+    winb.drop(0, AI)
+    winb.drop(1, AI)
+    winb.drop(2, AI)
+    winb.drop(3, HUMAN)
+    r.check("takes immediate win", choose_move(winb, 2) == 3)
+    blockb = Board()
+    blockb.drop(0, HUMAN)
+    blockb.drop(1, HUMAN)
+    blockb.drop(2, HUMAN)
+    blockb.drop(6, AI)
+    r.check("blocks immediate loss", choose_move(blockb, 2) == 3)
+    block2 = Board()
+    block2.drop(3, HUMAN)
+    block2.drop(4, HUMAN)
+    block2.drop(5, HUMAN)
+    block2.drop(0, AI)
+    chosen = choose_move(block2, 2)
+    r.check("blocks either open end", chosen == 2 or chosen == 6)
+    r.check("choose move legal", chosen in empty.valid_moves())
+
+    full = Board()
+    col = 0
+    while col < COLS:
+        i = 0
+        while i < ROWS:
+            full.drop(col, AI if i % 2 == 0 else HUMAN)
+            i += 1
+        col += 1
+    r.check("full board detected", full.is_full())
+    r.check("full board has winner or not draw", full.winner() != EMPTY or not full.is_draw())
+
+    print(f"connect_four self-test: {r.passed} passed, {r.failed} failed")
+    if r.failed == 0:
+        return 0
+    return 3
+
+
+def usage() -> str:
+    return "connect_four [--ai-first] | --self-test | --help"
+
+
+def main() -> int:
+    raw = argv()
+    args: list[str] = []
+    for i, a in enumerate(raw):
+        if i > 0:
+            args.append(a)
+    if len(args) > 1:
+        print("connect_four: too many arguments", file=stderr())
+        return 2
+    if len(args) == 1:
+        if args[0] == "--self-test":
+            return run_self_test()
+        if args[0] == "--help" or args[0] == "-h":
+            print(usage())
+            return 0
+        if args[0] == "--ai-first":
+            return play(true)
+        print(f"connect_four: unknown option `{args[0]}`", file=stderr())
+        return 2
+    return play(false)
+
+
+if __name__ == "__main__":
+    code = main()
+    if code != 0:
+        exit(code)

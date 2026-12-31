@@ -319,7 +319,11 @@ impl Codegen {
 
         self.start_block(&step_lbl, out);
         let ni = self.next_tmp();
-        let _ = writeln!(out, "  {ni} = add nuw nsw i64 {i}, 1");
+        self.emit_proven_arith(
+            out, &ni, "add", "nuw nsw", &i, "1",
+            Proof::loop_bound("zip.index", "len <= MAX_ARRAY_LEN"),
+            "zip/tuple-unpack loop index is guarded by i < min_len and min_len <= MAX_ARRAY_LEN (2^47); i + 1 fits i64",
+        );
         let _ = writeln!(out, "  store i64 {ni}, ptr {idx_slot}, align 8");
         self.emit_br(&cond_lbl, out);
 
@@ -408,7 +412,11 @@ impl Codegen {
 
         self.start_block(&step_lbl, out);
         let ni = self.next_tmp();
-        let _ = writeln!(out, "  {ni} = add nuw nsw i64 {i}, 1");
+        self.emit_proven_arith(
+            out, &ni, "add", "nuw nsw", &i, "1",
+            Proof::loop_bound("zip.index", "len <= MAX_ARRAY_LEN"),
+            "zip/tuple-unpack loop index is guarded by i < min_len and min_len <= MAX_ARRAY_LEN (2^47); i + 1 fits i64",
+        );
         let _ = writeln!(out, "  store i64 {ni}, ptr {idx_slot}, align 8");
         self.emit_br(&cond_lbl, out);
 
@@ -434,6 +442,12 @@ impl Codegen {
             ));
         };
         let (_, start_val) = self.eval_expr(&args[1], out)?;
+        // A constant enumerate start whose value plus a maximum-length list still fits i64
+        // gives a closed range for the visible index; otherwise the index increment keeps a
+        // trapping check (an arbitrary runtime start could be i64::MAX).
+        let start_proof: Option<(i64, i64)> = eval_const_int(&args[1]).and_then(|c| {
+            c.checked_add(MAX_ARRAY_LEN).map(|hi| (c, hi))
+        });
         let hold_outer = self.claim_stmt_temp(&val);
         self.flush_stmt_temps(out);
         if hold_outer {
@@ -502,10 +516,27 @@ impl Codegen {
 
         self.start_block(&step_lbl, out);
         let ni = self.next_tmp();
-        let _ = writeln!(out, "  {ni} = add nuw nsw i64 {i}, 1");
+        self.emit_proven_arith(
+            out, &ni, "add", "nuw nsw", &i, "1",
+            Proof::loop_bound("zip.index", "len <= MAX_ARRAY_LEN"),
+            "zip/tuple-unpack loop index is guarded by i < min_len and min_len <= MAX_ARRAY_LEN (2^47); i + 1 fits i64",
+        );
         let _ = writeln!(out, "  store i64 {ni}, ptr {idx_slot}, align 8");
-        let nc = self.next_tmp();
-        let _ = writeln!(out, "  {nc} = add nsw i64 {cur}, 1");
+        let nc = if let Some((lo, hi)) = start_proof {
+            let v = self.next_tmp();
+            let detail = format!(
+                "enumerate start is the constant {lo}; the list has at most MAX_ARRAY_LEN (2^47) elements, so the visible index stays in [{lo}, {hi}] and +1 fits i64"
+            );
+            self.emit_proven_arith(
+                out, &v, "add", "nsw", &cur, "1",
+                Proof::range(lo, hi),
+                &detail,
+            );
+            v
+        } else {
+            // No compile-time range for a dynamic start: use the normal trapping i64 add.
+            self.emit_int_arith(BinOp::Add, &cur, "1", out)
+        };
         let _ = writeln!(out, "  store i64 {nc}, ptr {cur_slot}, align 8");
         self.emit_br(&cond_lbl, out);
 
@@ -583,7 +614,11 @@ impl Codegen {
                 "  {p} = call fastcc nonnull align 16 ptr @archx_region_alloc(ptr {rslot}, i64 {bytes})"
             );
             let nc = self.next_tmp();
-            let _ = writeln!(out, "  {nc} = sub nsw i64 0, {len_val}");
+            self.emit_proven_arith(
+                out, &nc, "sub", "nsw", "0", &len_val,
+                Proof::range(0, MAX_ARRAY_LEN),
+                "zip result length is min of live ArchxVec lengths, each <= MAX_ARRAY_LEN (2^47); -len fits i64",
+            );
             (p, nc)
         } else {
             (self.emit_checked_malloc(&bytes, out), len_val.clone())
@@ -639,7 +674,11 @@ impl Codegen {
 
         self.start_block(&step_lbl, out);
         let ni = self.next_tmp();
-        let _ = writeln!(out, "  {ni} = add nuw nsw i64 {i}, 1");
+        self.emit_proven_arith(
+            out, &ni, "add", "nuw nsw", &i, "1",
+            Proof::loop_bound("zip.index", "len <= MAX_ARRAY_LEN"),
+            "zip/tuple-unpack loop index is guarded by i < min_len and min_len <= MAX_ARRAY_LEN (2^47); i + 1 fits i64",
+        );
         let _ = writeln!(out, "  store i64 {ni}, ptr {idx_slot}, align 8");
         self.emit_br(&cond_lbl, out);
         self.start_block(&end_lbl, out);
@@ -716,9 +755,13 @@ impl Codegen {
                 let bad_lbl = self.fresh_label("rangev.step.bad");
                 self.emit_cond_br(&is_zero, &bad_lbl, &ok_lbl, out);
                 self.start_block(&bad_lbl, out);
-                let _ = writeln!(out, "  call void @archx_zero_step_fail()");
-                let _ = writeln!(out, "  unreachable");
-                self.terminated = true;
+                if self.is_compat() {
+                    self.emit_raise_builtin(crate::exceptions::VALUE_ERROR, "range() arg 3 must not be zero", out);
+                } else {
+                    let _ = writeln!(out, "  call void @archx_zero_step_fail()");
+                    let _ = writeln!(out, "  unreachable");
+                    self.terminated = true;
+                }
                 self.start_block(&ok_lbl, out);
                 let is_pos = self.next_tmp();
                 let _ = writeln!(out, "  {is_pos} = icmp sgt i64 {step}, 0");
@@ -822,7 +865,11 @@ impl Codegen {
         let _ = writeln!(out, "  {ep} = getelementptr inbounds i64, ptr {data}, i64 {i}");
         let _ = writeln!(out, "  store i64 {val}, ptr {ep}, align 8");
         let inext = self.next_tmp();
-        let _ = writeln!(out, "  {inext} = add nuw nsw i64 {i}, 1");
+        self.emit_proven_arith(
+            out, &inext, "add", "nuw nsw", &i, "1",
+            Proof::loop_bound("i", "len <= MAX_ARRAY_LEN"),
+            "materialization loop index is guarded by i < len and len <= MAX_ARRAY_LEN (2^47); i + 1 fits i64",
+        );
         let _ = writeln!(out, "  store i64 {inext}, ptr {idx_slot}, align 8");
         self.emit_br(&cond_lbl, out);
 
@@ -923,7 +970,11 @@ impl Codegen {
         let _ = writeln!(out, "  {ep} = getelementptr inbounds {mem}, ptr {data}, i64 {i}");
         self.emit_elem_store(&elem_ty, &agg, &ep, out);
         let inext = self.next_tmp();
-        let _ = writeln!(out, "  {inext} = add nuw nsw i64 {i}, 1");
+        self.emit_proven_arith(
+            out, &inext, "add", "nuw nsw", &i, "1",
+            Proof::loop_bound("i", "len <= MAX_ARRAY_LEN"),
+            "materialization loop index is guarded by i < len and len <= MAX_ARRAY_LEN (2^47); i + 1 fits i64",
+        );
         let _ = writeln!(out, "  store i64 {inext}, ptr {idx_slot}, align 8");
         self.emit_br(&cond_lbl, out);
 

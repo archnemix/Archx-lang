@@ -1,0 +1,7 @@
+#archx:version=1,dialect=compat
+x = 1 .real
+y = (1).real
+a = 1; b = 2
+def show():
+    # comment in block
+    print("ok", x)  # inline

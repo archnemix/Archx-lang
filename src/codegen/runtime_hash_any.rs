@@ -1,8 +1,6 @@
-//! LLVM IR runtime helpers for Milestone 7 (`v0.7.0`):
-//! - Pythonic slice bounds normalization (`@archx_slice_bounds`) & SSO/heap string slicing (`@archx_str_slice`)
-//! - Planar SIMD SwissTable (`%ArchxDictHdr`, `<16 x i8>` group probing, zero-tombstone dense arrays)
-//! - Adaptive dynamic value engine (`%ArchxAny` 24B tagged value, zero GC, deterministic RAII)
-
+//! Dynamic `any` runtime (`%ArchxAny` 24B tagged value, zero GC, deterministic RAII) and the
+//! helper-reference fixpoint that drives reference-gated emission of the slice/dict/any runtimes
+//! (AX-020). Slice helper text lives in `runtime_slice`; dict helper text in `runtime_dict`.
 use super::*;
 
 impl Codegen {
@@ -20,6 +18,12 @@ impl Codegen {
             self.used_memset = true;
             self.used_memcpy = true;
             self.used_oom_fail = true;
+            // AX-060: the shared `any` comparison helpers include the tag-8 bigint arms; make
+            // the type/helper availability unconditional whenever the dynamic runtime is present
+            // (native never creates tag 8 values, compat grows into them via the bigint tier).
+            self.used_bigint = true;
+            self.used_str_type = true;
+            self.used_vec_type = true;
         }
     }
 
@@ -31,6 +35,13 @@ impl Codegen {
         // `x + 1` dragged in string formatting, container printing, and float math it never used).
         let needed = self.referenced_helpers.clone();
         let has = |name: &str| needed.contains(name);
+        // AX-049: tag 9 (function values) shares the `any` drop/clone helpers' refcount calls.
+        if has("archx_any_drop") {
+            self.ensure_fn_drop_helper();
+        }
+        if has("archx_any_clone") {
+            self.ensure_fn_clone_helper();
+        }
         if has("archx_any_drop") {
             self.used_str_drop = true;
             let _ = self.ensure_vec_drop_helper(&Type::Any);
@@ -59,10 +70,19 @@ impl Codegen {
             self.used_str_from_slice = true;
             self.used_print_inline = true; // @.fmt.str.elem, @.str.none
         }
-        if has("archx_any_print") {
+        if self.referenced_helpers.contains("archx_any_print") {
+            // str() conversion of an `any` reuses the same runtime; ensure the nested repr
+            // helper exists before the preamble is finalized.
+            if self.dialect.container_repr() {
+                self.used_str_print_repr = true;
+                self.mark_str_repr_needed();
+                self.used_str_print = true;
+            }
             if self.used_bigint {
                 self.used_str_drop = true;
             }
+            self.used_str_drop = true; // tag-11 user-type print drops the type-name string
+            self.used_str_from_slice = true; // tag-12 boxed object print builds its descriptor name
             self.used_print_float = true;
             self.used_str_print = true;
             self.used_print_inline = true; // @.fmt.lbrack / lbrace / colon / nl / str.elem, @.str.none
@@ -88,6 +108,15 @@ impl Codegen {
         if self.used_str_slice {
             self.used_str_from_slice = true;
         }
+        if self.referenced_helpers.contains("archx_dict_erase_slot")
+            && crate::dialect_rules::value(
+                crate::dialect_rules::Rule::DeletionOrder,
+                self.dialect,
+            ) == crate::dialect_rules::RuleValue::InsertionOrder
+        {
+            // Compat ordered deletion shifts dense arrays with llvm.memmove.
+            self.used_memmove = true;
+        }
         if has("archx_zero_step_fail") {
             self.used_zero_step_fail = true;
         }
@@ -100,6 +129,73 @@ impl Codegen {
             self.used_str_concat = true;
             self.used_str_repeat = true;
             self.used_type_fail = true;
+        }
+        // AX-060: source-spanned dynamic failures. Compat raises real exceptions through the
+        // pending slot; native traps with file:line:col. The message formatter and static-failure
+        // wrapper pull in the string/runtime support they reference.
+        let any_err = has("archx_any_fail")
+            || has("archx_any_fail_static")
+            || has("archx_any_error_msg");
+        if any_err {
+            self.used_type_fail = true;
+            if self.is_compat() {
+                self.used_exception_rt = true;
+                self.referenced_helpers.insert("archx_exc_new".to_string());
+                self.used_str_drop = true;
+                self.used_str_clone = true;
+            }
+        }
+        if has("archx_any_error_msg") {
+            self.used_str_type = true;
+            self.used_str_from_slice = true;
+            self.used_str_concat = true;
+            self.used_str_drop = true;
+            self.used_str_clone = true;
+        }
+        if has("archx_any_fail_static") {
+            self.used_str_type = true;
+            self.used_str_from_slice = true;
+            self.used_str_drop = true;
+        }
+        if has("archx_any_binop") || has("archx_any_cmp") {
+            self.used_str_cmp = true;
+            self.used_str_find = true;
+            self.used_str_repeat = true;
+            self.used_str_concat = true;
+            self.used_str_eq = true;
+            self.used_str_drop = true;
+            self.used_str_clone = true;
+            self.used_pow_f64 = true;
+            self.used_floor_f64 = true;
+        }
+        if has("archx_i64_div_to_f64") {
+            self.used_int_div_exact = true;
+        }
+        if has("archx_any_eq")
+            || has("archx_any_cmp")
+            || has("archx_any_to_f64")
+            || has("archx_any_num_cmp")
+            || has("archx_any_binop")
+        {
+            self.used_cmp_i64_f64 = true;
+        }
+        if has("archx_any_binop")
+            && (has("archx_bigint_add")
+                || has("archx_bigint_sub")
+                || has("archx_bigint_mul")
+                || has("archx_bigint_pow"))
+        {
+            self.used_bigint = true;
+        }
+        if has("archx_any_binop") || has("archx_any_list_concat") {
+            self.used_vec_type = true;
+        }
+        if has("archx_any_eq") || has("archx_any_cmp") || has("archx_any_in") {
+            self.used_str_eq = true;
+            self.used_str_find = true;
+            self.used_str_cmp = true;
+            self.used_str_type = true;
+            self.used_any_rt = true;
         }
 
         if self.used_slice_rt {
@@ -148,6 +244,12 @@ impl Codegen {
             if self.used_any_rt {
                 self.emit_any_runtime(&mut buf);
             }
+            if self.used_generator {
+                self.emit_generator_runtime(&mut buf);
+            }
+            // The bigint family self-gates on `used_bigint` and emits per-helper, so it joins
+            // the same fixpoint: helper→helper edges (pow → promote → mag_*) resolve by scanning.
+            self.emit_bigint_runtime(&mut buf);
             let mut grew = false;
             for name in collect_referenced_helpers(&[&buf]) {
                 grew |= self.referenced_helpers.insert(name);
@@ -160,1030 +262,15 @@ impl Codegen {
     }
 
     pub(super) fn emit_hash_any_runtime_helpers(&self, out: &mut String) {
+        // AX-060: per-call source location for dynamic `any` failures. `linkonce_odr` +
+        // `thread_local` keeps one slot per thread across separately compiled modules without
+        // data races or inter-module symbol collisions.
+        if self.used_any_rt {
+            out.push_str("@__archx_any_loc = linkonce_odr thread_local global i64 0, align 8\n\n");
+        }
         // Pre-emitted by `collect_helper_references` so the reference scan could see the helpers.
         out.push_str(&self.helper_preamble);
         self.emit_dict_declarations(out);
-    }
-
-    fn emit_dict_declarations(&self, out: &mut String) {
-        if self.used_key_fail {
-            emit_cstr_global(
-                out,
-                "@.err.key",
-                "archx runtime panic: KeyError: key not found in dict/set\n",
-            );
-            out.push_str(
-                r#"
-define private void @archx_key_fail() cold noreturn nounwind {
-entry:
-  %c = call i32 (ptr, ...) @printf(ptr @.err.key)
-  call void @exit(i32 101)
-  unreachable
-}
-"#,
-            );
-        }
-
-        if self.used_type_fail {
-            emit_cstr_global(
-                out,
-                "@.err.type",
-                "archx runtime panic: TypeError: %s\n",
-            );
-            out.push_str(
-                r#"
-define private void @archx_type_fail(ptr %msg) cold noreturn nounwind {
-entry:
-  %c = call i32 (ptr, ...) @printf(ptr @.err.type, ptr %msg)
-  call void @exit(i32 101)
-  unreachable
-}
-"#,
-            );
-        }
-
-        // `emit_dict_runtime` / `emit_slice_runtime` / `emit_any_runtime` already ran inside
-        // `collect_helper_references` (buffered into `helper_preamble`) so the reference scan could
-        // see them; here we only emit the error helpers and shared globals that gates consult.
-
-        if self.used_any_rt || self.used_array_print {
-            emit_cstr_global(out, "@.fmt.lbrace", "{");
-            emit_cstr_global(out, "@.fmt.rbrace", "}");
-            emit_cstr_global(out, "@.fmt.colon", ": ");
-            emit_cstr_global(out, "@.fmt.nl", "\n");
-        }
-
-        if self.used_dict_rt {
-            out.push_str(
-                "declare i32 @llvm.cttz.i32(i32, i1 immarg) nounwind readnone speculatable\n",
-            );
-        }
-    }
-
-    fn emit_slice_runtime(&self, out: &mut String) {
-        out.push_str(
-            r#"
-define private fastcc { i64, i64 } @archx_slice_bounds(i64 %len, i64 %start, i1 %has_start, i64 %stop, i1 %has_stop, i64 %step) {
-entry:
-  %z = icmp eq i64 %step, 0
-  br i1 %z, label %zero_step, label %chk_dir
-zero_step:
-  call void @archx_zero_step_fail()
-  unreachable
-chk_dir:
-  %pos = icmp sgt i64 %step, 0
-  br i1 %pos, label %pos_step, label %neg_step
-
-pos_step:
-  br i1 %has_start, label %ps_has, label %ps_def
-ps_def:
-  br label %ps_done
-ps_has:
-  %ps_neg = icmp slt i64 %start, 0
-  %ps_adj = add i64 %start, %len
-  %ps_s0 = select i1 %ps_neg, i64 %ps_adj, i64 %start
-  %ps_lt0 = icmp slt i64 %ps_s0, 0
-  %ps_s1 = select i1 %ps_lt0, i64 0, i64 %ps_s0
-  %ps_gtl = icmp sgt i64 %ps_s1, %len
-  %ps_s2 = select i1 %ps_gtl, i64 %len, i64 %ps_s1
-  br label %ps_done
-ps_done:
-  %s_pos = phi i64 [ 0, %ps_def ], [ %ps_s2, %ps_has ]
-  br i1 %has_stop, label %pe_has, label %pe_def
-pe_def:
-  br label %pe_done
-pe_has:
-  %pe_neg = icmp slt i64 %stop, 0
-  %pe_adj = add i64 %stop, %len
-  %pe_e0 = select i1 %pe_neg, i64 %pe_adj, i64 %stop
-  %pe_lt0 = icmp slt i64 %pe_e0, 0
-  %pe_e1 = select i1 %pe_lt0, i64 0, i64 %pe_e0
-  %pe_gtl = icmp sgt i64 %pe_e1, %len
-  %pe_e2 = select i1 %pe_gtl, i64 %len, i64 %pe_e1
-  br label %pe_done
-pe_done:
-  %e_pos = phi i64 [ %len, %pe_def ], [ %pe_e2, %pe_has ]
-  %p_has_cnt = icmp sgt i64 %e_pos, %s_pos
-  br i1 %p_has_cnt, label %p_calc, label %p_empty
-p_calc:
-  %p_diff = sub i64 %e_pos, %s_pos
-  %p_dm1 = sub i64 %p_diff, 1
-  %p_div = sdiv i64 %p_dm1, %step
-  %p_cnt = add i64 %p_div, 1
-  br label %finish
-p_empty:
-  br label %finish
-
-neg_step:
-  %len_m1 = sub i64 %len, 1
-  br i1 %has_start, label %ns_has, label %ns_def
-ns_def:
-  br label %ns_done
-ns_has:
-  %ns_neg = icmp slt i64 %start, 0
-  %ns_adj = add i64 %start, %len
-  %ns_s0 = select i1 %ns_neg, i64 %ns_adj, i64 %start
-  %ns_lt0 = icmp slt i64 %ns_s0, 0
-  %ns_s1 = select i1 %ns_lt0, i64 -1, i64 %ns_s0
-  %ns_gel = icmp sge i64 %ns_s1, %len
-  %ns_s2 = select i1 %ns_gel, i64 %len_m1, i64 %ns_s1
-  br label %ns_done
-ns_done:
-  %s_neg = phi i64 [ %len_m1, %ns_def ], [ %ns_s2, %ns_has ]
-  br i1 %has_stop, label %ne_has, label %ne_def
-ne_def:
-  br label %ne_done
-ne_has:
-  %ne_neg = icmp slt i64 %stop, 0
-  %ne_adj = add i64 %stop, %len
-  %ne_e0 = select i1 %ne_neg, i64 %ne_adj, i64 %stop
-  %ne_lt0 = icmp slt i64 %ne_e0, 0
-  %ne_e1 = select i1 %ne_lt0, i64 -1, i64 %ne_e0
-  %ne_gel = icmp sge i64 %ne_e1, %len
-  %ne_e2 = select i1 %ne_gel, i64 %len_m1, i64 %ne_e1
-  br label %ne_done
-ne_done:
-  %e_neg = phi i64 [ -1, %ne_def ], [ %ne_e2, %ne_has ]
-  %n_has_cnt = icmp sgt i64 %s_neg, %e_neg
-  br i1 %n_has_cnt, label %n_calc, label %n_empty
-n_calc:
-  %n_diff = sub i64 %s_neg, %e_neg
-  %n_dm1 = sub i64 %n_diff, 1
-  %abs_step = sub i64 0, %step
-  %n_div = udiv i64 %n_dm1, %abs_step
-  %n_cnt = add i64 %n_div, 1
-  br label %finish
-n_empty:
-  br label %finish
-
-finish:
-  %out_s = phi i64 [ %s_pos, %p_calc ], [ %s_pos, %p_empty ], [ %s_neg, %n_calc ], [ %s_neg, %n_empty ]
-  %out_c = phi i64 [ %p_cnt, %p_calc ], [ 0, %p_empty ], [ %n_cnt, %n_calc ], [ 0, %n_empty ]
-  %r0 = insertvalue { i64, i64 } poison, i64 %out_s, 0
-  %r1 = insertvalue { i64, i64 } %r0, i64 %out_c, 1
-  ret { i64, i64 } %r1
-}
-
-"#,
-        );
-        if self.used_str_slice {
-            out.push_str(
-                r#"
-define private fastcc %ArchxStr @archx_str_slice(%ArchxStr %s, i64 %start, i1 %has_start, i64 %stop, i1 %has_stop, i64 %step, ptr %reg) {
-entry:
-  %sso = alloca [16 x i8], align 8
-  %w0 = extractvalue %ArchxStr %s, 0
-  %w1 = extractvalue %ArchxStr %s, 1
-  %len = and i64 %w0, 4294967295
-  %bnds = call fastcc { i64, i64 } @archx_slice_bounds(i64 %len, i64 %start, i1 %has_start, i64 %stop, i1 %has_stop, i64 %step)
-  %s_idx = extractvalue { i64, i64 } %bnds, 0
-  %cnt = extractvalue { i64, i64 } %bnds, 1
-  %empty = icmp sle i64 %cnt, 0
-  br i1 %empty, label %ret_empty, label %get_ptr
-ret_empty:
-  ret %ArchxStr zeroinitializer
-get_ptr:
-  %is_sso = icmp ule i64 %len, 12
-  br i1 %is_sso, label %from_sso, label %from_ptr
-from_sso:
-  store i64 %w0, ptr %sso, align 8
-  %sso8 = getelementptr inbounds i8, ptr %sso, i64 8
-  store i64 %w1, ptr %sso8, align 8
-  %sso_p = getelementptr inbounds i8, ptr %sso, i64 4
-  br label %have_ptr
-from_ptr:
-  %raw = and i64 %w1, -4
-  %heap_p = inttoptr i64 %raw to ptr
-  br label %have_ptr
-have_ptr:
-  %base = phi ptr [ %sso_p, %from_sso ], [ %heap_p, %from_ptr ]
-  %unit = icmp eq i64 %step, 1
-  br i1 %unit, label %contig, label %strided
-contig:
-  %sub_p = getelementptr inbounds i8, ptr %base, i64 %s_idx
-  %res_c = call fastcc %ArchxStr @archx_str_from_slice(ptr %sub_p, i64 %cnt, ptr %reg)
-  ret %ArchxStr %res_c
-strided:
-  %buf = call noalias ptr @malloc(i64 %cnt)
-  %bnull = icmp eq ptr %buf, null
-  br i1 %bnull, label %oom, label %sloop_pre
-oom:
-  call void @archx_oom_fail()
-  unreachable
-sloop_pre:
-  br label %sloop
-sloop:
-  %i = phi i64 [ 0, %sloop_pre ], [ %inext, %sloop ]
-  %cur = phi i64 [ %s_idx, %sloop_pre ], [ %curnext, %sloop ]
-  %sp = getelementptr inbounds i8, ptr %base, i64 %cur
-  %ch = load i8, ptr %sp, align 1
-  %dp = getelementptr inbounds i8, ptr %buf, i64 %i
-  store i8 %ch, ptr %dp, align 1
-  %inext = add nuw nsw i64 %i, 1
-  %curnext = add i64 %cur, %step
-  %more = icmp slt i64 %inext, %cnt
-  br i1 %more, label %sloop, label %sdone
-sdone:
-  %res_s = call fastcc %ArchxStr @archx_str_from_slice(ptr %buf, i64 %cnt, ptr %reg)
-  call void @free(ptr %buf)
-  ret %ArchxStr %res_s
-}
-"#,
-            );
-        }
-    }
-
-    fn emit_dict_runtime(&self, out: &mut String) {
-        // AX-020: the hash functions and dict infrastructure are emitted iff the module actually
-        // references them (directly from a body or transitively through a gated helper); the
-        // fixpoint in `collect_helper_references` makes that set exact.
-        if self.referenced_helpers.contains("archx_hash_i64") {
-            out.push_str(
-                r#"
-define private fastcc i64 @archx_hash_i64(i64 %k) alwaysinline nounwind {
-entry:
-  %s1 = lshr i64 %k, 30
-  %x1 = xor i64 %k, %s1
-  %m1 = mul i64 %x1, -4658895280553007687
-  %s2 = lshr i64 %m1, 27
-  %x2 = xor i64 %m1, %s2
-  %m2 = mul i64 %x2, -7723592293110705685
-  %s3 = lshr i64 %m2, 31
-  %x3 = xor i64 %m2, %s3
-  ret i64 %x3
-}
-"#,
-            );
-        }
-        if self.referenced_helpers.contains("archx_hash_str") {
-            out.push_str(
-                r#"
-define private fastcc i64 @archx_hash_str(%ArchxStr %s) alwaysinline nounwind {
-entry:
-  %w0 = extractvalue %ArchxStr %s, 0
-  %w1 = extractvalue %ArchxStr %s, 1
-  %len = and i64 %w0, 4294967295
-  %short = icmp ule i64 %len, 12
-  br i1 %short, label %sso_hash, label %long_hash
-sso_hash:
-  %p0_raw = lshr i64 %w0, 32
-  %le4 = icmp ule i64 %len, 4
-  br i1 %le4, label %sso_le4, label %sso_gt4
-sso_le4:
-  %sh0 = shl i64 %len, 3
-  %m0_a = shl i64 1, %sh0
-  %m0 = sub i64 %m0_a, 1
-  %p0_4 = and i64 %p0_raw, %m0
-  br label %sso_mix
-sso_gt4:
-  %eq12 = icmp eq i64 %len, 12
-  br i1 %eq12, label %sso_12, label %sso_mid
-sso_12:
-  br label %sso_mix
-sso_mid:
-  %rem = sub i64 %len, 4
-  %sh1 = shl i64 %rem, 3
-  %m1_a = shl i64 1, %sh1
-  %m1 = sub i64 %m1_a, 1
-  %p1_m = and i64 %w1, %m1
-  br label %sso_mix
-sso_mix:
-  %p0 = phi i64 [ %p0_4, %sso_le4 ], [ %p0_raw, %sso_12 ], [ %p0_raw, %sso_mid ]
-  %p1 = phi i64 [ 0, %sso_le4 ], [ %w1, %sso_12 ], [ %p1_m, %sso_mid ]
-  %a0 = mul i64 %p0, -7046029254386353131
-  %a1 = mul i64 %p1, -4417276706812531889
-  %ax = xor i64 %a0, %a1
-  %al = xor i64 %ax, %len
-  %res_sso = call fastcc i64 @archx_hash_i64(i64 %al)
-  ret i64 %res_sso
-
-long_hash:
-  %raw = and i64 %w1, -4
-  %ptr = inttoptr i64 %raw to ptr
-  %seed = mul i64 %len, -7046029254386353131
-  br label %l_cond
-l_cond:
-  %idx = phi i64 [ 0, %long_hash ], [ %idx_next, %l_body ]
-  %acc = phi i64 [ %seed, %long_hash ], [ %acc_next, %l_body ]
-  %rem_l = sub i64 %len, %idx
-  %ge8 = icmp sge i64 %rem_l, 8
-  br i1 %ge8, label %l_body, label %l_tail_cond
-l_body:
-  %lp = getelementptr inbounds i8, ptr %ptr, i64 %idx
-  %lane = load i64, ptr %lp, align 1
-  %lm = mul i64 %lane, -4417276706812531889
-  %lx = xor i64 %acc, %lm
-  %lr = call fastcc i64 @archx_hash_i64(i64 %lx)
-  %acc_next = add i64 %lr, %idx
-  %idx_next = add i64 %idx, 8
-  br label %l_cond
-l_tail_cond:
-  %ti = phi i64 [ %idx, %l_cond ], [ %ti_next, %l_tail_body ]
-  %tacc = phi i64 [ %acc, %l_cond ], [ %tacc_next, %l_tail_body ]
-  %tmore = icmp slt i64 %ti, %len
-  br i1 %tmore, label %l_tail_body, label %l_done
-l_tail_body:
-  %tp = getelementptr inbounds i8, ptr %ptr, i64 %ti
-  %tb = load i8, ptr %tp, align 1
-  %tz = zext i8 %tb to i64
-  %tx = xor i64 %tacc, %tz
-  %tacc_next = mul i64 %tx, 1099511628211
-  %ti_next = add i64 %ti, 1
-  br label %l_tail_cond
-l_done:
-  %res_l = call fastcc i64 @archx_hash_i64(i64 %tacc)
-  ret i64 %res_l
-}
-"#,
-            );
-        }
-        if self.referenced_helpers.contains("archx_dict_set_ctrl") {
-            out.push_str(
-                r#"
-define private fastcc void @archx_dict_set_ctrl(ptr %ctrl, i64 %scap, i64 %slot, i8 %val) alwaysinline nounwind {
-entry:
-  %p = getelementptr inbounds i8, ptr %ctrl, i64 %slot
-  store i8 %val, ptr %p, align 1
-  %mir = icmp ult i64 %slot, 16
-  br i1 %mir, label %do_mir, label %done
-do_mir:
-  %moff = add i64 %scap, %slot
-  %mp = getelementptr inbounds i8, ptr %ctrl, i64 %moff
-  store i8 %val, ptr %mp, align 1
-  br label %done
-done:
-  ret void
-}
-"#,
-            );
-        }
-
-        // `@archx_dict_new(i64 %meta, ptr %reg) -> i64`
-        if self.referenced_helpers.contains("archx_dict_new") {
-            out.push_str(
-            r#"
-define private fastcc i64 @archx_dict_new(i64 %meta, ptr %reg) {
-entry:
-"#,
-        );
-        if self.used_region {
-            out.push_str(
-                r#"  %is_reg = icmp ne ptr %reg, null
-  br i1 %is_reg, label %alloc_reg, label %alloc_heap
-alloc_reg:
-  %rp = call fastcc nonnull align 16 ptr @archx_region_alloc(ptr %reg, i64 64)
-  call void @llvm.memset.p0.i64(ptr nonnull align 16 %rp, i8 0, i64 64, i1 false)
-  %r_reg_gep = getelementptr inbounds %ArchxDictHdr, ptr %rp, i32 0, i32 3
-  store ptr %reg, ptr %r_reg_gep, align 8
-  %r_meta_gep = getelementptr inbounds %ArchxDictHdr, ptr %rp, i32 0, i32 7
-  store i64 %meta, ptr %r_meta_gep, align 8
-  %rpi = ptrtoint ptr %rp to i64
-  %rtag = or i64 %rpi, 2
-  ret i64 %rtag
-alloc_heap:
-"#,
-            );
-        }
-        out.push_str(
-            r#"  %hp = call noalias align 16 ptr @calloc(i64 1, i64 64)
-  %hnull = icmp eq ptr %hp, null
-  br i1 %hnull, label %oom, label %ok
-oom:
-  call void @archx_oom_fail()
-  unreachable
-ok:
-  %h_meta_gep = getelementptr inbounds %ArchxDictHdr, ptr %hp, i32 0, i32 7
-  store i64 %meta, ptr %h_meta_gep, align 8
-  %hpi = ptrtoint ptr %hp to i64
-  %htag = or i64 %hpi, 1
-  ret i64 %htag
-}
-"#,
-            );
-        }
-
-        // `@archx_dict_key_hash_at`
-        if self.referenced_helpers.contains("archx_dict_key_hash_at") {
-            out.push_str(
-            r#"
-define private fastcc i64 @archx_dict_key_hash_at(ptr %keys, i64 %idx, i64 %kind) {
-entry:
-  %is0 = icmp eq i64 %kind, 0
-  br i1 %is0, label %k_i64, label %chk1
-k_i64:
-  %pi = getelementptr inbounds i64, ptr %keys, i64 %idx
-  %vi = load i64, ptr %pi, align 8
-  %hi = call fastcc i64 @archx_hash_i64(i64 %vi)
-  ret i64 %hi
-chk1:
-"#,
-        );
-        if self.used_any_rt {
-            out.push_str(
-                r#"  %is1 = icmp eq i64 %kind, 1
-  br i1 %is1, label %k_str, label %k_any
-k_any:
-  %pa = getelementptr inbounds %ArchxAny, ptr %keys, i64 %idx
-  %va = load %ArchxAny, ptr %pa, align 8
-  %ha = call fastcc i64 @archx_any_hash(%ArchxAny %va)
-  ret i64 %ha
-"#,
-            );
-        } else {
-            out.push_str("  br label %k_str\n");
-        }
-        out.push_str(
-            r#"k_str:
-  %ps = getelementptr inbounds %ArchxStr, ptr %keys, i64 %idx
-  %vs = load %ArchxStr, ptr %ps, align 8
-  %hs = call fastcc i64 @archx_hash_str(%ArchxStr %vs)
-  ret i64 %hs
-}
-"#,
-            );
-        }
-
-        // `@archx_dict_grow(ptr %hdr)`
-        if self.referenced_helpers.contains("archx_dict_grow") {
-            out.push_str(
-            r#"
-define private fastcc void @archx_dict_grow(ptr %hdr) noinline {
-entry:
-  %len_p = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 0
-  %used_p = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 1
-  %mask_p = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 2
-  %reg_p = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 3
-  %ctrl_p = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 4
-  %keys_p = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 5
-  %vals_p = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 6
-  %meta_p = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 7
-
-  %len = load i64, ptr %len_p, align 8
-  %old_mask = load i64, ptr %mask_p, align 8
-  %reg = load ptr, ptr %reg_p, align 8
-  %old_ctrl = load ptr, ptr %ctrl_p, align 8
-  %old_keys = load ptr, ptr %keys_p, align 8
-  %old_vals = load ptr, ptr %vals_p, align 8
-  %meta = load i64, ptr %meta_p, align 8
-
-  %kind = and i64 %meta, 255
-  %ksz_sh = lshr i64 %meta, 8
-  %ksz = and i64 %ksz_sh, 16777215
-  %vsz = lshr i64 %meta, 32
-
-  %uninit = icmp eq ptr %old_ctrl, null
-  %old_scap = add i64 %old_mask, 1
-  %dbl_scap = shl i64 %old_scap, 1
-  %new_scap = select i1 %uninit, i64 16, i64 %dbl_scap
-  %new_mask = sub i64 %new_scap, 1
-  %sc7 = mul i64 %new_scap, 7
-  %new_dcap = lshr i64 %sc7, 3
-
-  %c_mul = mul i64 %new_scap, 5
-  %ctrl_bytes = add i64 %c_mul, 16
-  %ctrl_init_len = add i64 %new_scap, 16
-  %k_bytes = mul i64 %new_dcap, %ksz
-  %v_bytes = mul i64 %new_dcap, %vsz
-  %has_vals = icmp ugt i64 %vsz, 0
-"#,
-        );
-        if self.used_region {
-            out.push_str(
-                r#"  %in_reg = icmp ne ptr %reg, null
-  br i1 %in_reg, label %grow_reg, label %grow_heap
-grow_reg:
-  %rc = call fastcc nonnull align 16 ptr @archx_region_alloc(ptr %reg, i64 %ctrl_bytes)
-  %rk = call fastcc nonnull align 16 ptr @archx_region_alloc(ptr %reg, i64 %k_bytes)
-  %has_old_k = icmp sgt i64 %len, 0
-  br i1 %has_old_k, label %rk_copy, label %rk_done
-rk_copy:
-  %old_kb = mul i64 %len, %ksz
-  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 8 %rk, ptr nonnull align 8 %old_keys, i64 %old_kb, i1 false)
-  br label %rk_done
-rk_done:
-  br i1 %has_vals, label %rv_alloc, label %rv_null
-rv_alloc:
-  %rv = call fastcc nonnull align 16 ptr @archx_region_alloc(ptr %reg, i64 %v_bytes)
-  br i1 %has_old_k, label %rv_copy, label %rv_set
-rv_copy:
-  %old_vb = mul i64 %len, %vsz
-  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 1 %rv, ptr nonnull align 1 %old_vals, i64 %old_vb, i1 false)
-  br label %rv_set
-rv_set:
-  br label %alloc_done
-rv_null:
-  br label %alloc_done
-grow_heap:
-"#,
-            );
-        } else {
-            out.push_str("  br label %grow_heap\ngrow_heap:\n");
-        }
-        out.push_str(
-            r#"  %hc = call noalias align 16 ptr @malloc(i64 %ctrl_bytes)
-  %hc_null = icmp eq ptr %hc, null
-  br i1 %hc_null, label %oom, label %hk_do
-hk_do:
-  %hk = call ptr @realloc(ptr %old_keys, i64 %k_bytes)
-  %hk_null = icmp eq ptr %hk, null
-  br i1 %hk_null, label %oom, label %hv_chk
-hv_chk:
-  br i1 %has_vals, label %hv_do, label %hv_skip
-hv_do:
-  %hv = call ptr @realloc(ptr %old_vals, i64 %v_bytes)
-  %hv_null = icmp eq ptr %hv, null
-  br i1 %hv_null, label %oom, label %hfree_old
-hv_skip:
-  br label %hfree_old
-hfree_old:
-  %hv_phi = phi ptr [ %hv, %hv_do ], [ null, %hv_skip ]
-  call void @free(ptr %old_ctrl)
-  br label %alloc_done
-oom:
-  call void @archx_oom_fail()
-  unreachable
-alloc_done:
-"#,
-        );
-        if self.used_region {
-            out.push_str(
-                r#"  %new_ctrl = phi ptr [ %rc, %rv_set ], [ %rc, %rv_null ], [ %hc, %hfree_old ]
-  %new_keys = phi ptr [ %rk, %rv_set ], [ %rk, %rv_null ], [ %hk, %hfree_old ]
-  %new_vals = phi ptr [ %rv, %rv_set ], [ null, %rv_null ], [ %hv_phi, %hfree_old ]
-"#,
-            );
-        } else {
-            out.push_str(
-                r#"  %new_ctrl = phi ptr [ %hc, %hfree_old ]
-  %new_keys = phi ptr [ %hk, %hfree_old ]
-  %new_vals = phi ptr [ %hv_phi, %hfree_old ]
-"#,
-            );
-        }
-        out.push_str(
-            r#"  call void @llvm.memset.p0.i64(ptr nonnull align 1 %new_ctrl, i8 -128, i64 %ctrl_init_len, i1 false)
-  %idx_base = getelementptr inbounds i8, ptr %new_ctrl, i64 %ctrl_init_len
-  br label %rehash_cond
-rehash_cond:
-  %i = phi i64 [ 0, %alloc_done ], [ %i_next, %rehash_put ]
-  %more = icmp slt i64 %i, %len
-  br i1 %more, label %rehash_item, label %rehash_done
-rehash_item:
-  %h = call fastcc i64 @archx_dict_key_hash_at(ptr %new_keys, i64 %i, i64 %kind)
-  %h2_64 = lshr i64 %h, 57
-  %h2 = trunc i64 %h2_64 to i8
-  %pos0 = and i64 %h, %new_mask
-  br label %rprobe
-rprobe:
-  %pos = phi i64 [ %pos0, %rehash_item ], [ %pos_next, %rprobe_next ]
-  %step = phi i64 [ 0, %rehash_item ], [ %step_next, %rprobe_next ]
-  %gp = getelementptr inbounds i8, ptr %new_ctrl, i64 %pos
-  %grp = load <16 x i8>, ptr %gp, align 1
-  %ecmp = icmp eq <16 x i8> %grp, <i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128>
-  %ebits = bitcast <16 x i1> %ecmp to i16
-  %emask = zext i16 %ebits to i32
-  %has_e = icmp ne i32 %emask, 0
-  br i1 %has_e, label %rehash_put, label %rprobe_next
-rprobe_next:
-  %step_next = add i64 %step, 16
-  %padd = add i64 %pos, %step_next
-  %pos_next = and i64 %padd, %new_mask
-  br label %rprobe
-rehash_put:
-  %tz = call i32 @llvm.cttz.i32(i32 %emask, i1 true)
-  %tz64 = zext i32 %tz to i64
-  %s_add = add i64 %pos, %tz64
-  %slot = and i64 %s_add, %new_mask
-  call fastcc void @archx_dict_set_ctrl(ptr %new_ctrl, i64 %new_scap, i64 %slot, i8 %h2)
-  %ip = getelementptr inbounds i32, ptr %idx_base, i64 %slot
-  %i32v = trunc i64 %i to i32
-  store i32 %i32v, ptr %ip, align 4
-  %i_next = add nuw nsw i64 %i, 1
-  br label %rehash_cond
-rehash_done:
-  store i64 %len, ptr %used_p, align 8
-  store i64 %new_mask, ptr %mask_p, align 8
-  store ptr %new_ctrl, ptr %ctrl_p, align 8
-  store ptr %new_keys, ptr %keys_p, align 8
-  store ptr %new_vals, ptr %vals_p, align 8
-  ret void
-}
-"#,
-            );
-        }
-
-        // Emit specialized `<16 x i8>` SIMD probes for exactly the (key type, operation) pairs the
-        // module uses (AX-020): an str-insert-only module never carries the i64 probe or a lookup
-        // wrapper. The `any` family stays wholesale: `used_any_rt` means the module is already dynamic.
-        self.emit_dict_typed_family(
-            out,
-            "i64",
-            "i64",
-            0,
-            self.used_dict_i64_lookup || self.used_dict_i64_find,
-            self.used_dict_i64_lookup,
-            self.used_dict_i64_upsert,
-        );
-        self.emit_dict_typed_family(
-            out,
-            "str",
-            "%ArchxStr",
-            1,
-            self.used_dict_str_lookup || self.used_dict_str_find,
-            self.used_dict_str_lookup,
-            self.used_dict_str_upsert,
-        );
-        if self.used_any_rt {
-            let want_find = self.referenced_helpers.contains("archx_dict_find_any");
-            let want_lookup = self.referenced_helpers.contains("archx_dict_lookup_any")
-                || self.referenced_helpers.contains("archx_any_get_idx")
-                || self.referenced_helpers.contains("archx_any_in")
-                || self.referenced_helpers.contains("archx_any_eq");
-            let want_upsert = self.referenced_helpers.contains("archx_dict_upsert_any")
-                || self.referenced_helpers.contains("archx_any_set_idx");
-            self.emit_dict_typed_family(out, "any", "%ArchxAny", 2, want_find, want_lookup, want_upsert);
-        }
-
-        // Generic O(1) swap-remove helper, emitted only when the module actually removes (AX-020).
-        if self.used_dict_erase || self.referenced_helpers.contains("archx_dict_erase_slot") {
-            out.push_str(
-            r#"
-define private fastcc void @archx_dict_erase_slot(ptr %hdr, i64 %sparse_slot) {
-entry:
-  %len_p = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 0
-  %mask_p = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 2
-  %ctrl_p = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 4
-  %keys_p = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 5
-  %vals_p = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 6
-  %meta_p = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 7
-
-  %len = load i64, ptr %len_p, align 8
-  %mask = load i64, ptr %mask_p, align 8
-  %ctrl = load ptr, ptr %ctrl_p, align 8
-  %keys = load ptr, ptr %keys_p, align 8
-  %vals = load ptr, ptr %vals_p, align 8
-  %meta = load i64, ptr %meta_p, align 8
-
-  %scap = add i64 %mask, 1
-  %c_init = add i64 %scap, 16
-  %idx_base = getelementptr inbounds i8, ptr %ctrl, i64 %c_init
-  %sp_ip = getelementptr inbounds i32, ptr %idx_base, i64 %sparse_slot
-  %d_idx32 = load i32, ptr %sp_ip, align 4
-  %d_idx = zext i32 %d_idx32 to i64
-
-  call fastcc void @archx_dict_set_ctrl(ptr %ctrl, i64 %scap, i64 %sparse_slot, i8 -2)
-  %last = sub i64 %len, 1
-  store i64 %last, ptr %len_p, align 8
-  %need_swap = icmp slt i64 %d_idx, %last
-  br i1 %need_swap, label %do_swap, label %done
-do_swap:
-  %kind = and i64 %meta, 255
-  %ksz_sh = lshr i64 %meta, 8
-  %ksz = and i64 %ksz_sh, 16777215
-  %vsz = lshr i64 %meta, 32
-
-  %kd_off = mul i64 %d_idx, %ksz
-  %kl_off = mul i64 %last, %ksz
-  %kd_p = getelementptr inbounds i8, ptr %keys, i64 %kd_off
-  %kl_p = getelementptr inbounds i8, ptr %keys, i64 %kl_off
-  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 1 %kd_p, ptr nonnull align 1 %kl_p, i64 %ksz, i1 false)
-
-  %has_v = icmp ugt i64 %vsz, 0
-  br i1 %has_v, label %swap_v, label %fix_sparse
-swap_v:
-  %vd_off = mul i64 %d_idx, %vsz
-  %vl_off = mul i64 %last, %vsz
-  %vd_p = getelementptr inbounds i8, ptr %vals, i64 %vd_off
-  %vl_p = getelementptr inbounds i8, ptr %vals, i64 %vl_off
-  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 1 %vd_p, ptr nonnull align 1 %vl_p, i64 %vsz, i1 false)
-  br label %fix_sparse
-fix_sparse:
-  %h = call fastcc i64 @archx_dict_key_hash_at(ptr %keys, i64 %d_idx, i64 %kind)
-  %h2_64 = lshr i64 %h, 57
-  %h2 = trunc i64 %h2_64 to i8
-  %h2_ins = insertelement <16 x i8> poison, i8 %h2, i32 0
-  %h2_vec = shufflevector <16 x i8> %h2_ins, <16 x i8> poison, <16 x i32> zeroinitializer
-  %last32 = trunc i64 %last to i32
-  %pos0 = and i64 %h, %mask
-  br label %fprobe
-fprobe:
-  %pos = phi i64 [ %pos0, %fix_sparse ], [ %pos_next, %fnext_grp ]
-  %step = phi i64 [ 0, %fix_sparse ], [ %step_next, %fnext_grp ]
-  %gp = getelementptr inbounds i8, ptr %ctrl, i64 %pos
-  %grp = load <16 x i8>, ptr %gp, align 1
-  %mcmp = icmp eq <16 x i8> %grp, %h2_vec
-  %mbits = bitcast <16 x i1> %mcmp to i16
-  %mmask0 = zext i16 %mbits to i32
-  br label %fbit
-fbit:
-  %mmask = phi i32 [ %mmask0, %fprobe ], [ %mmask_next, %fbit_cont ]
-  %has_m = icmp ne i32 %mmask, 0
-  br i1 %has_m, label %fchk, label %fnext_grp
-fchk:
-  %tz = call i32 @llvm.cttz.i32(i32 %mmask, i1 true)
-  %tz64 = zext i32 %tz to i64
-  %s_add = add i64 %pos, %tz64
-  %cand = and i64 %s_add, %mask
-  %cip = getelementptr inbounds i32, ptr %idx_base, i64 %cand
-  %cv = load i32, ptr %cip, align 4
-  %hit = icmp eq i32 %cv, %last32
-  br i1 %hit, label %fupdate, label %fbit_cont
-fbit_cont:
-  %mm1 = sub i32 %mmask, 1
-  %mmask_next = and i32 %mmask, %mm1
-  br label %fbit
-fnext_grp:
-  %step_next = add i64 %step, 16
-  %padd = add i64 %pos, %step_next
-  %pos_next = and i64 %padd, %mask
-  br label %fprobe
-fupdate:
-  store i32 %d_idx32, ptr %cip, align 4
-  br label %done
-done:
-  ret void
-}
-"#,
-        );
-        }
-    }
-
-    fn emit_dict_typed_family(
-        &self,
-        out: &mut String,
-        suffix: &str,
-        key_ir: &str,
-        kind: u8,
-        need_find: bool,
-        need_lookup: bool,
-        need_upsert: bool,
-    ) {
-        if !need_find && !need_lookup && !need_upsert {
-            // find_h is the shared probe: with no operation it has no caller (AX-020).
-            return;
-        }
-        let hash_call = match kind {
-            0 => "call fastcc i64 @archx_hash_i64(i64 %key)",
-            1 => "call fastcc i64 @archx_hash_str(%ArchxStr %key)",
-            _ => "call fastcc i64 @archx_any_hash(%ArchxAny %key)",
-        };
-        let eq_cmp = match kind {
-            0 => "icmp eq i64 %cand_k, %key",
-            1 => "call fastcc i1 @archx_str_eq(%ArchxStr %cand_k, %ArchxStr %key)",
-            _ => "call fastcc i1 @archx_any_eq(%ArchxAny %cand_k, %ArchxAny %key)",
-        };
-        let clone_new_key = match kind {
-            0 => "%stored_k = add i64 %key, 0".to_string(),
-            1 => "%stored_k = call fastcc %ArchxStr @archx_str_clone(%ArchxStr %key)".to_string(),
-            _ => "%stored_k = call fastcc %ArchxAny @archx_any_clone(%ArchxAny %key)".to_string(),
-        };
-        let inline_attr = if kind != 2 { "alwaysinline " } else { "" };
-
-        use std::fmt::Write as _;
-        // Per-op emission (AX-020): find_h is the shared probe; find wraps it for membership;
-        // lookup wraps find; upsert is standalone apart from the probe.
-        let _ = write!(
-            out,
-            r#"
-define private fastcc {{ i64, i64 }} @archx_dict_find_h_{suffix}(i64 %d, {key_ir} %key, i64 %h) {inline_attr}{{
-entry:
-  %raw = and i64 %d, -4
-  %is_z = icmp eq i64 %raw, 0
-  br i1 %is_z, label %not_found_empty, label %chk_ctrl
-chk_ctrl:
-  %hdr = inttoptr i64 %raw to ptr
-  %ctrl_p = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 4
-  %ctrl = load ptr, ptr %ctrl_p, align 8
-  %c_null = icmp eq ptr %ctrl, null
-  br i1 %c_null, label %not_found_empty, label %do_probe
-do_probe:
-  %mask_p = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 2
-  %keys_p = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 5
-  %mask = load i64, ptr %mask_p, align 8
-  %keys = load ptr, ptr %keys_p, align 8
-  %scap = add i64 %mask, 1
-  %c_init = add i64 %scap, 16
-  %idx_base = getelementptr inbounds i8, ptr %ctrl, i64 %c_init
-  %h2_64 = lshr i64 %h, 57
-  %h2 = trunc i64 %h2_64 to i8
-  %h2_ins = insertelement <16 x i8> poison, i8 %h2, i32 0
-  %h2_vec = shufflevector <16 x i8> %h2_ins, <16 x i8> poison, <16 x i32> zeroinitializer
-  %pos0 = and i64 %h, %mask
-  br label %probe
-probe:
-  %pos = phi i64 [ %pos0, %do_probe ], [ %pos_next, %next_grp ]
-  %step = phi i64 [ 0, %do_probe ], [ %step_next, %next_grp ]
-  %avail = phi i64 [ -1, %do_probe ], [ %avail_cur, %next_grp ]
-  %gp = getelementptr inbounds i8, ptr %ctrl, i64 %pos
-  %grp = load <16 x i8>, ptr %gp, align 1
-  %mcmp = icmp eq <16 x i8> %grp, %h2_vec
-  %mbits = bitcast <16 x i1> %mcmp to i16
-  %mmask0 = zext i16 %mbits to i32
-  br label %mbit
-mbit:
-  %mmask = phi i32 [ %mmask0, %probe ], [ %mmask_next, %mbit_cont ]
-  %has_m = icmp ne i32 %mmask, 0
-  br i1 %has_m, label %chk_key, label %chk_empty
-chk_key:
-  %tz = call i32 @llvm.cttz.i32(i32 %mmask, i1 true)
-  %tz64 = zext i32 %tz to i64
-  %s_add = add i64 %pos, %tz64
-  %slot = and i64 %s_add, %mask
-  %ip = getelementptr inbounds i32, ptr %idx_base, i64 %slot
-  %didx32 = load i32, ptr %ip, align 4
-  %didx = zext i32 %didx32 to i64
-  %kp = getelementptr inbounds {key_ir}, ptr %keys, i64 %didx
-  %cand_k = load {key_ir}, ptr %kp, align 8
-  %eq = {eq_cmp}
-  br i1 %eq, label %found, label %mbit_cont
-mbit_cont:
-  %mm1 = sub i32 %mmask, 1
-  %mmask_next = and i32 %mmask, %mm1
-  br label %mbit
-chk_empty:
-  %need_a = icmp slt i64 %avail, 0
-  br i1 %need_a, label %find_a, label %after_a
-find_a:
-  %acmp = icmp slt <16 x i8> %grp, zeroinitializer
-  %abits16 = bitcast <16 x i1> %acmp to i16
-  %amask0 = zext i16 %abits16 to i32
-  %has_a0 = icmp ne i32 %amask0, 0
-  br i1 %has_a0, label %set_a, label %after_a
-set_a:
-  %atz = call i32 @llvm.cttz.i32(i32 %amask0, i1 true)
-  %atz64 = zext i32 %atz to i64
-  %as_add = add i64 %pos, %atz64
-  %aslot = and i64 %as_add, %mask
-  br label %after_a
-after_a:
-  %avail_cur = phi i64 [ %avail, %chk_empty ], [ -1, %find_a ], [ %aslot, %set_a ]
-  %ecmp = icmp eq <16 x i8> %grp, <i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128>
-  %ebits = bitcast <16 x i1> %ecmp to i16
-  %has_e = icmp ne i16 %ebits, 0
-  br i1 %has_e, label %not_found_avail, label %next_grp
-next_grp:
-  %step_next = add i64 %step, 16
-  %padd = add i64 %pos, %step_next
-  %pos_next = and i64 %padd, %mask
-  br label %probe
-found:
-  %f0 = insertvalue {{ i64, i64 }} poison, i64 %didx, 0
-  %f1 = insertvalue {{ i64, i64 }} %f0, i64 %slot, 1
-  ret {{ i64, i64 }} %f1
-not_found_avail:
-  %nf0 = insertvalue {{ i64, i64 }} poison, i64 -1, 0
-  %nf1 = insertvalue {{ i64, i64 }} %nf0, i64 %avail_cur, 1
-  ret {{ i64, i64 }} %nf1
-not_found_empty:
-  ret {{ i64, i64 }} {{ i64 -1, i64 -1 }}
-}}
-
-"#
-        );
-        if need_find {
-            let _ = write!(
-                out,
-                r#"define private fastcc {{ i64, i64 }} @archx_dict_find_{suffix}(i64 %d, {key_ir} %key) {inline_attr}{{
-entry:
-  %h = {hash_call}
-  %res = call fastcc {{ i64, i64 }} @archx_dict_find_h_{suffix}(i64 %d, {key_ir} %key, i64 %h)
-  ret {{ i64, i64 }} %res
-}}
-
-"#
-            );
-        }
-        if need_lookup {
-            let _ = write!(
-                out,
-                r#"define private fastcc i64 @archx_dict_lookup_{suffix}(i64 %d, {key_ir} %key) {inline_attr}{{
-entry:
-  %pair = call fastcc {{ i64, i64 }} @archx_dict_find_{suffix}(i64 %d, {key_ir} %key)
-  %didx = extractvalue {{ i64, i64 }} %pair, 0
-  ret i64 %didx
-}}
-
-"#
-            );
-        }
-        if need_upsert {
-            let _ = write!(
-                out,
-                r#"define private fastcc {{ i64, i1 }} @archx_dict_upsert_{suffix}(i64 %d, {key_ir} %key) {{
-entry:
-  %h = {hash_call}
-  %raw = and i64 %d, -4
-  %hdr = inttoptr i64 %raw to ptr
-  %ctrl_p = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 4
-  %ctrl0 = load ptr, ptr %ctrl_p, align 8
-  %uninit = icmp eq ptr %ctrl0, null
-  br i1 %uninit, label %do_grow0, label %chk_probe_existing
-do_grow0:
-  call fastcc void @archx_dict_grow(ptr %hdr)
-  br label %probe_insert_init
-chk_probe_existing:
-  %found_pair = call fastcc {{ i64, i64 }} @archx_dict_find_h_{suffix}(i64 %d, {key_ir} %key, i64 %h)
-  %found_idx = extractvalue {{ i64, i64 }} %found_pair, 0
-  %avail_slot = extractvalue {{ i64, i64 }} %found_pair, 1
-  %exists = icmp sge i64 %found_idx, 0
-  br i1 %exists, label %ret_existing, label %chk_cap
-ret_existing:
-  %re0 = insertvalue {{ i64, i1 }} poison, i64 %found_idx, 0
-  %re1 = insertvalue {{ i64, i1 }} %re0, i1 true, 1
-  ret {{ i64, i1 }} %re1
-chk_cap:
-  %used_p = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 1
-  %mask_p = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 2
-  %used0 = load i64, ptr %used_p, align 8
-  %mask0 = load i64, ptr %mask_p, align 8
-  %scap0 = add i64 %mask0, 1
-  %u1 = add i64 %used0, 1
-  %lhs = shl i64 %u1, 3
-  %rhs = mul i64 %scap0, 7
-  %full = icmp sgt i64 %lhs, %rhs
-  br i1 %full, label %do_grow1, label %fast_insert_prep
-fast_insert_prep:
-  %len_pf = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 0
-  %used_pf = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 1
-  %keys_pf = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 5
-  %keys_f = load ptr, ptr %keys_pf, align 8
-  %c_init_f = add i64 %scap0, 16
-  %idx_base_f = getelementptr inbounds i8, ptr %ctrl0, i64 %c_init_f
-  %h2_64_f = lshr i64 %h, 57
-  %h2_f = trunc i64 %h2_64_f to i8
-  br label %iput_commit
-do_grow1:
-  call fastcc void @archx_dict_grow(ptr %hdr)
-  br label %probe_insert_init
-probe_insert_init:
-  %len_p = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 0
-  %used_p2 = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 1
-  %mask_p2 = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 2
-  %keys_p2 = getelementptr inbounds %ArchxDictHdr, ptr %hdr, i32 0, i32 5
-  %ctrl = load ptr, ptr %ctrl_p, align 8
-  %mask = load i64, ptr %mask_p2, align 8
-  %keys = load ptr, ptr %keys_p2, align 8
-  %scap = add i64 %mask, 1
-  %c_init = add i64 %scap, 16
-  %idx_base = getelementptr inbounds i8, ptr %ctrl, i64 %c_init
-  %h2_64 = lshr i64 %h, 57
-  %h2 = trunc i64 %h2_64 to i8
-  %pos0 = and i64 %h, %mask
-  br label %iprobe
-iprobe:
-  %pos = phi i64 [ %pos0, %probe_insert_init ], [ %pos_next, %inext ]
-  %step = phi i64 [ 0, %probe_insert_init ], [ %step_next, %inext ]
-  %gp = getelementptr inbounds i8, ptr %ctrl, i64 %pos
-  %grp = load <16 x i8>, ptr %gp, align 1
-  %avail_cmp = icmp slt <16 x i8> %grp, zeroinitializer
-  %abits = bitcast <16 x i1> %avail_cmp to i16
-  %amask = zext i16 %abits to i32
-  %has_a = icmp ne i32 %amask, 0
-  br i1 %has_a, label %iput, label %inext
-inext:
-  %step_next = add i64 %step, 16
-  %padd = add i64 %pos, %step_next
-  %pos_next = and i64 %padd, %mask
-  br label %iprobe
-iput:
-  %tz = call i32 @llvm.cttz.i32(i32 %amask, i1 true)
-  %tz64 = zext i32 %tz to i64
-  %s_add = add i64 %pos, %tz64
-  %slot_g = and i64 %s_add, %mask
-  br label %iput_commit
-iput_commit:
-  %slot = phi i64 [ %avail_slot, %fast_insert_prep ], [ %slot_g, %iput ]
-  %ctrl_c = phi ptr [ %ctrl0, %fast_insert_prep ], [ %ctrl, %iput ]
-  %scap_c = phi i64 [ %scap0, %fast_insert_prep ], [ %scap, %iput ]
-  %idx_base_c = phi ptr [ %idx_base_f, %fast_insert_prep ], [ %idx_base, %iput ]
-  %keys_c = phi ptr [ %keys_f, %fast_insert_prep ], [ %keys, %iput ]
-  %len_pc = phi ptr [ %len_pf, %fast_insert_prep ], [ %len_p, %iput ]
-  %used_pc = phi ptr [ %used_pf, %fast_insert_prep ], [ %used_p2, %iput ]
-  %h2_c = phi i8 [ %h2_f, %fast_insert_prep ], [ %h2, %iput ]
-  %sp_c = getelementptr inbounds i8, ptr %ctrl_c, i64 %slot
-  %old_cb = load i8, ptr %sp_c, align 1
-  %was_empty = icmp eq i8 %old_cb, -128
-  %u_cur = load i64, ptr %used_pc, align 8
-  %u_inc = zext i1 %was_empty to i64
-  %u_new = add i64 %u_cur, %u_inc
-  store i64 %u_new, ptr %used_pc, align 8
-  call fastcc void @archx_dict_set_ctrl(ptr %ctrl_c, i64 %scap_c, i64 %slot, i8 %h2_c)
-  %d_idx = load i64, ptr %len_pc, align 8
-  %d_new = add i64 %d_idx, 1
-  store i64 %d_new, ptr %len_pc, align 8
-  %ip = getelementptr inbounds i32, ptr %idx_base_c, i64 %slot
-  %d_idx32 = trunc i64 %d_idx to i32
-  store i32 %d_idx32, ptr %ip, align 4
-  {clone_new_key}
-  %kp = getelementptr inbounds {key_ir}, ptr %keys_c, i64 %d_idx
-  store {key_ir} %stored_k, ptr %kp, align 8
-  %rn0 = insertvalue {{ i64, i1 }} poison, i64 %d_idx, 0
-  %rn1 = insertvalue {{ i64, i1 }} %rn0, i1 false, 1
-  ret {{ i64, i1 }} %rn1
-}}
-"#
-            );
-        }
     }
 
     fn emit_any_runtime(&self, out: &mut String) {
@@ -1205,7 +292,12 @@ iput_commit:
 
         if self.referenced_helpers.contains("archx_any_neg") || self.referenced_helpers.contains("archx_any_cmp") || self.referenced_helpers.contains("archx_any_binop") {
             emit_cstr_global(out, "@.any.badop", "unsupported operand types for dynamic operation");
-        }
+            }
+
+        // AX-060: source-spanned dynamic error reporting helpers + CPython-shaped message table.
+        super::runtime_any_err::emit_any_error_runtime(self, out);
+        // AX-060: semantics-complete operation helpers (equality/comparison/binop/unary/...).
+        super::runtime_any_ops::emit_any_ops_runtime(self, out);
 
         if self.referenced_helpers.contains("archx_any_get_idx") || self.referenced_helpers.contains("archx_any_set_idx") {
             emit_cstr_global(out, "@.any.badidx", "dynamic value is not subscriptable or index has wrong type");
@@ -1251,7 +343,123 @@ iput_commit:
             emit_cstr_global(out, "@.tn.set", "set");
         }
 
+        if self.referenced_helpers.contains("archx_any_type_name") {
+            emit_cstr_global(out, "@.tn.tuple", "tuple");
+        }
+
+        if self.referenced_helpers.contains("archx_any_type_name") {
+            emit_cstr_global(out, "@.tn.function", "function");
+        }
+
+        if self.referenced_helpers.contains("archx_any_print") {
+            emit_cstr_global(out, "@.fn.repr", "<function>");
+        }
+        if self.used_generator && self.referenced_helpers.contains("archx_any_print") {
+            emit_cstr_global(out, "@.gen.repr", "<generator object>");
+        }
+        if self.used_generator && self.referenced_helpers.contains("archx_any_type_name") {
+            emit_cstr_global(out, "@.tn.generator", "generator");
+        }
+
+        let has_user_types = !self.structs.is_empty() || !self.enums.is_empty();
+        let has_boxed_types = self
+            .hierarchy
+            .boxed
+            .iter()
+            .any(|n| !self.hierarchy.is_trait(n));
         if self.referenced_helpers.contains("archx_any_drop") {
+            let drop_boxed_arm = if has_boxed_types {
+                r#"chk_boxed:
+  %is_boxed = icmp eq i64 %tag, 12
+  br i1 %is_boxed, label %d_boxed, label %done
+d_boxed:
+  %d12raw = and i64 %w1, -4
+  %d12cell = inttoptr i64 %d12raw to ptr
+  %d12obj = load ptr, ptr %d12cell, align 8
+  %d12null = icmp eq ptr %d12obj, null
+  br i1 %d12null, label %d12_free, label %d12_dec
+d12_dec:
+  %d12rcp = getelementptr inbounds i64, ptr %d12obj, i64 1
+  %d12rc = load i64, ptr %d12rcp, align 8
+  %d12nrc = sub i64 %d12rc, 1
+  store i64 %d12nrc, ptr %d12rcp, align 8
+  %d12zero = icmp eq i64 %d12nrc, 0
+  br i1 %d12zero, label %d12_dtor, label %d12_free
+d12_dtor:
+  %d12vt = load ptr, ptr %d12obj, align 8
+  %d12fn = load ptr, ptr %d12vt, align 8
+  call fastcc void %d12fn(ptr %d12obj)
+  br label %d12_free
+d12_free:
+  %d12tag = and i64 %w1, 3
+  %d12heap = icmp eq i64 %d12tag, 1
+  br i1 %d12heap, label %d12_dofree, label %done
+d12_dofree:
+  call void @free(ptr %d12cell)
+  ret void"#
+            } else {
+                ""
+            };
+            let drop_user_arm = if has_user_types && has_boxed_types {
+                format!(
+                    r#"chk_user:
+  %is_user = icmp eq i64 %tag, 11
+  br i1 %is_user, label %d_user, label %chk_boxed
+d_user:
+  %uraw = and i64 %w1, -4
+  %up = inttoptr i64 %uraw to ptr
+  call fastcc void @archx_any_user_drop(ptr %up, i64 %w2)
+  %utag = and i64 %w1, 3
+  %uheap = icmp eq i64 %utag, 1
+  br i1 %uheap, label %d_user_free, label %done
+d_user_free:
+  call void @free(ptr %up)
+  ret void
+{drop_boxed_arm}"#
+                )
+            } else if has_user_types {
+                r#"chk_user:
+  %is_user = icmp eq i64 %tag, 11
+  br i1 %is_user, label %d_user, label %done
+d_user:
+  %uraw = and i64 %w1, -4
+  %up = inttoptr i64 %uraw to ptr
+  call fastcc void @archx_any_user_drop(ptr %up, i64 %w2)
+  %utag = and i64 %w1, 3
+  %uheap = icmp eq i64 %utag, 1
+  br i1 %uheap, label %d_user_free, label %done
+d_user_free:
+  call void @free(ptr %up)
+  ret void"#
+                .to_string()
+            } else if has_boxed_types {
+                format!("chk_user:\n  br label %chk_boxed\n{drop_boxed_arm}")
+            } else {
+                "chk_user:\n  br label %done".to_string()
+            };
+            let gen_drop_arm = if self.used_generator {
+                r#"chk_gen:
+  %is_gen = icmp eq i64 %tag, 13
+  br i1 %is_gen, label %d_gen, label %chk_user
+d_gen:
+  %graw = and i64 %w1, -4
+  %gp = inttoptr i64 %graw to ptr
+  %rcp = getelementptr inbounds { i64, ptr }, ptr %gp, i32 0, i32 0
+  %rc = load i64, ptr %rcp, align 8
+  %rc1 = sub i64 %rc, 1
+  store i64 %rc1, ptr %rcp, align 8
+  %gzero = icmp eq i64 %rc1, 0
+  br i1 %gzero, label %d_gen_free, label %done
+d_gen_free:
+  %ghp = getelementptr inbounds { i64, ptr }, ptr %gp, i32 0, i32 1
+  %gframe = load ptr, ptr %ghp, align 8
+  call void @llvm.coro.destroy(ptr %gframe)
+  call void @free(ptr %gp)
+  ret void
+"#
+            } else {
+                "chk_gen:\n  br label %chk_user\n"
+            };
             let _ = write!(
                 out,
                 r#"
@@ -1271,7 +479,9 @@ d_str:
   call fastcc void @archx_str_drop(%ArchxStr %s1)
   ret void
 chk_list:
-  %is_list = icmp eq i64 %tag, 5
+  %is_list5 = icmp eq i64 %tag, 5
+  %is_list10 = icmp eq i64 %tag, 10
+  %is_list = or i1 %is_list5, %is_list10
   br i1 %is_list, label %d_list, label %chk_dict
 d_list:
   %lp_raw = and i64 %w1, -4
@@ -1302,7 +512,7 @@ d_set:
 chk_big:
   ; AX-027: tag 8 boxes a big int as {{ small, heap }} — free the heap buffer if present.
   %is_big = icmp eq i64 %tag, 8
-  br i1 %is_big, label %d_big, label %done
+  br i1 %is_big, label %d_big, label %chk_fn
 d_big:
   %bp = inttoptr i64 %w2 to ptr
   %bz = icmp eq ptr %bp, null
@@ -1310,6 +520,14 @@ d_big:
 d_big_do:
   call void @free(ptr %bp)
   ret void
+chk_fn:
+  %is_fn = icmp eq i64 %tag, 9
+  br i1 %is_fn, label %d_fn, label %chk_gen
+d_fn:
+  %fenv = inttoptr i64 %w1 to ptr
+  call fastcc void @archx_fn_drop(ptr %fenv)
+  ret void
+{gen_drop_arm}{drop_user_arm}
 done:
   ret void
 }}
@@ -1318,6 +536,87 @@ done:
         }
 
         if self.referenced_helpers.contains("archx_any_clone") {
+            let clone_boxed_arm = if has_boxed_types {
+                r#"chk_boxed:
+  %is_boxed = icmp eq i64 %tag, 12
+  br i1 %is_boxed, label %c_boxed, label %c_self
+c_boxed:
+  %c12raw = and i64 %w1, -4
+  %c12cell = inttoptr i64 %c12raw to ptr
+  %c12obj = load ptr, ptr %c12cell, align 8
+  %c12null = icmp eq ptr %c12obj, null
+  br i1 %c12null, label %c12_copy, label %c12_inc
+c12_inc:
+  %c12rcp = getelementptr inbounds i64, ptr %c12obj, i64 1
+  %c12rc = load i64, ptr %c12rcp, align 8
+  %c12nrc = add i64 %c12rc, 1
+  store i64 %c12nrc, ptr %c12rcp, align 8
+  br label %c12_copy
+c12_copy:
+  %c12new = call noalias align 16 ptr @malloc(i64 8)
+  %c12new_null = icmp eq ptr %c12new, null
+  br i1 %c12new_null, label %oom, label %c12_ok
+c12_ok:
+  store ptr %c12obj, ptr %c12new, align 8
+  %c12ni = ptrtoint ptr %c12new to i64
+  %c12nt = or i64 %c12ni, 1
+  %c12a0 = insertvalue %ArchxAny { i64 12, i64 0, i64 0 }, i64 %c12nt, 1
+  %c12a1 = insertvalue %ArchxAny %c12a0, i64 %w2, 2
+  ret %ArchxAny %c12a1"#
+            } else {
+                ""
+            };
+            let clone_user_arm = if has_user_types && has_boxed_types {
+                format!(
+                    r#"chk_user:
+  %is_user = icmp eq i64 %tag, 11
+  br i1 %is_user, label %c_user, label %chk_boxed
+c_user:
+  %uraw = and i64 %w1, -4
+  %up = inttoptr i64 %uraw to ptr
+  %ucell = call fastcc ptr @archx_any_user_clone(ptr %up, i64 %w2)
+  %uci = ptrtoint ptr %ucell to i64
+  %uct = or i64 %uci, 1
+  %au0 = insertvalue %ArchxAny {{ i64 11, i64 0, i64 0 }}, i64 %uct, 1
+  %au1 = insertvalue %ArchxAny %au0, i64 %w2, 2
+  ret %ArchxAny %au1
+{clone_boxed_arm}"#
+                )
+            } else if has_user_types {
+                r#"chk_user:
+  %is_user = icmp eq i64 %tag, 11
+  br i1 %is_user, label %c_user, label %c_self
+c_user:
+  %uraw = and i64 %w1, -4
+  %up = inttoptr i64 %uraw to ptr
+  %ucell = call fastcc ptr @archx_any_user_clone(ptr %up, i64 %w2)
+  %uci = ptrtoint ptr %ucell to i64
+  %uct = or i64 %uci, 1
+  %au0 = insertvalue %ArchxAny { i64 11, i64 0, i64 0 }, i64 %uct, 1
+  %au1 = insertvalue %ArchxAny %au0, i64 %w2, 2
+  ret %ArchxAny %au1"#
+                .to_string()
+            } else if has_boxed_types {
+                format!("chk_user:\n  br label %chk_boxed\n{clone_boxed_arm}")
+            } else {
+                "chk_user:\n  br label %c_self".to_string()
+            };
+            let gen_clone_arm = if self.used_generator {
+                r#"chk_gen:
+  %is_gen = icmp eq i64 %tag, 13
+  br i1 %is_gen, label %c_gen, label %chk_user
+c_gen:
+  %graw = and i64 %w1, -4
+  %gp = inttoptr i64 %graw to ptr
+  %rcp = getelementptr inbounds { i64, ptr }, ptr %gp, i32 0, i32 0
+  %rc = load i64, ptr %rcp, align 8
+  %rc1 = add i64 %rc, 1
+  store i64 %rc1, ptr %rcp, align 8
+  ret %ArchxAny %v
+"#
+            } else {
+                "chk_gen:\n  br label %chk_user\n"
+            };
             let _ = write!(
                 out,
                 r#"
@@ -1343,7 +642,9 @@ c_str:
   %as1 = insertvalue %ArchxAny %as0, i64 %sw1, 2
   ret %ArchxAny %as1
 chk_list:
-  %is_list = icmp eq i64 %tag, 5
+  %is_list5 = icmp eq i64 %tag, 5
+  %is_list10 = icmp eq i64 %tag, 10
+  %is_list = or i1 %is_list5, %is_list10
   br i1 %is_list, label %c_list, label %chk_dict
 c_list:
   %lp_raw = and i64 %w1, -4
@@ -1360,7 +661,8 @@ c_list_ok:
   store %ArchxVec %vc, ptr %ncell, align 8
   %nci = ptrtoint ptr %ncell to i64
   %nct = or i64 %nci, 1
-  %al0 = insertvalue %ArchxAny {{ i64 5, i64 0, i64 0 }}, i64 %nct, 1
+  %alz = insertvalue %ArchxAny zeroinitializer, i64 %tag, 0
+  %al0 = insertvalue %ArchxAny %alz, i64 %nct, 1
   ret %ArchxAny %al0
 chk_dict:
   %is_dict = icmp eq i64 %tag, 6
@@ -1379,7 +681,15 @@ c_set:
 chk_big:
   ; AX-027: tag 8 (big int) — a small form (heap == null) clones as itself; otherwise copy limbs.
   %is_big = icmp eq i64 %tag, 8
-  br i1 %is_big, label %c_big, label %c_self
+  br i1 %is_big, label %c_big, label %chk_fn
+chk_fn:
+  %is_fn = icmp eq i64 %tag, 9
+  br i1 %is_fn, label %c_fn, label %chk_gen
+c_fn:
+  %fenv = inttoptr i64 %w1 to ptr
+  %fclone = call fastcc ptr @archx_fn_clone(ptr %fenv)
+  ret %ArchxAny %v
+{gen_clone_arm}{clone_user_arm}
 c_self:
   ret %ArchxAny %v
 c_big:
@@ -1468,7 +778,7 @@ t_str:
 chk_big:
   ; AX-027: big int truthiness — zero is exactly "no limbs" (or a zero small word).
   %is_big = icmp eq i64 %tag, 8
-  br i1 %is_big, label %t_big, label %t_ptr
+  br i1 %is_big, label %t_big, label %chk_fn
 t_big:
   %bw2 = extractvalue %ArchxAny %v, 2
   %bhp = inttoptr i64 %bw2 to ptr
@@ -1481,6 +791,14 @@ t_big_heap:
   %bl = load i64, ptr %bhp, align 8
   %blnz = icmp ne i64 %bl, 0
   ret i1 %blnz
+chk_fn:
+  %is_fn = icmp eq i64 %tag, 9
+  br i1 %is_fn, label %ret_t, label %chk_boxed_t
+chk_boxed_t:
+  %is_boxed_t = icmp eq i64 %tag, 12
+  br i1 %is_boxed_t, label %ret_t, label %t_ptr
+ret_t:
+  ret i1 true
 t_ptr:
   %raw = and i64 %w1, -4
   %pz = icmp eq i64 %raw, 0
@@ -1537,7 +855,7 @@ chk_big:
   ; AX-027: a big int that fits one limb hashes exactly like the equal `int` (tag 2), so
   ; `d[2**40]` and `d[1099511627776]` collide correctly; larger values fold limbs.
   %is_big = icmp eq i64 %tag, 8
-  br i1 %is_big, label %h_big, label %unhash
+  br i1 %is_big, label %h_big, label %chk_fn
 h_big:
   %bw2 = extractvalue %ArchxAny %v, 2
   %bhp = inttoptr i64 %bw2 to ptr
@@ -1586,15 +904,22 @@ h_big_fin:
   %hbfs = select i1 %blneg, i64 %hbfn, i64 %hbf
   %h2 = call fastcc i64 @archx_hash_i64(i64 %hbfs)
   ret i64 %h2
+chk_fn:
+  %is_fn = icmp eq i64 %tag, 9
+  br i1 %is_fn, label %h_fn, label %unhash
+h_fn:
+  %hfh = call fastcc i64 @archx_hash_i64(i64 %w1)
+  ret i64 %hfh
 unhash:
-  call void @archx_type_fail(ptr @.any.unhash)
-  unreachable
+  %um = call fastcc %ArchxStr @archx_any_error_msg(i64 36, %ArchxAny %v, %ArchxAny %v)
+  call fastcc void @archx_any_fail(i64 10, %ArchxStr %um)
+  ret i64 0
 }}
 "#
             );
         }
 
-        if self.referenced_helpers.contains("archx_any_eq") {
+        if false && self.referenced_helpers.contains("archx_any_eq") {
             // AX-027: bigint arms are only referenced when the module uses big ints — the
             // `%ArchxBig` type and `@archx_bigint_cmp` exist exactly in that case.
             let (eq_mix_lbl, eq_mix_arm, eq_list_else, eq_big_arm) = if self.used_bigint {
@@ -1690,8 +1015,26 @@ same_tag_chk:
 {eq_mix_arm}ret_f:
   ret i1 false
 by_tag:
+  %is12 = icmp eq i64 %ta, 12
+  br i1 %is12, label %eq_boxed, label %chk_notfn
+eq_boxed:
+  %wa12r = and i64 %wa1, -4
+  %wb12r = and i64 %wb1, -4
+  %wa12c = inttoptr i64 %wa12r to ptr
+  %wb12c = inttoptr i64 %wb12r to ptr
+  %wa12o = load ptr, ptr %wa12c, align 8
+  %wb12o = load ptr, ptr %wb12c, align 8
+  %b12eq = icmp eq ptr %wa12o, %wb12o
+  ret i1 %b12eq
+chk_notfn:
+  %is9 = icmp eq i64 %ta, 9
+  br i1 %is9, label %eq_fn, label %chk_tag0
+chk_tag0:
   %is0 = icmp eq i64 %ta, 0
   br i1 %is0, label %ret_t, label %chk_str
+eq_fn:
+  %fneq = icmp eq i64 %wa1, %wb1
+  ret i1 %fneq
 ret_t:
   ret i1 true
 chk_str:
@@ -1708,7 +1051,9 @@ eq_str:
   ret i1 %seq
 chk_list:
   %is5 = icmp eq i64 %ta, 5
-  br i1 %is5, label %eq_list, label %{eq_list_else}
+  %is10 = icmp eq i64 %ta, 10
+  %is_list_ty = or i1 %is5, %is10
+  br i1 %is_list_ty, label %eq_list, label %{eq_list_else}
 {eq_big_arm}eq_list:
   %ra = and i64 %wa1, -4
   %rb = and i64 %wb1, -4
@@ -1736,7 +1081,7 @@ lloop_body:
   %eeq = call fastcc i1 @archx_any_eq(%ArchxAny %ea, %ArchxAny %eb)
   br i1 %eeq, label %lloop_next, label %ret_f
 lloop_next:
-  %li_next = add nuw nsw i64 %li, 1
+  %li_next = add nuw nsw i64 %li, 1 ; archx.proof kind=loop-bound value=%li_next site=runtime detail=container comparison loop index guarded by i < len <= MAX_ARRAY_LEN (2^47); +1 fits i64
   br label %lloop_cond
 chk_dict:
   %dra = and i64 %wa1, -4
@@ -1776,14 +1121,14 @@ dchk_dv:
   %veq = call fastcc i1 @archx_any_eq(%ArchxAny %av, %ArchxAny %bv)
   br i1 %veq, label %dloop_next, label %ret_f
 dloop_next:
-  %di_next = add nuw nsw i64 %di, 1
+  %di_next = add nuw nsw i64 %di, 1 ; archx.proof kind=loop-bound value=%di_next site=runtime detail=container comparison loop index guarded by i < len <= MAX_ARRAY_LEN (2^47); +1 fits i64
   br label %dloop_cond
 }}
 "#
             );
         }
 
-        if self.referenced_helpers.contains("archx_any_type_name") {
+        if false && self.referenced_helpers.contains("archx_any_type_name") {
             let _ = write!(
                 out,
                 r#"
@@ -1831,7 +1176,21 @@ c6:
 c8:
   ; AX-027: a boxed big int is still an `int`.
   %is8 = icmp eq i64 %tag, 8
-  br i1 %is8, label %t2, label %t7
+  br i1 %is8, label %t2, label %c9
+c9:
+  ; AX-049: a first-class function value.
+  %is9 = icmp eq i64 %tag, 9
+  br i1 %is9, label %t9, label %c10
+c10:
+  ; AX-054: a boxed tuple (compat *args / tuple values).
+  %is10 = icmp eq i64 %tag, 10
+  br i1 %is10, label %t10, label %t7
+t9:
+  %s9 = call fastcc %ArchxStr @archx_str_from_slice(ptr @.tn.function, i64 8, ptr null)
+  ret %ArchxStr %s9
+t10:
+  %s10 = call fastcc %ArchxStr @archx_str_from_slice(ptr @.tn.tuple, i64 5, ptr null)
+  ret %ArchxStr %s10
 t6:
   %s6 = call fastcc %ArchxStr @archx_str_from_slice(ptr @.tn.dict, i64 4, ptr null)
   ret %ArchxStr %s6
@@ -1852,9 +1211,9 @@ t7:
   %is8 = icmp eq i64 %tag, 8
   br i1 %is8, label %s_big, label %s_other
 s_big:
-  %bp = inttoptr i64 %w2 to ptr
+  %bpbig = inttoptr i64 %w2 to ptr
   %bb0 = insertvalue %ArchxBig poison, i64 %w1, 0
-  %bb1 = insertvalue %ArchxBig %bb0, ptr %bp, 1
+  %bb1 = insertvalue %ArchxBig %bb0, ptr %bpbig, 1
   %bs = call fastcc %ArchxStr @archx_bigint_to_str(%ArchxBig %bb1, ptr %reg)
   ret %ArchxStr %bs
 "#,
@@ -1914,13 +1273,14 @@ s_other:
         }
 
         if self.referenced_helpers.contains("archx_any_print") {
+            emit_cstr_global(out, "@.any.setempty", "set()");
             // AX-027: as for to_str — the bigint arm exists exactly when the runtime does.
             let (print_else, big_print_arm) = if self.used_bigint {
                 (
                     "c8",
                     r#"c8:
   %is8 = icmp eq i64 %tag, 8
-  br i1 %is8, label %p_big, label %p_dictset
+  br i1 %is8, label %p_big, label %p_fnchk
 p_big:
   %bp8 = inttoptr i64 %w2 to ptr
   %pb0 = insertvalue %ArchxBig poison, i64 %w1, 0
@@ -1932,12 +1292,46 @@ p_big:
 "#,
                 )
             } else {
-                ("p_dictset", "")
+                ("p_fnchk", "")
+            };
+            const BOXED_PRINT_ARM: &str = r#"p_boxed:
+  %bpch1 = call i32 @putchar(i32 60)
+  %bpdesc = inttoptr i64 %w2 to ptr
+  %bpnp_slot = getelementptr inbounds { ptr, ptr, i64, i64, i64 }, ptr %bpdesc, i32 0, i32 1
+  %bpnp = load ptr, ptr %bpnp_slot, align 8
+  %bpbnl_slot = getelementptr inbounds { ptr, ptr, i64, i64, i64 }, ptr %bpdesc, i32 0, i32 2
+  %bpbnl = load i64, ptr %bpbnl_slot, align 8
+  %bpname = call fastcc %ArchxStr @archx_str_from_slice(ptr %bpnp, i64 %bpbnl, ptr null)
+  call fastcc void @archx_str_print(%ArchxStr %bpname, i1 false)
+  call fastcc void @archx_str_drop(%ArchxStr %bpname)
+  %bpch3 = call i32 @putchar(i32 62)
+  br label %finish_nl
+"#;
+            let gen_print_arm = if self.used_generator {
+                format!(
+                    "br i1 %is_user, label %p_user, label %p_chk_boxed\np_chk_boxed:\n  %is_boxed = icmp eq i64 %tag, 12\n  br i1 %is_boxed, label %p_boxed, label %p_genchk\np_genchk:\n  %p_is_gen = icmp eq i64 %tag, 13\n  br i1 %p_is_gen, label %p_gen, label %p_dictset\np_gen:\n  %p_cgen = call i32 (ptr, ...) @printf(ptr @.fmt.str.elem, ptr @.gen.repr)\n  br label %finish_nl\n{BOXED_PRINT_ARM}"
+                )
+            } else {
+                format!(
+                    "br i1 %is_user, label %p_user, label %p_chk_boxed\np_chk_boxed:\n  %is_boxed = icmp eq i64 %tag, 12\n  br i1 %is_boxed, label %p_boxed, label %p_dictset\n{BOXED_PRINT_ARM}"
+                )
+            };
+            let str_print_arm = if self.dialect.container_repr() {
+                r#"br i1 %container, label %p_str_repr, label %p_str_plain
+p_str_plain:
+  call fastcc void @archx_str_print(%ArchxStr %ss1, i1 false)
+  br label %finish_nl
+p_str_repr:
+  call fastcc void @archx_str_print_repr(%ArchxStr %ss1)
+  br label %finish_nl"#
+            } else {
+                r#"call fastcc void @archx_str_print(%ArchxStr %ss1, i1 false)
+  br label %finish_nl"#
             };
             let _ = write!(
                 out,
                 r#"
-define private fastcc void @archx_any_print(%ArchxAny %v, i1 %newline) {{
+define private fastcc void @archx_any_print(%ArchxAny %v, i1 %newline, i1 %container) {{
 entry:
   %tag = extractvalue %ArchxAny %v, 0
   %w1 = extractvalue %ArchxAny %v, 1
@@ -1974,12 +1368,47 @@ c4:
 p_str:
   %ss0 = insertvalue %ArchxStr poison, i64 %w1, 0
   %ss1 = insertvalue %ArchxStr %ss0, i64 %w2, 1
-  call fastcc void @archx_str_print(%ArchxStr %ss1, i1 false)
-  br label %finish_nl
+  {str_print_arm}
 c5:
   %is5 = icmp eq i64 %tag, 5
-  br i1 %is5, label %p_list, label %{print_else}
-{big_print_arm}p_list:
+  br i1 %is5, label %p_list, label %c5b
+c5b:
+  %is10 = icmp eq i64 %tag, 10
+  br i1 %is10, label %p_tuple, label %{print_else}
+{big_print_arm}p_tuple:
+  %to = call i32 @putchar(i32 40)
+  %traw = and i64 %w1, -4
+  %tp = inttoptr i64 %traw to ptr
+  %tvec = load %ArchxVec, ptr %tp, align 8
+  %tlen = extractvalue %ArchxVec %tvec, 0
+  %tdat = extractvalue %ArchxVec %tvec, 2
+  br label %tt_cond
+tt_cond:
+  %ti = phi i64 [ 0, %p_tuple ], [ %ti_next, %tt_elem ]
+  %tmore = icmp slt i64 %ti, %tlen
+  br i1 %tmore, label %tt_body, label %tt_done
+tt_body:
+  %tgt0 = icmp sgt i64 %ti, 0
+  br i1 %tgt0, label %tt_sep, label %tt_elem
+tt_sep:
+  %tsc = call i32 (ptr, ...) @printf(ptr @.fmt.sep)
+  br label %tt_elem
+tt_elem:
+  %tep = getelementptr inbounds %ArchxAny, ptr %tdat, i64 %ti
+  %te = load %ArchxAny, ptr %tep, align 8
+  call fastcc void @archx_any_print(%ArchxAny %te, i1 false, i1 true)
+  %ti_next = add nuw nsw i64 %ti, 1 ; archx.proof kind=loop-bound value=%ti_next site=runtime detail=tuple print loop index guarded by i < len <= MAX_ARRAY_LEN (2^47); +1 fits i64
+  br label %tt_cond
+tt_done:
+  %tone = icmp eq i64 %tlen, 1
+  br i1 %tone, label %tt_comma, label %tt_close
+tt_comma:
+  %tcm = call i32 @putchar(i32 44)
+  br label %tt_close
+tt_close:
+  %tc = call i32 @putchar(i32 41)
+  br label %finish_nl
+p_list:
   %lo = call i32 (ptr, ...) @printf(ptr @.fmt.lbrack)
   %lraw = and i64 %w1, -4
   %lp = inttoptr i64 %lraw to ptr
@@ -2000,29 +1429,60 @@ ll_sep:
 ll_elem:
   %lep = getelementptr inbounds %ArchxAny, ptr %ldat, i64 %li
   %le = load %ArchxAny, ptr %lep, align 8
-  call fastcc void @archx_any_print(%ArchxAny %le, i1 false)
-  %li_next = add nuw nsw i64 %li, 1
+  call fastcc void @archx_any_print(%ArchxAny %le, i1 false, i1 true)
+  %li_next = add nuw nsw i64 %li, 1 ; archx.proof kind=loop-bound value=%li_next site=runtime detail=container print loop index guarded by i < len <= MAX_ARRAY_LEN (2^47); +1 fits i64
   br label %ll_cond
 ll_done:
   %lc = call i32 (ptr, ...) @printf(ptr @.fmt.rbrack.inline)
   br label %finish_nl
+p_fnchk:
+  %is_fn = icmp eq i64 %tag, 9
+  br i1 %is_fn, label %p_fn, label %p_chk_user
+p_chk_user:
+  %is_user = icmp eq i64 %tag, 11
+  {gen_print_arm}
+p_fn:
+  %cfn = call i32 (ptr, ...) @printf(ptr @.fmt.str.elem, ptr @.fn.repr)
+  br label %finish_nl
+p_user:
+  %upch = call i32 @putchar(i32 60)
+  %unstr = call fastcc %ArchxStr @archx_any_user_type_name(i64 %w2)
+  call fastcc void @archx_str_print(%ArchxStr %unstr, i1 false)
+  call fastcc void @archx_str_drop(%ArchxStr %unstr)
+  %upch2 = call i32 @putchar(i32 62)
+  br label %finish_nl
 p_dictset:
-  %do = call i32 (ptr, ...) @printf(ptr @.fmt.lbrace)
   %draw = and i64 %w1, -4
   %dz = icmp eq i64 %draw, 0
-  br i1 %dz, label %dd_done, label %dd_init
-dd_init:
+  %is_set0 = icmp eq i64 %tag, 7
+  br i1 %dz, label %ds_zero, label %ds_load
+ds_zero:
+  br label %ds_after
+ds_load:
   %dh = inttoptr i64 %draw to ptr
   %dlen = load i64, ptr %dh, align 8
   %dkp = getelementptr inbounds %ArchxDictHdr, ptr %dh, i32 0, i32 5
   %dvp = getelementptr inbounds %ArchxDictHdr, ptr %dh, i32 0, i32 6
   %dkeys = load ptr, ptr %dkp, align 8
   %dvals = load ptr, ptr %dvp, align 8
+  br label %ds_after
+ds_after:
+  %dlen_p = phi i64 [ 0, %ds_zero ], [ %dlen, %ds_load ]
+  %dkeys_p = phi ptr [ null, %ds_zero ], [ %dkeys, %ds_load ]
+  %dvals_p = phi ptr [ null, %ds_zero ], [ %dvals, %ds_load ]
+  %dlen0 = icmp eq i64 %dlen_p, 0
+  %empty_set = and i1 %is_set0, %dlen0
+  br i1 %empty_set, label %ds_setempty, label %ds_open
+ds_setempty:
+  %cse = call i32 (ptr, ...) @printf(ptr @.fmt.str.elem, ptr @.any.setempty)
+  br label %finish_nl
+ds_open:
+  %do = call i32 (ptr, ...) @printf(ptr @.fmt.lbrace)
   %is_d = icmp eq i64 %tag, 6
   br label %dd_cond
 dd_cond:
-  %di = phi i64 [ 0, %dd_init ], [ %di_next, %dd_next ]
-  %dmore = icmp slt i64 %di, %dlen
+  %di = phi i64 [ 0, %ds_open ], [ %di_next, %dd_next ]
+  %dmore = icmp slt i64 %di, %dlen_p
   br i1 %dmore, label %dd_body, label %dd_done
 dd_body:
   %dgt0 = icmp sgt i64 %di, 0
@@ -2031,18 +1491,18 @@ dd_sep:
   %dsc = call i32 (ptr, ...) @printf(ptr @.fmt.sep)
   br label %dd_key
 dd_key:
-  %dk_e = getelementptr inbounds %ArchxAny, ptr %dkeys, i64 %di
+  %dk_e = getelementptr inbounds %ArchxAny, ptr %dkeys_p, i64 %di
   %dkv = load %ArchxAny, ptr %dk_e, align 8
-  call fastcc void @archx_any_print(%ArchxAny %dkv, i1 false)
+  call fastcc void @archx_any_print(%ArchxAny %dkv, i1 false, i1 true)
   br i1 %is_d, label %dd_val, label %dd_next
 dd_val:
   %dcol = call i32 (ptr, ...) @printf(ptr @.fmt.colon)
-  %dv_e = getelementptr inbounds %ArchxAny, ptr %dvals, i64 %di
+  %dv_e = getelementptr inbounds %ArchxAny, ptr %dvals_p, i64 %di
   %dvv = load %ArchxAny, ptr %dv_e, align 8
-  call fastcc void @archx_any_print(%ArchxAny %dvv, i1 false)
+  call fastcc void @archx_any_print(%ArchxAny %dvv, i1 false, i1 true)
   br label %dd_next
 dd_next:
-  %di_next = add nuw nsw i64 %di, 1
+  %di_next = add nuw nsw i64 %di, 1 ; archx.proof kind=loop-bound value=%di_next site=runtime detail=container print loop index guarded by i < len <= MAX_ARRAY_LEN (2^47); +1 fits i64
   br label %dd_cond
 dd_done:
   %dc = call i32 (ptr, ...) @printf(ptr @.fmt.rbrace)
@@ -2086,7 +1546,9 @@ entry:
 chk_cont:
   %ge5 = icmp uge i64 %tag, 5
   %le7 = icmp ule i64 %tag, 7
-  %ok = and i1 %ge5, %le7
+  %ok0 = and i1 %ge5, %le7
+  %is10 = icmp eq i64 %tag, 10
+  %ok = or i1 %ok0, %is10
   br i1 %ok, label %l_cont, label %bad
 l_cont:
   %raw = and i64 %w1, -4
@@ -2099,14 +1561,15 @@ load_l:
   %l = load i64, ptr %p, align 8
   ret i64 %l
 bad:
-  call void @archx_type_fail(ptr @.any.badlen)
-  unreachable
+  %bm = call fastcc %ArchxStr @archx_any_error_msg(i64 33, %ArchxAny %v, %ArchxAny %v)
+  call fastcc void @archx_any_fail(i64 10, %ArchxStr %bm)
+  ret i64 0
 }}
 "#
             );
         }
 
-        if self.referenced_helpers.contains("archx_any_get_idx") {
+        if false && self.referenced_helpers.contains("archx_any_get_idx") {
             // AX-028: indexing a boxed str counts code points in compat.
             let str_idx_arm = if self.dialect.str_code_points() {
                 r#"g_str:
@@ -2149,7 +1612,9 @@ entry:
   %tw2 = extractvalue %ArchxAny %target, 2
   %itag = extractvalue %ArchxAny %idx, 0
   %iw1 = extractvalue %ArchxAny %idx, 1
-  %is_list = icmp eq i64 %ttag, 5
+  %is_list5 = icmp eq i64 %ttag, 5
+  %is_list10 = icmp eq i64 %ttag, 10
+  %is_list = or i1 %is_list5, %is_list10
   br i1 %is_list, label %g_list, label %chk_dict
 g_list:
   %i_ok = icmp eq i64 %itag, 2
@@ -2206,7 +1671,7 @@ bad_idx:
             );
         }
 
-        if self.referenced_helpers.contains("archx_any_set_idx") {
+        if false && self.referenced_helpers.contains("archx_any_set_idx") {
             let _ = write!(
                 out,
                 r#"
@@ -2271,7 +1736,7 @@ bad_idx:
             );
         }
 
-        if self.referenced_helpers.contains("archx_any_in") {
+        if false && self.referenced_helpers.contains("archx_any_in") {
             let _ = write!(
                 out,
                 r#"
@@ -2280,7 +1745,9 @@ entry:
   %htag = extractvalue %ArchxAny %hay, 0
   %hw1 = extractvalue %ArchxAny %hay, 1
   %hw2 = extractvalue %ArchxAny %hay, 2
-  %is_list = icmp eq i64 %htag, 5
+  %is_list5 = icmp eq i64 %htag, 5
+  %is_list10 = icmp eq i64 %htag, 10
+  %is_list = or i1 %is_list5, %is_list10
   br i1 %is_list, label %in_list, label %chk_ds
 in_list:
   %lraw = and i64 %hw1, -4
@@ -2299,7 +1766,7 @@ ll_body:
   %eq = call fastcc i1 @archx_any_eq(%ArchxAny %needle, %ArchxAny %ev)
   br i1 %eq, label %ret_t, label %ll_next
 ll_next:
-  %li_next = add nuw nsw i64 %li, 1
+  %li_next = add nuw nsw i64 %li, 1 ; archx.proof kind=loop-bound value=%li_next site=runtime detail=container membership loop index guarded by i < len <= MAX_ARRAY_LEN (2^47); +1 fits i64
   br label %ll_cond
 chk_ds:
   %is_d = icmp eq i64 %htag, 6
@@ -2338,7 +1805,7 @@ bad:
             );
         }
 
-        if self.referenced_helpers.contains("archx_any_neg") {
+        if false && self.referenced_helpers.contains("archx_any_neg") {
             let _ = write!(
                 out,
                 r#"
@@ -2371,7 +1838,7 @@ bad:
             );
         }
 
-        if self.referenced_helpers.contains("archx_any_cmp") {
+        if false && self.referenced_helpers.contains("archx_any_cmp") {
             let _ = write!(
                 out,
                 r#"
@@ -2433,7 +1900,7 @@ bad:
             );
         }
 
-        if self.referenced_helpers.contains("archx_any_binop") {
+        if false && self.referenced_helpers.contains("archx_any_binop") {
             let _ = write!(
                 out,
                 r#"
@@ -2680,5 +2147,6 @@ bad_op:
         }
 
     }
+
 
 }

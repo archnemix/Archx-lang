@@ -1,3 +1,5 @@
 # archx: dialect=compat, version=1
-# conformance: xfail compat division by zero traps instead of raising ZeroDivisionError
-print(1 / 0)
+try:
+    print(1 / 0)
+except ZeroDivisionError as e:
+    print('zero', e)

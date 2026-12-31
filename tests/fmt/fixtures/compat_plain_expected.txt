@@ -1,0 +1,9 @@
+# Plain Python reference without an Archx directive.
+
+def mean(xs):
+    total = 0
+    for x in xs:
+        total += x
+    return total / len(xs) if xs else 0.0
+
+print(mean([1, 2, 3]))

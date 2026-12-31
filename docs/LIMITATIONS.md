@@ -2,62 +2,48 @@
 
 # Known limitations
 
-Every claim here is measured, not remembered. `tests/conformance/` holds 115 programs that are simultaneously legal Python and legal Archx; each is executed by `python3` and compiled by `archx`, and stdout is compared byte for byte (`cargo test --test conformance`).
+Every claim here is measured, not remembered. `tests/conformance/` holds 139 programs that are simultaneously legal Python and legal Archx; each is executed by `python3` and compiled by `archx`, and stdout is compared byte for byte (`cargo test --test conformance`).
 
-37 of those 115 programs are known **not** to reproduce CPython yet. Each one is marked `# conformance: xfail <reason>` in its own source file, and this document is generated from those markers.
+22 of those 139 programs are known **not** to reproduce CPython yet. Each one is marked `# conformance: xfail [<code>] <reason>` in its own source file, and this document is generated from those markers. The code is the compiler diagnostic the probe triggers (`E####`) or a conformance failure code (`C0001` stdout differs, `C0002` runtime failure).
 
 A gap is removed from this list only by making the probe pass, which turns it into an *unexpected pass* and fails CI until the marker is deleted. A new gap cannot be added by editing this file: it needs a probe and a reason.
 
-## Not implemented
+## Known gaps
 
-These constructs are rejected at compile time. Rejection is a documented limitation, not a wrong answer: no program in this list produces output that differs from CPython silently.
+Each probe below documents a measured gap: Archx may reject the program at compile time **or** accept it and produce output (or a runtime failure) that differs from CPython. The reason column states which behavior was observed; it is not a claim that every entry is safely rejected. Undocumented silent divergences fail the conformance suite.
 
-| Area | Probe | What is missing |
-|---|---|---|
-| `dict` | `073-dict_items` | `dict.items()` is not implemented (only `get`, `pop`, `keys`, `values`, `clear`) |
-| `err` | `082-err_try_except` | try/except is not implemented |
-| `err` | `083-err_raise` | raise is not implemented |
-| `err` | `084-err_zero_division` | compat division by zero traps instead of raising ZeroDivisionError |
-| `err` | `085-err_index_error` | compat index errors trap instead of raising IndexError |
-| `err` | `086-err_key_error` | compat missing keys trap instead of raising KeyError |
-| `err` | `087-err_else_finally` | try/except/else/finally is not implemented |
-| `func` | `015-func_closure_scope` | nested `def` is not implemented |
-| `func` | `016-func_multiple_return` | `min(seq)`/`max(seq)` accept only `list[int]`/`list[float]`, not a general iterable |
-| `func` | `017-func_varargs` | *args is not implemented |
-| `func` | `018-func_kwargs_star` | **kwargs is not implemented |
-| `list` | `060-list_append_pop` | arguments to one call are formatted before later ones run, so `print(xs, xs.pop())` shows the post-pop list |
-| `list` | `061-list_insert_remove` | internal error: `list.insert` rejects a list that has no storage slot (a `list()` call result) |
-| `list` | `064-list_reverse` | `reversed()` is not implemented |
-| `list` | `065-list_concat_repeat` | `list * int` repetition is not implemented |
-| `list` | `066-list_index_count` | internal error: `list.index`/`list.count` reject a list that has no storage slot |
-| `misc` | `102-misc_type` | `type(x)` prints the Archx type name (`int`), not CPython's `<class 'int'>` |
-| `misc` | `105-misc_idiom_wordcount` | `sorted()` accepts only lists, not a dict's keys |
-| `mod` | `088-mod_import_math` | import is not implemented |
-| `mod` | `089-mod_from_import` | import is not implemented |
-| `mod` | `090-mod_sys_argv` | import is not implemented |
-| `mod` | `091-mod_open_file` | file I/O is not implemented |
-| `mod` | `093-mod_os_path` | import is not implemented |
-| `mod` | `094-mod_json` | import is not implemented |
-| `mod` | `095-mod_datetime` | import is not implemented |
-| `num` | `035-num_bases` | `int(x, base)` is not implemented |
-| `num` | `040-num_bool_is_int` | `bool` is not a subtype of `int` (`True + 1` is rejected) |
-| `pass` | `009-pass_and_truthiness` | `if` requires `bool`; Python truthiness (`if 0:`, `bool([])`) is not implemented |
-| `set` | `076-set_ops` | `sorted()` accepts only lists, not sets |
-| `sorted` | `079-sorted_key` | `key=` accepts only a `lambda`, not a named function such as `len` |
-| `str` | `044-str_methods` | `str.title` is not implemented |
-| `str` | `046-str_replace_find` | `str.count` is not implemented |
-| `str` | `055-str_strip_chars` | `str.strip(chars)` with an argument is not implemented |
-| `str` | `056-str_zfill_rjust` | `str.zfill`/`ljust`/`rjust` are not implemented |
-| `str` | `058-str_isalpha` | `str.isalpha`/`isdigit` are not implemented |
-| `sum` | `080-sum_any_all` | `any`/`all` are not implemented |
-| `tuple` | `077-tuple_basic` | tuple slicing is not implemented |
+| Area | Probe | Code | What is missing |
+|---|---|---|---|
+| `func` | `016-func_multiple_return` | `E0402` | `min(seq)`/`max(seq)` accept only `list[int]`/`list[float]`, not a general iterable |
+| `list` | `060-list_append_pop` | `C0001` | arguments to one call are formatted before later ones run, so `print(xs, xs.pop())` shows the post-pop list |
+| `list` | `064-list_reverse` | `E0502` | `reversed()` is not implemented |
+| `list` | `065-list_concat_repeat` | `E0401` | `list * int` repetition is not implemented |
+| `list` | `066-list_index_count` | `E0901` | internal error: `list.index`/`list.count` reject a list that has no storage slot |
+| `misc` | `102-misc_type` | `C0001` | `type(x)` prints the Archx type name (`int`), not CPython's `<class 'int'>` |
+| `misc` | `105-misc_idiom_wordcount` | `E0402` | `sorted()` accepts only lists, not a dict's keys |
+| `mod` | `090-mod_sys_argv` | `E0402` | Python's `sys.argv` list attribute is not the Archx API (`std.sys.argv()` is a function); attribute access resolves to that function value |
+| `mod` | `091-mod_open_file` | `E0502` | the Python `open()` builtin is not implemented; use `std.fs` file APIs |
+| `mod` | `093-mod_os_path` | `E0507` | Python's `os` module is not bundled; use `std.fs`/`std.sys` where available |
+| `mod` | `095-mod_datetime` | `E0507` | Python's `datetime` module is not bundled; `std.time` provides time functions instead |
+| `num` | `035-num_bases` | `E0403` | `int(x, base)` is not implemented |
+| `num` | `040-num_bool_is_int` | `E0401` | `bool` is not a subtype of `int` (`True + 1` is rejected) |
+| `num` | `113-num_augassign_loop_int_promotion` | `E0402` | `+=` with a float right-hand side on an int bound before the loop is a compile error (E0402): the promotion cannot be applied per-iteration, so Archx rejects it and asks for an explicit float binding (`s = 0.0`) |
+| `pass` | `009-pass_and_truthiness` | `E0402` | `if` requires `bool`; Python truthiness (`if 0:`, `bool([])`) is not implemented |
+| `set` | `076-set_ops` | `E0402` | `sorted()` accepts only lists, not sets |
+| `str` | `044-str_methods` | `E0504` | `str.title` is not implemented |
+| `str` | `046-str_replace_find` | `E0504` | `str.count` is not implemented |
+| `str` | `055-str_strip_chars` | `E0403` | `str.strip(chars)` with an argument is not implemented |
+| `str` | `056-str_zfill_rjust` | `E0504` | `str.zfill`/`ljust`/`rjust` are not implemented |
+| `sum` | `080-sum_any_all` | `E0502` | `any`/`all` are not implemented |
+| `tuple` | `077-tuple_basic` | `E0602` | tuple slicing is not implemented |
 
 ## Divergences that are deliberate
 
-Two behaviours differ from CPython *by contract* rather than by omission. Both are checked by the suite, and both are ordinary values in a **native** module while a **compat** module must match CPython:
+These behaviours differ from CPython *by contract* (or are tracked partial gaps in `docs/backlog/status.json`) rather than by an undocumented conformance failure. The normative rules and the full divergence traceability table are in `docs/SPEC.md`.
 
-* **`int` is a trapping `i64`.** An operation that cannot be represented raises `archx runtime panic: integer overflow` (exit 101) instead of continuing with an arbitrary-precision value. `9223372036854775807 + 1`, `2 ** 63`, `abs(-9223372036854775808)` and `3037000500 * 3037000500` all trap; the constant folder obeys the same rule.
-* **Errors trap instead of raising.** A compat module that divides by zero, indexes past the end of a list or reads a missing dict key exits 101 with a diagnostic; it does not raise a Python exception, because exceptions are not implemented.
+* **Native `int` is a trapping `i64`.** In the native dialect an operation that cannot be represented raises `archx runtime panic: integer overflow` (exit 101) instead of widening. Compat `int` uses an `i64` fast path plus a `%ArchxBig` tier: `**`, oversized literals and shifts grow, while `+ - * // %`, unary `-`, `abs` and narrowing boundaries (indices, ranges, `int()` conversion) raise `OverflowError`/trap at the `i64` boundary instead of growing silently. Big-int bitwise operators and `abs(-2**63)` promotion remain tracked gaps (AX-027).
+* **Compat exceptions are implemented, with deliberate limits.** `try`/`except`/`else`/`finally` and `raise` map the common runtime failures (`ZeroDivisionError`, `IndexError`, `KeyError`, `ValueError`, `TypeError`, `AssertionError`) and run RAII cleanup plus `finally` on every exit without LLVM unwind tables. Still missing: `raise ... from`/implicit exception chaining, custom exception classes wired into the builtin matcher, source-excerpt/caret lines in tracebacks, exception-aware C-ABI/native wrappers, and a few dynamic-`any` helper failures that still trap. Native modules keep exit-101 traps.
+* **Repr and dynamic-API conveniences differ deliberately (or are tracked):** `type(x)` prints the bare Archx type name (`int`), a boxed class prints `<ClassName>` and a generator prints `<generator object>` (no address); `sys.argv` is the `std.sys.argv()` function rather than a list attribute. Numeric limits (BigInt true division/mixed float last-ulp, `int(float)` targeting `i64`, missing complex results, native float `%`/`//` IEEE semantics) are specified in `docs/SPEC.md` section 11.
 
 ## Running on another platform
 

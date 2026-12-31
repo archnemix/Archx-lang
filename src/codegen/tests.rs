@@ -5,8 +5,9 @@
     use crate::parser::Parser;
 
     /// Lowers without a `source_filename`; the driver passes the real name to `lower_with_source`.
+    /// Tests lower as the module `test`, so a function `f` lands at `@archx_fn_4_test_1_f`.
     fn lower(program: &crate::ast::Program) -> Result<String> {
-        lower_with_source(program, None)
+        lower_with_source(program, "test", None, SymbolVisibility::Default)
     }
 
     fn lower_src(src: &str) -> Result<String> {
@@ -15,10 +16,182 @@
         lower(&prog)
     }
 
+    fn lower_src_dialect(src: &str, dialect: crate::dialect::Dialect) -> Result<String> {
+        let toks = Lexer::new(src).tokenize()?;
+        let mut prog = Parser::new(toks, dialect).parse_program()?;
+        // `parse_program` stamps `Native` as a placeholder for the driver to overwrite (it owns
+        // the CLI override); a direct lowering must set the dialect itself or compat programs
+        // lower with native rules (e.g. `2 ** 100` stays i64-checked instead of growing).
+        prog.dialect = crate::dialect::DialectSpec {
+            dialect,
+            version: crate::dialect::DIRECTIVE_VERSION,
+            source: crate::dialect::DialectSource::Directive,
+        };
+        lower(&prog)
+    }
+
+    /// Asserts AX-020's invariant on a lowered module: every `@archx_*` runtime *define* has at
+    /// least one caller in the same module (helper→helper references count — the emission
+    /// fixpoint covers them). A define with zero callers is dead code: LLVM's globaldce strips
+    /// it, so it costs IR size and clang time and historically hid whole-family over-emission.
+    fn assert_no_dead_runtime_defines(ir: &str) {
+        let mut defines = Vec::new();
+        for line in ir.lines() {
+            if !line.starts_with("define ") {
+                continue;
+            }
+            let Some(at) = line.find('@') else { continue };
+            let Some(end) = line[at..].find('(').map(|e| at + e) else { continue };
+            defines.push(&line[at + 1..end]);
+        }
+        for name in defines {
+            if name == "main" {
+                continue; // the entry point is called by the OS, not from inside the module
+            }
+            let needle = format!("@{name}(");
+            let refs = ir.matches(&needle).count();
+            assert!(
+                refs > 1,
+                "dead runtime define @{name}: emitted but never called (the define line is the only occurrence)"
+            );
+        }
+    }
+
+    /// AX-020's invariant, pinned: runtime helpers are emitted reference-driven, so no module
+    /// carries a dead `@archx_*` define. Regressions this catches: the bigint family was emitted
+    /// wholesale on one flag (a pow-only program dragged in add/sub/mul/divmod/…), and a
+    /// vestigial `used_str_find ⇒ used_str_eq` derivation emitted `archx_str_eq` uncalled.
+    #[test]
+    fn emitted_runtime_helpers_are_all_referenced() {
+        let native_cases = [
+            "fn main() -> int:\n    print(\"hello\")\n    return 0\n",
+            "fn main() -> int:\n    let xs = [1, 2, 3]\n    let d = {\"a\": 1}\n    xs.append(4)\n    print(xs, d[\"a\"], len(xs))\n    return 0\n",
+            "fn main() -> int:\n    let s = \"hello world\"\n    print(s.upper(), s[0:5], s.find(\"o\"), s.startswith(\"he\"))\n    return 0\n",
+            "fn main() -> int:\n    let xs = [3, 1, 2]\n    let ys = sorted(xs)\n    let total = sum([x * x for x in ys])\n    print(ys, total)\n    return 0\n",
+        ];
+        for src in native_cases {
+            assert_no_dead_runtime_defines(&lower_src(src).unwrap());
+        }
+        let compat_cases = [
+            "print(2 ** 100)\nprint(len('héllo'))\n",
+            "x = 1\nx = 'two'\nprint(x, [1, 'two', 3.0])\n",
+            // Compare-only bigint: no to_str path, so neither str_from_int nor str_from_slice
+            // may be emitted (the `used_bigint ⇒ str_from_slice` forcing was removed for this).
+            "print(2 ** 100 > 2 ** 99)\n",
+        ];
+        for src in compat_cases {
+            assert_no_dead_runtime_defines(
+                &lower_src_dialect(src, crate::dialect::Dialect::Compat).unwrap(),
+            );
+        }
+
+        // The pinpoint: a pow-only compat program emits `archx_bigint_pow` but must NOT carry the
+        // rest of the family (per-helper emission, not wholesale).
+        let ir = lower_src_dialect("print(2 ** 100)\n", crate::dialect::Dialect::Compat).unwrap();
+        assert!(
+            ir.contains("@archx_bigint_pow("),
+            "pow was used but its helper is missing:\n{ir}"
+        );
+        assert!(
+            !ir.contains("define private fastcc %ArchxBig @archx_bigint_add("),
+            "an unreferenced bigint define was emitted:\n{ir}"
+        );
+    }
+
+    #[test]
+    fn pub_fn_gets_external_linkage_and_a_module_qualified_name() {
+        let src = concat!(
+            "pub fn answer() -> int:\n    return 42\n\n",
+            "fn helper() -> int:\n    return 1\n\n",
+            "fn main() -> int:\n    return answer() + helper()\n",
+        );
+        let ir = lower_src(src).unwrap();
+        // `pub` is the interface: external linkage, stable module-qualified ABI name (AX-031).
+        assert!(
+            ir.contains("define fastcc i64 @archx_fn_4_test_6_answer("),
+            "pub fn must be externally visible: {ir}"
+        );
+        // Private stays internal — unreachable from another object, discardable by the linker.
+        assert!(
+            ir.contains("define internal fastcc i64 @archx_fn_4_test_6_helper("),
+            "private fn must keep internal linkage: {ir}"
+        );
+        // Calls resolve to the same qualified name on both sides.
+        assert!(ir.contains("call fastcc i64 @archx_fn_4_test_6_answer()"), "{ir}");
+    }
+
+    #[test]
+    fn lto_hidden_visibility_marks_exported_symbols() {
+        // AX-035: with `SymbolVisibility::Hidden` the `-fvisibility=hidden` equivalent lands in
+        // the IR itself — a `pub fn` links across modules but the LTO internalize pass may
+        // discard its out-of-line copy once callers are inlined. Private and `main` are
+        // untouched.
+        let src = concat!(
+            "pub fn answer() -> int:\n    return 42\n\n",
+            "fn helper() -> int:\n    return 1\n\n",
+            "fn main() -> int:\n    return answer() + helper()\n",
+        );
+        let toks = Lexer::new(src).tokenize().unwrap();
+        let prog = Parser::new(toks, crate::dialect::Dialect::Native)
+            .parse_program()
+            .unwrap();
+        let ir = lower_with_source(&prog, "test", None, SymbolVisibility::Hidden).unwrap();
+        assert!(
+            ir.contains("define hidden fastcc i64 @archx_fn_4_test_6_answer("),
+            "pub fn must be hidden under LTO: {ir}"
+        );
+        assert!(
+            ir.contains("define internal fastcc i64 @archx_fn_4_test_6_helper("),
+            "private fn stays internal: {ir}"
+        );
+        assert!(
+            ir.contains("define i32 @main("),
+            "the entry point keeps default visibility: {ir}"
+        );
+        // The default mode is unchanged (pinned by the AX-031 test above, which asserts the
+        // plain `define fastcc` spelling).
+    }
+
+    #[test]
+    fn mangled_names_are_module_qualified_stable_and_unambiguous() {
+        use super::{mangle, mangle_method};
+        assert_eq!(mangle("util", "answer"), "@archx_fn_4_util_6_answer");
+        assert_eq!(mangle("pkg.tools", "run"), "@archx_fn_3_pkg_5_tools_3_run");
+        // Every segment is length-prefixed, so module names with dots or underscores cannot
+        // collide: `a_b.c` and `a.b_c` encode differently.
+        assert_ne!(mangle("a_b.c", "f"), mangle("a.b_c", "f"));
+        // A file stem that is not an identifier still yields a valid symbol.
+        assert_eq!(mangle("my-app", "main_"), "@archx_fn_6_my_app_5_main_");
+        assert_eq!(
+            mangle_method("util", "Point", "get"),
+            "@archx_method_4_util_5_Point_3_get"
+        );
+        // The method decoder recovers the struct name from any module depth.
+        assert_eq!(
+            crate::codegen::methods::extract_struct_from_mangled(&mangle_method(
+                "pkg.tools", "Point", "get",
+            )),
+            "Point"
+        );
+    }
+
+    #[test]
+    fn the_module_name_qualifies_every_emitted_symbol() {
+        let src = "fn f() -> int:\n    return 1\n\nfn main() -> int:\n    return f()\n";
+        let toks = Lexer::new(src).tokenize().unwrap();
+        let prog = Parser::new(toks, crate::dialect::Dialect::Native)
+            .parse_program()
+            .unwrap();
+        let ir = lower_with_source(&prog, "pkg.tools", None, SymbolVisibility::Default).unwrap();
+        assert!(ir.contains("@archx_fn_3_pkg_5_tools_1_f("), "{ir}");
+        // The entry point is the C ABI and is never mangled.
+        assert!(ir.contains("define i32 @main("), "{ir}");
+    }
+
     #[test]
     fn lowers_hello_world_to_llvm_ir() {
         let ir = lower_src("func main():\n    print(\"Hello, Archx!\")\n").unwrap();
-        assert!(ir.contains("define i32 @main()"));
+        assert!(ir.contains("define i32 @main(i32 %argc, ptr %argv)"));
         assert!(ir.contains("Hello, Archx!"));
         assert!(ir.contains("call i32 (ptr, ...) @printf"));
     }
@@ -27,7 +200,7 @@
 
     /// Splits emitted IR into `define ...` chunks and returns the one defining `name`.
     fn fn_ir<'a>(ir: &'a str, name: &str) -> &'a str {
-        let needle = format!("@archx_fn_{name}(");
+        let needle = format!("@archx_fn_4_test_{}_{name}(", name.len());
         let mut start = None;
         let mut spans = Vec::new();
         for (i, _) in ir.match_indices("\ndefine ") {
@@ -114,7 +287,7 @@ func main():
     print(fib(10))
 ";
         let ir = lower_src(src).unwrap();
-        assert!(ir.contains("define internal fastcc i64 @archx_fn_fib(i64 %arg.n)"));
+        assert!(ir.contains("define internal fastcc i64 @archx_fn_4_test_3_fib(i64 %arg.n)"));
         assert!(ir.contains("icmp sle i64"));
         // AX-002: integer arithmetic is trapping. `n - 1` and the `+` in `fib(n-1) + fib(n-2)`
         // must go through the overflow-checking intrinsics, never a bare wrapping `add`/`sub`.
@@ -148,6 +321,85 @@ func main():
         assert!(
             !ir.contains("@archx_bounds_fail"),
             "all array accesses in proven loops and literal constants must elide bounds checks:\n{ir}"
+        );
+    }
+
+    #[test]
+    fn bounded_loop_proofs_are_attached_to_ir_and_metadata() {
+        // AX-068: the `sum_squares` multiply is proven no-overflow with an exact interval
+        // witness; the loop-bound array access elides its check with a loop-bound proof. Both
+        // citations are inline on the IR value/check and mirrored in `!archx.proofs`.
+        let src = "\
+fn sum_squares(n: int) -> int:
+    acc = 0
+    for i in 0..1000:
+        acc = acc + i * i
+    return acc
+
+fn total(xs: list[int]) -> int:
+    s = 0
+    for i in 0..len(xs):
+        s = s + xs[i]
+    return s
+
+fn main() -> int:
+    a = [1, 2, 3]
+    print(sum_squares(10), total(a), a[2])
+    return 0
+";
+        let ir = lower_src(src).unwrap();
+        let mul_line = ir
+            .lines()
+            .find(|line| line.contains("mul nsw i64"))
+            .unwrap_or_else(|| panic!("no proven mul in:\n{ir}"));
+        assert!(
+            mul_line.contains("archx.proof kind=no-overflow")
+                && mul_line.contains("detail=*: [0, 999] * [0, 999]"),
+            "bounded multiply must cite a no-overflow proof with its range witness:\n{mul_line}\n{ir}"
+        );
+        assert!(
+            ir.contains("site=bounds-elided")
+                && ir.contains("archx.proof kind=loop-bound value=bounds:xs[i] site=bounds-elided"),
+            "loop-bound array access must cite a loop-bound proof:\n{ir}"
+        );
+        assert!(
+            ir.contains("archx.proof kind=range value=bounds:a[2] site=bounds-elided"),
+            "constant in-range index must cite a range proof:\n{ir}"
+        );
+        assert!(ir.contains("!archx.proofs = !{"), "missing proof metadata:\n{ir}");
+        assert!(ir.contains("!\"kind\", !\"no-overflow\""), "missing no-overflow metadata:\n{ir}");
+        for line in ir.lines() {
+            let code = line.split(';').next().unwrap_or("");
+            if code.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').any(|t| t == "nsw" || t == "nuw") {
+                assert!(
+                    line.contains("archx.proof"),
+                    "unproven flagged instruction escaped the audit:\n{line}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn safety_opt_out_is_marked_separately_from_proofs() {
+        // AX-022 trade must remain auditable but is never mislabelled as a proof (AX-068).
+        let src = "\
+@archx.unsafe(\"caller guarantees i < len(xs)\")
+@archx.boundscheck(False)
+fn get(xs: list[int], i: int) -> int:
+    return xs[i]
+
+fn main() -> int:
+    let a = [1, 2, 3]
+    print(get(a, 1))
+    return 0
+";
+        let ir = lower_src(src).unwrap();
+        assert!(ir.contains("; archx.optout rule=boundscheck"), "{ir}");
+        assert!(ir.contains("archx.safety_optouts\", !\"boundscheck\""), "{ir}");
+        let get_chunk = fn_ir(&ir, "get");
+        assert!(
+            !get_chunk.contains("site=bounds-elided"),
+            "an unsafe opt-out must not be reported as a compiled proof:\n{get_chunk}"
         );
     }
 
@@ -285,7 +537,7 @@ const RUNTIME_CORPUS: [(&str, &str); 9] = [
     ),
     (
         "comprehensions_sort_zip_generics",
-        "def ident[T](x: T) -> T:\n    return x\n\nfunc main():\n    let squares = [x * x for x in range(6) if x % 2 == 0]\n    let total = sum(x * 2 for x in range(4))\n    let pairs = zip([1, 2], [3, 4])\n    print(squares, total, len(pairs), ident(7))\n",
+        "def ident[T](x: T) -> T:\n    return x\n\nfunc main():\n    let squares = [x * x for x in range(6) if x % 2 == 0]\n    let total = sum(x * 2 for x in range(4))\n    let pairs = 0\n    for a, b in zip([1, 2], [3, 4]):\n        pairs += a + b\n    print(squares, total, pairs, ident(7))\n",
     ),
     (
         "input_and_errors",
@@ -300,7 +552,7 @@ const RUNTIME_CORPUS: [(&str, &str); 9] = [
         for (name, src) in RUNTIME_CORPUS {
             let ir = lower_src(src).unwrap_or_else(|e| panic!("`{name}` must lower to IR: {e}"));
             assert!(
-                ir.contains("define i32 @main()"),
+                ir.contains("define i32 @main(i32 %argc, ptr %argv)"),
                 "`{name}` must produce a main entry point:\n{ir}"
             );
             assert!(
@@ -453,8 +705,8 @@ def main():
     for _ in 0..8 {
         assert_eq!(lower(&prog).unwrap(), first, "lowering is not deterministic");
     }
-    let int_pos = first.find("@archx_fn_ident__i").expect("int instance");
-    let str_pos = first.find("@archx_fn_ident__s").expect("str instance");
+    let int_pos = first.find("@archx_fn_4_test_8_ident__i").expect("int instance");
+    let str_pos = first.find("@archx_fn_4_test_8_ident__s").expect("str instance");
     assert!(
         int_pos < str_pos,
         "instances must be emitted in sorted order (`ident__i` before `ident__s`)"
@@ -466,14 +718,106 @@ fn source_filename_names_the_module_and_escapes_safely() {
     let src = "func main():\n    print(1)\n";
     let toks = Lexer::new(src).tokenize().unwrap();
     let prog = Parser::new(toks, crate::dialect::Dialect::Native).parse_program().unwrap();
-    let ir = lower_with_source(&prog, Some("demo.archx.lang")).unwrap();
+    let ir = lower_with_source(&prog, "demo", Some("demo.archx.lang"), SymbolVisibility::Default).unwrap();
     assert!(
         ir.contains("source_filename = \"demo.archx.lang\""),
         "the module should name its source: {ir}"
     );
     // A quote or backslash in a path must not break the IR literal.
-    let escaped = lower_with_source(&prog, Some("odd\"name\\x.archx.lang")).unwrap();
+    let escaped = lower_with_source(&prog, "odd", Some("odd\"name\\x.archx.lang"), SymbolVisibility::Default).unwrap();
     assert!(escaped.contains(r#"source_filename = "odd\22name\5Cx.archx.lang""#));
     // Omitting the name leaves the module unchanged, so `lower` keeps its old output.
     assert!(!lower(&prog).unwrap().contains("source_filename"));
+}
+
+// ============================================================================
+// AX-094: escape-analysis-driven stack/region promotion
+// ============================================================================
+
+#[test]
+fn ax094_stack_promotes_non_escaping_fixed_list() {
+    let src = "\
+func main():
+    let xs = [1, 2, 3, 4]
+    xs[1] += 5
+    let total = 0
+    for x in xs:
+        total += x
+    print(xs, len(xs), total)
+";
+    let ir = lower_src(src).unwrap();
+    assert!(ir.contains("site=stack-promote"), "expected stack-promote proof:\n{ir}");
+    assert!(ir.contains("alloca ["), "expected stack buffer alloca:\n{ir}");
+    let main = ir.split("define private fastcc void @archx_region_release_from").next().unwrap_or(&ir);
+    assert!(!main.contains("@malloc("), "stack-promoted list must not call malloc:\n{main}");
+    assert!(!main.contains("@free("), "stack-promoted list must not call free:\n{main}");
+}
+
+#[test]
+fn ax094_escaping_list_stays_on_heap() {
+    let src = "\
+struct Box:
+    xs: [int]
+
+func make() -> [int]:
+    let xs = [1, 2, 3]
+    return xs
+
+func main():
+    let ys = make()
+    let box = Box(ys)
+    print(box.xs[0], ys[1])
+";
+    let ir = lower_src(src).unwrap();
+    assert!(
+        !ir.contains("site=stack-promote") && !ir.contains("site=region-promote"),
+        "escaping lists must not be stack/region promoted:\n{ir}"
+    );
+    assert!(ir.contains("@malloc("), "escaping list must keep its heap allocation:\n{ir}");
+}
+
+#[test]
+fn ax094_region_promotes_dynamic_list_and_string_with_return_proof() {
+    let src = "\
+func work(n: int) -> int:
+    let xs = [0; n]
+    let label = \"packet_prefix_long_\" + str(n)
+    let up = label.upper()
+    return len(xs) + len(up)
+
+func make(n: int) -> str:
+    region:
+        let body = \"region_body_payload_\" + str(n)
+        return body + \"_tail_long_enough\"
+    return \"\"
+
+func main():
+    print(work(10), len(make(9)))
+";
+    let ir = lower_src(src).unwrap();
+    assert!(ir.contains("site=region-promote"), "expected region-promote proof:\n{ir}");
+    assert!(ir.contains("site=return-promote"), "expected return-promote proof:\n{ir}");
+    let work_start = ir.find("ax094_fn_8_test_4_work").or_else(|| ir.find("_4_work")).unwrap_or(0);
+    let work = &ir[work_start..];
+    let helper = work.find("define private").unwrap_or(work.len());
+    let work_fn = &work[..helper];
+    assert!(!work_fn.contains("@malloc("), "region-promoted initializer must not call malloc:\n{work_fn}");
+}
+
+#[test]
+fn ax094_compat_loop_list_uses_stack_storage() {
+    let src = "\
+def main():
+    total = 0
+    for i in range(100):
+        xs = [i, i + 1, i + 2]
+        xs[1] += 5
+        total += xs[0] + xs[1] + xs[2]
+    print(total)
+main()
+";
+    let ir = lower_src_dialect(src, crate::dialect::Dialect::Compat).unwrap();
+    assert!(ir.contains("site=stack-promote"), "compat non-escaping loop list should use stack:\n{ir}");
+    let user = ir.split("define private").next().unwrap_or(&ir);
+    assert!(!user.contains("@malloc("), "compat stack-list path should not call malloc:\n{user}");
 }

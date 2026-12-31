@@ -1,0 +1,7 @@
+== AX-098 sanitizer profile: safe-stack ==
+host: x86_64-windows
+archx: C:\Users\Dua\AppData\Local\Temp\archx-wt-ax098-sanitizers\target\release\archx.exe
+description: SafeStack: splits safe/unsafe stacks; Archx IR marks every function with the `safestack` attribute so LLVM's pass actually runs on IR
+flags: opt=-O1 compile=[-fsanitize=safe-stack -fno-omit-frame-pointer -g] link=[-fsanitize=safe-stack] env=(none)
+STATUS: UNAVAILABLE - profile `safe-stack` requires `linux`; this host is `x86_64-windows` (CI-gated on the matching Linux runner)
+TARGETS RUN: 0 of 11 (not run on this host)

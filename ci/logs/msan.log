@@ -1,0 +1,7 @@
+== AX-098 sanitizer profile: msan ==
+host: x86_64-windows
+archx: C:\Users\Dua\AppData\Local\Temp\archx-wt-ax098-sanitizers\target\release\archx.exe
+description: MemorySanitizer: uninitialized-memory reads, with origin tracking and PIE
+flags: opt=-O1 compile=[-fsanitize=memory -fsanitize-memory-track-origins=2 -fno-omit-frame-pointer -fno-optimize-sibling-calls -fPIE -g] link=[-fsanitize=memory -pie] env=MSAN_OPTIONS=halt_on_error=1:exitcode=1
+STATUS: UNAVAILABLE - profile `msan` requires `x86_64-linux`; this host is `x86_64-windows` (CI-gated on the matching Linux runner)
+TARGETS RUN: 0 of 11 (not run on this host)

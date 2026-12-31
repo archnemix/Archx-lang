@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "target_pass_rate_percent": 95.0,
+  "minimum_pass_rate_percent": 84.1726,
+  "recorded": {
+    "probes": 139,
+    "matched": 117,
+    "xfail": 22,
+    "python_versions": [
+      "3.11",
+      "3.12",
+      "3.13"
+    ]
+  },
+  "note": "AX-115 acceptance target is >=95% strict pass rate (matched / all probes; documented xfail gaps count as not passing) on every CPython 3.11/3.12/3.13 leg. The measured honest baseline is 117/139 = 84.17% strict (including the six AX-051 generator probes), so the target is NOT met. This ratchet floor (84.1726%) may only rise: CI fails on any structural/integrity failure, any regression below this floor, or a strict pass rate below 95% once the floor reaches the target. Close documented gaps with codes; never reclassify xfail as a pass."
+}

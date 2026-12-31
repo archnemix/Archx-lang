@@ -47,7 +47,7 @@ impl Dialect {
         }
     }
 
-    /// Whether `range(...)`/`enumerate(...)` may be used as first-class values (AX-025).
+    /// Whether `range(...)`/`enumerate(...)`/`zip(...)` may be used as first-class values (AX-025).
     pub fn first_class_iterables(self) -> bool {
         matches!(
             self.rule(crate::dialect_rules::Rule::FirstClassIterables),
@@ -217,23 +217,101 @@ pub fn parse_directive(source: &str) -> Result<Option<DialectSpec>, Diagnostic> 
     // dropping the second would compile a module against a contract that appears nowhere in the
     // decided output. If the two agree it is still worth removing, so it is reported either way —
     // `E0100` covers "no directive", `E0101` covers "the directive is not usable".
-    for (index, line) in source.lines().enumerate().skip(1) {
-        let line = line.trim_start();
-        if line.starts_with(PREFIX) && line[1..].trim_start().starts_with(SIGIL) {
-            return Err(Diagnostic::new(
-                format!(
-                    "E0101: a second dialect directive on line {} (the first line already declares \
-                     `dialect={}`, `version={}`); keep exactly one",
-                    index + 1,
-                    spec.dialect.name(),
-                    spec.version
-                ),
-                Span::new(index + 1, 1),
-            ));
-        }
+    // Scan outside triple-quoted strings so a documentation/string literal that happens to start a
+    // line with `# archx: ...` is not mistaken for a real directive.
+    if let Some(line_number) = second_directive_line(source) {
+        return Err(Diagnostic::new(
+            format!(
+                "E0101: a second dialect directive on line {} (the first line already declares \
+                 `dialect={}`, `version={}`); keep exactly one",
+                line_number,
+                spec.dialect.name(),
+                spec.version
+            ),
+            Span::new(line_number, 1),
+        ));
     }
 
     Ok(Some(spec))
+}
+
+/// Finds a directive-looking comment after line 1, ignoring text inside triple-quoted strings.
+fn second_directive_line(source: &str) -> Option<usize> {
+    let mut triple: Option<char> = None;
+    for (index, raw) in source.lines().enumerate().skip(1) {
+        let trimmed = raw.trim_start();
+        if triple.is_none() && trimmed.starts_with(PREFIX) {
+            if trimmed[1..].trim_start().starts_with(SIGIL) {
+                return Some(index + 1);
+            }
+            // A whole-line comment cannot open or close a string.
+            continue;
+        }
+        triple = scan_triple_state(raw, triple);
+    }
+    None
+}
+
+/// Tracks an open triple-quoted string (`\"\"\"` or `'''`) across lines. Single-line strings and
+/// comments are skipped so their quotes cannot toggle the state. This is deliberately a lightweight
+/// scanner: it only needs to be exact for directives, not a full lexer.
+fn scan_triple_state(line: &str, mut triple: Option<char>) -> Option<char> {
+    let chars: Vec<char> = line.chars().collect();
+    let mut i = 0;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    while i < chars.len() {
+        let ch = chars[i];
+        if let Some(q) = triple {
+            if escaped {
+                escaped = false;
+                i += 1;
+                continue;
+            }
+            if ch == '\\' {
+                escaped = true;
+                i += 1;
+                continue;
+            }
+            if ch == q && i + 2 < chars.len() && chars[i + 1] == q && chars[i + 2] == q {
+                triple = None;
+                i += 3;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+                i += 1;
+                continue;
+            }
+            if ch == '\\' {
+                escaped = true;
+                i += 1;
+                continue;
+            }
+            if ch == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        if ch == '#' {
+            break;
+        }
+        if ch == '\'' || ch == '"' {
+            if i + 2 < chars.len() && chars[i + 1] == ch && chars[i + 2] == ch {
+                triple = Some(ch);
+                i += 3;
+                continue;
+            }
+            quote = Some(ch);
+        }
+        i += 1;
+    }
+    triple
 }
 
 /// The error for a module that has no directive. Kept here so the wording and the code live with
@@ -248,14 +326,27 @@ pub fn missing_directive() -> Diagnostic {
 
 /// The same error with a suggested line, chosen from the source itself.
 ///
-/// A fix-it is only worth showing when it is *right*: if the module already uses a `struct`, `region:`
-/// or `pub fn`, `native` is the only dialect that can compile it, so the suggestion is not a guess. A
-/// module with no such marker gets no suggestion — a wrong fix-it is worse than none, because users
-/// paste it.
+/// A fix-it is only worth showing when it is *right*: only constructs the compiler genuinely rejects
+/// under `compat` (raw `extern "C"` declarations, `Result[...]`, native-only opt-out decorators and
+/// wrapping builtins) justify suggesting `native`. `struct`, `enum`, `pub fn` and `region:` are valid
+/// in both dialects, so they must not trigger a native-only suggestion.
 pub fn missing_directive_for(source: &str) -> Diagnostic {
-    let native_only = ["struct ", "region:", "with region", "pub fn ", "enum "]
-        .iter()
-        .any(|marker| source.contains(marker));
+    let native_only = source.lines().any(|raw| {
+        let line = raw.trim_start();
+        if line.starts_with('#') {
+            return false;
+        }
+        let code = line.split('#').next().unwrap_or(line);
+        code.contains("extern \"C\"")
+            || code.contains("extern 'C'")
+            || line.starts_with("@archx.boundscheck")
+            || line.starts_with("@archx.negative_index")
+            || line.starts_with("@archx.overflow")
+            || (code.contains("Result[") && (code.contains("->") || code.contains(':')))
+            || code.contains("wrapping_add(")
+            || code.contains("wrapping_sub(")
+            || code.contains("wrapping_mul(")
+    });
     if !native_only {
         return missing_directive();
     }
@@ -328,18 +419,49 @@ mod tests {
     }
 
     #[test]
-    fn the_fix_it_is_only_offered_when_it_is_provably_right() {
-        // `struct` is native-only, so there is exactly one valid directive.
-        let native = missing_directive_for("struct P:\n    x: int\n");
-        assert!(native.message.contains("dialect=native, version=1"));
-        assert!(native.message.contains("only the `native` contract"));
+    fn directive_text_inside_a_triple_quoted_string_is_not_a_second_directive() {
+        let source = "# archx: dialect=compat, version=1\n\
+                      note = \"\"\"\n\
+                      # archx: dialect=native, version=1\n\
+                      \"\"\"\n\
+                      print(note)\n";
+        assert!(parse_directive(source).unwrap().is_some());
 
-        // `region:` and `enum` are native-only too.
-        for marker in ["region:\n", "enum E:\n", "pub fn f()", "with region r:\n"] {
-            let d = missing_directive_for(&format!("{marker}\nprint(1)\n"));
+        // Still detects a real directive after the string closes.
+        let bad = "# archx: dialect=compat, version=1\n\
+                   note = '''\n# archx: dialect=native, version=1\n'''\n\
+                   # archx: dialect=native, version=1\n";
+        assert!(parse_directive(bad).is_err());
+    }
+
+    #[test]
+    fn the_fix_it_is_only_offered_when_it_is_provably_right() {
+        // Native-only constructs have exactly one valid directive.
+        for marker in [
+            "extern \"C\" fn puts(s: cstr) -> int\n",
+            "@archx.boundscheck(False)\n@archx.unsafe(\"proven\")\ndef f(x: int) -> int:\n    return x\n",
+            "def f(x) -> Result[int, str]:\n    return Ok(x)\n",
+            "print(wrapping_add(1, 2))\n",
+        ] {
+            let d = missing_directive_for(marker);
             assert!(
-                d.message.contains("dialect=native, version=1"),
-                "{marker} should suggest native"
+                d.message.contains("dialect=native, version=1")
+                    && d.message.contains("only the `native` contract"),
+                "{marker:?} should suggest native"
+            );
+        }
+
+        // These are valid in both dialects, so they must not trigger a native-only fix-it.
+        for marker in [
+            "struct P:\n    x: int\n",
+            "enum E:\n    A\n",
+            "pub fn f() -> int:\n    return 1\n",
+            "with region:\n    print(1)\n",
+        ] {
+            let d = missing_directive_for(marker);
+            assert!(
+                !d.message.contains("only the `native` contract"),
+                "{marker:?} must not suggest native"
             );
         }
 

@@ -1,0 +1,143 @@
+# archx: dialect=native, version=1
+#
+# std.time — clocks, sleeping, and UTC time formatting (AX-040).
+#
+# The module ships inside the compiler and is resolved through the bundled
+# stdlib fallback in module resolution: `import std.time` (or `from time import
+# ...`) works from any project without copying files. The functions are
+# ordinary Archx source; the host clock and sleep calls are provided by the
+# compiler-emitted `__archx_time_*` intrinsics, whose definitions appear only
+# in this module's object. Archx has no raw-pointer type, so every intrinsic
+# that crosses the C boundary is exposed here in terms of `int` / `float` /
+# `str` only; the `timespec` / `time_t` / `struct tm` pointer work lives in the
+# compiler-emitted IR (`src/codegen/runtime_time.rs`).
+#
+# ## Clocks
+#
+# There are two independent clocks, matching the split Python's `time` module
+# makes:
+#
+# * **Monotonic** (`monotonic_ns`, `monotonic`, `perf_counter`): a clock that
+#   never goes backwards and is unaffected by wall-clock adjustments. Its zero
+#   point is arbitrary (boot on POSIX, an arbitrary counter origin on Windows),
+#   so only differences between two readings are meaningful. `perf_counter`
+#   exposes the same high-resolution source as `monotonic`, as a float in
+#   seconds.
+# * **Realtime** (`time_ns`, `time`): the system wall clock measured from the
+#   Unix epoch (1970-01-01T00:00:00Z). It can jump when the host adjusts the
+#   clock, so measure elapsed durations with the monotonic functions instead.
+#
+# `monotonic_ns`/`time_ns` return whole nanoseconds as `int`; the float
+# wrappers (`monotonic`, `time`, `perf_counter`) divide by 1e9 and therefore
+# have the precision of an IEEE-754 double (about microsecond resolution at
+# current epoch values).
+#
+# ## Sleeping
+#
+# `sleep`, `sleep_ms`, and `sleep_ns` all bottom out in the same runtime call.
+# A non-positive duration is a no-op. On Windows the OS sleep primitive takes
+# whole milliseconds, so a positive `sleep_ns` shorter than 1 ms sleeps for one
+# millisecond (and longer durations round down to the millisecond); on POSIX
+# `nanosleep` honours the full nanosecond request. Sleep is a lower bound, not
+# a precise timer: the thread may wake slightly later due to scheduler and
+# timer-tick granularity.
+#
+# ## Formatting
+#
+# `strftime(fmt, epoch_seconds)` formats the UTC broken-down time of
+# `epoch_seconds` with the portable C89 `strftime` specifiers (`%Y`, `%m`, `%d`,
+# `%H`, `%M`, `%S`, `%a`, `%A`, `%b`, `%B`, `%j`, `%U`, `%W`, `%w`, `%Z`, `%%`,
+# and the `%c`/`%x`/`%X` locale composites). The result is always UTC — no
+# local-timezone conversion is applied. An empty format, an epoch that cannot
+# be represented, a format longer than 4095 bytes, or an output that would not
+# fit the 256-byte result buffer yields the empty string `""` (a C `strftime`
+# return of 0).
+
+# ---------------------------------------------------------------------------
+# Intrinsics (defined by the compiler in this module's emitted IR). They are
+# injected into this module's signature table by the compiler
+# (`inject_time_intrinsics`), so they need no source declaration here — Archx
+# has no bodyless `def`. They are not part of the public API:
+#   __archx_time_monotonic_ns() -> int
+#   __archx_time_realtime_ns() -> int
+#   __archx_time_sleep_ns(ns: int) -> void
+#   __archx_time_strftime(fmt: str, epoch_seconds: int) -> str
+
+# ---------------------------------------------------------------------------
+# Clocks.
+
+pub fn monotonic_ns() -> int:
+    """The monotonic clock in nanoseconds. The zero point is arbitrary, so only
+    differences between readings are meaningful; the value never decreases."""
+    return __archx_time_monotonic_ns()
+
+
+pub fn time_ns() -> int:
+    """The system wall clock in nanoseconds since the Unix epoch
+    (1970-01-01T00:00:00Z). May jump if the host adjusts the clock."""
+    return __archx_time_realtime_ns()
+
+
+pub fn monotonic() -> float:
+    """The monotonic clock in seconds (a float), derived from `monotonic_ns()`.
+    Only differences between readings are meaningful."""
+    return float(monotonic_ns()) / 1000000000.0
+
+
+pub fn time() -> float:
+    """The system wall clock as seconds since the Unix epoch (a float),
+    derived from `time_ns()`."""
+    return float(time_ns()) / 1000000000.0
+
+
+pub fn perf_counter() -> float:
+    """A high-resolution performance counter in seconds (a float), from the
+    same monotonic source as `monotonic_ns()`. Intended for measuring elapsed
+    durations: subtract two readings."""
+    return float(monotonic_ns()) / 1000000000.0
+
+
+# ---------------------------------------------------------------------------
+# Sleeping.
+
+pub fn sleep(seconds: float) -> void:
+    """Suspend execution for `seconds` seconds. Non-positive durations (and
+    NaN) are a no-op. The float is converted to nanoseconds only after
+    clamping to the representable range, so an extreme value cannot overflow
+    the integer conversion; sub-millisecond durations round up to 1 ms on
+    Windows."""
+    let secs = seconds
+    if secs > 9223372036.0:
+        secs = 9223372036.0
+    if secs > 0.0:
+        sleep_ns(int(secs * 1000000000.0))
+
+
+pub fn sleep_ms(ms: int) -> void:
+    """Suspend execution for `ms` milliseconds. Non-positive values are a
+    no-op; very large values are clamped so the millisecond-to-nanosecond
+    conversion cannot overflow."""
+    if ms > 0:
+        let capped = ms
+        if capped > 9223372036854:
+            capped = 9223372036854
+        sleep_ns(capped * 1000000)
+
+
+pub fn sleep_ns(ns: int) -> void:
+    """Suspend execution for `ns` nanoseconds. Non-positive values are a
+    no-op. On POSIX the request is passed to `nanosleep`; on Windows the OS
+    sleeps in whole milliseconds, so a positive value below 1 ms sleeps for
+    1 ms."""
+    __archx_time_sleep_ns(ns)
+
+
+# ---------------------------------------------------------------------------
+# Formatting.
+
+pub fn strftime(fmt: str, epoch_seconds: int) -> str:
+    """Format `epoch_seconds` (seconds since the Unix epoch) as UTC using the
+    C89 `strftime` format string `fmt`. Returns the formatted text, or `""`
+    when `strftime` produces nothing (empty format, unrepresentable epoch,
+    oversized format, or output longer than 255 bytes)."""
+    return __archx_time_strftime(fmt, epoch_seconds)

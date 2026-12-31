@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use crate::ast::*;
 use crate::diag::{Diagnostic, Result, Span};
 
-use super::analysis::*;
+use super::soa_escape::*;
 use super::*;
 
 impl Codegen {
@@ -18,7 +18,10 @@ impl Codegen {
 
     pub(super) fn gen_stmt(&mut self, stmt: &Stmt, rest_in_block: &[Stmt], out: &mut String) -> Result<()> {
         self.enter_depth(stmt.span)?;
+        let saved_line = self.current_line;
+        self.current_line = stmt.span.line;
         let res = self.gen_stmt_inner(stmt, rest_in_block, out);
+        self.current_line = saved_line;
         self.depth -= 1;
         res
     }
@@ -41,6 +44,31 @@ impl Codegen {
                 Ok(())
             }
             StmtKind::Pass => Ok(()),
+            StmtKind::LocalFunc(func) => Err(Diagnostic::new(
+                format!(
+                    "internal error: nested function `{}` was not lifted before codegen",
+                    func.name
+                ),
+                stmt.span,
+            )),
+
+            StmtKind::Try {
+                body,
+                handlers,
+                else_body,
+                finally_body,
+            } => self.gen_try(
+                body,
+                handlers,
+                else_body.as_ref(),
+                finally_body.as_ref(),
+                stmt.span,
+                out,
+            ),
+            StmtKind::Raise { exc } => {
+                self.gen_raise(exc, stmt.span, out)?;
+                Ok(())
+            }
 
             // `global NAME` is resolved at variable lookup (see `Codegen::gen_func`); the
             // statement itself emits nothing.
@@ -81,7 +109,8 @@ impl Codegen {
                 self.emit_cond_br(&cond_val, &ok_lbl, &fail_lbl, out);
 
                 self.start_block(&fail_lbl, out);
-                self.used_assert_fail = true;
+                let assert_saved_temps = self.stmt_temps.clone();
+                let mut assert_msg: Option<String> = None;
                 if let Some(mexpr) = msg {
                     let (mty, mval) = self.eval_expr(mexpr, out)?;
                     if mty != Type::Str {
@@ -90,20 +119,41 @@ impl Codegen {
                             mexpr.span,
                         ));
                     }
-                    let _ = writeln!(
-                        out,
-                        "  call void @archx_assert_fail(%ArchxStr {mval}, i1 true, i64 {})",
-                        stmt.span.line
-                    );
-                } else {
-                    let _ = writeln!(
-                        out,
-                        "  call void @archx_assert_fail(%ArchxStr zeroinitializer, i1 false, i64 {})",
-                        stmt.span.line
-                    );
+                    assert_msg = Some(mval);
                 }
-                let _ = writeln!(out, "  unreachable");
-                self.terminated = true;
+                if self.is_compat() {
+                    let mval = match &assert_msg {
+                        Some(m) => m.clone(),
+                        None => self.emit_exc_literal_str("", out),
+                    };
+                    let e = self.emit_exc_new_val(
+                        crate::exceptions::ASSERTION_ERROR,
+                        &mval,
+                        out,
+                    );
+                    self.emit_exc_raise_ptr(&e, stmt.span.line, true, out);
+                } else {
+                    self.used_assert_fail = true;
+                    match &assert_msg {
+                        Some(mval) => {
+                            let _ = writeln!(
+                                out,
+                                "  call void @archx_assert_fail(%ArchxStr {mval}, i1 true, i64 {})",
+                                stmt.span.line
+                            );
+                        }
+                        None => {
+                            let _ = writeln!(
+                                out,
+                                "  call void @archx_assert_fail(%ArchxStr zeroinitializer, i1 false, i64 {})",
+                                stmt.span.line
+                            );
+                        }
+                    }
+                    let _ = writeln!(out, "  unreachable");
+                    self.terminated = true;
+                }
+                self.stmt_temps = assert_saved_temps;
 
                 self.start_block(&ok_lbl, out);
                 self.flush_stmt_temps(out);
@@ -115,7 +165,16 @@ impl Codegen {
                 ty: declared_ty,
                 value,
             } => {
-                if self.lookup_var(name).is_some() {
+                // AX-026: module-level bindings whose name is also written through `global` share
+                // the module slot. In the synthesized script main a `Let` must initialize that
+                // slot instead of creating a local that shadows every later global read/write.
+                if self.global_slots.contains_key(name)
+                    && !self.cell_vars.contains_key(name)
+                    && (self.is_script_main || self.declared_globals.contains(name))
+                {
+                    return self.gen_global_store(name, None, value, stmt.span, out);
+                }
+                if self.lookup_var(name).is_some() && !self.cell_vars.contains_key(name) {
                     return Err(Diagnostic::new(
                         format!("variable `{name}` is already defined in this scope"),
                         stmt.span,
@@ -133,6 +192,7 @@ impl Codegen {
                                 if !entry.is_param
                                     && self.type_needs_drop(&entry.ty)
                                     && matches!(entry.storage, VarStorage::Slot(_))
+                                    && !self.cell_vars.contains_key(vname)
                                 {
                                     if let Some(expected) = &expected_hint {
                                         if *expected != entry.ty
@@ -154,7 +214,9 @@ impl Codegen {
                                             stmt.span,
                                         ));
                                     }
-                                    if expected_hint.as_ref() == Some(&entry.ty) {
+                                    if expected_hint.as_ref() == Some(&entry.ty)
+                                        && !self.compat_return_has_finally()
+                                    {
                                         let VarStorage::Slot(slot_ptr) = entry.storage else {
                                             unreachable!()
                                         };
@@ -165,11 +227,12 @@ impl Codegen {
                                             out,
                                             "  {loaded} = load {ty_ir}, ptr {slot_ptr}, align {align}"
                                         );
-                                        let final_val = if !self.region_stack.is_empty() {
-                                            self.emit_promote_to_heap(&entry.ty, &loaded, out)
-                                        } else {
-                                            loaded
-                                        };
+                                        let final_val = self.emit_promote_return_value(
+                                            &entry.ty,
+                                            &loaded,
+                                            Some(stmt.span),
+                                            out,
+                                        );
                                                         self.flush_stmt_temps(out);
                                         self.emit_func_exit_cleanup(Some(&slot_ptr), out);
                                         let _ = writeln!(out, "  ret {ty_ir} {final_val}");
@@ -184,16 +247,16 @@ impl Codegen {
                     if expected_hint == Some(Type::Any) && matches!(&expr.kind, ExprKind::NoneLit) {
                         self.mark_runtime_type(&Type::Any);
                         self.used_any_rt = true;
-                        self.flush_stmt_temps(out);
-                        self.emit_func_exit_cleanup(None, out);
-                        out.push_str("  ret %ArchxAny zeroinitializer\n");
-                        self.terminated = true;
+                        self.emit_return_exit(
+                            Some(("%ArchxAny", "zeroinitializer", None)),
+                            out,
+                        );
                         return Ok(());
                     }
 
                     let (ty, raw_val) = self.eval_expr_typed(expr, expected_hint.as_ref(), out)?;
 
-                    if self.is_main {
+                    if self.is_main && self.requires_main {
                         let main_i = if ty == Type::Any {
                             self.emit_unbox_any(&Type::Int, &raw_val, expr.span, out)?
                         } else if ty == Type::Int {
@@ -204,12 +267,9 @@ impl Codegen {
                                 stmt.span,
                             ));
                         };
-                        self.flush_stmt_temps(out);
-                        self.emit_func_exit_cleanup(None, out);
                         let truncated = self.next_tmp();
                         let _ = writeln!(out, "  {truncated} = trunc i64 {main_i} to i32");
-                        let _ = writeln!(out, "  ret i32 {truncated}");
-                        self.terminated = true;
+                        self.emit_return_exit(Some(("i32", &truncated, None)), out);
                         return Ok(());
                     }
 
@@ -221,28 +281,30 @@ impl Codegen {
                                 } else {
                                     self.emit_clone_value(&ty, &raw_val, out)
                                 };
-                                if !self.region_stack.is_empty() {
-                                    self.emit_promote_to_heap(&ty, &v, out)
-                                } else {
-                                    v
-                                }
+                                self.emit_promote_return_value(&ty, &v, Some(stmt.span), out)
                             } else {
                                 raw_val
                             };
-                                self.flush_stmt_temps(out);
-                            self.emit_func_exit_cleanup(None, out);
-                            let _ = writeln!(out, "  ret {} {}", ir_type(&ty), owned_val);
+                            let ret_ir = ir_type(&ty);
+                            let drop_ty = if self.type_needs_drop(&ty) {
+                                Some(ty.clone())
+                            } else {
+                                None
+                            };
+                            self.emit_return_exit(Some((&ret_ir, &owned_val, drop_ty)), out);
                         }
                         Some(Type::Any) => {
                             let boxed = self.emit_box_any_owned(&ty, &raw_val, expr.span, out)?;
-                            let final_v = if !self.region_stack.is_empty() {
-                                self.emit_promote_to_heap(&Type::Any, &boxed, out)
-                            } else {
-                                boxed
-                            };
-                                self.flush_stmt_temps(out);
-                            self.emit_func_exit_cleanup(None, out);
-                            let _ = writeln!(out, "  ret %ArchxAny {final_v}");
+                            let final_v = self.emit_promote_return_value(
+                                &Type::Any,
+                                &boxed,
+                                Some(expr.span),
+                                out,
+                            );
+                            self.emit_return_exit(
+                                Some(("%ArchxAny", &final_v, Some(Type::Any))),
+                                out,
+                            );
                         }
                         Some(expected) if ty == Type::Any => {
                             let unboxed = self.emit_unbox_any(&expected, &raw_val, expr.span, out)?;
@@ -252,33 +314,34 @@ impl Codegen {
                                 } else {
                                     self.emit_clone_value(&expected, &unboxed, out)
                                 };
-                                if !self.region_stack.is_empty() {
-                                    self.emit_promote_to_heap(&expected, &v, out)
-                                } else {
-                                    v
-                                }
+                                self.emit_promote_return_value(
+                                    &expected,
+                                    &v,
+                                    Some(stmt.span),
+                                    out,
+                                )
                             } else {
                                 unboxed
                             };
-                                self.flush_stmt_temps(out);
-                            self.emit_func_exit_cleanup(None, out);
-                            let _ = writeln!(out, "  ret {} {}", ir_type(&expected), owned_val);
+                            let ret_ir = ir_type(&expected);
+                            let drop_ty = if self.type_needs_drop(&expected) {
+                                Some(expected.clone())
+                            } else {
+                                None
+                            };
+                            self.emit_return_exit(Some((&ret_ir, &owned_val, drop_ty)), out);
                         }
                         Some(Type::Int) if ty == Type::BigInt => {
                             // AX-027 narrowing boundary: returning a big int from an `int`
                             // function traps OverflowError-style when it does not fit.
                             let narrowed = self.emit_bigint_narrow(&raw_val, out);
-                            self.flush_stmt_temps(out);
-                            self.emit_func_exit_cleanup(None, out);
-                            let _ = writeln!(out, "  ret i64 {narrowed}");
+                            self.emit_return_exit(Some(("i64", &narrowed, None)), out);
                         }
                         Some(Type::Float) if ty == Type::BigInt => {
                             let d = self
                                 .emit_numeric_as_double(&ty, &raw_val, expr.span, out)
                                 .expect("bigint to double");
-                            self.flush_stmt_temps(out);
-                            self.emit_func_exit_cleanup(None, out);
-                            let _ = writeln!(out, "  ret double {d}");
+                            self.emit_return_exit(Some(("double", &d, None)), out);
                         }
                         Some(expected) => {
                             return Err(Diagnostic::new(
@@ -297,23 +360,20 @@ impl Codegen {
                             ));
                         }
                     }
-                } else if self.is_main {
-                    self.flush_stmt_temps(out);
-                    self.emit_func_exit_cleanup(None, out);
-                    out.push_str("  ret i32 0\n");
+                } else if self.is_main && self.requires_main {
+                    self.emit_return_exit(Some(("i32", "0", None)), out);
                 } else {
                     match &self.current_ret.clone() {
                         Some(Type::Any) => {
                             self.mark_runtime_type(&Type::Any);
-                                    self.flush_stmt_temps(out);
-                            self.emit_func_exit_cleanup(None, out);
-                            out.push_str("  ret %ArchxAny zeroinitializer\n");
+                            self.emit_return_exit(
+                                Some(("%ArchxAny", "zeroinitializer", None)),
+                                out,
+                            );
                         }
                         Some(Type::Optional(inner)) => {
                             let opt_ir = ir_type(&Type::Optional(inner.clone()));
-                                self.flush_stmt_temps(out);
-                            self.emit_func_exit_cleanup(None, out);
-                            let _ = writeln!(out, "  ret {opt_ir} zeroinitializer");
+                            self.emit_return_exit(Some((&opt_ir, "zeroinitializer", None)), out);
                         }
                         Some(_) => {
                             return Err(Diagnostic::new(
@@ -322,9 +382,7 @@ impl Codegen {
                             ));
                         }
                         None => {
-                                self.flush_stmt_temps(out);
-                            self.emit_func_exit_cleanup(None, out);
-                            out.push_str("  ret void\n");
+                            self.emit_return_exit(None, out);
                         }
                     }
                 }
@@ -412,34 +470,80 @@ impl Codegen {
                 iter,
                 start,
                 body,
-            } => self.gen_for_enumerate(
-                idx_var,
-                elem_var,
-                iter,
-                start.as_ref(),
-                body,
-                stmt.span,
-                out,
-            ),
+                else_body,
+            } => match else_body {
+                Some(eb) => self.gen_fused_loop_else(body, eb, out, |cg, out| {
+                    cg.gen_for_enumerate(
+                        idx_var,
+                        elem_var,
+                        iter,
+                        start.as_ref(),
+                        body,
+                        stmt.span,
+                        out,
+                    )
+                }),
+                None => self.gen_for_enumerate(
+                    idx_var,
+                    elem_var,
+                    iter,
+                    start.as_ref(),
+                    body,
+                    stmt.span,
+                    out,
+                ),
+            },
 
             StmtKind::ForDictItems {
                 key_var,
                 val_var,
                 dict,
                 body,
-            } => self.gen_for_dict_items(key_var, val_var, dict, body, stmt.span, out),
+                else_body,
+            } => match else_body {
+                Some(eb) => self.gen_fused_loop_else(body, eb, out, |cg, out| {
+                    cg.gen_for_dict_items(key_var, val_var, dict, body, stmt.span, out)
+                }),
+                None => self.gen_for_dict_items(key_var, val_var, dict, body, stmt.span, out),
+            },
 
-            StmtKind::ForZip { vars, iters, body } => {
-                self.gen_for_zip(vars, iters, body, stmt.span, out)
-            }
+            StmtKind::ForZip {
+                vars,
+                iters,
+                body,
+                else_body,
+            } => match else_body {
+                Some(eb) => self.gen_fused_loop_else(body, eb, out, |cg, out| {
+                    cg.gen_for_zip(vars, iters, body, stmt.span, out)
+                }),
+                None => self.gen_for_zip(vars, iters, body, stmt.span, out),
+            },
 
-            StmtKind::ForTupleUnpack { vars, iter, body } => {
-                self.gen_for_tuple_unpack(vars, iter, body, stmt.span, out)
-            }
+            StmtKind::ForTupleUnpack {
+                vars,
+                iter,
+                body,
+                else_body,
+            } => match else_body {
+                Some(eb) => self.gen_fused_loop_else(body, eb, out, |cg, out| {
+                    cg.gen_for_tuple_unpack(vars, iter, body, stmt.span, out)
+                }),
+                None => self.gen_for_tuple_unpack(vars, iter, body, stmt.span, out),
+            },
 
             StmtKind::Region { body } => self.gen_region(body, out),
 
             StmtKind::Break => {
+                if self.loop_stack.is_empty() {
+                    return Err(Diagnostic::new(
+                        "`break` is only allowed inside a loop",
+                        stmt.span,
+                    ));
+                }
+                if self.compat_loop_needs_finally() {
+                    self.emit_compat_loop_transfer(true, out);
+                    return Ok(());
+                }
                 let (label, sdepth, rdepth, flag) = self
                     .loop_stack
                     .last()
@@ -465,6 +569,16 @@ impl Codegen {
             }
 
             StmtKind::Continue => {
+                if self.loop_stack.is_empty() {
+                    return Err(Diagnostic::new(
+                        "`continue` is only allowed inside a loop",
+                        stmt.span,
+                    ));
+                }
+                if self.compat_loop_needs_finally() {
+                    self.emit_compat_loop_transfer(false, out);
+                    return Ok(());
+                }
                 let (label, sdepth, rdepth) = self
                     .loop_stack
                     .last()
@@ -573,6 +687,44 @@ impl Codegen {
             self.mark_runtime_type(t);
         }
 
+        // AX-050 compat: a mutable captured local lives in a preallocated shared cell. Binding it
+        // (re)writes the cell's value field and drops the previous value; the cell itself and its
+        // reference are owned by the function entry scope.
+        if let Some(cell) = self.cell_slots.get(name).cloned() {
+            if let Some(decl) = declared_ty {
+                if *decl != cell.ty {
+                    return Err(Diagnostic::new(
+                        format!(
+                            "variable `{name}` is captured mutably as `{}`, but declared `{}`",
+                            cell.ty.name(),
+                            decl.name()
+                        ),
+                        span,
+                    ));
+                }
+            }
+            self.mark_runtime_type(&cell.ty);
+            let new_val = self.eval_owned_for_slot(&cell.ty, value, out)?;
+            let old_val = self.next_tmp();
+            let _ = writeln!(
+                out,
+                "  {old_val} = load {}, ptr {}, align {}",
+                ir_type(&cell.ty),
+                cell.field,
+                ir_align(&cell.ty)
+            );
+            self.emit_drop_value(&cell.ty, &old_val, out);
+            let _ = writeln!(
+                out,
+                "  store {} {new_val}, ptr {}, align {}",
+                ir_type(&cell.ty),
+                cell.field,
+                ir_align(&cell.ty)
+            );
+            self.flush_stmt_temps(out);
+            return Ok(());
+        }
+
         // Adaptive Dual-Mode Type Engine:
         // 1. If `name` is rebound to incompatible types later (`name = "a"; name = 18`) or `None`,
         //    promote `name` to `%ArchxAny`.
@@ -589,20 +741,55 @@ impl Codegen {
         };
 
         let is_mutated = self.mutated_vars.contains(name);
+        // AX-094: ask the escape analysis whether this binding's backing storage can live on
+        // the stack or in the implicit frame region. Dynamic/any bindings stay on the existing
+        // heap/boxing paths.
+        let promo = if !is_mutated
+            && adaptive_ty.as_ref() != Some(&Type::Any)
+            && !self.adaptive_hints.dynamic_vars.contains(name)
+            && !matches!(&value.kind, ExprKind::NoneLit)
+        {
+            self.escape_plan
+                .lookup(name, span)
+                .cloned()
+                .unwrap_or_default()
+        } else {
+            super::escape::BindingPromo::default()
+        };
+        let promo_alloc_before = self.promo_region_alloc_count;
 
         if !is_mutated && self.region_stack.is_empty() && adaptive_ty.as_ref() != Some(&Type::Any) {
-            if let Some(soa_storage) =
-                self.try_emit_transparent_soa(name, adaptive_ty.as_ref(), value, rest_in_block, out)?
-            {
+            let saved_promo_region = self.promo_region_active;
+            let saved_stack_req = self.stack_list_request;
+            if promo.region_ok {
+                self.promo_region_active = true;
+            }
+            let soa_res =
+                self.try_emit_transparent_soa(name, adaptive_ty.as_ref(), value, rest_in_block, out);
+            self.promo_region_active = saved_promo_region;
+            self.stack_list_request = saved_stack_req;
+            if let Some(soa_storage) = soa_res? {
                 self.flush_stmt_temps(out);
                 let sname = match &soa_storage {
                     VarStorage::Soa { struct_name, .. } => struct_name.clone(),
                     _ => unreachable!(),
                 };
+                let soa_ty = Type::Array(Box::new(Type::Struct(sname.clone())));
+                if promo.region_ok {
+                    let proof_val = format!("binding:{}:{}:{}", name, span.line, span.col);
+                    self.emit_binding_region_proof(
+                        name,
+                        &soa_ty,
+                        &proof_val,
+                        span,
+                        promo_alloc_before,
+                        out,
+                    );
+                }
                 self.scopes.last_mut().unwrap().vars.insert(
                     name.to_string(),
                     VarEntry {
-                        ty: Type::Array(Box::new(Type::Struct(sname))),
+                        ty: soa_ty,
                         storage: soa_storage,
                         is_param: false,
                         region_depth: self.region_stack.len(),
@@ -614,10 +801,32 @@ impl Codegen {
 
         let (ty, val) = if let Some(expected) = &adaptive_ty {
             self.mark_runtime_type(expected);
-            let owned = self.eval_owned_for_slot(expected, value, out)?;
+            let saved_promo_region = self.promo_region_active;
+            let saved_stack_req = self.stack_list_request;
+            if promo.region_ok {
+                self.promo_region_active = true;
+            }
+            if promo.stack_ok && promo.list_candidate {
+                self.stack_list_request = true;
+            }
+            let eval_res = self.eval_owned_for_slot(expected, value, out);
+            self.promo_region_active = saved_promo_region;
+            self.stack_list_request = saved_stack_req;
+            let owned = eval_res?;
             (expected.clone(), owned)
         } else {
-            let (inferred_ty, raw_val) = self.eval_expr(value, out)?;
+            let saved_promo_region = self.promo_region_active;
+            let saved_stack_req = self.stack_list_request;
+            if promo.region_ok {
+                self.promo_region_active = true;
+            }
+            if promo.stack_ok && promo.list_candidate {
+                self.stack_list_request = true;
+            }
+            let eval_res = self.eval_expr(value, out);
+            self.promo_region_active = saved_promo_region;
+            self.stack_list_request = saved_stack_req;
+            let (inferred_ty, raw_val) = eval_res?;
             if inferred_ty == Type::Void {
                 return Err(Diagnostic::new(
                     "cannot store a `void` / `None` value in a variable",
@@ -637,6 +846,10 @@ impl Codegen {
             };
             (inferred_ty, v)
         };
+        let is_promoted_vec = self.promoted_vector_data.contains(&val);
+        if promo.region_ok {
+            self.emit_binding_region_proof(name, &ty, &val, span, promo_alloc_before, out);
+        }
 
         if !is_mutated && ty.is_array() {
             if let Some(known) = self.infer_known_array_len(value) {
@@ -674,14 +887,26 @@ impl Codegen {
                 && self.region_stack.is_empty()
             {
                 let is_empty_lit = matches!(&value.kind, ExprKind::ArrayLit(es) if es.is_empty());
-                if !is_empty_lit {
+                if !is_empty_lit && !is_promoted_vec {
                     let data_ptr = self.next_tmp();
                     let _ = writeln!(out, "  {data_ptr} = extractvalue %ArchxVec {val}, 2");
-                    self.scopes
-                        .last_mut()
-                        .unwrap()
-                        .owned_buffers
-                        .push(DropTarget::DataPtr(data_ptr));
+                    if self.is_compat() {
+                        let slot = self.next_slot("var.arrdata");
+                        let _ = writeln!(self.allocas, "  {slot} = alloca ptr, align 8");
+                        let _ = writeln!(self.allocas, "  store ptr null, ptr {slot}, align 8");
+                        let _ = writeln!(out, "  store ptr {data_ptr}, ptr {slot}, align 8");
+                        self.scopes
+                            .last_mut()
+                            .unwrap()
+                            .owned_buffers
+                            .push(DropTarget::DataPtrSlot { ptr_slot: slot });
+                    } else {
+                        self.scopes
+                            .last_mut()
+                            .unwrap()
+                            .owned_buffers
+                            .push(DropTarget::DataPtr(data_ptr));
+                    }
                 }
                 VarStorage::Imm(val)
             } else {
@@ -689,6 +914,14 @@ impl Codegen {
                 let ty_ir = ir_type(&ty);
                 let align = ir_align(&ty);
                 let _ = writeln!(self.allocas, "  {ptr} = alloca {ty_ir}, align {align}");
+                if self.is_compat() {
+                    // Keep drop-owning slots safe on exception edges that can reach scope
+                    // cleanup before the first store in a later loop iteration.
+                    let _ = writeln!(
+                        self.allocas,
+                        "  store {ty_ir} zeroinitializer, ptr {ptr}, align {align}"
+                    );
+                }
                 let _ = writeln!(out, "  store {ty_ir} {val}, ptr {ptr}, align {align}");
 
                 if needs_drop && !is_region_pod_vec {
@@ -822,6 +1055,9 @@ impl Codegen {
         let Some(fields) = self.structs.get(sname).cloned() else {
             return Ok(None);
         };
+        if self.hierarchy.is_boxed(sname) {
+            return Ok(None);
+        }
         if fields.len() < 2
             || !fields
                 .iter()
@@ -888,13 +1124,24 @@ impl Codegen {
                 .insert(var_name.to_string(), known);
         }
 
-        let mut planes = Vec::with_capacity(fields.len());
+        let mut planes: Vec<(Type, String)> = Vec::with_capacity(fields.len());
+        let use_region = self.alloc_region_active();
         for (fty, init_val) in init_vals {
             let elem_size = if fty == Type::Bool { 1 } else { 8 };
             let is_zero = (fty == Type::Int && init_val == "0")
                 || (fty == Type::Float && init_val == "0x0000000000000000")
                 || (fty == Type::Bool && init_val == "false");
-            let plane_ptr = if is_zero {
+            let plane_ptr = if use_region {
+                let bytes = self.emit_elem_bytes_mul(&count_val, elem_size, out);
+                let p = self.emit_promoted_region_alloc(
+                    &bytes,
+                    &format!("non-escaping SoA plane `{}`", fty.name()),
+                    Some(count_expr.span),
+                    out,
+                );
+                self.emit_scalar_fill_loop(&fty, &init_val, &p, &count_val, out);
+                p
+            } else if is_zero {
                 self.emit_checked_calloc(&count_val, elem_size, out)
             } else {
                 let bytes = self.emit_elem_bytes_mul(&count_val, elem_size, out);
@@ -902,11 +1149,44 @@ impl Codegen {
                 self.emit_scalar_fill_loop(&fty, &init_val, &p, &count_val, out);
                 p
             };
-            self.scopes
-                .last_mut()
-                .unwrap()
-                .owned_buffers
-                .push(DropTarget::DataPtr(plane_ptr.clone()));
+            if use_region {
+                // AX-094: region-promoted planes live in the frame region and are released by
+                // its chain teardown; a per-plane DataPtr free would free a region sub-pointer.
+                self.function_has_promotion = true;
+            } else if self.is_compat() {
+                let slot = self.next_slot("var.plane");
+                let _ = writeln!(self.allocas, "  {slot} = alloca ptr, align 8");
+                let _ = writeln!(self.allocas, "  store ptr null, ptr {slot}, align 8");
+                let _ = writeln!(out, "  store ptr {plane_ptr}, ptr {slot}, align 8");
+                self.scopes
+                    .last_mut()
+                    .unwrap()
+                    .owned_buffers
+                    .push(DropTarget::DataPtrSlot { ptr_slot: slot });
+            } else {
+                self.scopes
+                    .last_mut()
+                    .unwrap()
+                    .owned_buffers
+                    .push(DropTarget::DataPtr(plane_ptr.clone()));
+            }
+            if let Some((_, prev_plane)) = planes.last() {
+                // AX-068: SoA planes come from distinct live calloc/malloc allocations, so
+                // they are disjoint. Record it rather than claiming a bare noalias flag.
+                let detail = format!(
+                    "SoA plane pointers {prev_plane} and {plane_ptr} are results of separate live allocations and cannot overlap"
+                );
+                self.emit_proof_comment(
+                    out,
+                    &plane_ptr,
+                    Proof::Disjoint {
+                        other: prev_plane.clone(),
+                    },
+                    "alias",
+                    &detail,
+                    Some(count_expr.span),
+                );
+            }
             planes.push((fty, plane_ptr));
         }
 
@@ -936,870 +1216,6 @@ impl Codegen {
             }
         }
         Ok(())
-    }
-
-    /// Adds the value to an `init_globals` body derived from this function's own statements.
-    /// Values are cloned into slots owned by the module, so the local temporary is released (or
-    /// dropped) exactly as usual and the slot gets its own copy.
-    pub(super) fn gen_global_store(
-        &mut self,
-        name: &str,
-        op: Option<BinOp>,
-        value: &Expr,
-        span: Span,
-        out: &mut String,
-    ) -> Result<()> {
-        let Some((slot_ty, sym)) = self.global_slots.get(name).cloned() else {
-            return Err(Diagnostic::new(
-                format!("internal error: `{name}` has no module slot"),
-                span,
-            ));
-        };
-        // Augmented assignment (AX-026): load the slot, apply the operator, store it back —
-        // the same cases as the local-variable path, except an `int` slot cannot promote to
-        // `float` (the module slot's type is fixed), which is a clear diagnostic.
-        if let Some(bin_op) = op {
-            match &slot_ty {
-                Type::Int | Type::Float | Type::Str | Type::Any => {}
-                other => {
-                    return Err(Diagnostic::new(
-                        format!(
-                            "operator `{}=` requires an `int` or `float` target, found `{}`",
-                            bin_op.symbol(),
-                            other.name()
-                        ),
-                        span,
-                    ))
-                }
-            }
-            if slot_ty == Type::Any {
-                // Evaluate the right-hand side exactly once, as `%ArchxAny`.
-                let code = match bin_op {
-                    BinOp::Add => 0,
-                    BinOp::Sub => 1,
-                    BinOp::Mul => 2,
-                    BinOp::Div => 3,
-                    BinOp::FloorDiv => 4,
-                    BinOp::Mod => 5,
-                    BinOp::Pow => 6,
-                    _ => {
-                        return Err(Diagnostic::new(
-                            format!("unsupported compound assignment `{}=`", bin_op.symbol()),
-                            span,
-                        ))
-                    }
-                };
-                let old_val = self.next_tmp();
-                let _ = writeln!(out, "  {old_val} = load %ArchxAny, ptr {sym}, align 8");
-                let ra = self.eval_expr_as_any(value, out)?;
-                let nv = self.gen_any_aug_binop(bin_op, code, &old_val, &ra, out);
-                self.emit_drop_value(&Type::Any, &old_val, out);
-                let _ = writeln!(out, "  store %ArchxAny {nv}, ptr {sym}, align 8");
-                self.flush_stmt_temps(out);
-                return Ok(());
-            }
-            let old_val = self.next_tmp();
-            let _ = writeln!(
-                out,
-                "  {old_val} = load {}, ptr {sym}, align {}",
-                ir_type(&slot_ty),
-                ir_align(&slot_ty)
-            );
-            let (rhs_ty, raw_rhs) = self.eval_expr(value, out)?;
-            let new_val = match (&slot_ty, bin_op) {
-                (Type::Str, BinOp::Add) => {
-                    if rhs_ty != Type::Str {
-                        return Err(Diagnostic::new(
-                            format!(
-                                "operator `+=` on `string` requires a `string` right-hand side, found `{}`",
-                                rhs_ty.name()
-                            ),
-                            value.span,
-                        ));
-                    }
-                    let nv = self.emit_str_concat_call(&old_val, &raw_rhs, out);
-                    self.emit_drop_value(&Type::Str, &old_val, out);
-                    nv
-                }
-                (Type::Str, _) => {
-                    return Err(Diagnostic::new(
-                        format!("unsupported compound assignment `{}=` on `string`", bin_op.symbol()),
-                        span,
-                    ))
-                }
-                (Type::Float, _) => {
-                    if rhs_ty != Type::Float {
-                        return Err(Diagnostic::new(
-                            format!(
-                                "operator `{}=` requires a `float` right-hand side, found `{}`",
-                                bin_op.symbol(),
-                                rhs_ty.name()
-                            ),
-                            value.span,
-                        ));
-                    }
-                    self.emit_float_arith(bin_op, &old_val, &raw_rhs, out)
-                }
-                (Type::Int, _) => {
-                    if rhs_ty == Type::Float {
-                        return Err(Diagnostic::new(
-                            format!(
-                                "operator `{}=` on module-level `int` `{name}` cannot promote it to `float`; assign a `float` binding at module level first",
-                                bin_op.symbol()
-                            ),
-                            span,
-                        ));
-                    }
-                    let rhs_val = if rhs_ty == Type::Int {
-                        raw_rhs.clone()
-                    } else if rhs_ty == Type::Any {
-                        self.emit_unbox_any(&Type::Int, &raw_rhs, value.span, out)?
-                    } else {
-                        return Err(Diagnostic::new(
-                            format!(
-                                "operator `{}=` requires an `int` right-hand side, found `{}`",
-                                bin_op.symbol(),
-                                rhs_ty.name()
-                            ),
-                            value.span,
-                        ));
-                    };
-                    self.emit_int_arith(bin_op, &old_val, &rhs_val, out)
-                }
-                _ => unreachable!(),
-            };
-            let _ = writeln!(
-                out,
-                "  store {} {new_val}, ptr {sym}, align {}",
-                ir_type(&slot_ty),
-                ir_align(&slot_ty)
-            );
-            self.flush_stmt_temps(out);
-            return Ok(());
-        }
-        let (vty, val) = self.eval_expr(value, out)?;
-        if vty != slot_ty {
-            return Err(Diagnostic::new(
-                format!(
-                    "module-level `{name}` is `{}` but this assignment stores `{}`",
-                    slot_ty.name(),
-                    vty.name()
-                ),
-                span,
-            ));
-        }
-        let owned = if self.type_needs_drop(&slot_ty) {
-            if self.claim_stmt_temp(&val) {
-                val
-            } else {
-                self.emit_clone_value(&slot_ty, &val, out)
-            }
-        } else {
-            val
-        };
-        let _ = writeln!(
-            out,
-            "  store {} {owned}, ptr {sym}, align {}",
-            ir_type(&slot_ty),
-            ir_align(&slot_ty)
-        );
-        self.flush_stmt_temps(out);
-        Ok(())
-    }
-
-    pub(super) fn gen_assign(
-        &mut self,
-        target: &AssignTarget,
-        op: Option<BinOp>,
-        value: &Expr,
-        span: Span,
-        out: &mut String,
-    ) -> Result<()> {
-        match target {
-            AssignTarget::Var(name) => {
-                // `global NAME` (or a name that is only a module-level binding) assigns the module
-                // slot; no local variable is introduced.
-                if self.global_slots.contains_key(name) {
-                    if self.lookup_var(name).is_none() || self.declared_globals.contains(name) {
-                        return self.gen_global_store(name, op, value, span, out);
-                    }
-                }
-                let entry = self.lookup_var(name).cloned().ok_or_else(|| {
-                    Diagnostic::new(format!("undefined variable `{name}`"), span)
-                })?;
-                self.check_region_escape_target(name, &entry.ty, span)?;
-
-                if op.is_none() && matches!(&value.kind, ExprKind::Var(v) if v == name) {
-                    return Ok(());
-                }
-
-                let ptr = match &entry.storage {
-                    VarStorage::Slot(p) => p.clone(),
-                    _ => {
-                        return Err(Diagnostic::new(
-                            format!("internal error: mutated variable `{name}` lacked a slot"),
-                            span,
-                        ));
-                    }
-                };
-
-                if let Some(bin_op) = op {
-                    if entry.ty == Type::Any {
-                        let code = match bin_op {
-                            BinOp::Add => 0,
-                            BinOp::Sub => 1,
-                            BinOp::Mul => 2,
-                            BinOp::Div => 3,
-                            BinOp::FloorDiv => 4,
-                            BinOp::Mod => 5,
-                            BinOp::Pow => 6,
-                            _ => {
-                                return Err(Diagnostic::new(
-                                    format!("unsupported compound assignment `{}=`", bin_op.symbol()),
-                                    span,
-                                ))
-                            }
-                        };
-                        let old_val = self.next_tmp();
-                        let _ = writeln!(out, "  {old_val} = load %ArchxAny, ptr {ptr}, align 8");
-                        let ra = self.eval_expr_as_any(value, out)?;
-                        let nv = self.gen_any_aug_binop(bin_op, code, &old_val, &ra, out);
-                        self.emit_drop_value(&Type::Any, &old_val, out);
-                        let _ = writeln!(out, "  store %ArchxAny {nv}, ptr {ptr}, align 8");
-                        return Ok(());
-                    }
-                    if entry.ty == Type::Str && bin_op == BinOp::Add {
-                        let old_val = self.next_tmp();
-                        let _ = writeln!(out, "  {old_val} = load %ArchxStr, ptr {ptr}, align 8");
-                        let (rhs_ty, rhs_val) = self.eval_expr(value, out)?;
-                        if rhs_ty != Type::Str {
-                            return Err(Diagnostic::new(
-                                format!(
-                                    "operator `+=` on `string` requires a `string` right-hand side, found `{}`",
-                                    rhs_ty.name()
-                                ),
-                                value.span,
-                            ));
-                        }
-                        let new_val = self.emit_str_concat_call(&old_val, &rhs_val, out);
-                        let _ = self.claim_stmt_temp(&new_val);
-                        self.emit_drop_value(&Type::Str, &old_val, out);
-                        let _ = writeln!(out, "  store %ArchxStr {new_val}, ptr {ptr}, align 8");
-                        return Ok(());
-                    }
-                    if entry.ty == Type::Float {
-                        let old_val = self.next_tmp();
-                        let _ = writeln!(out, "  {old_val} = load double, ptr {ptr}, align 8");
-                        let (rhs_ty, rhs_val) = self.eval_expr(value, out)?;
-                        if rhs_ty != Type::Float {
-                            return Err(Diagnostic::new(
-                                format!(
-                                    "operator `{}=` requires a `float` right-hand side, found `{}`",
-                                    bin_op.symbol(),
-                                    rhs_ty.name()
-                                ),
-                                value.span,
-                            ));
-                        }
-                        let new_val = self.emit_float_arith(bin_op, &old_val, &rhs_val, out);
-                        let _ = writeln!(out, "  store double {new_val}, ptr {ptr}, align 8");
-                        return Ok(());
-                    }
-                    if entry.ty != Type::Int {
-                        return Err(Diagnostic::new(
-                            format!(
-                                "operator `{}=` requires an `int` or `float` target, found `{}`",
-                                bin_op.symbol(),
-                                entry.ty.name()
-                            ),
-                            span,
-                        ));
-                    }
-                    let old_val = self.next_tmp();
-                    let _ = writeln!(out, "  {old_val} = load i64, ptr {ptr}, align 8");
-                    let (rhs_ty, raw_rhs) = self.eval_expr(value, out)?;
-                    // Python: `x += 0.25` on an int variable rebinds `x` to a float. Rewriting it
-                    // as `x = x + 0.25` reuses the (now promoting) binary-operator path instead of
-                    // rejecting the mix.
-                    if rhs_ty == Type::Float {
-                        let widened = self.next_tmp();
-                        let _ = writeln!(out, "  {widened} = sitofp i64 {old_val} to double");
-                        let promoted = self.emit_float_arith(bin_op, &widened, &raw_rhs, out);
-                        let slot = self.next_slot(&format!("promote.{name}"));
-                        let _ = writeln!(self.allocas, "  {slot} = alloca double, align 8");
-                        let _ = writeln!(out, "  store double {promoted}, ptr {slot}, align 8");
-                        self.clear_narrowed_optional(name);
-                        let replaced = VarEntry {
-                            ty: Type::Float,
-                            storage: VarStorage::Slot(slot),
-                            is_param: false,
-                            region_depth: self.region_stack.len(),
-                        };
-                        if let Some(scope) = self.scopes.last_mut() {
-                            scope.vars.insert(name.clone(), replaced);
-                        }
-                        return Ok(());
-                    }
-                    let rhs_val = if rhs_ty == Type::Int {
-                        raw_rhs
-                    } else if rhs_ty == Type::Any {
-                        self.emit_unbox_any(&Type::Int, &raw_rhs, value.span, out)?
-                    } else {
-                        return Err(Diagnostic::new(
-                            format!(
-                                "operator `{}=` requires an `int` right-hand side, found `{}`",
-                                bin_op.symbol(),
-                                rhs_ty.name()
-                            ),
-                            value.span,
-                        ));
-                    };
-                    let new_val = self.emit_int_arith(bin_op, &old_val, &rhs_val, out);
-                    let _ = writeln!(out, "  store i64 {new_val}, ptr {ptr}, align 8");
-                } else {
-                    let needs_drop = self.type_needs_drop(&entry.ty);
-                    let new_val = if entry.ty != Type::Any
-                        && needs_drop
-                        && matches!(&value.kind, ExprKind::Str(_))
-                    {
-                        let (_, raw_val) = self.eval_expr(value, out)?;
-                        raw_val
-                    } else {
-                        self.eval_owned_for_slot(&entry.ty, value, out)?
-                    };
-                    self.clear_narrowed_optional(name);
-                    if needs_drop {
-                        let old_val = self.next_tmp();
-                        let _ = writeln!(
-                            out,
-                            "  {old_val} = load {}, ptr {ptr}, align {}",
-                            ir_type(&entry.ty),
-                            ir_align(&entry.ty)
-                        );
-                        self.emit_drop_value(&entry.ty, &old_val, out);
-                    }
-                    let _ = writeln!(
-                        out,
-                        "  store {} {new_val}, ptr {ptr}, align {}",
-                        ir_type(&entry.ty),
-                        ir_align(&entry.ty)
-                    );
-                }
-                Ok(())
-            }
-
-            AssignTarget::Field {
-                target: base_expr,
-                field,
-            } => self.gen_field_assign(base_expr, field, op, value, span, out),
-
-            AssignTarget::Slice {
-                target,
-                start,
-                stop,
-                step,
-            } => {
-                return self.gen_slice_assign(target, start, stop, step, op, value, span, out);
-            }
-            AssignTarget::Index {
-                target: arr_expr,
-                index: idx_expr,
-            } => {
-                if let Some(root) = root_var_of_expr(arr_expr) {
-                    if let Some(entry) = self.lookup_var(root).cloned() {
-                        if let Type::Array(elem_t) = &entry.ty {
-                            self.check_region_escape_target(root, elem_t, span)?;
-                        } else if let Type::Dict(_, v_t) = &entry.ty {
-                            self.check_region_escape_target(root, v_t, span)?;
-                        }
-                        if let VarStorage::Soa {
-                            struct_name,
-                            len_val,
-                            planes,
-                        } = entry.storage
-                        {
-                            if op.is_some() {
-                                return Err(Diagnostic::new(
-                                    "compound assignment is not supported on whole structs",
-                                    span,
-                                ));
-                            }
-                            let (idx_ty, idx_val) = self.eval_expr(idx_expr, out)?;
-                            if idx_ty != Type::Int {
-                                return Err(Diagnostic::new(
-                                    format!("array index must be `int`, found `{}`", idx_ty.name()),
-                                    idx_expr.span,
-                                ));
-                            }
-                            self.emit_raw_len_bounds_check(
-                                arr_expr, idx_expr, &len_val, &idx_val, out,
-                            )?;
-                            let expected = Type::Struct(struct_name.clone());
-                            let (rhs_ty, rhs_val) =
-                                self.eval_expr_typed(value, Some(&expected), out)?;
-                            if rhs_ty != expected {
-                                return Err(Diagnostic::new(
-                                    format!(
-                                        "cannot assign `{}` to element of `[{struct_name}]`",
-                                        rhs_ty.name()
-                                    ),
-                                    value.span,
-                                ));
-                            }
-                            for (k, (fty, p_ptr)) in planes.iter().enumerate() {
-                                let fv = self.next_tmp();
-                                let _ = writeln!(
-                                    out,
-                                    "  {fv} = extractvalue %ArchxStruct_{struct_name} {rhs_val}, {k}"
-                                );
-                                let mem_ty = elem_mem_ir_type(fty);
-                                let ep = self.next_tmp();
-                                let _ = writeln!(
-                                    out,
-                                    "  {ep} = getelementptr inbounds {mem_ty}, ptr {p_ptr}, i64 {idx_val}"
-                                );
-                                self.emit_elem_store(fty, &fv, &ep, out);
-                            }
-                            return Ok(());
-                        }
-                    }
-                }
-
-                let (arr_ty, vec_val) = self.eval_expr(arr_expr, out)?;
-                if let Type::Dict(k_ty, v_ty) = arr_ty {
-                    return self.gen_dict_index_assign(
-                        &k_ty, &v_ty, &vec_val, idx_expr, op, value, span, out,
-                    );
-                }
-                if arr_ty == Type::Any {
-                    self.mark_runtime_type(&Type::Any);
-                    self.used_any_rt = true;
-                    let idx_any = self.eval_expr_as_any(idx_expr, out)?;
-                    if let Some(bin_op) = op {
-                        let code = match bin_op {
-                            BinOp::Add => 0,
-                            BinOp::Sub => 1,
-                            BinOp::Mul => 2,
-                            BinOp::Div => 3,
-                            BinOp::FloorDiv => 4,
-                            BinOp::Mod => 5,
-                            BinOp::Pow => 6,
-                            _ => {
-                                return Err(Diagnostic::new(
-                                    format!("unsupported compound assignment `{}=`", bin_op.symbol()),
-                                    span,
-                                ))
-                            }
-                        };
-                        let cur = self.next_tmp();
-                        let _ = writeln!(
-                            out,
-                            "  {cur} = call fastcc %ArchxAny @archx_any_get_idx(%ArchxAny {vec_val}, %ArchxAny {idx_any})"
-                        );
-                        self.stmt_temps.push(TempDrop {
-                            val: cur.clone(),
-                            ty: Type::Any,
-                        });
-                        let ra = self.eval_expr_as_any(value, out)?;
-                        let nv = self.gen_any_aug_binop(bin_op, code, &cur, &ra, out);
-                        self.stmt_temps.push(TempDrop {
-                            val: nv.clone(),
-                            ty: Type::Any,
-                        });
-                        let _ = writeln!(
-                            out,
-                            "  call fastcc void @archx_any_set_idx(%ArchxAny {vec_val}, %ArchxAny {idx_any}, %ArchxAny {nv})"
-                        );
-                    } else {
-                        let va = self.eval_expr_as_any(value, out)?;
-                        let _ = writeln!(
-                            out,
-                            "  call fastcc void @archx_any_set_idx(%ArchxAny {vec_val}, %ArchxAny {idx_any}, %ArchxAny {va})"
-                        );
-                    }
-                    return Ok(());
-                }
-                let Type::Array(elem_ty) = arr_ty else {
-                    return Err(Diagnostic::new(
-                        format!("cannot index into value of type `{}`", arr_ty.name()),
-                        arr_expr.span,
-                    ));
-                };
-                let (idx_ty, raw_idx) = self.eval_expr(idx_expr, out)?;
-                let idx_val = if idx_ty == Type::Any {
-                    self.emit_unbox_any(&Type::Int, &raw_idx, idx_expr.span, out)?
-                } else if idx_ty == Type::Int {
-                    raw_idx
-                } else {
-                    return Err(Diagnostic::new(
-                        format!("array index must be `int`, found `{}`", idx_ty.name()),
-                        idx_expr.span,
-                    ));
-                };
-
-                // AX-022: `negative_index(False)` drops the wraparound, `boundscheck(False)`
-                // drops the compare+branch — same contract as the read path in expr.rs.
-                let eff_idx = if *elem_ty == Type::Any {
-                    self.used_bounds_fail = true;
-                    let len = self.next_tmp();
-                    let _ = writeln!(out, "  {len} = extractvalue %ArchxVec {vec_val}, 0");
-                    let eff = if self.cur_safety.negative_index_off.is_some() {
-                        idx_val.clone()
-                    } else {
-                        let neg = self.next_tmp();
-                        let _ = writeln!(out, "  {neg} = icmp slt i64 {idx_val}, 0");
-                        let adj = self.next_tmp();
-                        let _ = writeln!(out, "  {adj} = add i64 {idx_val}, {len}");
-                        let eff = self.next_tmp();
-                        let _ = writeln!(out, "  {eff} = select i1 {neg}, i64 {adj}, i64 {idx_val}");
-                        eff
-                    };
-                    if self.cur_safety.boundscheck_off.is_none() {
-                        let oob = self.next_tmp();
-                        let _ = writeln!(out, "  {oob} = icmp uge i64 {eff}, {len}");
-                        let oob_lbl = self.fresh_label("asgn.oob");
-                        let ok_lbl = self.fresh_label("asgn.ok");
-                        self.emit_cond_br(&oob, &oob_lbl, &ok_lbl, out);
-                        self.start_block(&oob_lbl, out);
-                        let _ = writeln!(out, "  call void @archx_bounds_fail(i64 {idx_val}, i64 {len})");
-                        let _ = writeln!(out, "  unreachable");
-                        self.start_block(&ok_lbl, out);
-                    }
-                    eff
-                } else if eval_const_int(idx_expr).map_or(false, |c| c < 0)
-                    && self.cur_safety.negative_index_off.is_none()
-                {
-                    self.used_bounds_fail = true;
-                    let len = self.next_tmp();
-                    let _ = writeln!(out, "  {len} = extractvalue %ArchxVec {vec_val}, 0");
-                    let eff = self.next_tmp();
-                    let _ = writeln!(out, "  {eff} = add i64 {len}, {idx_val}");
-                    let oob = self.next_tmp();
-                    let _ = writeln!(out, "  {oob} = icmp uge i64 {eff}, {len}");
-                    let oob_lbl = self.fresh_label("nasgn.oob");
-                    let ok_lbl = self.fresh_label("nasgn.ok");
-                    self.emit_cond_br(&oob, &oob_lbl, &ok_lbl, out);
-                    self.start_block(&oob_lbl, out);
-                    let _ = writeln!(out, "  call void @archx_bounds_fail(i64 {idx_val}, i64 {len})");
-                    let _ = writeln!(out, "  unreachable");
-                    self.start_block(&ok_lbl, out);
-                    eff
-                } else {
-                    self.emit_bounds_check_if_needed(arr_expr, idx_expr, &vec_val, &idx_val, out)?;
-                    idx_val
-                };
-
-                let data_ptr = self.next_tmp();
-                let _ = writeln!(out, "  {data_ptr} = extractvalue %ArchxVec {vec_val}, 2");
-                let elem_ptr = self.next_tmp();
-                let mem_ty = elem_mem_ir_type(&elem_ty);
-                let _ = writeln!(
-                    out,
-                    "  {elem_ptr} = getelementptr inbounds {mem_ty}, ptr {data_ptr}, i64 {eff_idx}"
-                );
-
-                if let Some(bin_op) = op {
-                    if *elem_ty == Type::Any {
-                        let code = match bin_op {
-                            BinOp::Add => 0,
-                            BinOp::Sub => 1,
-                            BinOp::Mul => 2,
-                            BinOp::Div => 3,
-                            BinOp::FloorDiv => 4,
-                            BinOp::Mod => 5,
-                            BinOp::Pow => 6,
-                            _ => {
-                                return Err(Diagnostic::new(
-                                    format!("unsupported compound assignment `{}=`", bin_op.symbol()),
-                                    span,
-                                ))
-                            }
-                        };
-                        let old_val = self.next_tmp();
-                        let _ = writeln!(out, "  {old_val} = load %ArchxAny, ptr {elem_ptr}, align 8");
-                        let ra = self.eval_expr_as_any(value, out)?;
-                        let nv = self.gen_any_aug_binop(bin_op, code, &old_val, &ra, out);
-                        self.emit_drop_value(&Type::Any, &old_val, out);
-                        let _ = writeln!(out, "  store %ArchxAny {nv}, ptr {elem_ptr}, align 8");
-                        return Ok(());
-                    }
-                    if *elem_ty == Type::Float {
-                        let old_val = self.next_tmp();
-                        let _ = writeln!(out, "  {old_val} = load double, ptr {elem_ptr}, align 8");
-                        let (rhs_ty, rhs_val) = self.eval_expr(value, out)?;
-                        if rhs_ty != Type::Float {
-                            return Err(Diagnostic::new(
-                                format!(
-                                    "operator `{}=` requires a `float` right-hand side, found `{}`",
-                                    bin_op.symbol(),
-                                    rhs_ty.name()
-                                ),
-                                value.span,
-                            ));
-                        }
-                        let new_val = self.emit_float_arith(bin_op, &old_val, &rhs_val, out);
-                        let _ = writeln!(out, "  store double {new_val}, ptr {elem_ptr}, align 8");
-                        return Ok(());
-                    }
-                    if *elem_ty != Type::Int {
-                        return Err(Diagnostic::new(
-                            format!(
-                                "operator `{}=` requires `int` or `float` elements, found `{}`",
-                                bin_op.symbol(),
-                                elem_ty.name()
-                            ),
-                            span,
-                        ));
-                    }
-                    let old_val = self.next_tmp();
-                    let _ = writeln!(out, "  {old_val} = load i64, ptr {elem_ptr}, align 8");
-                    let (rhs_ty, rhs_val) = self.eval_expr(value, out)?;
-                    if rhs_ty != Type::Int {
-                        return Err(Diagnostic::new(
-                            format!(
-                                "operator `{}=` requires an `int` right-hand side, found `{}`",
-                                bin_op.symbol(),
-                                rhs_ty.name()
-                            ),
-                            value.span,
-                        ));
-                    }
-                    let new_val = self.emit_int_arith(bin_op, &old_val, &rhs_val, out);
-                    let _ = writeln!(out, "  store i64 {new_val}, ptr {elem_ptr}, align 8");
-                } else {
-                    let rhs_val = self.eval_owned_for_slot(&elem_ty, value, out)?;
-                    if self.type_needs_drop(&elem_ty) {
-                        let old_elem = self.emit_elem_load(&elem_ty, &elem_ptr, out);
-                        self.emit_drop_value(&elem_ty, &old_elem, out);
-                    }
-                    self.emit_elem_store(&elem_ty, &rhs_val, &elem_ptr, out);
-                }
-
-                Ok(())
-            }
-        }
-    }
-
-    pub(super) fn gen_field_assign(
-        &mut self,
-        base_expr: &Expr,
-        field: &str,
-        op: Option<BinOp>,
-        value: &Expr,
-        span: Span,
-        out: &mut String,
-    ) -> Result<()> {
-        if let ExprKind::Index {
-            target: arr_expr,
-            index: idx_expr,
-        } = &base_expr.kind
-        {
-            if let ExprKind::Var(aname) = &arr_expr.kind {
-                if let Some(entry) = self.lookup_var(aname).cloned() {
-                    if let VarStorage::Soa {
-                        struct_name,
-                        len_val,
-                        planes,
-                    } = entry.storage
-                    {
-                        let (fidx, fty) = self.lookup_struct_field(&struct_name, field, span)?;
-                        let (idx_ty, idx_val) = self.eval_expr(idx_expr, out)?;
-                        if idx_ty != Type::Int {
-                            return Err(Diagnostic::new(
-                                format!("array index must be `int`, found `{}`", idx_ty.name()),
-                                idx_expr.span,
-                            ));
-                        }
-                        self.emit_raw_len_bounds_check(
-                            arr_expr, idx_expr, &len_val, &idx_val, out,
-                        )?;
-                        let plane_ptr = &planes[fidx].1;
-                        let mem_ty = elem_mem_ir_type(&fty);
-                        let ep = self.next_tmp();
-                        let _ = writeln!(
-                            out,
-                            "  {ep} = getelementptr inbounds {mem_ty}, ptr {plane_ptr}, i64 {idx_val}"
-                        );
-                        return self
-                            .finish_scalar_or_typed_ptr_assign(&fty, &ep, true, op, value, span, out);
-                    }
-                }
-            }
-
-            let (arr_ty, vec_val) = self.eval_expr(arr_expr, out)?;
-            let Type::Array(elem_ty) = arr_ty else {
-                return Err(Diagnostic::new(
-                    format!("cannot index into `{}`", arr_ty.name()),
-                    arr_expr.span,
-                ));
-            };
-            let Type::Struct(sname) = *elem_ty else {
-                return Err(Diagnostic::new(
-                    format!("cannot access field `{field}` on `{}`", elem_ty.name()),
-                    span,
-                ));
-            };
-            let (fidx, fty) = self.lookup_struct_field(&sname, field, span)?;
-            if let Some(root) = root_var_of_expr(arr_expr) {
-                self.check_region_escape_target(root, &fty, span)?;
-            }
-            let (idx_ty, idx_val) = self.eval_expr(idx_expr, out)?;
-            if idx_ty != Type::Int {
-                return Err(Diagnostic::new(
-                    format!("array index must be `int`, found `{}`", idx_ty.name()),
-                    idx_expr.span,
-                ));
-            }
-            self.emit_bounds_check_if_needed(arr_expr, idx_expr, &vec_val, &idx_val, out)?;
-            let data_ptr = self.next_tmp();
-            let _ = writeln!(out, "  {data_ptr} = extractvalue %ArchxVec {vec_val}, 2");
-            let fptr = self.next_tmp();
-            let _ = writeln!(
-                out,
-                "  {fptr} = getelementptr inbounds %ArchxStruct_{sname}, ptr {data_ptr}, i64 {idx_val}, i32 {fidx}"
-            );
-            return self
-                .finish_scalar_or_typed_ptr_assign(&fty, &fptr, false, op, value, span, out);
-        }
-
-        if let ExprKind::Var(vname) = &base_expr.kind {
-            let entry = self.lookup_var(vname).cloned().ok_or_else(|| {
-                Diagnostic::new(format!("undefined variable `{vname}`"), base_expr.span)
-            })?;
-            let Type::Struct(sname) = entry.ty else {
-                return Err(Diagnostic::new(
-                    format!("cannot access field `{field}` on `{}`", entry.ty.name()),
-                    span,
-                ));
-            };
-            let (fidx, fty) = self.lookup_struct_field(&sname, field, span)?;
-            self.check_region_escape_target(vname, &fty, span)?;
-            let VarStorage::Slot(slot_ptr) = entry.storage else {
-                return Err(Diagnostic::new(
-                    format!("internal error: mutated struct `{vname}` lacked a slot"),
-                    span,
-                ));
-            };
-            let fptr = self.next_tmp();
-            let _ = writeln!(
-                out,
-                "  {fptr} = getelementptr inbounds %ArchxStruct_{sname}, ptr {slot_ptr}, i32 0, i32 {fidx}"
-            );
-            return self
-                .finish_scalar_or_typed_ptr_assign(&fty, &fptr, false, op, value, span, out);
-        }
-
-        Err(Diagnostic::new(
-            "field assignment requires a struct variable or indexed struct element",
-            span,
-        ))
-    }
-
-    pub(super) fn finish_scalar_or_typed_ptr_assign(
-        &mut self,
-        fty: &Type,
-        fptr: &str,
-        bool_as_i8: bool,
-        op: Option<BinOp>,
-        value: &Expr,
-        span: Span,
-        out: &mut String,
-    ) -> Result<()> {
-        if let Some(bin_op) = op {
-            if *fty == Type::Float {
-                let old_val = self.next_tmp();
-                let _ = writeln!(out, "  {old_val} = load double, ptr {fptr}, align 8");
-                let (rhs_ty, rhs_val) = self.eval_expr(value, out)?;
-                if rhs_ty != Type::Float {
-                    return Err(Diagnostic::new(
-                        format!(
-                            "operator `{}=` requires a `float` right-hand side, found `{}`",
-                            bin_op.symbol(),
-                            rhs_ty.name()
-                        ),
-                        value.span,
-                    ));
-                }
-                let new_val = self.emit_float_arith(bin_op, &old_val, &rhs_val, out);
-                let _ = writeln!(out, "  store double {new_val}, ptr {fptr}, align 8");
-                return Ok(());
-            }
-            if *fty != Type::Int {
-                return Err(Diagnostic::new(
-                    format!(
-                        "operator `{}=` requires an `int` or `float` field, found `{}`",
-                        bin_op.symbol(),
-                        fty.name()
-                    ),
-                    span,
-                ));
-            }
-            let old_val = self.next_tmp();
-            let _ = writeln!(out, "  {old_val} = load i64, ptr {fptr}, align 8");
-            let (rhs_ty, rhs_val) = self.eval_expr(value, out)?;
-            if rhs_ty != Type::Int {
-                return Err(Diagnostic::new(
-                    format!(
-                        "operator `{}=` requires an `int` right-hand side, found `{}`",
-                        bin_op.symbol(),
-                        rhs_ty.name()
-                    ),
-                    value.span,
-                ));
-            }
-            let new_val = self.emit_int_arith(bin_op, &old_val, &rhs_val, out);
-            let _ = writeln!(out, "  store i64 {new_val}, ptr {fptr}, align 8");
-            return Ok(());
-        }
-
-        let (rhs_ty, raw_rhs) = self.eval_expr_typed(value, Some(fty), out)?;
-        if rhs_ty != *fty {
-            return Err(Diagnostic::new(
-                format!("field expects `{}`, found `{}`", fty.name(), rhs_ty.name()),
-                value.span,
-            ));
-        }
-
-        if bool_as_i8 && *fty == Type::Bool {
-            self.emit_elem_store(&Type::Bool, &raw_rhs, fptr, out);
-            return Ok(());
-        }
-
-        let needs_drop = self.type_needs_drop(fty);
-        let rhs_val = if needs_drop {
-            if self.claim_stmt_temp(&raw_rhs) {
-                raw_rhs
-            } else {
-                self.emit_clone_value(fty, &raw_rhs, out)
-            }
-        } else {
-            raw_rhs
-        };
-        let ty_ir = ir_type(fty);
-        let align = ir_align(fty);
-        if needs_drop {
-            let old_v = self.next_tmp();
-            let _ = writeln!(out, "  {old_v} = load {ty_ir}, ptr {fptr}, align {align}");
-            self.emit_drop_value(fty, &old_v, out);
-        }
-        let _ = writeln!(out, "  store {ty_ir} {rhs_val}, ptr {fptr}, align {align}");
-        Ok(())
-    }
-
-    pub(super) fn lookup_struct_field(&self, sname: &str, field: &str, span: Span) -> Result<(usize, Type)> {
-        let fields = self
-            .structs
-            .get(sname)
-            .ok_or_else(|| Diagnostic::new(format!("unknown struct `{sname}`"), span))?;
-        for (i, f) in fields.iter().enumerate() {
-            if f.name == field {
-                return Ok((i, f.ty.clone()));
-            }
-        }
-        Err(Diagnostic::new(
-            format!("struct `{sname}` has no field `{field}`"),
-            span,
-        ))
     }
 
 }

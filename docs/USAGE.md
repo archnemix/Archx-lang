@@ -1,6 +1,10 @@
-<!-- Complete user manual and language reference for everything built in Archx up to Milestone 8 (v0.8.0). -->
+<!-- Complete user manual and language reference for everything built in Archx through v0.9.1 (AX-046). -->
 
-# Archx Language & Usage Guide (`v0.8.0`)
+# Archx Language & Usage Guide (`v0.9.1`)
+
+> For a compact, current-language reference (syntax, types, safety rules, and Python/C/Rust
+> comparison), see [`LANGUAGE.md`](LANGUAGE.md). For the latest audit and safe LLVM optimization
+> research, see [`AUDIT_AND_OPTIMIZATIONS.md`](AUDIT_AND_OPTIMIZATIONS.md).
 
 Archx gives you **1:1 Pythonic syntax, zero-heap tuples & unpacking, stack-inline `T | None` optionals, algebraic `enum` sum types, exhaustive `match`/`case`, Planar SIMD `dict`/`set`, slicing, smart two-tier adaptive typing (`any`), and standard console I/O** (`def`, `class`, `def __init__`, `enum`, `match`/`case`, `dict`, `set`, `xs[a:b:step]`, `xs[-1]`, `range`, `enumerate`, `f"..."`, `print(..., sep=..., end=...)`, `input()`, `float`, `list[T]`) compiled directly to **native machine code via LLVM IR (`clang -O2`)** with **zero garbage collector**, **transparent AoS-to-SoA SIMD**, **16-byte prefix-SSO strings**, and **scoped `region:` bump arenas**.
 
@@ -97,10 +101,11 @@ pub fn add(a: int, b: int) -> int:
     return a + b
 ```
 
-A `pub fn` generates the fast native symbol plus (once the module graph, AX-030, lands) a
-compat-callable wrapper, the Cython `cpdef` model — so a compat module can call into a native one
-and match CPython output. Within a single module today, `pub fn` is identical to `fn`. `pub` is
-only a modifier immediately before `fn`; everywhere else it is an ordinary identifier.
+A `pub fn` generates the fast native symbol; typed cross-module calls work through the module
+graph (including a compat module calling a typed native `pub fn`). A separate boxed/dual-ABI
+wrapper for fully dynamic cross-dialect signatures is still future polish. `pub` is a modifier
+before `fn`, `class`/`struct`, `enum`, and module constants; elsewhere it is an ordinary
+identifier.
 
 ### CLI commands & flags
 
@@ -136,7 +141,53 @@ archx explain
 # 8. Rewrite a compat (or plain-Python) module as native-dialect source:
 archx migrate --to=native examples/comparison/full_tour.py --output full_tour_native.archx.lang
 archx migrate --to=native my_script.py            # prints to stdout
+
+# 9. Manage local project dependencies (AX-043):
+archx add util@^1.2                                # resolve, vendor, write archx.lock, edit archx.toml
+archx build --offline                              # build using only archx.toml + archx.lock + vendor/
+
+# 10. Library outputs (AX-045; see section 16):
+archx mathlib.archx.lang --crate-type=staticlib -o libmathlib.a   # + mathlib.symbols.json
+archx mathlib.archx.lang --crate-type=cdylib -o libmathlib.so
+archx libroot.archx.lang --crate-type=lib -o libroot.axlib        # archive with .axi interfaces
+
+# 11. Cross-compilation and target triples (AX-046; see section 17):
+archx target list                                   # x86_64-linux, aarch64-linux, x86_64-windows, arm64-macos
+archx app.archx.lang --target=x86_64-windows -o app.exe
+archx app.archx.lang --target=arm64-macos --sysroot /path/to/sdk -o app-macos
+
+# 12. Project commands and profiles (AX-101; see "Projects" below):
+archx build --profile release                      # target/release/<bin>
+archx test                                         # discover + run tests under tests/
+archx run -- --flag value                          # build + run the project binary, forwarding args
+archx run --bin tool -- --flag value               # select a target in a multi-target project
+archx clean [--profile release]                    # remove target/ and .archx-obj/ only
 ```
+
+### Link-time optimization: `--lto=thin|full|off` (AX-035)
+
+By default (`--lto=off`) every module compiles to a finished object file and the linker is the only
+stage that sees more than one module — calls across modules stay real calls. With `--lto=thin` or
+`--lto=full` each module is emitted as LLVM *bitcode* instead, and the link runs the LTO pipeline
+over the whole program: cross-module inlining, then internalization of every symbol the entry
+point does not need exported (exported Archx symbols are emitted with `hidden` visibility in the
+IR for exactly this pass — clang's own `-fvisibility` never reaches IR input). `thin` partitions
+the cross-module work so it parallelises; `full` optimizes the merged module as one unit.
+
+```sh
+archx src/main.ax.lang --lto=thin -o app
+archx build --lto=full                       # the flag works for `archx build` too
+archx src/main.ax.lang --lto=full --emit-opt-ir   # also writes app.opt.ll — the post-LTO module
+```
+
+`--emit-opt-ir` writes the *post-LTO* optimized IR next to the binary (`app.opt.ll`), which is
+where cross-module inlining is visible — the same `.opt.ll` convention CI uses. It needs
+`ld.lld`'s `--lto-emit-llvm` switch, so it is a **Linux artifact**: on macOS (ld64) and Windows
+(lld-link ignores the switch) the driver fails with an explicit error rather than silently
+skipping the artifact, while the `--lto` build itself works on all three platforms. An LTO link
+needs a bitcode-aware linker: `lld` on Linux, LLVM's `lld-link` on Windows; the compiler installs
+nothing and says so if the link fails. LTO never changes observable behaviour — the test suite
+runs the same program through `off`/`thin`/`full` and asserts identical output.
 
 ### `archx migrate --to=native` (AX-019)
 
@@ -272,8 +323,10 @@ Points worth knowing:
 
 ### Checking a module against CPython (`archx check --against-python`)
 
-Because an Archx module is also a Python file — line 1 is the dialect directive, which Python reads as
-a comment — the compiler can answer the only question that really matters about a compat module:
+A compat module keeps **Pythonic syntax and readability** — and because line 1 is the dialect
+directive, which Python reads as a comment, CPython can run the same source too. That is what lets
+the compiler answer the only question that really matters about a compat module (Archx is not Python
+and does not aim to replace it; the CPython run is a *conformance gate*, nothing more):
 
 ```console
 $ archx check --against-python demo.archx.lang
@@ -304,9 +357,9 @@ Points worth knowing:
 
 * **Directories work.** `archx check --against-python tests/conformance` checks every probe; it is the
   same gate the test suite runs, available to users.
-* **Only stdout is judged.** The exit code and stderr are *reported but not compared*: a compat module
-  traps where CPython raises (that is the `runtime failure` row), and treating that as a failure would
-  make the gate useless for real programs.
+* **Only stdout is judged.** The exit code and stderr are *reported but not compared*; compat
+  modules that raise print a traceback on stderr and exit 1 while caught exceptions compare stdout
+  exactly (uncaught traceback fidelity is covered by `tests/exceptions.rs`).
 * **A file without a directive is compiled as `compat`**, and the report says so — the check never
   implies a module declared a contract it did not.
 * **Known gaps stay green.** A `# conformance: xfail <reason>` marker on line 2 (the same marker the
@@ -335,28 +388,242 @@ version = "0.1.0"                     # optional (default "0.0.0")
 dialect = "compat"                    # optional: every target must declare this dialect (E0102)
 opt = 2                               # optional: 0, 1, 2, 3 or "s" (default 2)
 targets = ["src/main.archx.lang"]     # optional: default discovers `src/` recursively, then the root
+                                      # (auto-discovery keeps sources with an entry; explicit entries are built as listed)
+libs = ["m", "helper"]                # optional: extra link libraries (`-l<name>`, AX-044)
+lib_dirs = ["lib"]                    # optional: linker search directories (`-L<dir>`, AX-045)
 
 [profile.release]                     # `archx build --profile release` -> target/release/
 opt = 3
 
-[dependencies]                        # recognised but deferred: entries are E0208 until the
-                                      # package-manager work order lands
+[dependencies]                        # semver requirements resolved by `archx add`
+util = "^1.2"
+fmt = "~0.4.0"
 ```
+
+Rules for dependencies (AX-043):
+
+* **`archx add <name>[@<requirement>]...`** resolves the full graph against the local registry
+  (`ARCHX_REGISTRY`, else `<project>/registry/`, else `~/.archx/registry/`), vendors every selected
+  package under `vendor/<name>/<version>/`, writes the deterministic `archx.lock` with a SHA-256
+  checksum per vendored tree, and records the root requirement in `archx.toml`. Requirements may be
+  `*`, exact (`1.2.3`), caret (`^1.2`), tilde (`~1.2.3`), or comma-separated comparators
+  (`>=1.0, <2.0`).
+* **Resolution picks the highest version satisfying every constraint** on a package, includes
+  transitive dependencies, and reports dedicated codes: `E0209` package not in the registry,
+  `E0210` invalid requirement or package name, `E0211` version conflict, `E0212` dependency cycle.
+* **`archx build` never consults the registry.** It verifies `archx.lock` against `archx.toml`
+  (`E0213` when the lockfile is missing, stale, or has extra/mismatching entries), checks every
+  vendored tree's checksum (`E0214` when edited or missing), and adds the vendored package roots to
+  module resolution after the importing file and project root. `--offline` makes that contract
+  explicit and builds from `archx.toml` + `archx.lock` + `vendor/` alone.
+* **Project sources shadow vendored packages**: an import is looked up next to the importer and in
+  the project root before the vendored roots.
 
 Rules worth knowing:
 
 * **Targets build in manifest order** (or sorted discovery order) and the build stops at the first
-  module that fails, so the error shown is always the first one.
+  module that fails, so the error shown is always the first one. When `[package] targets` is
+  omitted, auto-discovery considers every source under `src/` but keeps only candidates that
+  define an entry (`main` / top-level script), so library-only helper modules imported by
+  `src/main.archx.lang` are not built as broken standalone binaries; list `targets` explicitly to
+  build library-only files or force every listed target to be built.
 * **One target names the package** (`target/dev/hello`); several targets keep their source stems
   (`target/dev/main`, `target/dev/tool`).
-* **`-O` on the command line beats the profile, which beats `[package] opt`.** Profiles are named
-  (`dev` is the default); asking for one the manifest does not define is an error.
+* **Profiles.** Built-in profiles are `debug`, `release`, `hardened`, `pgo` and `bolt`; `dev` is
+  the legacy default and builds `-O2` without extra flags. Selecting a built-in produces
+  `target/<profile>/`; `[profile.<name>] opt = ...` (or `--profile <custom>`) still overrides a
+  profile's optimization level, and `-O` on the command line overrides everything. Unknown profile
+  names are `E0001` (only built-ins, `dev`, and `[profile.*]` tables in the manifest are accepted):
+
+  | Profile | Default flags (validated per target) |
+  |---|---|
+  | `debug` | `-O0 -g` (optimization off; debug line info requested) |
+  | `release` | `-O2` (the measured safe baseline; `-O3`/`--lto` stay explicit) |
+  | `hardened` | `-O2 -fstack-protector-strong`, `-fsanitize=undefined -fsanitize-trap=undefined` (trap mode, no runtime), plus target-appropriate `-fcf-protection=full` on x86, and Linux ELF `-fstack-clash-protection -fPIE` / `-pie -Wl,-z,relro,-z,now` |
+  | `pgo` | `-O2 -fprofile-instr-use=<profdata>`; requires `pgo/default.profdata` (or `ARCHX_PGO_PROFILE`) and fails clearly when absent |
+  | `bolt` | `-O2 -Wl,--emit-relocs` then `llvm-bolt`; Linux x86-64 ELF only, requires `llvm-bolt` (`ARCHX_BOLT`) and `pgo/bolt.fdata` (or `ARCHX_BOLT_PROFILE`) |
+
+  Hardened never enables fast-math, `-march=native`, or any bounds/overflow-check bypass; all
+  profile extra compile flags join the `.archx-obj` cache key so hardened/PGO/debug objects never
+  collide with default objects.
+* **`archx run`** without a positional argument builds and runs the project's selected target:
+  a single-target project uses its package binary; a multi-target project defaults to a unique
+  `main` target and otherwise requires `--bin <name>` (or `archx run <target|source>`). The program's
+  exit code is returned. `archx run <module>` (AX-067, by source path or dotted module name) and
+  `archx <file> --run` are unchanged; a `--` separator forwards all remaining arguments verbatim to
+  the program (`archx run --bin tool -- --flag value`). `--target` must be the host for `run`.
+* **`archx test [filter] [--profile <name>]`** discovers test programs deterministically: if
+  `<root>/tests/` exists, every Archx source below it (recursively, sorted) is a test; otherwise
+  `test.*`, `test_*`, and `*_test` sources at the root or under `src/` are discovered. Each test is
+  compiled as a normal Archx binary into `target/<profile>/tests/` (with `<root>` and `<root>/src`
+  added as module search roots so tests can import project modules) and run with `<root>` as its
+  working directory. Exit 0 passes; any compile failure or non-zero exit fails (the summary reports
+  every failure and `archx test` exits 1). An empty test set succeeds with `0 passed; 0 failed`.
+  A positional substring filters test paths.
+* **`archx clean [--profile <name>]`** removes only build artifacts: `target/` and `.archx-obj/`
+  object caches under the project root; `--profile` removes just `target/<profile>/`. It never
+  deletes sources, manifests, `archx.lock`, or vendored files, refuses to delete a non-directory
+  file at a build-artifact path, unlinks symlinks instead of following them, and skips symlinked
+  directories while searching for caches, so it cannot escape the project root.
+* **`-O` on the command line beats the profile, which beats `[package] opt`.** Built-in profile
+  defaults sit at the profile level (a manifest `[profile.<name>] opt` still overrides them); the
+  legacy default `dev` falls through to `[package] opt`, then `-O2`.
+* **`[package] libs`** lists extra link libraries (AX-044): each `name` is passed to clang as
+  `-l<name>` on every link step (single-file and module-graph/LTO). Entries must be non-empty and
+  contain no whitespace (`E0207`); the build fails at link time if a library cannot be found.
+* **`[package] lib_dirs`** lists linker search directories (AX-045), passed as `-L<dir>` before the
+  `-l` flags. Relative directories are resolved against the project root; an empty path is `E0207`.
 * **The manifest is a strict TOML subset**: bare keys, strings, integers, booleans, single-line
   arrays, `[table]` and `[table.name]` headers. Malformed syntax is `E0205` with a caret; an unknown
   key or table is `E0206`; a wrong value type is `E0207` — unknown keys are never silently ignored,
   so a typo cannot change your build.
 * **`[package] dialect` is a consistency pin**, not a default: every module still carries its own
   `# archx: dialect=…` directive, and a module that declares a different dialect fails the build.
+
+### Importing other modules (`import`, `from ... import`)
+
+A module can name another module at the top level, in Python's spelling:
+
+```python
+import util                 # binds `util`
+import pkg.tools as tools   # binds `tools`
+from util import answer     # binds `answer`, which `util` must define at its top level
+from pkg.tools import run as go
+```
+
+The resolver (AX-030) turns those declarations into a module graph before anything is compiled:
+
+* **Lookup is relative and deterministic.** `a.b` is searched next to the *importing* file first,
+  then in the root module's directory: `<dir>/a/b.archx.lang` (or the other source extensions),
+  then `<dir>/a/b/__init__.archx.lang` for a package. First match wins; nothing is searched on
+  `$PATH` or in system directories.
+* **Every module declares its own dialect.** A compat module may import a native one; under
+  `archx build` the manifest pin (`[package] dialect`) applies to every module in the graph.
+* **The graph must be acyclic.** A cycle is `E0508` and the diagnostic prints the whole chain
+  with the location of every hop. A module that cannot be found is `E0507`. A name bound twice
+  (two imports, or an import colliding with a local definition) is `E0505`, and
+  `from m import f` where `m` has no `f` at all is `E0504`.
+* **`from m import *` does not exist.** Every binding a module introduces must be nameable in
+  the source, so star imports are rejected at parse time.
+* Imports are **top-level only** — inside a function body they are `E0304`.
+
+#### Visibility: `pub` exports, private by default
+
+A module's interface is exactly the definitions it marks `pub`; everything else is private and
+cannot be imported (AX-031). `pub` attaches to the four top-level declaration heads, in either
+dialect:
+
+```python
+pub fn answer() -> int:     # exported function
+    return 42
+
+pub class Point:            # exported type (its methods ride with it)
+    x: int
+
+pub enum Color:             # exported enum
+    Red
+
+pub LIMIT: int = 100        # exported constant — must be a literal declared before any
+                            # statement and never rebound (its value is part of the interface)
+```
+
+`from util import hidden` where `hidden` exists but is not `pub` fails with `E0510` and points at
+the definition that is missing the modifier; a name that does not exist at all stays `E0504`.
+`pub def` is rejected — the exported spelling is `pub fn` in both dialects, because the module's
+dialect (not the keyword) decides the ABI. Everywhere outside these four heads, `pub` remains an
+ordinary identifier, so `pub = 3` still assigns a variable.
+
+Each function's ABI name is stable and module-qualified — `@archx_fn_4_util_6_answer` is
+`util.answer`, `@archx_fn_3_pkg_5_tools_3_run` is `pkg.tools.run` (every segment length-prefixed,
+so `a_b.c` and `a.b_c` can never collide). `pub` functions get external linkage and appear in the
+binary's symbol table (`nm` shows the mangled names); private functions keep `internal` linkage,
+are unreachable from other objects, and may be discarded by the linker.
+
+#### Interface files (`.axi`)
+
+`archx <file> --emit-interface` prints the module's interface: the dialect plus every `pub`
+signature and layout — generic templates as written (`pub fn ident[T](x: T) -> T`), struct fields
+in declaration order (that *is* the layout), enum variants, and constants with their literal
+values. Nothing else appears: a private helper, and above all a function **body**, are invisible.
+The file is stamped with a hash of its own contents (`# hash:`), so a build system compares hashes
+instead of timestamps:
+
+```console
+$ archx util.ax.lang --emit-interface
+# archx interface v1
+# hash: 8c2f…
+# module: util
+# dialect: compat, version=1
+pub fn answer() -> int
+pub LIMIT: int = 100
+```
+
+Editing `answer`'s body leaves the file byte-identical — a dependent module rebuilds only when the
+contract it compiles against actually changes (that is the acceptance property of AX-032).
+`archx build` writes one `<target>.axi` per target into `target/<profile>/` next to the binaries.
+Two deliberate v1 limits: a parameter default that is not a literal is marked
+`# default is a runtime expression`, and a module's own imports are not recorded — both become
+meaningful when consumers link against these files (AX-033/AX-034).
+
+**Status:** the graph resolves, links, and runs end to end (AX-033): every module compiles to
+its own object under `.archx-obj/` (keyed on the source hash, so editing one file recompiles only
+that module) and one link step joins them into the binary. A dependency's top-level statements
+are its initialization — the root's `main` runs them once, dependencies first, before its own
+body. Types and generic templates cross the boundary too (AX-034): the definition is grafted
+into the importing module — with its private dependencies, transitively — and specialized there,
+so `Box[int]` defined in one module and used in another has exactly one specialization (in the
+importer, the only module that uses it). A type named only inside an imported signature (a
+function returning `Point`) is grafted automatically. Two limits remain by design: a grafted
+body's names must be free in the importer — a collision is a precise E0511, never a silent
+rebind — and whole-module `import util` binds the namespace but `util.f()` calls wire up with
+AX-035 (`from util import f` is the fully supported form). Multi-binary projects work too:
+`archx build` compiles each manifest target.
+
+### Bundled standard library (`std.*`)
+
+Seven standard-library modules are embedded in the compiler binary (AX-037—AX-042), so they
+resolve from any project with no files to copy. Each is ordinary native-dialect Archx source:
+the system wrappers call compiler-emitted `__archx_*` intrinsics, while `std.string`,
+`std.collections`, and `std.json` are pure Archx source. They also answer to their
+Python-style bare names (`from math import sqrt`, `from time import monotonic_ns`,
+`from io import stdout`, `from json import loads`). A real on-disk file with the same name
+shadows the bundled one.
+
+| Module | Surface |
+|---|---|
+| `std.sys` | `argv`/`argc`/`prog`, `exit`/`abort`, `getenv`/`setenv`/`unsetenv`, `platform`, and a small flag/opt/positional command-line parser |
+| `std.fs` | `read_text`/`write_text`/`append_text`, handle-based `open_read`/`open_write`/`open_append`/`read`/`write`/`flush`/`close`, `exists`/`remove`, `cwd`/`list_dir`, path helpers, sentinel + `errno()`/`strerror()` error model |
+| `std.math` | libm functions (`sqrt`, `pow`, `sin`, … `fma`), constants `pi`/`e`/`tau`, `isnan`/`isinf`/`isfinite`, and correctly rounded `fsum` |
+| `std.time` | `monotonic_ns`/`time_ns` (i64 nanoseconds), `monotonic`/`time`/`perf_counter` (float seconds), `sleep`/`sleep_ms`/`sleep_ns`, and UTC `strftime(fmt, epoch_seconds)` |
+| `std.io` | standard stream handles `stdin()`/`stdout()`/`stderr()` (opaque `int` `FILE*`), `write`/`writeln`, `flush`, `set_buffer`, `read`, `read_all`, `read_line`/`read_line_from`, `eof` |
+| `std.collections` | `bisect_left`/`bisect_right`/`bisect_insort_left`/`bisect_insort_right`, value-returning heap helpers (`heappush`/`heappop`/`heapify`/`heappushpop`/`heapreplace`), `accumulate`/`pairwise`/`chain`/`repeat`/`islice`/`flatten`/`count_values`, and bounded `Deque(capacity)` |
+| `std.string` | native byte-string helpers: `is_ascii`/`is_blank`/`is_title`/`is_identifier`, `capitalize`/`title`/`swapcase`, padding (`ljust`/`rjust`/`center`), character-class strip, `count_sub`/`find_last`/`remove_prefix`/`remove_suffix`, `common_prefix`/`common_suffix`, `lines`/`words`/`truncate`/`char_freq` |
+| `std.json` | pure-Archx JSON: `loads(text) -> any` (JSON values map to `None`/`bool`/`int`/`float`/`str`/`list[any]`/`dict[str, any]`, insertion order preserved), `try_loads(text) -> (ok, value)`, `is_valid(text)`, `dumps(value)` (CPython `json.dumps` default spacing with ASCII escapes), `dumps_pretty(value, indent)` |
+
+`std.io` streams are binary-safe on every OS (Windows switches each stream to binary mode and
+talks to the UCRT streams through `__acrt_iob_func`), so a 1 MiB piped payload containing NUL,
+CR, LF, 0x1A and high bytes round-trips byte-identically. `print` also accepts a stream handle:
+
+```python
+# archx: dialect=native, version=1
+from std.io import stdout, stderr
+from std.time import monotonic_ns, sleep_ms
+
+fn main() -> int:
+    let t0 = monotonic_ns()
+    sleep_ms(5)
+    print("elapsed_ns =", monotonic_ns() - t0, file=stderr())
+    print("hello", "world", sep="-", end="!\n", file=stdout())
+    return 0
+```
+
+`print(file=...)` accepts any handle — `std.io.stdout()`/`stderr()` or a handle opened with
+`std.fs.open_write`/`open_append` — and renders values through the same dialect-aware formatter
+as f-strings and `str()` (including `sep=` and `end=`). The normal `print(...)` path is
+unchanged when `file` is omitted. Stream functions use the same sentinel contract as `std.fs`
+(`-1` / `false` / `""` on failure or EOF; `0` is never a valid handle). `std.time.strftime`
+formats UTC and returns `""` when the format is empty, unrepresentable, or longer than the
+256-byte result buffer.
 
 ---
 
@@ -459,7 +726,7 @@ disagree. What the formatter prints depends only on the module's dialect:
 | `True` / `False` | `True` / `False` | `true` / `false` |
 | `str` inside a container | repr-quoted: `['a', 'b']` | raw: `[a, b]` |
 | `str` on its own | as-is (no quotes) | as-is (no quotes) |
-| Unicode | code points, byte-identical to CPython | code points |
+| Unicode | code points, byte-identical to CPython | UTF-8 bytes |
 
 ```python
 xs = ['a', 'b']
@@ -478,7 +745,7 @@ against CPython.
 
 ### Arithmetic & comparisons
 - `+`, `-`, `*`: checked 64-bit `int` or IEEE-754 `float` (plus `str + str`, `list + list`, `str * int`, `[val] * n`).
-- `/`: `float / float` IEEE-754 division (`int / int` truncating division preserved for `v0.1–v0.5` compatibility; use `float(a) / float(b)` for float ratio).
+- `/`: IEEE-754 true division (`int / int` and `float / float` both produce `float`: `7 / 2 == 3.5` in both dialects).
 - `//` and `//=`: **Python floor division** rounding toward $-\infty$ (`-7 // 2 == -4`, `-7.0 // 2.0 == -4.0`).
 - `**`: **Exponentiation** (`2 ** 10 == 1024`, `2.0 ** 3.5`; negative integer exponents panic cleanly directing you to `float`).
 - `%`: Overflow- and zero-safe remainder.
@@ -821,9 +1088,9 @@ Keyless element types are `int`, `float`, `bool`, `str`, and **tuples of compara
 `reverse=True` reversing that order). Strings compare through an SSO-aware three-way compare, so
 short strings cost no heap traffic. Any other element type needs a `key=` that returns one of those.
 
-> **Printing note.** Archx has no `repr` layer: `print` on a container renders `str` elements
-> unquoted (`[a, apple]`) whereas CPython prints `['a', 'apple']`. Iterate and quote explicitly if
-> you need byte-identical output. Everything else — ordering, `zip` contents, `sorted` results —
+> **Printing note.** Native `print` on a container renders `str` elements unquoted (`[a, apple]`);
+> compat renders repr-quoted elements (`['a', 'apple']`) like CPython. Use `compat` or quote
+> explicitly if you need byte-identical CPython output. Everything else — ordering, `zip`, `sorted` —
 > matches CPython exactly.
 
 See [`examples/comprehensions_and_sorting.archx.lang`](../examples/comprehensions_and_sorting.archx.lang)
@@ -890,3 +1157,285 @@ print(list(filter(lambda x: x % 2 == 1, nums)))  # [1, 3, 5]
 print(sum(map(sq, nums)))                   # named function, same inlining
 print(list(map(str, nums)))                 # ['1', ...] (printed unquoted)
 ```
+
+---
+
+## 15. C FFI: `extern "C"` declarations (AX-044)
+
+Native-dialect modules can call C functions through bodyless `extern "C"` declarations. Every
+declaration needs an `@archx.unsafe("reason")` proof marker, and `extern "C"` is native-only: a
+`compat` module trying to declare or call one is rejected with `E0802`.
+
+```python
+# archx: dialect=native, version=1
+@archx.unsafe("puts takes a NUL-terminated string from the C runtime")
+extern "C" fn puts(s: cstr @borrowed) -> i32
+
+class Point:
+    x: int
+    y: int
+
+@archx.unsafe("the C helper takes Point by value as two int64_t fields")
+extern "C" fn point_norm(p: Point) -> i32
+
+fn main():
+    puts("hello from C")
+    print(point_norm(Point(3, 4)))   # 25
+```
+
+The C ABI mapping at the boundary:
+
+* **`int` / `i32`** map to C `int` (32-bit): arguments truncate `i64 -> i32`, and returns
+  sign-extend back to Archx `int`.
+* **`float`** maps to C `double` (integer arguments widen with `sitofp`); **`bool`** maps to C
+  `_Bool` (`i1 zeroext`).
+* **`cstr`** is a NUL-terminated C string (`char *`). An Archx `str` argument is copied into a
+  temporary heap buffer at the call: by default (`@borrowed`) the buffer is freed after the call;
+  with `@owned` ownership is transferred to the C function (which must free it). Use
+  `str(cstr_value)` to copy a C-returned string into an owned Archx `str`; a null pointer panics
+  cleanly (exit 101).
+* **`ptr`** is an opaque raw pointer: store it, pass it back to C and compare with `==`, but never
+  dereference or print it (`print` of `ptr`/`cstr` is rejected with `E0402`).
+* **Structs** (`class`/`struct`) with only `int` fields cross by value against a C struct of
+  `int64_t` fields. The compiler reproduces clang's target ABI lowering (x86-64 SysV, Windows x64,
+  AArch64; other host architectures reject struct-by-value FFI with `E0301`), including indirect
+  pointer/`byval` arguments and register or `sret` returns. Structs with any other field type,
+  enums, lists, dicts, optionals, tuples and `str` are rejected with `E0301`.
+
+Diagnostics: a missing or empty `@archx.unsafe` proof is `E0803`; an unsupported ABI string,
+unrepresentable type, parameter default or type parameter is `E0301`; a duplicate declaration name
+is `E0505`. `extern "C"` declarations are type-checked like ordinary Archx functions at their call
+sites, and their `@archx.unsafe` proof is recorded as `extern_c` in `<output>.opt-outs.json`.
+
+Link extra C libraries through the manifest (`libs = ["m", "helper"]` in `[package]`, passed to
+every link step as `-l<name>`; `lib_dirs = ["lib"]` adds `-L<dir>` search paths relative to the
+project root). The linker command runs through `clang`, so the library must be in a search path or
+reachable through `lib_dirs`.
+
+---
+
+## 16. Library crate types: `--crate-type`, symbol map and `.axlib` (AX-045)
+
+By default a module compiles to an executable with a C `main` (`--crate-type=bin`). The other
+crate types produce linkable libraries; none of them requires `main`, and a library crate rejects
+top-level script statements or a `main` function with `E0304`:
+
+| `--crate-type` | default artifact | contents |
+|---|---|---|
+| `bin` | `<stem>` / `<stem>.exe` | executable entry point |
+| `lib` | `lib<stem>.axlib` | ar archive: each module's `.o`, its `.axi` interface, `manifest.json`, `symbols.json` |
+| `staticlib` | `lib<stem>.a` (Windows `<stem>.lib`) | ar archive of every graph object, linkable from C |
+| `cdylib` | `lib<stem>.so` (macOS `.dylib`, Windows `.dll`) | shared library loadable with `dlopen`/`LoadLibrary` |
+
+* **Exported symbol map.** Every library artifact gets a deterministic `<stem>.symbols.json` next
+  to it listing every non-generic root `pub fn`: its `archx_symbol` (the mangled internal name) and,
+  when its signature is representable in the C ABI, `"abi": "C"` plus a `c_symbol`. C-ABI-safe
+  functions (same boundary types as §15: `int`, `float`, `bool`, `ptr`, `cstr`, and flat `int`-field
+  structs) receive a default-convention wrapper named `archx_export_<module>_<name>` that converts
+  values exactly like the `extern "C"` boundary in reverse (`int` ↔ C `i32`, `float` ↔ `double`,
+  `bool` ↔ `i1 zeroext`, plus target-specific struct register/`sret` coercion). Functions taking
+  `str`, lists, dicts, enums, optionals, tuples or generic parameters stay Archx-only and appear with
+  `"abi": "archx"`, `"c_symbol": null` and a `reason`.
+* **C link example.** With a source `mathlib.archx.lang` exporting `pub fn add(a: int, b: int) -> int`:
+
+  ```sh
+  archx mathlib.archx.lang --crate-type=staticlib -o libmathlib.a
+  # symbol map: libmathlib.symbols.json -> archx_export_mathlib_add
+
+  cat > main.c <<'EOF'
+  #include <stdio.h>
+  extern int archx_export_mathlib_add(int, int);
+  int main(void) { printf("%d\n", archx_export_mathlib_add(20, 22)); return 0; }
+  EOF
+  clang main.c libmathlib.a -o c_app && ./c_app   # prints 42
+  ```
+
+  Structs cross by value as C structs whose fields are `int64_t` (matching Archx `int` fields), with
+  the same per-target ABI support as §15. `cdylib` links with an ELF version script or macOS
+  exported-symbol list so only the wrapper symbols are exported; on Windows the wrappers carry
+  `dllexport`. C libraries are linked into Archx programs through `extern "C"` declarations plus
+  manifest `libs`/`lib_dirs` (see §15 and the manifest rules above).
+* **`.axlib` archive.** `--crate-type=lib` writes an ar archive whose members are one `<id>.o` per
+  module in the graph (root and imports), one `<id>.axi` interface per module (the same format as
+  `--emit-interface`, containing every `pub` signature/layout and a content hash), a deterministic
+  `manifest.json` mapping module names to object/interface members, and `symbols.json`. The archive
+  is staged with the platform `ar` (`ARCHX_AR`, `llvm-ar`, or `ar`; deterministic `rcsD` with a
+  plain `rcs` fallback); if no tool is found the driver reports `E0007` with the `ARCHX_AR` hint.
+* **Mode restrictions.** LTO (`--lto`) and `--run` require `--crate-type=bin`; `--emit-ir` works for
+  library types and prints the root module with wrapper definitions but without a C `main`.
+  `--crate-type=lib|staticlib|cdylib` works on the module-graph path too, archiving/linking the
+  root and every imported module.
+
+---
+
+## 17. Cross-compilation and target triples (AX-046)
+
+`--target <name>` (or `--target=<name>`) selects the architecture/OS the emitted IR, runtime
+helpers, C-ABI wrappers and clang driver are built for. Without it, the target is the host.
+`archx target list` prints the supported set and marks the host:
+
+| `--target` | clang triple | default artifact suffix |
+|---|---|---|
+| `x86_64-linux` | `x86_64-linux-gnu` | ELF (`lib*.so`, no executable suffix) |
+| `aarch64-linux` | `aarch64-linux-gnu` | ELF (`lib*.so`, no executable suffix) |
+| `x86_64-windows` | `x86_64-w64-windows-gnu` | PE/COFF (`.exe`, `.dll`, `.lib`) |
+| `arm64-macos` | `aarch64-macos` | Mach-O (`.dylib`, no executable suffix) |
+
+Common full triples (`x86_64-unknown-linux-gnu`, `aarch64-apple-darwin`, `x86_64-pc-windows-msvc`,
+...) are accepted as aliases.
+
+* **Target-selected runtime IR.** The compiler emits platform code for `std.sys` (`setenv`/
+  `unsetenv` vs `_putenv_s`/`_putenv`; `platform()` reports the target's OS), `std.fs` (errno cell
+  `__errno_location` / `__error` / `_errno`, `getcwd`/`_getcwd`, `opendir` listing and the
+  Linux/macOS `d_name` offset, Windows list_dir stub), `std.io` (POSIX `stdin`/`stdout`/`stderr`
+  globals vs `__acrt_iob_func` + `_setmode(_O_BINARY)`), and `std.time` (POSIX `clock_gettime` with
+  `CLOCK_MONOTONIC` 1 on Linux / 6 on macOS vs Windows `QueryPerformanceCounter`/`GetSystemTimeAsFileTime`).
+  The C-ABI struct lowering in section 15/16 also follows `--target` (`i64` registers / `{i64,i64}`
+  on x86-64 SysV, pointer/`sret` on Windows x64, `[N x i64]` on AArch64) instead of the host.
+* **Cross-compilation driver.** For a non-host target the driver passes `--target=<triple>` to
+  clang for object compilation, LTO bitcode, static/shared linking and executable linking. Clang
+  must have that target backend plus target libraries/CRT (or a cross/zig driver on `ARCHX_CC`).
+  `--sysroot <dir>` / `--sysroot=<dir>` is forwarded as `--sysroot=<dir>` to every clang
+  invocation. Using `zig cc` as `ARCHX_CC` (via a tiny wrapper executable) is the portable way to
+  cross-compile all four targets on a single host; CI does this in the `cross-targets` job and
+  verifies ELF machine type, Windows PE/AMD64 headers and arm64 Mach-O magic before running the
+  host target binary.
+* **Artifacts and caches.** Default executable/library names and extensions use the selected
+  target (`app.exe`, `libfoo.so`/`.dylib`, `foo.lib`/`libfoo.a`), `dllexport` wrappers are emitted
+  for Windows `cdylib` targets regardless of host, and cross-target objects are cached under a
+  target-qualified cache directory key (`O2-x86_64-windows`, ...) so a cross object can never be
+  reused as a host object.
+* **CLI forms.** `--target` and `--sysroot` are accepted by the single-file compiler and
+  `archx build`; `archx target list` prints the four canonical spellings, clang triples, host
+  marker and sysroot note. Unknown targets are `E0001`, missing values `E0002`.
+
+## 18. Native `Result[T, E]` and `?` (AX-048)
+
+Native modules have a built-in unboxed `Result[T, E]` type plus postfix `?` error propagation:
+
+```python
+from std.fs import exists, read_text, errno
+
+enum IoError:
+    NotFound
+    Other(int)
+
+fn read_checked(path: str) -> Result[str, IoError]:
+    if not exists(path):
+        return Err(IoError.NotFound)
+    let body = read_text(path)
+    let e = errno()
+    if e != 0:
+        return Err(IoError.Other(e))
+    return Ok(body)
+
+fn first_len(path: str) -> Result[int, IoError]:
+    let body = read_checked(path)?
+    return Ok(len(body))
+
+fn main():
+    match first_len("missing.txt"):
+        case Ok(n):
+            print("ok", n)
+        case Err(IoError.NotFound):
+            print("missing: recovered")
+        case Err(_):
+            print("other error")
+```
+
+* Layout: `%ArchxResult_R_<ok>_<err> = type { i1, [N x i64] }` with `N = max(words(ok), words(err))`,
+  tag `true` = `Ok`, `false` = `Err`, payload at offset 8. `Result[int, int]` is 16 bytes with no
+  allocation. Only the active arm is dropped or cloned, via generated per-type `nounwind` helpers.
+* Constructors: `Ok(v)`, `Err(e)`, `Result.Ok(v)`, `Result.Err(e)`, and explicit
+  `Ok[T, E](v)` / `Err[T, E](e)`. The expected type supplies `T` and `E`; there is no implicit
+  `T -> Ok(T)` conversion and no default error type (`E0404` asks for an annotation).
+* `?` requires the enclosing function to return `Result[_, E]` with the same error type (`E0402`
+  otherwise). On error it runs normal scope/temporary/region cleanup and returns normally; it
+  never uses `invoke`, landing pads, exception tables, or unwinding.
+* `match` supports both `case Ok(v):` / `Err(e):` and `case Result.Ok(v):` / `Result.Err(e):`;
+  exhaustiveness requires both arms with a binding/wildcard payload (`E0703` otherwise).
+* Restrictions: `Result` cannot be printed/formatted, compared with `==`, boxed into `any`, used
+  as a dict/set key, or passed across C ABI boundaries; match on it instead. `Result[T, E]` and
+  `?` are native-only (`E0802` in compat).
+* Tests: `tests/result.rs` covers file-not-found recovery via `std.fs`, owned string/list
+  payloads across `?` and borrowed variables, generic `Result[T, str]` functions, region error
+  payload promotion, compact-layout/no-unwind IR assertions, diagnostics, and an ASan/LSan stress
+  run when the host clang provides the sanitizer runtime.
+
+---
+
+## 19. Compat exceptions (AX-047)
+
+`compat` modules support Python-style exception handling:
+
+```python
+# archx: dialect=compat, version=1
+try:
+    x = int("not-a-number")
+except ValueError as e:
+    print("bad input:", e)
+except (TypeError, LookupError) as e:
+    print("other:", e)
+else:
+    print("parsed", x)
+finally:
+    print("done")
+```
+
+* **Syntax:** `try:` with one or more `except` clauses, optional `else:` (runs only after a
+  normal try body), optional `finally:`; `except T:` / `except (T1, T2):` / bare `except:`;
+  `except T as e:` binds the exception inside the handler only; `raise` (re-raise pending/active),
+  `raise ValueError("message")` (or another built-in class constructor), and `raise e`.
+  Native modules reject this syntax with `E0801`; compat rejects `Result[T, E]`/`?` with `E0802`.
+* **Hierarchy:** built-ins are `BaseException` ? `Exception` ? `ArithmeticError`
+  (`ZeroDivisionError`, `OverflowError`, `FloatingPointError`), `LookupError` (`IndexError`,
+  `KeyError`), `ValueError`, `TypeError`, `AssertionError`, `RuntimeError`, `MemoryError`,
+  `NameError` (`UnboundLocalError`), `OSError`, `ImportError`, `StopIteration`; direct
+  `BaseException` subclasses are `SystemExit`, `KeyboardInterrupt`, `GeneratorExit`. `except T`
+  also catches subclasses (e.g. `except LookupError` catches `KeyError`/`IndexError`); bare
+  `except:` catches everything. `BaseException()`/`Exception()` etc. are built-in constructors
+  taking zero or one message argument; `KeyError("k")` formats its message with Python-style
+  quotes.
+* **`finally`:** runs once on normal completion, after a matching handler, on `return`,
+  `break`, `continue`, and uncaught exceptions. A `return`/`raise`/`break`/`continue` inside
+  `finally` overrides the pending transfer and drops abandoned owned values/exceptions.
+* **Runtime failures become exceptions in compat:** division/modulo by zero (int and float) ?
+  `ZeroDivisionError: division by zero`; list/string/tuple index and empty `pop()` ?
+  `IndexError`; missing dict key (`d[k]`, `d.pop(k)`, `del d[k]`) and `set.remove` ? `KeyError`
+  with the key's repr; `list.remove(x)` missing ? `ValueError`; `int(s)`/`float(s)` parse,
+  `chr` range, `ord` length, range/slice zero step, empty `split` separator ?
+  `ValueError`/`TypeError`; `assert` ? `AssertionError`; raising a non-exception ? `TypeError`.
+  Native modules keep their exit-101 `archx runtime panic:` traps.
+* **Implementation and safety:** no LLVM `invoke`/`landingpad`/personality/`uwtable` and no
+  `setjmp`/`longjmp`. A shared pending-exception pointer and active-exception pointer carry
+  exceptions across calls; every fallible call/failure site branches through the same explicit
+  RAII drops, region exits and `finally` completion records as normal exits. Exception objects
+  are reference-counted process-heap `%ArchxExc` values (message + traceback frame list), never
+  region-allocated; diverging regions cannot free an in-flight exception. Uncaught exceptions in
+  `main` write a `Traceback (most recent call last):` with `File "...", line N, in func` frames
+  to stderr and exit 1. C-ABI/library wrappers and native callers of compat code are not yet
+  exception-aware, and `raise ... from`, exception chaining, user-defined exception subclasses
+  (AX-052), and source excerpt/caret traceback lines are not implemented yet.
+* **Tests:** `tests/exceptions.rs` runs 12 differential programs against CPython, checks uncaught
+  traceback frames/exit status, asserts IR contains no LLVM EH/`setjmp`, covers coded parser
+  diagnostics and native trap regression, and runs an ASan/LSan unwind stress program when the
+  host clang ships an ASan runtime. Conformance probes `082`?`087` now pass.
+
+---
+
+## 20. New in v0.9.3: functions, I/O errors, entry points, numeric semantics
+
+* **First-class functions and `Fn[...]` (AX-049):** functions and lambdas can be assigned, passed, returned and called indirectly (`f = sq; f(4)`, `apply(lambda x: x+1, 4)`, `map`/`filter` with function values, `sorted(key=...)`). Native code can annotate `Fn[[int, str], bool]`, `Fn[(int, str), bool]`, `Fn[int, int]` shorthand, or `Fn[[], None]`. Captures are copied into a refcounted closure environment with deterministic destruction; see `docs/AX049_FN_VALUES.md` for the ABI/ownership and safety/speed comparison. Full nested `def`/shared mutable cells are still pending AX-050.
+* **Portable `IoError` and `Result`-returning I/O (AX-064):** `std.fs` now exports `IoError`, `error_from_errno`, `last_error`, and native `try_*` wrappers returning `Result[T, IoError]` for all fallible file/directory operations; `std.io` reuses the same `IoError`/mapping and adds `try_*` stream APIs with EOF/error distinction. Existing sentinel APIs remain available for backward compatibility. Example:
+
+  ```python
+  from std.fs import read_text_try, IoError
+  match read_text_try("missing.txt"):
+      case Ok(text): print(text)
+      case Err(IoError.NotFound): print("missing")
+      case Err(e): print("io error", e)
+  ```
+
+  See `docs/IO_ERRORS.md` for the full mapping and target tables.
+* **Multi-file entry points and `__name__` (AX-067):** `__name__` is constant per module: `"__main__"` only for the root bin entry, canonical dotted module name for imports, and the module's own name for library roots. Imported modules skip `if __name__ == "__main__":` blocks (guards are folded away and guard-only dependencies emit no init call); top-level statements outside guards run once in dependency order. `archx run <module>` runs a source path or dotted/plain module name; see `docs/AX067_ENTRY_POINT.md`.
+* **Numeric semantics spec and tests (AX-069):** `docs/SPEC.md` documents division, modulo, `**`, `int()`/`float()`, NaN/Inf, `-0.0`, overflow, rounding and formatting per dialect, with 60+ differential CPython edge cases in `tests/numeric_semantics.rs` and conformance probe 121. Compat matches CPython on exact `round`, large `int/int` division, comparisons, float `//`/`%`/`**` and shortest-round-trip formatting; fast-math is never used. Native differences and remaining boundaries are listed in `docs/SPEC.md`.

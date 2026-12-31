@@ -233,8 +233,8 @@ def main() -> int:
     if not REPORT.is_file():
         print(f"missing benchmark report: {REPORT.relative_to(ROOT)}", file=sys.stderr)
         return 2
-    current = README.read_text()
-    expected = regenerate(current, parse_report(REPORT.read_text()))
+    current = README.read_text(encoding="utf-8")
+    expected = regenerate(current, parse_report(REPORT.read_text(encoding="utf-8")))
 
     if args.check:
         if current == expected:
@@ -247,7 +247,7 @@ def main() -> int:
         return 1
 
     if current != expected:
-        README.write_text(expected)
+        README.write_text(expected, encoding="utf-8")
         print("README benchmarks regenerated from ci/out/benchmarks.txt")
     else:
         print("README benchmarks already up to date")

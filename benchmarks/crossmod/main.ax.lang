@@ -1,0 +1,8 @@
+# archx: dialect=native, version=1
+import util
+
+def main():
+    total: int = 0
+    for i in range(0, 50000000):
+        total += util.score(i)
+    print(total)

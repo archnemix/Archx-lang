@@ -84,6 +84,41 @@ Every `str` value is a 16-byte two-register pair (`16 B` vs Rust `String`'s `24 
 - **Stack-Inline `T | None` (`{ i1, T }`) + Flow-Sensitive Narrowing**: `int | None` lowers to `{ i1, i64 }` in registers with zero heap boxing; `if hit is not None:` and `hit + 1 if hit is not None else -1` extract `hit` once into a plain `i64` register across the guarded branch.
 - **Stack Algebraic `enum`s (`%ArchxEnum_Name = type { i64, [W x i64] }`) + Exhaustive `match`**: Sum types store an `i64` discriminant plus `W` inline 8-byte words (`[2 x i64]` for `Event`), and compiler-verified exhaustive `match` lowers to branch-eliminated tag comparisons (`unreachable` fallthrough) so LLVM turns variant dispatch into tight jump tables or `select` chains (`16 ms` in `full_tour_speed` vs `19 ms` `rustc -O` and `464 ms` `Python 3`).
 
+### 7. Instrumented IR-Level PGO Pipeline (`--pgo=generate|use`, AX-090)
+
+Archx feeds textual LLVM IR to clang, so the only instrumentation that actually instruments the
+program is LLVM's **IR-level PGO** (`-fprofile-generate=<dir>` / `-fprofile-use=<profdata>`);
+Clang's frontend `-fprofile-instr-generate` is a no-op on `.ll` input (verified: no counters, no
+raw profile) and was rejected. The pipeline is:
+
+1. `archx build --pgo=generate` (or `archx <file> --pgo=generate`) compiles an instrumented binary
+   whose training run writes raw profiles to a **per-benchmark** directory
+   `pgo/<stem>/default_<module-hash>.profraw` (or `ARCHX_PGO_DIR=<dir>/<stem>/`). The generate
+   build clears stale `.profraw` files and writes a freshness manifest next to the expected
+   `default.profdata` recording each module's deterministic IR hash. On clang >= 22 it also passes
+   `-mllvm -enable-name-compression=false` so raw format v10 names are not zlib-compressed (readable
+   by any `llvm-profdata` build).
+2. Run the instrumented binary once as the training workload.
+3. `llvm-profdata merge -o pgo/<stem>/default.profdata pgo/<stem>/*.profraw`.
+4. `archx build --pgo=use` (or `--pgo=use` single-file / built-in `--profile pgo`) compiles with
+   `-fprofile-use=<abs profdata> -mllvm -pgo-warn-missing-function`. Missing, empty, or corrupt
+   profiles fail with `E0003`/`E0007` and an exact merge hint (including `llvm-profdata` lookup);
+   a stale profile whose IR no longer matches the generate-time manifest is rejected before clang
+   runs. The merged profile's content hash is part of the `.archx-obj` cache key, so re-merging a
+   changed profile at the same path never reuses stale objects; non-PGO builds keep their old cache
+   layout.
+
+`benchmarks/run.sh` runs the full generate → training → merge → use loop for `full_tour_speed` and
+`full_tour_pythonic`, verifies training and final stdout byte-for-byte, stores the merged profile
++ manifest per benchmark in `ci/out/profiles/<benchmark>/`, and records an interleaved A/B table in
+`ci/out/pgo-ab.txt`; CI requires both profiles to exist and commits them with `ci/out/**`.
+Locally measured byte-identical output is verified and profiles show real coverage (15 functions /
+611 blocks on `full_tour_speed`), but wall-clock measurements in the loaded sandbox were noisy:
+best-of-80 `full_tour_speed` deltas ranged +2.9% to +7.2% (medians +1.6% to +3.8%) and
+`full_tour_pythonic` was roughly flat in the same session; a stable ≥5% gain could not be verified
+locally, so CI's `ci/out/pgo-ab.txt` is the authoritative per-run measurement. Design comparison,
+eliminated alternatives, tooling probes, and limits live in `docs/AX090_PGO.md`.
+
 ## Measured 6-Suite CI Results (`ci/out/benchmarks.txt`)
 
 Measured with `benchmarks/run.sh` (`Python 3.11.2`, `clang -O2 -ffp-contract=off`, `rustc -O`, `archx v0.9.0 -O2`, identical stdout verified via `cmp`); see `ci/out/benchmarks.txt`:
@@ -122,6 +157,12 @@ Across **Suites 3, 4, and 5**, **Archx beats Python 3 by `6.0×`–`69.8×` AND 
     the statically-typed native edition — the residual is the loop-carried tag checks, which is
     the price of keeping values dynamically typed. A seeded differential fuzz against CPython
     (~2,500 pairs across every specialized op, homogeneous and deopt mixes) finds no mismatch.
+11. **Instrumented PGO pipeline (AX-090)** — done: `--pgo=generate` → training run →
+    `llvm-profdata merge` → `--pgo=use`, per-benchmark profiles under `pgo/<stem>/` (or
+    `ARCHX_PGO_DIR`), IR-hash freshness manifest rejecting stale profiles, content-hashed object
+    cache, `benchmarks/run.sh` A/B integration, and CI recording of `ci/out/profiles/**` +
+    `ci/out/pgo-ab.txt` (see `docs/AX090_PGO.md`; local ≥5% acceptance not verified under sandbox
+    noise).
 
 ## Pricing an expression: `archx explain-perf` (AX-018)
 

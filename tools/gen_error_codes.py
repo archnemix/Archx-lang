@@ -41,7 +41,7 @@ The codes are grouped by area, and the grouping is part of the contract:
 | `E02xx` | lexing; the project manifest (E0205+) |
 | `E03xx` | parsing |
 | `E04xx` | types and calls |
-| `E05xx` | names |
+| `E05xx` | names and module imports |
 | `E06xx` | collections |
 | `E07xx` | control flow |
 | `E08xx` | dialect-specific constructs |
@@ -105,7 +105,7 @@ def main() -> int:
     args = parser.parse_args()
 
     expected = render()
-    current = DOC.read_text() if DOC.is_file() else ""
+    current = DOC.read_text(encoding="utf-8") if DOC.is_file() else ""
 
     if args.check:
         if current == expected:
@@ -115,7 +115,7 @@ def main() -> int:
         return 1
 
     if current != expected:
-        DOC.write_text(expected)
+        DOC.write_text(expected, encoding="utf-8", newline="\n")
         print("docs/ERROR_CODES.md regenerated")
     else:
         print("docs/ERROR_CODES.md already up to date")

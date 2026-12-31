@@ -2,7 +2,7 @@
 
 # `src/codegen/` — LLVM IR Code Generator
 
-Lowers `ast::Program` into textual LLVM IR tailored for `clang -O2`, split into 18 single-responsibility submodules:
+Lowers `ast::Program` into textual LLVM IR tailored for `clang -O2`, split into focused single-responsibility submodules:
 
 - `mod.rs` — `lower(&Program)` entry point, `enum`/`struct`/method layout & receiver resolution (`__init__` constructors), untyped parameter/return defaulting (`Type::Any`), `Codegen` state, function frames, and IR formatting helpers.
 - `analysis.rs` — Pure AST static analyses: **Smart Two-Tier Adaptive Type Engine** (`analyze_adaptive_types` specializing `{}`/`[]`/`set()`/`dict()`/typed variables/enums to zero-tag static types and promoting heterogeneous containers & rebound variables to `%ArchxAny`), SoA escape checking, monotonic `while` stride verification, and constant folding.
@@ -14,11 +14,14 @@ Lowers `ast::Program` into textual LLVM IR tailored for `clang -O2`, split into 
 - `loops.rs` — `while`, `for i in range(...)` / `a..b` (positive, negative, and dynamic steps), `for x in arr`, `for a, b in pairs`, `for ch in s`, `for k in d`, `for k, v in d.items()` (dense `0..len` plane scan), `for x in set`, `for x in any_val`, and zero-allocation `for idx, x in enumerate(xs, start)`.
 - `expr.rs` — Literals (`int`, `float`, `bool`, `None`, `str`, `[...]`, `(a, b)`, `{k: v}`, `{a, b}`), indexing & slicing, fields & `Enum.Variant`, checked `i64` & IEEE-754 `f64` math (`//`, `**`), `is` / `is not`, inline `a if c else b` (with `T | None` narrowing), `in` / `not in`, `[v] * n`, `s * n`, `list + list`, and 16B SSO strings.
 - `calls.rs` — User `fastcc` calls (with automatic `%ArchxAny` & `T | None` boundary coercions), `__init__` & positional/keyword constructors, `dict()`/`set()`/`list()`/`tuple()`/`type()`, conversions (`int`, `float`, `str`, `bool`), and LEGB soft built-ins (`abs`, `min`, `max`, `sum`, `sqrt`, `ord`, `chr`, `len`, `push`, `pop`).
-- `io.rs` — Pythonic `print(*args, sep=..., end=...)` (supporting tuples, `T | None`, `enum`, `dict`, `set`, `list`, `any`, `class`, `None`), `input([prompt])`, `str(x)` formatting, and `f"..."` string interpolation.
+- `io.rs` — Pythonic `print(*args, sep=..., end=..., file=handle)` (supporting tuples, `T | None`, `enum`, `dict`, `set`, `list`, `any`, `class`, `None`; `file=` routes through the shared formatter and a module-local stream helper), `input([prompt])`, `str(x)` formatting, and `f"..."` string interpolation.
 - `methods.rs` — `class`/`struct` method lowering, in-place borrowed mutation on nested `dict[K, any]` elements (`d[k].append(...)`), `dict`/`set`/`list`/`any` methods, and SSO-aware string methods.
 - `ownership.rs` — Statement-temporary claiming/flushing, recursive RAII drops, deep value cloning (`str`, `list`, `dict`, `set`, `any`, `struct`, `tuple`, `optional`, `enum`), and `region:` return heap promotion.
 - `memory.rs` — Checked `align 16` heap helpers (`2^47` size cap), element fill/load/store helpers (`double` zero-page `calloc`), and bounds-check elision analyses.
 - `runtime.rs` — Core on-demand LLVM IR runtime helpers (`@archx_region_*`, `@archx_str_*`, panic handlers) and `libc`/intrinsic declarations.
 - `runtime_py.rs` — On-demand Pythonic LLVM IR runtime helpers (`@archx_input`, `@archx_fmt_float_buf`, `@archx_int_from_str`, `@archx_float_from_str`, `@archx_str_from_slice`, string methods, and assertion/step/exponent panics).
 - `runtime_hash_any.rs` — On-demand Planar `<16 x i8>` SIMD SwissTable runtime (`@archx_dict_new`, `@archx_dict_grow`, single-probe `@archx_dict_find_h_*` / `@archx_dict_upsert_*`, inline Prefix-SSO `@archx_hash_str`), `@archx_slice_bounds`, `@archx_str_slice`, and `%ArchxAny` dynamic runtime helpers.
+- `runtime_sys.rs`, `runtime_fs.rs`, `runtime_math.rs` — Module-gated stdlib runtimes (`std.sys` process/argv/env, `std.fs` file/handle I/O, `std.math` libm passthroughs and classification predicates).
+- `runtime_time.rs` — AX-040 `std.time` runtime (`clock_gettime`/`nanosleep` on POSIX, QPC/FILETIME/Sleep on Windows, UTC `gmtime`+`strftime`) for the `__archx_time_*` intrinsics.
+- `runtime_io.rs` — AX-041 `std.io` runtime (`fwrite`/`fread`/`fgetc`/`feof`/`setvbuf`, POSIX stream globals vs UCRT `__acrt_iob_func` + binary `_setmode`) and the private `@__archx_print_to_stream` helper for `print(file=...)`.
 - `tests.rs` — Codegen unit tests (including Tier-1 static `dict`, Tier-2 `%ArchxAny`, zero-overhead tuples/`T | None`/enums/`match`, and compile-time `enum` exhaustiveness rejection).

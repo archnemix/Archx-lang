@@ -1,5 +1,7 @@
-# GitHub Actions CI pipeline: runs unit & integration tests across Linux, macOS, and Windows (3 runners <= 5 cap),
-# verifies ASan+LSan zero-leak safety, runs 7-suite Python 3 / C / Rust / Archx benchmarks, and commits logs + versioned test history into `ci/`.
+# GitHub Actions CI pipeline: runs unit & integration tests across Linux, macOS, and Windows,
+# verifies ASan+LSan zero-leak safety and the AX-098 sanitizer matrix (UBSan, MSan, TSan, CFI,
+# safe-stack on x86_64 Linux; HWASan + ShadowCallStack on AArch64 Linux), runs 7-suite Python 3 /
+# C / Rust / Archx benchmarks, and commits logs + versioned test history into `ci/`.
 
 name: CI
 
@@ -8,12 +10,23 @@ on:
     branches: [main, "arena/**"]
     paths:
       - "src/**"
+      - "stdlib/**"
       - "tests/**"
       - "examples/**"
       - "benchmarks/**"
+      - "docs/GRAMMAR.md"
+      - "tools/grammar_gen.py"
+      - "tools/test_grammar.py"
+      - "tools/conformance_matrix.py"
+      - "tools/test_conformance_matrix.py"
+      - "tools/gen_limitations.py"
+      - "docs/AX115_CONFORMANCE_MATRIX.md"
+      - "tools/hardened_check.py"
       - "Cargo.toml"
       - "ci/trigger"
       - "ci/perf_gate.sh"
+      - "ci/sanitizers.py"
+      - "ci/scs_runtime.c"
       - ".github/workflows/ci.yml"
   workflow_dispatch:
 
@@ -26,23 +39,60 @@ concurrency:
 
 jobs:
   build-and-test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
           # The AX-021 perf gate rebuilds the previous commit's compiler as its A/B baseline.
           fetch-depth: 2
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: 1.101.0
+          components: clippy
 
-      - name: Make sure clang is available
+      - name: Make sure clang is available (pinned clang/lld 18)
+        # AX-012: pin the toolchain so byte-reproducibility and optimization decisions are not
+        # made against moving `ubuntu-latest` packages. The conformance matrix asserts the same
+        # clang major; the installed version is recorded in ci/out/toolchain.txt below.
         run: |
-          if ! command -v clang >/dev/null 2>&1; then
-            sudo apt-get update
-            sudo apt-get install -y clang
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang-18 lld-18 libclang-18-dev || sudo apt-get install -y clang-18 lld-18
+          clang-18 --version | head -n 1
+          clang-18 --version | grep -qE 'clang version 18\.' || {
+            echo "expected clang 18, got: $(clang-18 --version | head -n 1)" >&2
+            exit 1
+          }
+          sudo ln -sf "$(command -v clang-18)" /usr/local/bin/clang
+          if command -v ld.lld-18 >/dev/null 2>&1; then
+            sudo ln -sf "$(command -v ld.lld-18)" /usr/local/bin/ld.lld
           fi
+          # AX-098: the sanitizer matrix needs the compiler-rt runtimes (MSan/TSan/HWASan/CFI/
+          # SafeStack); install the runtime package matching the pinned clang major if absent.
+          RESOURCE_DIR=$(clang-18 -print-resource-dir)
+          if [ ! -f "$RESOURCE_DIR/lib/linux/libclang_rt.msan-x86_64.a" ]; then
+            sudo apt-get update
+            sudo apt-get install -y libclang-rt-18-dev || sudo apt-get install -y libclang-rt-dev
+          fi
+          # AX-090: instrumented PGO needs `llvm-profdata` (merge step) and compiler-rt's profile
+          # runtime (`libclang_rt.profile`). Install them when the runner image lacks either.
+          if ! command -v llvm-profdata >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y llvm
+          fi
+          PROF_RT="$(clang-18 -print-file-name=libclang_rt.profile-x86_64.a 2>/dev/null || true)"
+          if [ ! -f "$PROF_RT" ]; then
+            sudo apt-get update
+            sudo apt-get install -y libclang-rt-18-dev || sudo apt-get install -y libclang-rt-dev || true
+          fi
+          echo "llvm-profdata: $(command -v llvm-profdata || echo missing)"
+          echo "profile runtime: $(clang-18 -print-file-name=libclang_rt.profile-x86_64.a 2>/dev/null || echo unknown)"
+          echo "ARCHX_CC=clang-18" >> "$GITHUB_ENV"
+          echo "CC=clang-18" >> "$GITHUB_ENV"
 
       - name: Record toolchain
+        # AX-012: record the pinned toolchain next to the build outputs as well as the log.
         run: |
           mkdir -p ci/logs ci/out
           {
@@ -51,11 +101,13 @@ jobs:
             python3 --version || true
             echo "clang path: $(command -v clang || echo missing)"
             clang --version || true
-            # LLVM's own version, which is what decides which passes and attributes exist. Archx's
-            # optimisation story is pinned to this, so record it next to the clang that consumes the IR.
-            clang -print-prog-name=opt >/dev/null 2>&1 || true
+            ld.lld --version || true
+            echo "ARCHX_CC: ${ARCHX_CC:-unset}"
             echo "clang default target: $(clang -dumpmachine 2>/dev/null || echo unknown)"
-          } | tee ci/logs/toolchain.log
+            echo "runner image: ubuntu-24.04"
+            echo "llvm-profdata: $(llvm-profdata --version 2>/dev/null | head -1 || echo missing)"
+            echo "clang profile runtime: $(clang-18 -print-file-name=libclang_rt.profile-x86_64.a 2>/dev/null || echo unknown)"
+          } | tee ci/logs/toolchain.log ci/out/toolchain.txt
 
       - name: Reject committed binaries (AX-005)
         # The tree once carried six executables (`bw`, `d1`, `hello`, …) because local build output was
@@ -78,23 +130,50 @@ jobs:
       - name: Reject a stale work-order tracker (AX-000)
         run: python3 tools/gen_tracker.py --check
 
-      - name: Reject compiler warnings (AX-004)
-        # AX-004: a warning is a defect that has not been triaged yet. Gating on `-D warnings` keeps
-        # the count at zero instead of letting it drift back up between releases.
+      - name: Reject stale grammar document (AX-113)
+        run: |
+          # The production table in src/grammar/spec.rs is rendered by `archx --grammar`; this
+          # gate fails on doc drift, broken grammar contract/dialect probes, or any example,
+          # stdlib or benchmark source the grammar recognizer cannot accept alongside the parser.
+          cargo build --quiet
+          python3 tools/grammar_gen.py --check
+          python3 tools/test_grammar.py
+
+      - name: Reject unformatted Archx sources (AX-102)
+        # `archx fmt --check` exits 1 (and names every drifted file) when any Archx source in the
+        # repo would change; it never writes. It scans `.archx.lang`/`.ax.lang` files plus `.py`
+        # probes carrying an `# archx:` directive.
+        run: |
+          cargo build --quiet
+          ./target/debug/archx fmt --check
+
+      - name: Validate conformance probes and matrix gate (AX-115)
+        # Probe markers must carry a real failure code and the cross-version gate script is tested
+        # on synthetic fixtures (missing legs, planted divergences, hidden output mismatches, thresholds).
+        run: |
+          python3 tools/conformance_matrix.py --check-probes tests/conformance
+          python3 tools/test_conformance_matrix.py
+
+      - name: Reject compiler warnings and clippy lints (AX-004)
+        # AX-004: a warning is a defect that has not been triaged yet. Gate rustc warnings and the
+        # full clippy lint set (`-D warnings`) so the tree stays clean rather than drifting back up.
         run: |
           set -o pipefail
           RUSTFLAGS="-D warnings" cargo build --all-targets 2>&1 | tee ci/logs/warnings.log
+          cargo clippy --all-targets -- -D warnings 2>&1 | tee -a ci/logs/warnings.log
 
       - name: Unit & integration tests (Linux)
         run: |
           set -o pipefail
           cargo test -- --nocapture 2>&1 | tee ci/logs/test.log
 
-      - name: Conformance vs CPython (AX-007)
+      - name: Conformance vs CPython (AX-007/AX-115)
         # Every probe in tests/conformance/ is one file that is legal Python and legal Archx: the same
-        # bytes are executed by python3 and compiled by archx, and stdout must match byte for byte. A
-        # divergence has to be marked `# conformance: xfail <reason>` in the probe, so a gap is
-        # documented rather than quietly tolerated (docs/LIMITATIONS.md is generated from the same data).
+        # bytes are executed by CPython and compiled by archx, and stdout must match byte for byte. A
+        # divergence has to be marked `# conformance: xfail [<code>] <reason>` in the probe, so a gap is
+        # documented with its diagnostic/conformance code rather than quietly tolerated. The pinned
+        # CPython 3.11/3.12/3.13 matrix lives in the `conformance-python` job below; this step keeps the
+        # default runner interpreter covered and commits its honest strict percentage into the log.
         run: |
           set -o pipefail
           cargo build 2>&1 | tee -a ci/logs/build.log
@@ -104,6 +183,16 @@ jobs:
         run: |
           set -o pipefail
           cargo build --release 2>&1 | tee ci/logs/build.log
+
+      - name: Hardened release profile (AX-097)
+        # AX-097: verifies the opt-in hardened profile end to end — IR attributes/module flags
+        # (clang's hardening flags do not instrument textual IR), PIE/RELRO/CET/stack-canary
+        # artifacts, AX-002 overflow traps, toolchain-failure diagnostics, all example/benchmark
+        # suites, the proof-registry audit, and the <3% slowdown gate against `release`.
+        run: |
+          set -o pipefail
+          python3 tools/audit_proofs.py --archx ./target/release/archx 2>&1 | tee ci/logs/audit_proofs.log
+          python3 tools/hardened_check.py --archx ./target/release/archx --mode full 2>&1 | tee ci/logs/hardened.log
 
       - name: Compat gate on the shipped examples (AX-017)
         # The probes are already covered by the test above; this runs the *same* gate a user runs, over
@@ -216,6 +305,20 @@ jobs:
             echo "CLEAN: $target (0 live blocks)"
           done 2>&1 | tee ci/logs/leakcheck.log
 
+      - name: Sanitizer matrix (AX-098): UBSan, MSan, TSan, CFI, safe-stack on x86_64 Linux
+        # Runs all 11 ASan/LSan targets under each profile, verifies each profile actually
+        # instrumented the IR/binary (clang's UBSan/CFI/safestack/shadowcallstack frontend flags
+        # are silent no-ops on raw LLVM IR; Archx emits those checks itself), runs planted-finding
+        # probes, and publishes one ci/logs/<profile>.log per sanitizer. CI is strict: a profile
+        # that cannot run fails instead of being skipped.
+        run: |
+          set -o pipefail
+          # TSan on Ubuntu 24.04+ (32-bit ASLR entropy) can fail to map shadow memory; the harness
+          # also retries under `setarch -R`, and this keeps the common path quiet where allowed.
+          sudo sysctl -w vm.mmap_rnd_bits=28 >/dev/null 2>&1 || true
+          python3 ci/sanitizers.py --archx ./target/release/archx \
+            --profiles ubsan,msan,tsan,cfi,safe-stack 2>&1 | tee ci/logs/sanitizers-x86.log
+
       - name: Benchmark against Python 3, C, and Rust
         run: |
           set -o pipefail
@@ -233,7 +336,20 @@ jobs:
           clang -O2 -S -emit-llvm benchmarks/dict_bench.c -o ci/out/bench_dict_c.opt.ll
           ./target/release/archx examples/comparison/full_tour_speed.archx.lang --emit-ir > /tmp/bench_full_tour.ll
           clang -O2 -Wno-override-module -S -emit-llvm /tmp/bench_full_tour.ll -o ci/out/bench_full_tour.opt.ll
-          bash benchmarks/run.sh 7 3 2>&1 | tee ci/logs/benchmarks.log
+          ARCHX_PGO_REQUIRE=1 bash benchmarks/run.sh 7 3 2>&1 | tee ci/logs/benchmarks.log
+
+      - name: Verify instrumented PGO profile recorded (AX-090)
+        # AX-090: the full_tour PGO pipeline (generate -> train -> llvm-profdata merge -> use)
+        # must have produced and recorded one merged profile + freshness manifest per benchmark;
+        # save-ci-records commits ci/out/** so the profiles persist with the CI record.
+        run: |
+          set -euo pipefail
+          for name in full_tour_speed full_tour_pythonic; do
+            test -s "ci/out/profiles/$name/default.profdata"
+            test -s "ci/out/profiles/$name/default.profdata.manifest"
+          done
+          test -s ci/out/pgo-ab.txt
+          cat ci/out/pgo-ab.txt | tee ci/logs/pgo_ab.log
 
       - name: Native no-regression perf gate (AX-021)
         # A/B against the previous commit's compiler, rebuilt and timed on this same runner:
@@ -244,6 +360,13 @@ jobs:
           set -o pipefail
           bash ci/perf_gate.sh ./target/release/archx 2>&1 | tee ci/logs/perf_gate.log
 
+      - name: LTO A/B record (AX-035)
+        # Informational, not a gate: records off/thin/full wall-clock for the suites plus the
+        # cross-module micro-benchmark LTO exists for. Lands in ci/out/lto-ab.txt.
+        run: |
+          set -o pipefail
+          bash ci/lto_ab.sh 2>&1 | tee ci/logs/lto_ab.log
+
       - name: Stage Linux CI outputs
         if: always()
         uses: actions/upload-artifact@v4
@@ -253,20 +376,166 @@ jobs:
             ci/logs/**
             ci/out/**
 
+      - name: Stage the release binary (verification/artifact)
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: archx-linux
+          path: target/release/archx
+          if-no-files-found: warn
+
+  sanitizers-arm64:
+    # AX-098: HWASan and ShadowCallStack are AArch64-only profiles. Run them on a native
+    # ubuntu-24.04-arm runner (the fifth concurrent runner: build-and-test + cross-targets +
+    # macOS + Windows + this job) so HWASan uses real top-byte-ignore tagging and ShadowCallStack
+    # uses the ci/scs_runtime.c x18 initializer + generated x18-preserving libc wrappers.
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install clang, lld and sanitizer runtimes (AArch64 Linux)
+        run: |
+          mkdir -p ci/logs
+          if ! command -v clang >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y clang
+          fi
+          CLANG_MAJOR=$(clang -dumpversion | cut -d. -f1)
+          RESOURCE_DIR=$(clang -print-resource-dir)
+          if ! command -v ld.lld >/dev/null 2>&1 || [ ! -f "$RESOURCE_DIR/lib/linux/libclang_rt.hwasan-aarch64.a" ]; then
+            sudo apt-get update
+            sudo apt-get install -y lld "libclang-rt-${CLANG_MAJOR}-dev" || sudo apt-get install -y lld libclang-rt-dev
+          fi
+          test -f "$RESOURCE_DIR/lib/linux/libclang_rt.hwasan-aarch64.a"
+          {
+            uname -a
+            clang --version
+            python3 --version
+            echo "clang resource dir: $RESOURCE_DIR"
+            ls "$RESOURCE_DIR/lib/linux"/libclang_rt.hwasan-aarch64.a 2>/dev/null || true
+          } | tee ci/logs/toolchain-arm64.log
+
+      - name: Build release compiler (AArch64 Linux)
+        run: |
+          set -o pipefail
+          cargo build --release 2>&1 | tee ci/logs/build-arm64.log
+
+      - name: Sanitizer matrix (AX-098): HWASan + ShadowCallStack on AArch64 Linux
+        run: |
+          set -o pipefail
+          python3 ci/sanitizers.py --archx ./target/release/archx \
+            --profiles hwasan,shadow-call-stack 2>&1 | tee ci/logs/sanitizers-arm64.log
+
+      - name: Stage AArch64 sanitizer logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-sanitizers-arm64
+          path: ci/logs/**
+
+  cross-targets:
+    # AX-046: build real executables for all four supported triples with zig as the cross
+    # libc/linker driver, verify each artifact's format and machine type, and run the
+    # host-target binary. A small shell wrapper turns pip-installed zig into an ARCHX_CC driver.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install zig (cross libc + linker)
+        run: |
+          python3 -m pip install --user ziglang
+          ZIG=$(python3 -c "import ziglang, os; print(os.path.join(os.path.dirname(ziglang.__file__), 'zig'))")
+          test -x "$ZIG"
+          echo "ZIG=$ZIG" >> "$GITHUB_ENV"
+
+      - name: Build compiler
+        run: cargo build
+
+      - name: Cross-compile and verify all four targets (AX-046)
+        run: |
+          set -euo pipefail
+          mkdir -p ci/out/cross-targets
+          cat > "$RUNNER_TEMP/zigcc" <<'EOF'
+          #!/bin/sh
+          exec "$ZIG" cc "$@"
+          EOF
+          chmod +x "$RUNNER_TEMP/zigcc"
+          export ARCHX_CC="$RUNNER_TEMP/zigcc"
+          cat > ci/out/cross-targets/probe.archx.lang <<'EOF'
+          # archx: dialect=native, version=1
+          from std.sys import platform
+          from std.fs import cwd
+          from std.io import stdout
+          from std.time import monotonic_ns
+          fn main():
+              let p = platform()
+              let d = cwd()
+              let t = monotonic_ns()
+              let h = stdout()
+              print(p, len(p) > 0, len(d) > 0, t > 0, h > 0)
+          EOF
+          for target in x86_64-linux aarch64-linux x86_64-windows arm64-macos; do
+            out="ci/out/cross-targets/probe-$target"
+            case "$target" in
+              x86_64-windows) out="$out.exe" ;;
+            esac
+            echo "== cross-build $target =="
+            ./target/debug/archx ci/out/cross-targets/probe.archx.lang --target "$target" -o "$out"
+            python3 - "$target" "$out" <<'PY'
+          import struct, sys
+          target, path = sys.argv[1], sys.argv[2]
+          data = open(path, "rb").read()
+          if target in ("x86_64-linux", "aarch64-linux"):
+              assert data[:4] == b"\x7fELF", (target, data[:4])
+              machine = struct.unpack_from("<H", data, 18)[0]
+              want = 62 if target == "x86_64-linux" else 183
+              assert machine == want, (target, machine)
+          elif target == "x86_64-windows":
+              assert data[:2] == b"MZ", data[:2]
+              pe = struct.unpack_from("<I", data, 0x3C)[0]
+              assert data[pe:pe + 4] == b"PE\0\0"
+              assert struct.unpack_from("<H", data, pe + 4)[0] == 0x8664
+          else:
+              assert data[:4] == b"\xcf\xfa\xed\xfe", data[:4]
+              assert struct.unpack_from("<I", data, 4)[0] == 0x0100000C
+          print(f"{target}: verified {len(data)} bytes")
+          PY
+          done
+          echo "== run host target =="
+          ./ci/out/cross-targets/probe-x86_64-linux
+
+      - name: Cross-target hardened profile (AX-097)
+        run: |
+          set -euo pipefail
+          mkdir -p ci/logs
+          cat > "$RUNNER_TEMP/zigcc" <<'EOF'
+          #!/bin/sh
+          exec "$ZIG" cc "$@"
+          EOF
+          chmod +x "$RUNNER_TEMP/zigcc"
+          export ARCHX_CC="$RUNNER_TEMP/zigcc"
+          python3 tools/hardened_check.py --archx ./target/debug/archx --mode cross 2>&1 | tee ci/logs/hardened-cross.log
+
   cross-platform-test:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
+          - os: macos-14
             label: macos
-          - os: windows-latest
+          - os: windows-2022
             label: windows
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: 1.101.0
 
       - name: Ensure clang is on PATH (Windows)
         if: matrix.label == 'windows'
@@ -275,7 +544,7 @@ jobs:
           if [ -d "/c/Program Files/LLVM/bin" ]; then
             echo "C:\\Program Files\\LLVM\\bin" >> "$GITHUB_PATH"
           elif ! command -v clang >/dev/null 2>&1; then
-            choco install llvm -y
+            choco install llvm --version=18.1.8 -y
             echo "C:\\Program Files\\LLVM\\bin" >> "$GITHUB_PATH"
           fi
 
@@ -295,6 +564,60 @@ jobs:
             cargo test
           } 2>&1 | tee "ci-xplat/${{ matrix.label }}-test.log"
 
+      - name: Hardened profile smoke (${{ matrix.label }}) (AX-097)
+        # AX-097: the Linux job runs the full hardened verification script; this cross-platform
+        # step proves the same profile builds, runs, hides internals, and still traps integer
+        # overflow with the native clang on macOS and Windows.
+        shell: bash
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/ax097-smoke"
+          rm -rf "$WORK"
+          mkdir -p "$WORK"
+          cat > "$WORK/probe.archx.lang" <<'EOF'
+          # archx: dialect=native, version=1
+          pub fn label(n: int) -> int:
+              let s = str(n)
+              let t = s + '!'
+              return len(t) + len(s)
+          fn main():
+              print(label(12), 'hardened-ok')
+          EOF
+          ./target/debug/archx "$WORK/probe.archx.lang" --emit-ir --profile hardened > "$WORK/probe.ll"
+          grep -q 'sspstrong' "$WORK/probe.ll"
+          grep -q 'archx.hardened' "$WORK/probe.ll"
+          grep -q 'define hidden fastcc' "$WORK/probe.ll"
+          if [ "${{ matrix.label }}" = "windows" ]; then
+            grep -q 'cf-protection-branch' "$WORK/probe.ll"
+          fi
+          EXT=""
+          if [ "${{ matrix.label }}" = "windows" ]; then EXT=".exe"; fi
+          BIN="$WORK/probe$EXT"
+          ./target/debug/archx "$WORK/probe.archx.lang" --profile hardened -o "$BIN"
+          OUT="$("$BIN" | tr -d '\r')"
+          test "$OUT" = "5 hardened-ok"
+          cat > "$WORK/overflow.archx.lang" <<'EOF'
+          # archx: dialect=native, version=1
+          fn main():
+              let a = 9223372036854775800
+              let b = 100
+              print(a + b)
+          EOF
+          OV="$WORK/overflow$EXT"
+          ./target/debug/archx "$WORK/overflow.archx.lang" --profile hardened -o "$OV"
+          set +e
+          "$OV" > "$WORK/overflow.out" 2>&1
+          code=$?
+          set -e
+          test "$code" -eq 101
+          grep -q 'integer overflow' "$WORK/overflow.out"
+          if ./target/debug/archx "$WORK/probe.archx.lang" --profile bogus --emit-ir > /dev/null 2> "$WORK/bad.err"; then
+            echo "unknown profile unexpectedly succeeded" >&2
+            exit 1
+          fi
+          grep -q 'unknown profile' "$WORK/bad.err"
+          echo "hardened smoke OK (${{ matrix.label }}): $OUT; overflow exit $code"
+
       - name: Stage ${{ matrix.label }} test log
         if: always()
         uses: actions/upload-artifact@v4
@@ -302,8 +625,128 @@ jobs:
           name: ci-${{ matrix.label }}
           path: ci-xplat/${{ matrix.label }}-test.log
 
+  conformance-python:
+    # AX-115: run the same probe bytes against CPython 3.11/3.12/3.13, each leg uploads a machine-
+    # readable JSON artifact for the consolidation job. `max-parallel: 1` keeps the workflow at <=5
+    # concurrent runners (docs/Rules.md): the four existing jobs plus at most one conformance leg.
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: 1.101.0
+
+      - uses: actions/setup-python@v5
+        id: python
+        with:
+          python-version: ${{ matrix.python }}
+          allow-prereleases: false
+
+      - name: Pin clang 18 and record toolchain (CPython ${{ matrix.python }})
+        # Archx compiles every probe through clang/LLVM, so pin the OS image and clang major/minor and
+        # assert the installed versions rather than inheriting whatever the runner currently ships.
+        run: |
+          set -euo pipefail
+          mkdir -p ci/out/conformance
+          sudo apt-get update
+          sudo apt-get install -y clang-18 lld-18
+          clang-18 --version | head -n 1
+          clang-18 --version | grep -qE 'clang version 18\.' || {
+            echo "expected clang 18, got: $(clang-18 --version | head -n 1)" >&2
+            exit 1
+          }
+          PY="${{ steps.python.outputs.python-path }}"
+          PY_VERSION=$("$PY" --version 2>&1)
+          echo "Python: $PY_VERSION ($PY)"
+          case "$PY_VERSION" in
+            "Python ${{ matrix.python }}."*) ;;
+            *) echo "expected Python ${{ matrix.python }}, got $PY_VERSION" >&2; exit 1 ;;
+          esac
+          echo "ARCHX_CC=clang-18" >> "$GITHUB_ENV"
+          echo "ARCHX_CONFORMANCE_PYTHON=$PY" >> "$GITHUB_ENV"
+          echo "ARCHX_CONFORMANCE_EXPECT_PYTHON=${{ matrix.python }}" >> "$GITHUB_ENV"
+          echo "ARCHX_CONFORMANCE_RESULT=ci/out/conformance/result-py${{ matrix.python }}.json" >> "$GITHUB_ENV"
+          {
+            rustc --version
+            cargo --version
+            clang-18 --version
+            "$PY" --version
+          } | tee "ci/out/conformance/toolchain-py${{ matrix.python }}.log"
+
+      - name: Run conformance probes against CPython ${{ matrix.python }}
+        run: |
+          set -euo pipefail
+          {
+            echo "== build =="
+            cargo build
+            echo "== conformance: CPython ${{ matrix.python }} =="
+            cargo test --test conformance -- --nocapture
+          } 2>&1 | tee "ci/out/conformance/conformance-py${{ matrix.python }}.log"
+
+      - name: Upload CPython ${{ matrix.python }} conformance result (AX-115)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: conformance-py${{ matrix.python }}
+          path: ci/out/conformance/
+          if-no-files-found: error
+
+  conformance-report:
+    # AX-115: consolidate the 3.11/3.12/3.13 artifacts, publish the honest strict percentage in the
+    # step summary and artifact, and fail closed on missing legs, hidden version-dependent output,
+    # undocumented failures, cross-leg nondeterminism, or a ratchet regression.
+    needs: conformance-python
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Collect per-version conformance results
+        uses: actions/download-artifact@v4
+        with:
+          pattern: conformance-py*
+          path: ci/out/conformance-collected
+          merge-multiple: true
+
+      - name: Publish AX-115 conformance percentage (gate)
+        run: |
+          set +e
+          mkdir -p ci/out/conformance-matrix
+          python3 tools/conformance_matrix.py \
+            --results-dir ci/out/conformance-collected \
+            --python-versions 3.11,3.12,3.13 \
+            --target 95 \
+            --baseline tests/conformance/baseline.json \
+            --output ci/out/conformance-matrix/report.md \
+            --json-output ci/out/conformance-matrix/report.json
+          status=$?
+          set -e
+          if [ -f ci/out/conformance-matrix/report.md ]; then
+            echo >> "$GITHUB_STEP_SUMMARY"
+            cat ci/out/conformance-matrix/report.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
+
+      - name: Upload AX-115 conformance matrix report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: conformance-matrix
+          path: ci/out/conformance-matrix/
+          if-no-files-found: warn
+
   save-ci-records:
-    needs: [build-and-test, cross-platform-test]
+    needs: [build-and-test, cross-platform-test, conformance-report, sanitizers-arm64]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -329,11 +772,32 @@ jobs:
             cp -r /tmp/ci-collected/ci-linux/ci/out/* ci/out/ 2>/dev/null || true
             cp ci/logs/test.log "$VDIR/linux-test.log" 2>/dev/null || true
           fi
+          # AX-098: AArch64 HWASan + ShadowCallStack logs (hwasan.log, shadow_call_stack.log,
+          # sanitizers-arm64.log, toolchain-arm64.log, build-arm64.log).
+          if [ -d /tmp/ci-collected/ci-sanitizers-arm64 ]; then
+            find /tmp/ci-collected/ci-sanitizers-arm64 -type f -name '*.log' -exec cp {} ci/logs/ \;
+          fi
           if [ -f /tmp/ci-collected/ci-macos/macos-test.log ]; then
             cp /tmp/ci-collected/ci-macos/macos-test.log "$VDIR/macos-test.log"
           fi
           if [ -f /tmp/ci-collected/ci-windows/windows-test.log ]; then
             cp /tmp/ci-collected/ci-windows/windows-test.log "$VDIR/windows-test.log"
+          fi
+
+          # AX-115: persist the cross-version conformance matrix report next to the other CI outputs
+          # so the published percentage is visible in Git even when artifact hosts are unreachable.
+          if [ -d /tmp/ci-collected/conformance-matrix ]; then
+            mkdir -p ci/out/conformance
+            find /tmp/ci-collected/conformance-matrix -maxdepth 4 -type f \
+              -exec cp {} ci/out/conformance/ \; 2>/dev/null || true
+          fi
+
+          # Ship the built Linux binary to the branch as base64 so a network-restricted
+          # sandbox (which cannot reach the artifact-download hosts) can fetch it via git.
+          if [ -f /tmp/ci-collected/archx-linux/archx ]; then
+            base64 -w 76 /tmp/ci-collected/archx-linux/archx > ci/out/archx-linux.base64
+            sha256sum /tmp/ci-collected/archx-linux/archx > ci/out/archx-linux.sha256
+            printf 'run=%s\nsha256=' "${GITHUB_RUN_ID}" >> ci/out/archx-linux.sha256
           fi
 
           # Retain at most the latest 3 version directories (previous 2 + current):

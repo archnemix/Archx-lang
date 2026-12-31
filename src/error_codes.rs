@@ -16,7 +16,7 @@
 //! | `E02xx` | lexing; the project manifest (E0205+) | `src/lexer.rs`, `src/manifest.rs` |
 //! | `E03xx` | parsing / syntax | `src/parser.rs` |
 //! | `E04xx` | types & calls | the type checker and call lowering |
-//! | `E05xx` | names / modules | resolution of variables, functions, types |
+//! | `E05xx` | names / modules | resolution of variables, functions, types, imports |
 //! | `E06xx` | collections | list/dict/set/tuple operations |
 //! | `E07xx` | control flow | loops, `break`/`continue` placement, `match` |
 //! | `E08xx` | dialect semantics | a construct exists in the other contract only |
@@ -79,6 +79,18 @@ pub enum Code {
     ManifestTypeMismatch,
     /// `E0208`: the manifest is valid but names a feature Archx does not implement yet.
     UnsupportedManifest,
+    /// `E0209`: a dependency package or version is not present in the local registry.
+    PackageNotFound,
+    /// `E0210`: a dependency requirement string is not valid semver.
+    InvalidRequirement,
+    /// `E0211`: no available version satisfies every constraint on a dependency.
+    PackageConflict,
+    /// `E0212`: packages depend on each other in a cycle.
+    PackageCycle,
+    /// `E0213`: `archx.lock` is missing, stale, or disagrees with `archx.toml`.
+    LockfileMismatch,
+    /// `E0214`: a vendored package tree failed its lockfile checksum.
+    VendorChecksumMismatch,
 
     // ---- E03xx: parsing ---------------------------------------------------------------------
     /// `E0301`: a token appeared where the grammar did not allow it.
@@ -115,6 +127,16 @@ pub enum Code {
     DuplicateDefinition,
     /// `E0506`: a builtin or type name is being shadowed.
     ReservedName,
+    /// `E0507`: an `import` names a module that cannot be found.
+    UnresolvedModule,
+    /// `E0508`: a cycle in the import graph (`a` imports `b` imports `a`).
+    ImportCycle,
+    /// `E0509`: the import graph resolved, but linking modules into one binary is not yet implemented.
+    UnlinkedImports,
+    /// `E0510`: an import names a module member that exists but is not exported with `pub`.
+    NotExported,
+    /// `E0511`: an import (or a dependency of an import) collides with a name in the importer.
+    CrossModuleTypeUnsupported,
 
     // ---- E06xx: collections -----------------------------------------------------------------
     /// `E0601`: an index or length is out of the range the operation allows.
@@ -171,6 +193,12 @@ impl Code {
             Code::UnknownManifestKey => "E0206",
             Code::ManifestTypeMismatch => "E0207",
             Code::UnsupportedManifest => "E0208",
+            Code::PackageNotFound => "E0209",
+            Code::InvalidRequirement => "E0210",
+            Code::PackageConflict => "E0211",
+            Code::PackageCycle => "E0212",
+            Code::LockfileMismatch => "E0213",
+            Code::VendorChecksumMismatch => "E0214",
             Code::UnexpectedToken => "E0301",
             Code::EmptyBlock => "E0302",
             Code::BadIndentation => "E0303",
@@ -186,6 +214,11 @@ impl Code {
             Code::UnknownMember => "E0504",
             Code::DuplicateDefinition => "E0505",
             Code::ReservedName => "E0506",
+            Code::UnresolvedModule => "E0507",
+            Code::ImportCycle => "E0508",
+            Code::UnlinkedImports => "E0509",
+            Code::NotExported => "E0510",
+            Code::CrossModuleTypeUnsupported => "E0511",
             Code::IndexOutOfRange => "E0601",
             Code::UnsupportedCollectionOp => "E0602",
             Code::HeterogeneousLiteral => "E0603",
@@ -223,6 +256,12 @@ impl Code {
             Code::UnknownManifestKey => "unknown manifest key",
             Code::ManifestTypeMismatch => "manifest value has the wrong type",
             Code::UnsupportedManifest => "manifest feature not supported yet",
+            Code::PackageNotFound => "package not found in registry",
+            Code::InvalidRequirement => "invalid dependency requirement",
+            Code::PackageConflict => "dependency version conflict",
+            Code::PackageCycle => "dependency cycle",
+            Code::LockfileMismatch => "`archx.lock` is out of date",
+            Code::VendorChecksumMismatch => "vendored package checksum mismatch",
             Code::UnexpectedToken => "unexpected token",
             Code::EmptyBlock => "empty block",
             Code::BadIndentation => "inconsistent indentation",
@@ -238,6 +277,11 @@ impl Code {
             Code::UnknownMember => "unknown member",
             Code::DuplicateDefinition => "duplicate definition",
             Code::ReservedName => "reserved name",
+            Code::UnresolvedModule => "module not found",
+            Code::ImportCycle => "import cycle",
+            Code::UnlinkedImports => "imports are not linked yet",
+            Code::NotExported => "module member is not exported",
+            Code::CrossModuleTypeUnsupported => "cross-module import collides with a local name",
             Code::IndexOutOfRange => "index out of range",
             Code::UnsupportedCollectionOp => "unsupported collection operation",
             Code::HeterogeneousLiteral => "mixed element types in a literal",
@@ -330,9 +374,41 @@ impl Code {
                  The message names the key and what it expects."
             }
             Code::UnsupportedManifest => {
-                "The manifest is valid but names a feature this compiler does not implement yet — \
-                 today that is a non-empty `[dependencies]` table, which waits on the \
-                 package-manager work order. Remove the entry to build now."
+                "The manifest is valid but names a feature this compiler does not implement yet. \
+                 `[dependencies]` is now supported through `archx add`; this code remains for \
+                 reserved manifest features that a future version may introduce."
+            }
+            Code::PackageNotFound => {
+                "`archx add` / the package resolver looked for the named package in the local \
+                 registry (`ARCHX_REGISTRY`, else `<project>/registry/`, else \
+                 `~/.archx/registry/`) and found no directory with a matching version and a valid \
+                 `archx.toml`. Publish the package tree into the registry first."
+            }
+            Code::InvalidRequirement => {
+                "A dependency requirement is not valid semver or is attached to an invalid package \
+                 name. Requirements are `*`, `^1.2`, `~1.2.3`, exact `1.2.3`, or comma-separated \
+                 comparators such as `>=1.0, <2.0`; package names use letters, digits, `.`, `_`, `-`."
+            }
+            Code::PackageConflict => {
+                "Several packages (or the project manifest and a dependency) constrain the same \
+                 dependency, and no single version in the registry satisfies every constraint at \
+                 once. Relax one of the requirements or publish a compatible version."
+            }
+            Code::PackageCycle => {
+                "The resolved dependency graph contains a cycle, so the packages depend on each \
+                 other directly or transitively. Remove the back edge."
+            }
+            Code::LockfileMismatch => {
+                "`archx build` never consults the registry: it verifies `archx.toml` against \
+                 `archx.lock` and compiles the trees vendored under `vendor/`. The lockfile is \
+                 missing, names a package that `archx.toml` does not require, pins a version that \
+                 does not satisfy the manifest, or omits a transitive dependency. Run `archx add` \
+                 to re-resolve and refresh `archx.lock` and `vendor/`."
+            }
+            Code::VendorChecksumMismatch => {
+                "A vendored package tree under `vendor/` failed the SHA-256 checksum recorded in \
+                 `archx.lock`. The tree was edited, truncated, or is incomplete; restore it or \
+                 re-run `archx add` to re-vendor the package."
             }
             Code::UnterminatedLiteral => {
                 "A string or f-string literal reached the end of the file (or of its line) without a \
@@ -419,6 +495,39 @@ impl Code {
             Code::ReservedName => {
                 "A builtin function or builtin type name is being redefined. Builtins are resolved \
                  before user definitions, so redefining one would be invisible."
+            }
+            Code::UnresolvedModule => {
+                "The import names a module no search directory contains. The resolver looks next to \
+                 the importing file first, then in the project root, for `<module>.archx.lang` (or \
+                 the other source extensions) and for a package directory with an `__init__` module. \
+                 Check the spelling and the project layout."
+            }
+            Code::ImportCycle => {
+                "Module imports must form a directed acyclic graph: a module that (transitively) \
+                 imports itself has no valid initialization order. The diagnostic lists the full \
+                 cycle with the location of each hop; break it by moving the shared definitions \
+                 into a third module both sides can import."
+            }
+            Code::UnlinkedImports => {
+                "Historical: before AX-033 the module graph resolved but could not link into \
+                 one binary. The graph links today; this code is retained because codes are a \
+                 stable contract and a build script may still match on it."
+            }
+            Code::NotExported => {
+                "Every top-level definition is private to its module unless it is declared with \
+                 `pub`. A `from module import name` that reaches a private member fails here — \
+                 the fix is the exporter's decision: add `pub` to the definition (which makes its \
+                 name and layout part of the module's stable interface), or import one of the \
+                 names the module does export. Inside its own module a private name is fully \
+                 usable; the boundary only exists between modules."
+            }
+            Code::CrossModuleTypeUnsupported => {
+                "Types and generic templates cross module boundaries by grafting the definition \
+                 into the importer (AX-034), and a grafted body refers to its defining module's \
+                 items by name — so a name the import needs must be free in the importer. When \
+                 it is not (a local definition or another import already uses it), rename one \
+                 side. Aliased imports of the item itself never collide: the graft is renamed \
+                 with it."
             }
             Code::IndexOutOfRange => {
                 "An index or length is outside what the operation allows. A negative index is checked \
@@ -510,6 +619,12 @@ impl Code {
             Code::UnknownManifestKey,
             Code::ManifestTypeMismatch,
             Code::UnsupportedManifest,
+            Code::PackageNotFound,
+            Code::InvalidRequirement,
+            Code::PackageConflict,
+            Code::PackageCycle,
+            Code::LockfileMismatch,
+            Code::VendorChecksumMismatch,
             Code::UnexpectedToken,
             Code::EmptyBlock,
             Code::BadIndentation,
@@ -525,6 +640,11 @@ impl Code {
             Code::UnknownMember,
             Code::DuplicateDefinition,
             Code::ReservedName,
+            Code::UnresolvedModule,
+            Code::ImportCycle,
+            Code::UnlinkedImports,
+            Code::NotExported,
+            Code::CrossModuleTypeUnsupported,
             Code::IndexOutOfRange,
             Code::UnsupportedCollectionOp,
             Code::HeterogeneousLiteral,
@@ -587,8 +707,8 @@ impl Code {
         match self.as_str().as_bytes()[2] {
             b'0' => "Driver (E00xx)",
             b'1' => "Dialect contract (E01xx)",
-            // E0201–E0204 are source lexing; E0205+ are the project manifest (`src/manifest.rs`).
-            b'2' if self.as_str().as_bytes()[4] >= b'5' => "Manifest (E02xx)",
+            // E0201-E0204 are source lexing; E0205+ are the project manifest (`src/manifest.rs`).
+            b'2' if self.as_str() >= "E0205" => "Manifest (E02xx)",
             b'2' => "Lexing (E02xx)",
             b'3' => "Parsing (E03xx)",
             b'4' => "Types and calls (E04xx)",

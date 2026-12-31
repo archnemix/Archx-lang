@@ -1,0 +1,627 @@
+# archx: dialect=compat, version=1
+# pipeline.archx.lang - a CSV sales data pipeline with validation, filtering, aggregation and
+# text/JSON/CSV reporting (third-party style app).
+#
+# Input CSV columns (any order, header required):
+#   date,region,product,units,unit_price,channel
+#
+# Usage:
+#   pipeline [--min-amount=N] [--region=NAME] [--top=N] [--format=text|json|csv]
+#            [--strict] [file]
+#   pipeline --self-test
+#
+# With no file, CSV input is read from stdin. Malformed rows are skipped and reported on stderr;
+# --strict turns any skipped row into exit status 1. Usage/header/I/O errors exit 2.
+
+from std.sys import argv, exit
+from std.io import stdin, stderr, read_all
+from std.fs import exists, read_text
+from std.json import dumps, loads
+
+
+class TestRunner:
+    passed: int
+    failed: int
+
+    def __init__(self):
+        self.passed = 0
+        self.failed = 0
+
+    def check(self, name: str, cond: bool) -> None:
+        if cond:
+            self.passed += 1
+        else:
+            self.failed += 1
+            print(f"FAIL: {name}")
+
+    def eq(self, name: str, got: str, want: str) -> None:
+        if got == want:
+            self.passed += 1
+        else:
+            self.failed += 1
+            print(f"FAIL: {name}: got {got!r} expected {want!r}")
+
+
+class Sale:
+    date: str
+    area: str
+    product: str
+    units: int
+    price: float
+    channel: str
+
+    def __init__(self, date: str, area: str, product: str, units: int, price: float, channel: str):
+        self.date = date
+        self.area = area
+        self.product = product
+        self.units = units
+        self.price = price
+        self.channel = channel
+
+    def amount(self) -> float:
+        return float(self.units) * self.price
+
+
+class RegionSummary:
+    area: str
+    orders: int
+    units: int
+    revenue: float
+    products: dict[str, float]
+
+    def __init__(self, area: str):
+        self.area = area
+        self.orders = 0
+        self.units = 0
+        self.revenue = 0.0
+        self.products = {}
+
+    def add(self, sale: Sale) -> None:
+        amt = sale.amount()
+        self.orders += 1
+        self.units += sale.units
+        self.revenue += amt
+        prev = self.products.get(sale.product, 0.0)
+        self.products[sale.product] = prev + amt
+
+    def top_product(self) -> str:
+        best_name = ""
+        best_value = -1.0
+        for name in self.products:
+            value = self.products[name]
+            if value > best_value or (value == best_value and name < best_name):
+                best_name = name
+                best_value = value
+        return best_name
+
+
+class ProductSummary:
+    product: str
+    units: int
+    revenue: float
+
+    def __init__(self, product: str):
+        self.product = product
+        self.units = 0
+        self.revenue = 0.0
+
+    def add(self, sale: Sale) -> None:
+        self.units += sale.units
+        self.revenue += sale.amount()
+
+
+class Report:
+    orders: int
+    units: int
+    revenue: float
+    avg_order: float
+    median_order: float
+    regions: list[RegionSummary]
+    top_products: list[ProductSummary]
+    skipped: int
+    errors: list[str]
+
+    def __init__(self):
+        self.orders = 0
+        self.units = 0
+        self.revenue = 0.0
+        self.avg_order = 0.0
+        self.median_order = 0.0
+        self.regions = []
+        self.top_products = []
+        self.skipped = 0
+        self.errors = []
+
+
+def parse_csv(text: str) -> list[list[str]]:
+    rows: list[list[str]] = []
+    row: list[str] = []
+    field = ""
+    in_quotes = false
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if in_quotes:
+            if ch == "\"":
+                if i + 1 < n and text[i + 1] == "\"":
+                    field = field + "\""
+                    i += 1
+                else:
+                    in_quotes = false
+            else:
+                field = field + ch
+        else:
+            if ch == "\"":
+                if len(field) != 0:
+                    raise ValueError("unexpected quote in unquoted CSV field")
+                in_quotes = true
+            elif ch == ",":
+                row.append(field)
+                field = ""
+            elif ch == "\r":
+                if i + 1 < n and text[i + 1] == "\n":
+                    i += 1
+                row.append(field)
+                rows.append(row)
+                row = []
+                field = ""
+            elif ch == "\n":
+                row.append(field)
+                rows.append(row)
+                row = []
+                field = ""
+            else:
+                field = field + ch
+        i += 1
+    if in_quotes:
+        raise ValueError("unterminated quoted CSV field")
+    if len(field) != 0 or len(row) != 0:
+        row.append(field)
+        rows.append(row)
+    return rows
+
+
+def csv_escape(field: str) -> str:
+    needs = false
+    i = 0
+    while i < len(field):
+        ch = field[i]
+        if ch == "," or ch == "\"" or ch == "\n" or ch == "\r":
+            needs = true
+            break
+        i += 1
+    if not needs:
+        return field
+    out = "\""
+    i = 0
+    while i < len(field):
+        ch = field[i]
+        if ch == "\"":
+            out = out + "\"\""
+        else:
+            out = out + ch
+        i += 1
+    return out + "\""
+
+
+def parse_sale_row(cells: list[str], cols: dict[str, int], row_no: int) -> Sale:
+    date = cells[cols["date"]].strip()
+    area = cells[cols["region"]].strip().lower()
+    product = cells[cols["product"]].strip()
+    units_text = cells[cols["units"]].strip()
+    price_text = cells[cols["unit_price"]].strip()
+    channel = cells[cols["channel"]].strip().lower()
+    if len(date) == 0:
+        raise ValueError(f"row {row_no}: empty date")
+    if len(area) == 0:
+        raise ValueError(f"row {row_no}: empty region")
+    if len(product) == 0:
+        raise ValueError(f"row {row_no}: empty product")
+    if len(channel) == 0:
+        raise ValueError(f"row {row_no}: empty channel")
+    units = 0
+    price = 0.0
+    try:
+        units = int(units_text)
+    except ValueError:
+        raise ValueError(f"row {row_no}: invalid units `{units_text}`")
+    if units <= 0:
+        raise ValueError(f"row {row_no}: units must be positive")
+    try:
+        price = float(price_text)
+    except ValueError:
+        raise ValueError(f"row {row_no}: invalid unit_price `{price_text}`")
+    if price < 0.0:
+        raise ValueError(f"row {row_no}: unit_price must be non-negative")
+    return Sale(date, area, product, units, price, channel)
+
+
+def analyze_text(text: str, min_amount: float, region_filter: str, top_n: int) -> Report:
+    raw_rows = parse_csv(text)
+    header: list[str] | None = None
+    header_index = -1
+    i = 0
+    while i < len(raw_rows):
+        row = raw_rows[i]
+        if len(row) > 1 or (len(row) == 1 and row[0].strip() != ""):
+            header = row
+            header_index = i
+            break
+        i += 1
+    if header is None:
+        raise ValueError("empty CSV input")
+    cols: dict[str, int] = {}
+    j = 0
+    while j < len(header):
+        name = header[j].strip().lower()
+        if name in cols:
+            raise ValueError(f"duplicate CSV header column `{name}`")
+        cols[name] = j
+        j += 1
+    required = ["date", "region", "product", "units", "unit_price", "channel"]
+    for name in required:
+        if name not in cols:
+            raise ValueError(f"missing required CSV column `{name}`")
+
+    report = Report()
+    region_key = region_filter.strip().lower()
+    filtered: list[Sale] = []
+    row_no = header_index + 2
+    idx = header_index + 1
+    while idx < len(raw_rows):
+        cells = raw_rows[idx]
+        blank = len(cells) == 1 and cells[0].strip() == ""
+        if not blank:
+            try:
+                if len(cells) < len(header):
+                    raise ValueError(f"row {row_no}: expected {len(header)} columns, found {len(cells)}")
+                sale = parse_sale_row(cells, cols, row_no)
+                if region_key != "" and sale.area != region_key:
+                    pass
+                elif sale.amount() < min_amount:
+                    pass
+                else:
+                    filtered.append(sale)
+            except ValueError as e:
+                report.skipped += 1
+                report.errors.append(str(e))
+        idx += 1
+        row_no += 1
+
+    return build_report(filtered, top_n, report.skipped, report.errors)
+
+
+def build_report(sales: list[Sale], top_n: int, skipped: int, errors: list[str]) -> Report:
+    report = Report()
+    report.skipped = skipped
+    report.errors = errors
+    report.orders = len(sales)
+    if len(sales) == 0:
+        return report
+
+    amounts: list[float] = []
+    region_map: dict[str, RegionSummary] = {}
+    product_map: dict[str, ProductSummary] = {}
+    for sale in sales:
+        amt = sale.amount()
+        report.units += sale.units
+        report.revenue += amt
+        amounts.append(amt)
+        if sale.area not in region_map:
+            region_map[sale.area] = RegionSummary(sale.area)
+        region_map[sale.area].add(sale)
+        if sale.product not in product_map:
+            product_map[sale.product] = ProductSummary(sale.product)
+        product_map[sale.product].add(sale)
+
+    report.avg_order = report.revenue / float(report.orders)
+    ordered_amounts = sorted(amounts)
+    mid = len(ordered_amounts) // 2
+    if len(ordered_amounts) % 2 == 1:
+        report.median_order = ordered_amounts[mid]
+    else:
+        report.median_order = (ordered_amounts[mid - 1] + ordered_amounts[mid]) / 2.0
+
+    region_list: list[RegionSummary] = []
+    for name in region_map:
+        region_list.append(region_map[name])
+    report.regions = sorted(region_list, key=lambda r: (-r.revenue, r.area))
+
+    product_list: list[ProductSummary] = []
+    for name in product_map:
+        product_list.append(product_map[name])
+    ordered_products = sorted(product_list, key=lambda p: (-p.revenue, p.product))
+    k = 0
+    while k < len(ordered_products) and k < top_n:
+        report.top_products.append(ordered_products[k])
+        k += 1
+    return report
+
+
+def render_text(report: Report) -> str:
+    lines: list[str] = []
+    lines.append(f"orders={report.orders} units={report.units} revenue={report.revenue:.2f} avg={report.avg_order:.2f} median={report.median_order:.2f}")
+    lines.append("regions:")
+    if len(report.regions) == 0:
+        lines.append("  (none)")
+    for reg in report.regions:
+        share = 0.0
+        if report.revenue > 0.0:
+            share = reg.revenue * 100.0 / report.revenue
+        lines.append(f"  {reg.area}: orders={reg.orders} units={reg.units} revenue={reg.revenue:.2f} share={share:.1f}% top={reg.top_product()}")
+    lines.append("top_products:")
+    if len(report.top_products) == 0:
+        lines.append("  (none)")
+    for prod in report.top_products:
+        lines.append(f"  {prod.product}: revenue={prod.revenue:.2f} units={prod.units}")
+    return "\n".join(lines)
+
+
+def render_json(report: Report) -> str:
+    region_values: list[any] = []
+    for reg in report.regions:
+        region_values.append({
+            "region": reg.area,
+            "orders": reg.orders,
+            "units": reg.units,
+            "revenue": reg.revenue,
+            "top_product": reg.top_product(),
+        })
+    product_values: list[any] = []
+    for prod in report.top_products:
+        product_values.append({
+            "product": prod.product,
+            "units": prod.units,
+            "revenue": prod.revenue,
+        })
+    payload: dict[str, any] = {
+        "orders": report.orders,
+        "units": report.units,
+        "revenue": report.revenue,
+        "avg_order": report.avg_order,
+        "median_order": report.median_order,
+        "skipped": report.skipped,
+        "regions": region_values,
+        "top_products": product_values,
+    }
+    return dumps(payload)
+
+
+def render_csv(report: Report) -> str:
+    lines: list[str] = ["region,orders,units,revenue,share,top_product"]
+    for reg in report.regions:
+        share = 0.0
+        if report.revenue > 0.0:
+            share = reg.revenue * 100.0 / report.revenue
+        lines.append(f"{csv_escape(reg.area)},{reg.orders},{reg.units},{reg.revenue:.2f},{share:.1f},{csv_escape(reg.top_product())}")
+    return "\n".join(lines)
+
+
+def run_self_test() -> int:
+    r = TestRunner()
+    SAMPLE_CSV = "\n".join([
+        "date,region,product,units,unit_price,channel",
+        "2026-01-02, North, Widget, 3, 10.0, Web",
+        "2026-01-03,South,Gadget,2,25.5,Store",
+        "2026-01-04,north,\"Widget, Pro\",1,100.0,Web",
+        "2026-01-05,South,Widget,4,10.0,Web",
+        "2026-01-06,East,Gadget,10,2.5,Partner",
+        "",
+    ])
+    rows = parse_csv("a,b\n1,\"x,y\"\n\"he said \"\"hi\"\"\",z\n")
+    r.check("csv row count", len(rows) == 3)
+    r.eq("csv simple", rows[0][1], "b")
+    r.eq("csv quoted comma", rows[1][1], "x,y")
+    r.eq("csv escaped quote", rows[2][0], "he said \"hi\"")
+    r.eq("csv crlf", parse_csv("a,b\r\n1,2\r\n")[1][1], "2")
+    r.eq("csv trailing field", parse_csv("a,b\n1,")[1][1], "")
+    r.eq("csv escape plain", csv_escape("abc"), "abc")
+    r.eq("csv escape comma", csv_escape("a,b"), "\"a,b\"")
+    r.eq("csv escape quote", csv_escape("a\"b"), "\"a\"\"b\"")
+    bad_quote = false
+    try:
+        parse_csv("a,\"unterminated")
+    except ValueError:
+        bad_quote = true
+    r.check("csv rejects unterminated quote", bad_quote)
+    bad_mid = false
+    try:
+        parse_csv("ab\"cd,e\n")
+    except ValueError:
+        bad_mid = true
+    r.check("csv rejects mid-field quote", bad_mid)
+
+    report = analyze_text(SAMPLE_CSV, 0.0, "", 3)
+    r.check("sample orders", report.orders == 5)
+    r.check("sample units", report.units == 20)
+    r.check("sample revenue", abs(report.revenue - (30.0 + 51.0 + 100.0 + 40.0 + 25.0)) < 0.0001)
+    r.check("sample avg", abs(report.avg_order - report.revenue / 5.0) < 0.0001)
+    r.check("sample median", abs(report.median_order - 40.0) < 0.0001)
+    r.check("sample skipped", report.skipped == 0)
+    r.check("region count", len(report.regions) == 3)
+    r.check("region order by revenue", report.regions[0].area == "north" and report.regions[1].area == "south")
+    r.check("north revenue", abs(report.regions[0].revenue - 130.0) < 0.0001)
+    r.eq("north top product", report.regions[0].top_product(), "Widget, Pro")
+    r.check("top products count", len(report.top_products) == 3)
+    r.eq("top product", report.top_products[0].product, "Widget, Pro")
+    r.check("top product revenue", abs(report.top_products[0].revenue - 100.0) < 0.0001)
+
+    filtered = analyze_text(SAMPLE_CSV, 40.0, "", 2)
+    r.check("min amount filter", filtered.orders == 3 and filtered.units == 7 and abs(filtered.revenue - 191.0) < 0.0001)
+    north_only = analyze_text(SAMPLE_CSV, 0.0, "NORTH", 5)
+    r.check("region filter", north_only.orders == 2 and len(north_only.regions) == 1 and north_only.regions[0].area == "north")
+
+    dirty = "\n".join([
+        "date,region,product,units,unit_price,channel",
+        "2026-01-01,West,Thing,1,5.0,Web",
+        "badrow,only,three",
+        "2026-01-02,West,Thing,abc,5.0,Web",
+        "2026-01-03,West,Thing,0,5.0,Web",
+        "2026-01-04,West,Thing,2,-1.0,Web",
+        "2026-01-05,West,Other,2,4.5,Store",
+        "",
+    ])
+    dirty_report = analyze_text(dirty, 0.0, "", 3)
+    r.check("dirty valid rows", dirty_report.orders == 2 and dirty_report.skipped == 4)
+    r.check("dirty errors collected", len(dirty_report.errors) == 4)
+    r.eq("dirty top product", dirty_report.top_products[0].product, "Other")
+    r.check("dirty top revenue", abs(dirty_report.top_products[0].revenue - 9.0) < 0.0001)
+
+    empty_rows = analyze_text("date,region,product,units,unit_price,channel\n", 0.0, "", 3)
+    r.check("header only empty report", empty_rows.orders == 0 and empty_rows.revenue == 0.0 and len(empty_rows.regions) == 0)
+    even = "\n".join([
+        "date,region,product,units,unit_price,channel",
+        "d,r,p,1,10,web",
+        "d,r,p,1,30,web",
+        "",
+    ])
+    even_report = analyze_text(even, 0.0, "", 3)
+    r.check("even median", abs(even_report.median_order - 20.0) < 0.0001)
+    missing_header = false
+    try:
+        analyze_text("date,region\n2026-01-01,x\n", 0.0, "", 3)
+    except ValueError:
+        missing_header = true
+    r.check("missing column rejected", missing_header)
+    empty_input = false
+    try:
+        analyze_text("\n\n", 0.0, "", 3)
+    except ValueError:
+        empty_input = true
+    r.check("empty input rejected", empty_input)
+
+    txt = render_text(report)
+    r.check("text contains revenue", "revenue=246.00" in txt and "top_products:" in txt and "north:" in txt)
+    csv_out = render_csv(report)
+    r.check("csv header", csv_out.startswith("region,orders,units,revenue,share,top_product\n"))
+    r.check("csv escaped product", "\"Widget, Pro\"" in csv_out)
+    json_out = render_json(report)
+    parsed = loads(json_out)
+    r.check("json orders", parsed["orders"] == 5)
+    r.check("json regions", len(parsed["regions"]) == 3)
+    r.check("json top product", parsed["top_products"][0]["product"] == "Widget, Pro")
+    tied = "\n".join([
+        "date,region,product,units,unit_price,channel",
+        "d,r,b,1,10,web",
+        "d,r,a,1,10,web",
+        "",
+    ])
+    tie_report = analyze_text(tied, 0.0, "", 1)
+    r.eq("top product tie breaks by name", tie_report.top_products[0].product, "a")
+    r.eq("top product limit", f"{len(tie_report.top_products)}", "1")
+
+    print(f"pipeline self-test: {r.passed} passed, {r.failed} failed")
+    if r.failed == 0:
+        return 0
+    return 3
+
+
+def usage() -> str:
+    lines = [
+        "pipeline - CSV sales aggregation pipeline",
+        "usage: pipeline [--min-amount=N] [--region=NAME] [--top=N] [--format=text|json|csv] [--strict] [file]",
+        "       pipeline --self-test",
+    ]
+    return "\n".join(lines)
+
+
+def main() -> int:
+    raw = argv()
+    args: list[str] = []
+    for i, a in enumerate(raw):
+        if i > 0:
+            args.append(a)
+    if len(args) > 0 and args[0] == "--self-test":
+        return run_self_test()
+    if len(args) > 0 and (args[0] == "--help" or args[0] == "-h"):
+        print(usage())
+        return 0
+
+    min_amount = 0.0
+    region_filter = ""
+    top_n = 3
+    fmt = "text"
+    strict = false
+    files: list[str] = []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--strict":
+            strict = true
+        elif a.startswith("--min-amount="):
+            text = a[13:]
+            try:
+                min_amount = float(text)
+            except ValueError:
+                print(f"pipeline: invalid --min-amount `{text}`", file=stderr())
+                return 2
+            if min_amount < 0.0:
+                print("pipeline: --min-amount must be non-negative", file=stderr())
+                return 2
+        elif a.startswith("--region="):
+            region_filter = a[9:]
+        elif a.startswith("--top="):
+            text = a[6:]
+            if not text.isdigit():
+                print(f"pipeline: invalid --top `{text}`", file=stderr())
+                return 2
+            top_n = int(text)
+            if top_n < 1:
+                print("pipeline: --top must be at least 1", file=stderr())
+                return 2
+        elif a.startswith("--format="):
+            fmt = a[9:]
+            if fmt != "text" and fmt != "json" and fmt != "csv":
+                print(f"pipeline: unknown format `{fmt}`", file=stderr())
+                return 2
+        elif a.startswith("--"):
+            print(f"pipeline: unknown option `{a}`", file=stderr())
+            return 2
+        else:
+            files.append(a)
+        i += 1
+    if len(files) > 1:
+        print("pipeline: expected at most one input file", file=stderr())
+        return 2
+
+    text = ""
+    if len(files) == 1:
+        path = files[0]
+        if not exists(path):
+            print(f"pipeline: no such file: {path}", file=stderr())
+            return 2
+        text = read_text(path)
+    else:
+        text = read_all(stdin())
+
+    report = Report()
+    try:
+        report = analyze_text(text, min_amount, region_filter, top_n)
+    except ValueError as e:
+        print(f"pipeline: {e}", file=stderr())
+        return 2
+
+    if report.skipped > 0:
+        shown = 0
+        for err in report.errors:
+            if shown < 5:
+                print(f"pipeline: skipped {err}", file=stderr())
+                shown += 1
+        print(f"pipeline: {report.skipped} row(s) skipped", file=stderr())
+
+    if fmt == "json":
+        print(render_json(report))
+    elif fmt == "csv":
+        print(render_csv(report))
+    else:
+        print(render_text(report))
+    if strict and report.skipped > 0:
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    code = main()
+    if code != 0:
+        exit(code)

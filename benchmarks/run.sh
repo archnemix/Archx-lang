@@ -63,6 +63,15 @@ check_1to1 benchmarks/pipelines.py benchmarks/pipelines.archx.lang || exit 1
 echo "== building Archx compiler (release) =="
 cargo build --release >/dev/null 2>&1 || { echo "archx build failed"; exit 1; }
 
+# AX-090: instrumented PGO tooling. Profiles are stored per benchmark under ci/out/profiles/
+# (merged default.profdata + freshness manifest, which CI records); a missing toolchain is
+# reported honestly and only skipped when ARCHX_PGO_REQUIRE is not set.
+PGO_DIR="$ROOT/ci/out/profiles"
+PGO_AB_OUT="$ROOT/ci/out/pgo-ab.txt"
+PGO_RUNS="${ARCHX_PGO_RUNS:-15}"
+PGO_TOOL="$(command -v llvm-profdata 2>/dev/null || true)"
+mkdir -p "$PGO_DIR"
+
 echo "== building Suite 1: scalar benchmark (primes) =="
 clang -O2 -ffp-contract=off -o "$TMP/primes_c" benchmarks/primes.c || exit 1
 rustc -O -o "$TMP/primes_rs" benchmarks/primes.rs || exit 1
@@ -354,6 +363,143 @@ read -r TAP_KB TAP_SKB <<<"$(measure_sizes "$TMP/tour_ax_py")"
 read -r TAS_KB TAS_SKB <<<"$(measure_sizes "$TMP/tour_ax_spd")"
 read -r TC_KB  TC_SKB  <<<"$(measure_sizes "$TMP/tour_c")"
 read -r TR_KB  TR_SKB  <<<"$(measure_sizes "$TMP/tour_rs")"
+
+# AX-090: instrumented PGO A/B. `archx --pgo=generate` writes raw profiles for each benchmark
+# under ci/out/profiles/<benchmark>/; the instrumented binary is run once as the training
+# workload (its stdout is compared byte-for-byte with the baseline), the raw profiles are merged
+# with `llvm-profdata merge` into default.profdata, and `--pgo=use` rebuilds the optimized binary
+# (stdout compared byte-for-byte again). The merged profile + Archx freshness manifest are the
+# recorded artifact; raw .profraw files are removed so CI commits a stable per-benchmark profile.
+PGO_SPEED_BIN=""
+PGO_PY_BIN=""
+
+pgo_pipeline() {
+  local src="$1" name="$2" gen_bin="$3" use_bin="$4" base_out="$5"
+  local pdir="$PGO_DIR/$name"
+  rm -rf "$pdir"
+  if [ -z "$PGO_TOOL" ]; then
+    echo "PGO SKIPPED ($name): llvm-profdata was not found on PATH (set ARCHX_LLVM_PROFDATA or install LLVM tools)" >&2
+    return 2
+  fi
+  if ! ARCHX_PGO_DIR="$PGO_DIR" ./target/release/archx "$src" --pgo=generate -o "$gen_bin" >"$TMP/$name.pgo-gen.log" 2>&1; then
+    if grep -q -e "ARCHX_PGO_RUNTIME" -e "profile runtime" "$TMP/$name.pgo-gen.log"; then
+      echo "PGO SKIPPED ($name): the toolchain has no compiler-rt profile runtime (set ARCHX_PGO_RUNTIME=/path/to/libclang_rt.profile.a)" >&2
+      sed 's/^/  /' "$TMP/$name.pgo-gen.log" >&2
+      return 2
+    fi
+    echo "PGO FAILED ($name): instrumented build failed:" >&2
+    sed 's/^/  /' "$TMP/$name.pgo-gen.log" >&2
+    return 1
+  fi
+  if ! "$gen_bin" > "$TMP/$name.pgo-train.txt" || ! cmp -s "$TMP/$name.pgo-train.txt" "$base_out"; then
+    echo "PGO FAILED ($name): training run failed or its stdout differs from the baseline" >&2
+    return 1
+  fi
+  local raws=() f
+  while IFS= read -r f; do raws+=("$f"); done < <(find "$pdir" -maxdepth 1 -type f -name '*.profraw' | sort)
+  if [ "${#raws[@]}" -eq 0 ]; then
+    echo "PGO FAILED ($name): training wrote no .profraw files under $pdir" >&2
+    return 1
+  fi
+  if ! "$PGO_TOOL" merge -o "$pdir/default.profdata" "${raws[@]}" >"$TMP/$name.pgo-merge.log" 2>&1; then
+    echo "PGO FAILED ($name): llvm-profdata merge failed:" >&2
+    sed 's/^/  /' "$TMP/$name.pgo-merge.log" >&2
+    return 1
+  fi
+  rm -f "${raws[@]}"
+  if ! ARCHX_PGO_DIR="$PGO_DIR" ./target/release/archx "$src" --pgo=use -o "$use_bin" >"$TMP/$name.pgo-use.log" 2>&1; then
+    echo "PGO FAILED ($name): --pgo=use build failed:" >&2
+    sed 's/^/  /' "$TMP/$name.pgo-use.log" >&2
+    return 1
+  fi
+  if ! "$use_bin" > "$TMP/$name.pgo-use-out.txt" || ! cmp -s "$TMP/$name.pgo-use-out.txt" "$base_out"; then
+    echo "PGO OUTPUT MISMATCH ($name): PGO-built binary stdout differs from baseline" >&2
+    return 1
+  fi
+  return 0
+}
+
+pgo_run_optional() {
+  local desc="$1"; shift
+  local rc=0
+  pgo_pipeline "$@" || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    return 0
+  fi
+  if [ "$rc" -eq 2 ]; then
+    if [ "${ARCHX_PGO_REQUIRE:-0}" = "1" ]; then
+      echo "error: PGO is required (ARCHX_PGO_REQUIRE=1) but unavailable for $desc" >&2
+      exit 1
+    fi
+    return 1
+  fi
+  exit 1
+}
+
+if pgo_run_optional full_tour_speed \
+     examples/comparison/full_tour_speed.archx.lang full_tour_speed \
+     "$TMP/tour_ax_spd_gen" "$TMP/tour_ax_spd_pgo" "$TMP/out_tas"; then
+  PGO_SPEED_BIN="$TMP/tour_ax_spd_pgo"
+fi
+if pgo_run_optional full_tour_pythonic \
+     examples/comparison/full_tour_pythonic.archx.lang full_tour_pythonic \
+     "$TMP/tour_ax_py_gen" "$TMP/tour_ax_py_pgo" "$TMP/out_tap"; then
+  PGO_PY_BIN="$TMP/tour_ax_py_pgo"
+fi
+
+pgo_time_pair() {
+  local base_bin="$1" pgo_bin="$2" i start end wb wp mb=999999999 mp=999999999 sb=0 sp=0
+  for ((i = 0; i < PGO_RUNS; i++)); do
+    start=$(date +%s%N); "$base_bin" > /dev/null; end=$(date +%s%N); wb=$(((end - start) / 1000000))
+    start=$(date +%s%N); "$pgo_bin" > /dev/null; end=$(date +%s%N); wp=$(((end - start) / 1000000))
+    ((wb < mb)) && mb=$wb
+    ((wp < mp)) && mp=$wp
+    ((sb += wb))
+    ((sp += wp))
+  done
+  echo "$mb $((sb / PGO_RUNS)) $mp $((sp / PGO_RUNS))"
+}
+
+mkdir -p "$ROOT/ci/out"
+{
+  echo "Archx instrumented PGO A/B (AX-090) — v${VERSION}"
+  echo "host: $(uname -srm)"
+  echo "clang: $(clang --version 2>/dev/null | head -1)"
+  if [ -n "$PGO_TOOL" ]; then
+    echo "llvm-profdata: $("$PGO_TOOL" --version 2>/dev/null | head -1)"
+  else
+    echo "llvm-profdata: missing"
+  fi
+  echo "runs per point: $PGO_RUNS (interleaved baseline/PGO; best and mean wall-clock ms, smaller is better)"
+  echo
+  printf '%-22s %10s %10s %10s %10s %10s  %s\n' "benchmark" "base best" "pgo best" "best gain" "base mean" "pgo mean" "byte-identical"
+  if [ -n "$PGO_SPEED_BIN" ]; then
+    read -r mb sb mp sp <<<"$(pgo_time_pair "$TMP/tour_ax_spd" "$PGO_SPEED_BIN")"
+    gain=$(awk -v b="$mb" -v p="$mp" 'BEGIN { if (b <= 0) b = 1; printf "%+.2f%%", (b - p) * 100.0 / b }')
+    printf '%-22s %10s %10s %10s %10s %10s  %s\n' "full_tour_speed" "$mb" "$mp" "$gain" "$sb" "$sp" "yes"
+  else
+    printf '%-22s %10s %10s %10s %10s %10s  %s\n' "full_tour_speed" "n/a" "n/a" "skipped" "n/a" "n/a" "n/a"
+  fi
+  if [ -n "$PGO_PY_BIN" ]; then
+    read -r mb sb mp sp <<<"$(pgo_time_pair "$TMP/tour_ax_py" "$PGO_PY_BIN")"
+    gain=$(awk -v b="$mb" -v p="$mp" 'BEGIN { if (b <= 0) b = 1; printf "%+.2f%%", (b - p) * 100.0 / b }')
+    printf '%-22s %10s %10s %10s %10s %10s  %s\n' "full_tour_pythonic" "$mb" "$mp" "$gain" "$sb" "$sp" "yes"
+  else
+    printf '%-22s %10s %10s %10s %10s %10s  %s\n' "full_tour_pythonic" "n/a" "n/a" "skipped" "n/a" "n/a" "n/a"
+  fi
+  echo
+  echo "pipeline: archx <src> --pgo=generate -> training run -> llvm-profdata merge -> archx <src> --pgo=use"
+  echo "profiles stored per benchmark:"
+  for pname in full_tour_speed full_tour_pythonic; do
+    if [ -f "$PGO_DIR/$pname/default.profdata" ]; then
+      echo "  ci/out/profiles/$pname/default.profdata"
+      echo "  ci/out/profiles/$pname/default.profdata.manifest"
+    else
+      echo "  ci/out/profiles/$pname/: skipped (not generated on this toolchain)"
+    fi
+  done
+} | tee "$PGO_AB_OUT"
+echo
 
 REPORT=$(cat <<EOF
 Archx vs Python 3 vs C vs Rust -- head-to-head benchmarks (v${VERSION})

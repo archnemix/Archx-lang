@@ -1,0 +1,43 @@
+# archx: dialect=compat, version=1
+# Compat fixture: messy indentation/spacing with comments and Python-only constructs.
+class Accumulator:
+    def __init__(self, start=0):
+        self.total = start
+    def add(self, value: int = 1) -> int:
+        self.total += value
+        return self.total
+
+def compute(items: List[int], scale: float = 1.0, debug=False):
+    result = []  # inline comment
+    for idx, value in enumerate(items):
+        if debug and value % 2 == 0:
+            result.append(value * scale)
+        else:
+            result.append(value + idx)
+    return result
+
+try:
+    acc = Accumulator(start=2)
+    acc.add(value=3)
+    values = [acc.total, 2, 3, 4]
+    doubled = [v * 2 for v in values if v > 1]
+    pairs = {k: v for k, v in zip(values, doubled)}
+    print(f"total={acc.total}", f'{acc.total=}', doubled, pairs["k"] if False else "ok")
+except (ValueError, TypeError) as err:
+    raise
+else:
+    pass
+finally:
+    pass
+
+big = 123456789012345678901234567890
+text = 'single quoted # hash'
+triple = """line one
+# not a comment
+  indented and spaced
+line four"""
+assert big > 0, "positive"
+x = values[1:3:1]
+y = values[:]
+z = sorted(values, key=lambda v: -v, reverse=True)
+print(z)

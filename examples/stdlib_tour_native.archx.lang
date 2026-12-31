@@ -1,0 +1,51 @@
+# archx: dialect=native, version=1
+#
+# stdlib_tour_native.archx.lang — a tour of the bundled standard library from the
+# native dialect: std.sys (platform, argc), std.math (pi, sqrt, pow, fsum, …), and
+# std.fs (write a file, read it back).
+#
+# Run it:
+#   archx examples/stdlib_tour_native.archx.lang --run
+#
+# The bundled stdlib resolves with no files on disk — `from std.math import ...`
+# works from any project (the modules ship inside the compiler).
+
+from std.sys import platform, argc
+from std.math import pi, sqrt, pow, floor, ceil, fsum, sin, cos, isnan, inf
+from std.fs import write_text, read_text, exists, remove
+
+fn main() -> int:
+    print("platform:", platform(), "| argc:", argc())
+
+    # --- std.math: the libm-backed float surface (AX-039). ---
+    print("pi =", pi)
+    print("sqrt(2.0) =", sqrt(2.0))
+    print("pow(2.0, 10.0) =", pow(2.0, 10.0))
+    print("floor(-2.5) =", floor(-2.5), "| ceil(-2.5) =", ceil(-2.5))
+    print("sin(1)^2 + cos(1)^2 =", pow(sin(1.0), 2.0) + pow(cos(1.0), 2.0))
+
+    # fsum is correctly rounded: ten 0.1s sum to exactly 1.0 (a naive loop does not).
+    let tenths = [0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1]
+    print("fsum(tenths) =", fsum(tenths))
+    let naive = 0.0
+    for t in tenths:
+        naive = naive + t
+    print("naive sum  =", naive)
+    print("isnan(inf() - inf()) =", isnan(inf() - inf()))
+
+    # --- std.fs: whole-file binary I/O with a bool success contract (AX-038). ---
+    let path = "stdlib_tour_native_out.txt"
+    let ok = write_text(path, "hello from native archx\n")
+    print("write_text ok:", ok)
+    print("exists after write:", exists(path))
+    print("read back:", read_text(path))
+    if not remove(path):
+        return 1
+    print("exists after remove:", exists(path))
+
+    # A small native loop to round out the tour.
+    let total = 0
+    for i in 1..6:
+        total += i
+    print(f"sum of 1..5 = {total}")
+    return 0

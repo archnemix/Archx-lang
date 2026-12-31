@@ -19,7 +19,7 @@ The codes are grouped by area, and the grouping is part of the contract:
 | `E02xx` | lexing; the project manifest (E0205+) |
 | `E03xx` | parsing |
 | `E04xx` | types and calls |
-| `E05xx` | names |
+| `E05xx` | names and module imports |
 | `E06xx` | collections |
 | `E07xx` | control flow |
 | `E08xx` | dialect-specific constructs |
@@ -76,6 +76,12 @@ Manifest (E02xx)
   E0206  unknown manifest key
   E0207  manifest value has the wrong type
   E0208  manifest feature not supported yet
+  E0209  package not found in registry
+  E0210  invalid dependency requirement
+  E0211  dependency version conflict
+  E0212  dependency cycle
+  E0213  `archx.lock` is out of date
+  E0214  vendored package checksum mismatch
 
 Parsing (E03xx)
   E0301  unexpected token
@@ -97,6 +103,11 @@ Names (E05xx)
   E0504  unknown member
   E0505  duplicate definition
   E0506  reserved name
+  E0507  module not found
+  E0508  import cycle
+  E0509  imports are not linked yet
+  E0510  module member is not exported
+  E0511  cross-module import collides with a local name
 
 Collections (E06xx)
   E0601  index out of range

@@ -115,6 +115,8 @@ pub struct Report {
     pub notes: Vec<Note>,
     /// How many expressions were classified into each tier, for the summary line.
     pub counts: BTreeMap<&'static str, usize>,
+    /// AX-068: compile-time proofs recorded while lowering this program, for `explain-perf`.
+    pub proofs: Vec<crate::codegen::ProofRecord>,
 }
 
 impl Report {
@@ -160,21 +162,33 @@ impl Report {
 /// backend will therefore box. Mirrors the `AdaptiveHints` criterion: a second binding or an
 /// assignment of a different literal type, or an initial `None`.
 fn dynamic_vars(stmts: &[Stmt], out: &mut HashSet<String>) {
-    fn visit(stmts: &[Stmt], out: &mut HashSet<String>) {
+    fn visit(
+        stmts: &[Stmt],
+        types: &mut std::collections::HashMap<String, &'static str>,
+        out: &mut HashSet<String>,
+    ) {
         for stmt in stmts {
             match &stmt.kind {
-                StmtKind::Let { name, value, .. } => {
-                    if matches!(value.kind, ExprKind::NoneLit) {
-                        out.insert(name.clone());
-                    }
-                }
-                StmtKind::Assign {
+                StmtKind::Let { name, value, .. }
+                | StmtKind::Assign {
                     target: AssignTarget::Var(name),
                     value,
                     ..
                 } => {
                     if matches!(value.kind, ExprKind::NoneLit) {
                         out.insert(name.clone());
+                        types.insert(name.clone(), "none");
+                        continue;
+                    }
+                    let Some(ty) = literal_type(value) else {
+                        continue;
+                    };
+                    if let Some(prev) = types.get(name) {
+                        if *prev != ty {
+                            out.insert(name.clone());
+                        }
+                    } else {
+                        types.insert(name.clone(), ty);
                     }
                 }
                 StmtKind::If {
@@ -182,21 +196,52 @@ fn dynamic_vars(stmts: &[Stmt], out: &mut HashSet<String>) {
                     else_body,
                     ..
                 } => {
-                    visit(then_body, out);
+                    visit(then_body, types, out);
                     if let Some(body) = else_body {
-                        visit(body, out);
+                        visit(body, types, out);
                     }
                 }
-                StmtKind::While { body, .. }
-                | StmtKind::For { body, .. }
-                | StmtKind::ForEach { body, .. }
-                | StmtKind::ForEnumerate { body, .. }
-                | StmtKind::ForDictItems { body, .. } => visit(body, out),
+                StmtKind::While { body, else_body, .. }
+                | StmtKind::For { body, else_body, .. }
+                | StmtKind::ForEach { body, else_body, .. } => {
+                    visit(body, types, out);
+                    if let Some(eb) = else_body {
+                        visit(eb, types, out);
+                    }
+                }
+                StmtKind::ForEnumerate { body, .. }
+                | StmtKind::ForDictItems { body, .. }
+                | StmtKind::ForZip { body, .. }
+                | StmtKind::ForTupleUnpack { body, .. }
+                | StmtKind::Region { body } => visit(body, types, out),
+                StmtKind::Match { cases, .. } => {
+                    for case in cases {
+                        visit(&case.body, types, out);
+                    }
+                }
+                StmtKind::Try {
+                    body,
+                    handlers,
+                    else_body,
+                    finally_body,
+                } => {
+                    visit(body, types, out);
+                    for h in handlers {
+                        visit(&h.body, types, out);
+                    }
+                    if let Some(eb) = else_body {
+                        visit(eb, types, out);
+                    }
+                    if let Some(fb) = finally_body {
+                        visit(fb, types, out);
+                    }
+                }
                 _ => {}
             }
         }
     }
-    visit(stmts, out);
+    let mut types = std::collections::HashMap::new();
+    visit(stmts, &mut types, out);
 }
 
 /// Collects every name bound to a heap-backed container literal, so `if xs:` can be recognised as a
@@ -281,6 +326,7 @@ struct Walker<'a> {
     collections: HashSet<String>,
     report: Report,
     source: &'a str,
+    compat: bool,
 }
 
 impl<'a> Walker<'a> {
@@ -313,11 +359,9 @@ impl<'a> Walker<'a> {
                 let distinct: HashSet<&'static str> = kinds.iter().flatten().copied().collect();
                 if distinct.len() > 1 {
                     let mut seen = Vec::new();
-                    for kind in &kinds {
-                        if let Some(kind) = kind {
-                            if !seen.contains(kind) {
-                                seen.push(*kind);
-                            }
+                    for kind in kinds.iter().flatten() {
+                        if !seen.contains(kind) {
+                            seen.push(*kind);
                         }
                     }
                     let construct = self.line_text(expr.span.line).trim().to_string();
@@ -387,7 +431,7 @@ impl<'a> Walker<'a> {
             // `2 ** 100` — an exponent whose magnitude cannot fit in `i64`, so the multiplication chain
             // is emitted with overflow checks that can only ever trap (*or*, for a float base, an
             // `llvm.pow` call that LLVM will not const-fold at `-O2`).
-            ExprKind::Binary { op, lhs, rhs } if matches!(op, BinOp::Pow) => {
+            ExprKind::Binary { op: BinOp::Pow, lhs, rhs } => {
                 let overflow = match (&lhs.kind, &rhs.kind) {
                     (ExprKind::Int(base), ExprKind::Int(exp)) if *exp >= 0 => {
                         let mut value: i128 = 1;
@@ -404,6 +448,20 @@ impl<'a> Walker<'a> {
                     _ => None,
                 };
                 match overflow {
+                    Some(true) if self.compat => {
+                        let construct = self.line_text(expr.span.line).trim().to_string();
+                        self.note(
+                            expr,
+                            Tier::Heap,
+                            &format!("`{construct}` — compat big int exceeds i64"),
+                            "compat `int ** int` grows through the arbitrary-precision `%ArchxBig` \
+                             tier: this is a runtime limb allocation, not a native trap (and a dynamic \
+                             power cannot be constant-folded by LLVM)",
+                            "if the value should stay a machine word, keep the exponent bounded so the \
+                             result fits `i64`; if the exact big value is intended, this allocation is \
+                             the compatibility cost",
+                        );
+                    }
                     Some(true) => {
                         let construct = self.line_text(expr.span.line).trim().to_string();
                         self.note(
@@ -512,8 +570,15 @@ impl<'a> Walker<'a> {
             }
             ExprKind::FString(parts) => {
                 for part in parts {
-                    if let FStrPart::Expr(expr) = part {
+                    if let FStrPart::Expr(expr) | FStrPart::Formatted { expr, .. } = part {
                         self.expr(expr);
+                        if let FStrPart::Formatted { spec: Some(sparts), .. } = part {
+                            for sp in sparts {
+                                if let FStrSpecPart::Expr(se) = sp {
+                                    self.expr(se);
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -652,6 +717,7 @@ pub fn analyze(program: &Program, source: &str) -> Report {
         collections: HashSet::new(),
         report: Report::default(),
         source,
+        compat: program.dialect.dialect == crate::dialect::Dialect::Compat,
     };
     for func in &program.funcs {
         walker.dynamic.clear();
@@ -660,6 +726,16 @@ pub fn analyze(program: &Program, source: &str) -> Report {
         collection_vars(&func.body, &mut walker.collections);
         walker.stmts(&func.body);
     }
+    // AX-018: analyse class/struct methods too; they were previously invisible to the report.
+    for sdef in &program.structs {
+        for method in &sdef.methods {
+            walker.dynamic.clear();
+            walker.collections.clear();
+            dynamic_vars(&method.body, &mut walker.dynamic);
+            collection_vars(&method.body, &mut walker.collections);
+            walker.stmts(&method.body);
+        }
+    }
     let mut report = walker.report;
     // Deterministic order: by line, then column, then tier. The backend emits definitions in canonical
     // order for reproducibility (AX-012) and a report that reshuffles between runs would break the same
@@ -667,14 +743,31 @@ pub fn analyze(program: &Program, source: &str) -> Report {
     report
         .notes
         .sort_by_key(|note| (note.line, note.col, note.tier.label()));
+    // AX-068: attach the proof registry computed by the real lowering pass. Keep the order
+    // deterministic and source-oriented so repeated runs are byte-identical (AX-012).
+    report.proofs = crate::codegen::collect_proofs(program);
+    report.proofs.sort_by_key(|proof| {
+        (
+            proof.line == 0,
+            proof.line,
+            proof.col,
+            proof.function.clone(),
+            proof.value.clone(),
+            proof.site.clone(),
+            proof.proof.kind(),
+        )
+    });
     report
 }
 
-/// Renders the whole report, notes first and the summary last.
+/// Renders the whole report: notes, proof records (AX-068), and the summary last.
 pub fn render(report: &Report, min: Option<Tier>) -> String {
     let mut out = String::new();
     for note in report.filtered(min) {
         out.push_str(&note.render());
+    }
+    for proof in &report.proofs {
+        let _ = writeln!(out, "{}", proof.render());
     }
     let _ = writeln!(out, "{}", report.summary());
     out
@@ -783,6 +876,29 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn proofs_are_rendered_by_explain_perf() {
+        let source = "# archx: dialect=native, version=1\n\n\n\
+             def sum_squares(n: int) -> int:\n\
+             \x20   acc = 0\n\
+             \x20   for i in 0..1000:\n\
+             \x20       acc = acc + i * i\n\
+             \x20   return acc\n\
+             def first(xs: list[int]) -> int:\n\
+             \x20   let s = 0\n\
+             \x20   for i in 0..len(xs):\n\
+             \x20       s = s + xs[i]\n\
+             \x20   return s\n";
+        let report = analyze_source(source);
+        assert!(!report.proofs.is_empty(), "expected proof records for bounded loops");
+        let rendered = render(&report, None);
+        assert!(rendered.contains("proof[no-overflow]"), "{rendered}");
+        assert!(rendered.contains("proof[loop-bound]"), "{rendered}");
+        assert!(rendered.contains("bounds:xs[i]"), "{rendered}");
+        // Deterministic proof order, just like the tier notes.
+        assert_eq!(rendered, render(&analyze_source(source), None));
     }
 
     #[test]

@@ -1,0 +1,51 @@
+# archx: dialect=compat, version=1
+#
+# stdlib_tour_pythonic.archx.lang — the same standard-library tour from the Pythonic
+# (compat) dialect: ordinary Python 3 syntax, compiled to native machine code.
+#
+# Run it:
+#   archx examples/stdlib_tour_pythonic.archx.lang --run
+#
+# The bundled stdlib modules are written in the native dialect, but a compat module
+# may import a native one (the value ABI is shared), so `from std.math import ...`
+# works identically from Python-flavoured Archx — same functions, same bits.
+
+from std.sys import platform
+from std.math import pi, sqrt, pow, floor, fsum, sin, cos, isnan, inf
+from std.fs import write_text, read_text, exists, remove
+
+def main():
+    print("platform:", platform())
+
+    # --- std.math from Pythonic Archx: the same libm surface Python's math wraps. ---
+    print("pi =", pi)
+    print("sqrt(2.0) =", sqrt(2.0))
+    print("pow(2.0, 10.0) =", pow(2.0, 10.0))
+    print("floor(-2.5) =", floor(-2.5))
+    print("sin(1)**2 + cos(1)**2 =", sin(1.0) ** 2.0 + cos(1.0) ** 2.0)
+
+    # fsum is correctly rounded: ten 0.1s sum to exactly 1.0.
+    tenths = [0.1] * 10
+    print("fsum(tenths) =", fsum(tenths))
+    naive = 0.0
+    for t in tenths:
+        naive = naive + t
+    print("naive sum  =", naive)
+    print("isnan(inf - inf) =", isnan(inf() - inf()))
+
+    # --- std.fs whole-file I/O; booleans print Python-style (True/False) here. ---
+    path = "stdlib_tour_pythonic_out.txt"
+    ok = write_text(path, "hello from pythonic archx\n")
+    print("write_text ok:", ok)
+    print("exists after write:", exists(path))
+    print("read back:", read_text(path))
+    remove(path)
+    print("exists after remove:", exists(path))
+
+    total = 0
+    for i in range(1, 6):
+        total += i
+    print(f"sum of range(1, 6) = {total}")
+
+if __name__ == "__main__":
+    main()

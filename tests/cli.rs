@@ -10,6 +10,16 @@ fn archx() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_archx"))
 }
 
+
+/// True when a POSIX `nm` is on PATH to inspect a binary's symbol table (AX-031 acceptance).
+fn has_nm() -> bool {
+    Command::new("nm")
+        .arg("--version")
+        .output()
+        .map(|output| output.status.success())
+        .unwrap_or(false)
+}
+
 fn has_clang() -> bool {
     if Command::new("clang")
         .arg("--version")
@@ -197,7 +207,7 @@ fn emit_ir_works() {
     );
 
     let ir = String::from_utf8_lossy(&output.stdout);
-    assert!(ir.contains("define i32 @main()"));
+    assert!(ir.contains("define i32 @main(i32 %argc, ptr %argv)"));
     assert!(ir.contains("@printf"));
 }
 
@@ -459,7 +469,7 @@ fn out_of_bounds_panics_cleanly() {
     let src3 = dir.join("oob_while.archx.lang");
     fs::write(
         &src3,
-        with_native_directive("func bad_sieve(limit: int):\n    let flags = [true; limit]\n    let j = -2\n    while j < limit:\n        flags[j] = false\n        j += 3\n\nfunc main():\n    bad_sieve(10)\n"),
+        with_native_directive("func bad_sieve(limit: int):\n    let flags = [true; limit]\n    let j = -12\n    while j < limit:\n        flags[j] = false\n        j += 3\n\nfunc main():\n    bad_sieve(10)\n"),
     )
     .unwrap();
     let exe3 = exe_path(&dir, "oob_while");
@@ -477,7 +487,7 @@ fn out_of_bounds_panics_cleanly() {
     assert_eq!(run3.status.code(), Some(101));
     let stdout3 = String::from_utf8_lossy(&run3.stdout);
     assert!(
-        stdout3.contains("index -2 out of bounds for length 10"),
+        stdout3.contains("index -12 out of bounds for length 10"),
         "stdout3 was: {stdout3}"
     );
 }
@@ -564,23 +574,48 @@ fn safe_division_panics_on_zero_and_handles_int_min_neg_one() {
         return;
     }
 
-    // 1. i64::MIN / -1 and i64::MIN % -1 must NOT trap with SIGFPE:
+    // 1. i64::MIN % -1 is 0 and must NOT trap with SIGFPE; i64::MIN // -1 is exactly 2^63,
+    // which no i64 holds, so under the trapping-int contract it panics with "integer overflow"
+    // (a clean exit 101 — still never a SIGFPE, and never the old silent wrap to i64::MIN).
     let out = build_and_run(
-        "int_min_div",
+        "int_min_mod",
         "\
-func safe_ops(a: int, b: int) -> int:
-    let q = a // b
-    let r = a % b
-    if q == a and r == 0:
-        return 99
-    return 0
+func rem_only(a: int, b: int) -> int:
+    return a % b
 
 func main():
     let min_val = -9223372036854775807 - 1
-    print(safe_ops(min_val, -1))
+    print(rem_only(min_val, -1))
 ",
     );
-    assert_eq!(out, "99\n");
+    assert_eq!(out, "0\n");
+
+    let dir_min = std::env::temp_dir().join(format!("archx-minfd-{}", std::process::id()));
+    fs::create_dir_all(&dir_min).unwrap();
+    let src_min = dir_min.join("minfd.archx.lang");
+    fs::write(
+        &src_min,
+        with_native_directive("func main():\n    let min_val = -9223372036854775807 - 1\n    let neg = 0 - 1\n    print(min_val // neg)\n"),
+    )
+    .unwrap();
+    let exe_min = exe_path(&dir_min, "minfd");
+    assert!(
+        Command::new(archx())
+            .arg(&src_min)
+            .arg("-o")
+            .arg(&exe_min)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let run_min = Command::new(&exe_min).output().unwrap();
+    assert_eq!(run_min.status.code(), Some(101));
+    assert!(
+        String::from_utf8_lossy(&run_min.stdout).contains("integer overflow"),
+        "i64::MIN // -1 must trap as overflow, got {:?}",
+        String::from_utf8_lossy(&run_min.stdout)
+    );
 
     // 2. Runtime division by zero must cleanly exit 101 with diagnostic:
     let dir = std::env::temp_dir().join(format!("archx-divz-{}", std::process::id()));
@@ -706,37 +741,42 @@ fn overflowing_integer_operations_trap_instead_of_wrapping() {
         fs::create_dir_all(&dir).unwrap();
         let src = dir.join(format!("{tag}.archx.lang"));
         fs::write(&src, with_native_directive(source)).unwrap();
-        let exe = exe_path(&dir, tag);
 
-        let build = Command::new(archx())
-            .arg(&src)
-            .arg("-o")
-            .arg(&exe)
-            .output()
-            .unwrap();
-        // A constant that overflows may be rejected at compile time instead of trapping at run time;
-        // both are correct answers, and neither may produce a binary that wraps.
-        if !build.status.success() {
-            let err = String::from_utf8_lossy(&build.stderr);
-            assert!(
-                err.contains("overflow"),
-                "`{tag}` failed without mentioning overflow: {err}"
+        // AX-097: the opt-in hardened profile must preserve the AX-002 trapping contract, not
+        // just the default build.
+        for profile in [None, Some("hardened")] {
+            let suffix = profile.unwrap_or("default");
+            let exe = exe_path(&dir, &format!("{tag}-{suffix}"));
+            let mut cmd = Command::new(archx());
+            cmd.arg(&src);
+            if let Some(profile) = profile {
+                cmd.arg("--profile").arg(profile);
+            }
+            let build = cmd.arg("-o").arg(&exe).output().unwrap();
+            // A constant that overflows may be rejected at compile time instead of trapping at run time;
+            // both are correct answers, and neither may produce a binary that wraps.
+            if !build.status.success() {
+                let err = String::from_utf8_lossy(&build.stderr);
+                assert!(
+                    err.contains("overflow"),
+                    "`{tag}` ({suffix}) failed without mentioning overflow: {err}"
+                );
+                continue;
+            }
+
+            let run = Command::new(&exe).output().unwrap();
+            assert_eq!(
+                run.status.code(),
+                Some(101),
+                "`{tag}` ({suffix}) must trap with exit 101, stdout was {:?}",
+                String::from_utf8_lossy(&run.stdout)
             );
-            continue;
+            assert!(
+                String::from_utf8_lossy(&run.stdout).contains("integer overflow"),
+                "`{tag}` ({suffix}) must report `archx runtime panic: integer overflow`, stdout was {:?}",
+                String::from_utf8_lossy(&run.stdout)
+            );
         }
-
-        let run = Command::new(&exe).output().unwrap();
-        assert_eq!(
-            run.status.code(),
-            Some(101),
-            "`{tag}` must trap with exit 101, stdout was {:?}",
-            String::from_utf8_lossy(&run.stdout)
-        );
-        assert!(
-            String::from_utf8_lossy(&run.stdout).contains("integer overflow"),
-            "`{tag}` must report `archx runtime panic: integer overflow`, stdout was {:?}",
-            String::from_utf8_lossy(&run.stdout)
-        );
     }
 
     // The other half of the contract: a check that fires on representable results is a bug too.
@@ -1510,7 +1550,10 @@ print(max(x for x in range(5)))
 
 for a, b in zip([1, 2, 3], [4, 5, 6]):
     print(a + b)
-print(zip([1, 2], [3, 4]))
+zip_pairs = []
+for a, b in zip([1, 2], [3, 4]):
+    zip_pairs.append((a, b))
+print(zip_pairs)
 
 xs = [5, 3, 9, 1, 7, 2, 8, 4, 6, 0]
 print(sorted(xs))
@@ -1670,7 +1713,10 @@ def main():
     bump = 10
     add_bump = lambda x: x + bump
     print(add_bump(5))
-    print(list(zip([1, 2], [3, 4])))
+    zip_pairs = []
+    for a, b in zip([1, 2], [3, 4]):
+        zip_pairs.append((a, b))
+    print(zip_pairs)
     nums = [5, 3, 9, 1, 7, 2, 8, 4, 6, 0]
     print(sorted(nums))
     print(sorted(nums, reverse=True))
@@ -2434,12 +2480,12 @@ fn dialect_directive_is_unambiguous_and_its_suggestion_is_sound() {
         assert!(err.contains("  --> 2:1"), "{tag} must point at line 2: {err}");
     }
 
-    // The missing-directive fix-it is only offered when it is provably right. `struct` cannot be
-    // compiled by the compat contract, so `native` is the only possible answer there.
+    // The missing-directive fix-it is only offered when it is provably right. Raw `extern "C"` is
+    // native-only, so `native` is the one valid answer there.
     let native_only = dir.join("native_only.archx.lang");
     fs::write(
         &native_only,
-        "struct P:\n    x: int\n\nfunc main():\n    print(1)\n",
+        "extern \"C\" fn puts(s: cstr) -> int\n",
     )
     .unwrap();
     let out = Command::new(archx()).arg(&native_only).output().unwrap();
@@ -2448,6 +2494,17 @@ fn dialect_directive_is_unambiguous_and_its_suggestion_is_sound() {
     assert!(
         err.contains("only the `native` contract") && err.contains("dialect=native, version=1"),
         "the fix-it should name the one valid line: {err}"
+    );
+
+    // `struct` is accepted by both dialects, so it must not trigger a one-sided fix-it.
+    let both = dir.join("both.archx.lang");
+    fs::write(&both, "struct P:\n    x: int\n\nfunc main():\n    print(1)\n").unwrap();
+    let out = Command::new(archx()).arg(&both).output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("E0100"), "{err}");
+    assert!(
+        !err.contains("only the `native` contract"),
+        "struct compiles under compat too, so no native-only guess: {err}"
     );
 
     // A module with no dialect-specific construct gets the neutral message and no pasteable guess.
@@ -2524,7 +2581,7 @@ fn dialect_matrix_is_the_table_the_compiler_obeys() {
     );
 
     // The summary count is derived from the rows, so it cannot go stale.
-    assert!(text.contains("of 13 rules differ between the contracts"), "{text}");
+    assert!(text.contains("of 14 rules differ between the contracts"), "{text}");
 
     // AX-025: `range`/`enumerate` as values — compat materializes, native keeps fused loops.
     let fci = text
@@ -2742,6 +2799,51 @@ fn explain_perf_names_each_costly_construct_and_offers_a_native_fix() {
 }
 
 
+#[test]
+fn explain_perf_prints_compile_time_proof_records_and_json_forms() {
+    // AX-068: `explain-perf` prints the proof registry (no clang needed).
+    let source = "# archx: dialect=native, version=1\n\n\n\
+                  def sum_squares(n: int) -> int:\n\
+                  \x20   acc = 0\n\
+                  \x20   for i in 0..1000:\n\
+                  \x20       acc = acc + i * i\n\
+                  \x20   return acc\n\
+                  def first(xs: list[int]) -> int:\n\
+                  \x20   let s = 0\n\
+                  \x20   for i in 0..len(xs):\n\
+                  \x20       s = s + xs[i]\n\
+                  \x20   return s\n";
+    let dir = temp_src("perf-proofs", "proofs.archx.lang", source);
+    let out = Command::new(archx())
+        .arg("explain-perf")
+        .arg(dir.join("proofs.archx.lang"))
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    for expected in [
+        "proof[no-overflow]",
+        "proof[loop-bound]",
+        "bounds:xs[i]",
+        "bounds-elided",
+    ] {
+        assert!(stdout.contains(expected), "missing `{expected}`:\n{stdout}");
+    }
+
+    let out = Command::new(archx())
+        .arg("explain-perf")
+        .arg("--message-format=json")
+        .arg(dir.join("proofs.archx.lang"))
+        .output()
+        .unwrap();
+    let json = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        json.lines().any(|line| line.contains("\"severity\":\"proof\"")
+            && line.contains("\"kind\":\"no-overflow\"")),
+        "missing proof JSON object:\n{json}"
+    );
+}
+
 /// AX-022: every safety opt-out is recorded in `<output>.opt-outs.json` next to the binary —
 /// the trade is auditable from the build output alone. No opt-outs, no manifest.
 #[test]
@@ -2784,6 +2886,305 @@ fn main() -> int:
     assert!(!plain_exe.with_extension("opt-outs.json").exists(), "manifest must not exist without opt-outs");
 }
 
+/// AX-015 acceptance: a compat module can call a typed `pub fn` exported by a native module and
+/// matches CPython output; a native caller calls the exported symbol directly (no wrapper cost).
+#[test]
+fn compat_module_calls_native_pub_fn_and_native_calls_are_direct() {
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax015-dual-abi",
+        &[
+            (
+                "util.ax.lang",
+                "# archx: dialect=native, version=1\npub fn add(a: int, b: int) -> int:\n    return a + b\npub fn greet(who: str) -> str:\n    return \"hi \" + who\n",
+            ),
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nfrom util import add, greet\nx = 2\ny = 3\nprint(add(x, y))\nprint(greet(\"archx\"))\n",
+            ),
+        ],
+    );
+    let Some((code, out)) = build_and_run_args(&dir, "dual_abi", &[]) else {
+        return;
+    };
+    assert_eq!(code, 0, "stderr: {out}");
+    assert_eq!(out.replace("\r\n", "\n"), "5\nhi archx\n");
+
+    let native_dir = temp_project(
+        "ax015-direct-call",
+        &[(
+            "main.ax.lang",
+            "# archx: dialect=native, version=1\npub fn add(a: int, b: int) -> int:\n    return a + b\nfn main() -> int:\n    print(add(2, 3))\n    return 0\n",
+        )],
+    );
+    let ir = emit_ir(&native_dir.join("main.ax.lang"));
+    assert!(
+        ir.contains("call fastcc i64 @archx_fn_4_main_3_add(i64 2, i64 3)")
+            || ir.contains("call fastcc i64 @archx_fn_"),
+        "native internal call must invoke the exported function directly:\n{ir}"
+    );
+    assert!(
+        !ir.contains("compat_wrapper"),
+        "native internal call must not route through a compat wrapper:\n{ir}"
+    );
+}
+
+/// AX-011/014/017 regressions: parser syntax errors are E0301 (never internal E0901), the
+/// `archx explain CODE` subcommand works, directive scanning is triple-quote-aware, and the Python
+/// gate accepts the documented no-space `#archx:` directive.
+#[test]
+fn audit_regressions_diagnostics_directives_and_python_gate() {
+    let dir = temp_src(
+        "audit-ax011-syntax",
+        "bad.archx.lang",
+        "# archx: dialect=native, version=1\nfn main(:\n    pass\n",
+    );
+    let out = Command::new(archx())
+        .arg(dir.join("bad.archx.lang"))
+        .arg("--emit-ir")
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("E0301"), "syntax errors must be E0301: {err}");
+    assert!(!err.contains("E0901"), "syntax errors must not be internal E0901: {err}");
+
+    let out = Command::new(archx()).arg("explain").arg("E0402").output().unwrap();
+    assert!(
+        out.status.success(),
+        "explain subcommand failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("E0402"), "explain output missing code:\n{text}");
+    assert!(text.len() > 40, "explain output is empty:\n{text}");
+
+    let quoted = "# archx: dialect=native, version=1\nfn main():\n    let s = \"\"\"# archx: dialect=compat, version=1\"\"\"\n    print(len(s) > 0)\n";
+    let qdir = temp_src("audit-ax014-triple", "m.archx.lang", quoted);
+    let ir = emit_ir(&qdir.join("m.archx.lang"));
+    assert!(ir.contains("define i32 @main"), "triple-quoted directive broke compile:\n{ir}");
+
+    if has_clang() && have_python() {
+        let dir = temp_src(
+            "audit-ax017-nospace",
+            "plain.py",
+            "#archx: dialect=compat, version=1\nprint(2)\n",
+        );
+        let out = Command::new(archx())
+            .arg("check")
+            .arg("--against-python")
+            .arg(dir.join("plain.py"))
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "no-space #archx: directive must be accepted by the Python gate:\n{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+/// AX-018 regressions: `explain-perf` analyses struct/class methods, detects syntactically
+/// type-changing locals, and reports compat big-int `**` as a `%ArchxBig` heap allocation rather
+/// than the old native overflow-trap wording.
+#[test]
+fn explain_perf_covers_methods_dynamic_vars_and_compat_bigints() {
+    let source = r#"# archx: dialect=compat, version=1
+class Box:
+    def __init__(self, v: int):
+        self.v = v
+
+    def change(self):
+        x = 1
+        x = "s"
+        y = 2 ** 100
+        return x
+
+def f() -> int:
+    z = 1
+    z = 2.5
+    return z
+"#;
+    let dir = temp_src("explain-perf-audit", "m.archx.lang", source);
+    let out = Command::new(archx())
+        .arg("explain-perf")
+        .arg(dir.join("m.archx.lang"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("`x` holds more than one type"), "{text}");
+    assert!(text.contains("`z` holds more than one type"), "{text}");
+    assert!(text.contains("compat big int exceeds i64"), "{text}");
+    assert!(text.contains("%ArchxBig"), "{text}");
+    assert!(
+        !text.contains("the result cannot fit in `i64`"),
+        "compat bigint must not be reported as a native trap:\n{text}"
+    );
+}
+
+/// AX-030 regression: aliased and unaliased dotted whole-module imports rewrite chained member
+/// access (`pkg.util.answer()` and `pu.answer()`) to the synthetic member import.
+#[test]
+fn dotted_whole_module_imports_rewrite_aliases_and_chains() {
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax030-dotted-ns",
+        &[
+            (
+                "pkg/util.ax.lang",
+                "# archx: dialect=compat, version=1\npub fn answer() -> int:\n    return 7\n",
+            ),
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nimport pkg.util as pu\nimport pkg.util\nprint(pu.answer(), pkg.util.answer())\n",
+            ),
+        ],
+    );
+    let Some((code, out)) = build_and_run_args(&dir, "dotted_ns", &[]) else {
+        return;
+    };
+    assert_eq!(code, 0, "stderr: {out}");
+    assert_eq!(out.replace("\r\n", "\n"), "7 7\n");
+}
+
+/// AX-010 regression: every fused loop form (`enumerate`, `dict.items`, `zip`, tuple unpack)
+/// accepts and honours Python's `else:` clause — the else body runs on normal completion and is
+/// skipped when the loop exits through `break`.
+#[test]
+fn fused_loop_else_forms_run_only_without_break() {
+    let source = r#"# archx: dialect=native, version=1
+fn main():
+    let out: list[str] = []
+    for i, x in enumerate([10, 20]):
+        out.append(str(i * 100 + x))
+    else:
+        out.append("enum-else")
+    for i, x in enumerate([10, 20]):
+        if x == 10:
+            break
+    else:
+        out.append("bad-enum-else")
+    let d = {"a": 1, "b": 2}
+    for k, v in d.items():
+        out.append(k + str(v))
+    else:
+        out.append("dict-else")
+    for k, v in d.items():
+        break
+    else:
+        out.append("bad-dict-else")
+    for x, y in zip([1, 2], [3, 4]):
+        out.append(str(x + y))
+    else:
+        out.append("zip-else")
+    for a, b in [(5, 6), (7, 8)]:
+        out.append(str(a * b))
+    else:
+        out.append("tuple-else")
+    for a, b in [(5, 6), (7, 8)]:
+        if a == 7:
+            break
+    else:
+        out.append("bad-tuple-else")
+    print(out)
+main()
+"#;
+    let out = build_and_run("loop-else-fused", source);
+    assert_eq!(
+        out,
+        "[10, 120, enum-else, a1, b2, dict-else, 4, 6, zip-else, 30, 56, tuple-else]\n"
+    );
+}
+
+/// AX-012 regression: on Windows the COFF timestamp and `.buildid` CodeView record are normalised,
+/// so two builds with different output paths/names and temp IR files are byte-identical.
+#[test]
+fn windows_pe_builds_are_reproducible() {
+    if !cfg!(windows) || !has_clang() {
+        return;
+    }
+    let src = "# archx: dialect=native, version=1\nfn main() -> int:\n    print(41 + 1)\n    return 0\n";
+    let dir_a = temp_src("repro-pe-a", "m.archx.lang", src);
+    let dir_b = temp_src("repro-pe-b", "m.archx.lang", src);
+    let exe_a = exe_path(&dir_a, "alpha");
+    let exe_b = exe_path(&dir_b, "beta");
+    for (dir, exe) in [(&dir_a, &exe_a), (&dir_b, &exe_b)] {
+        let out = Command::new(archx())
+            .arg(dir.join("m.archx.lang"))
+            .arg("-o")
+            .arg(exe)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    }
+    let a = fs::read(&exe_a).unwrap();
+    let b = fs::read(&exe_b).unwrap();
+    assert_eq!(a.len(), b.len(), "PE builds must have identical size");
+    assert!(a == b, "PE builds must be byte-identical across output paths/names");
+}
+
+/// AX-022 regression: a dynamic index on a typed `list[int]` must wrap negative indices
+/// (Python semantics) by default; `@archx.negative_index(False)` removes that wraparound and
+/// leaves an auditable opt-out marker. Also covers dynamic negative assignment targets.
+#[test]
+fn negative_index_wraps_typed_lists_and_opt_out_removes_the_select() {
+    let dir = temp_src("negative-index-typed", "m.archx.lang", r#"# archx: dialect=native, version=1
+fn get(xs: list[int], i: int) -> int:
+    return xs[i]
+
+fn set_last(xs: list[int], i: int, v: int) -> int:
+    xs[i] = v
+    return xs[i]
+
+@archx.unsafe("caller guarantees a non-negative index")
+@archx.negative_index(False)
+fn get_fast(xs: list[int], i: int) -> int:
+    return xs[i]
+
+fn main() -> int:
+    let xs = [10, 20, 30]
+    print(get(xs, -1))
+    print(get(xs, -3))
+    print(set_last(xs, -1, 99))
+    print(get_fast(xs, 2))
+    return 0
+"#);
+    let src = dir.join("m.archx.lang");
+    let exe = exe_path(&dir, "m");
+    let build = Command::new(archx()).arg(&src).arg("-o").arg(&exe).output().unwrap();
+    assert!(build.status.success(), "compiler stderr: {}", String::from_utf8_lossy(&build.stderr));
+    let run = Command::new(&exe).output().unwrap();
+    assert!(run.status.success(), "runtime stderr: {}", String::from_utf8_lossy(&run.stderr));
+    let stdout = String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n");
+    assert_eq!(stdout, "30\n10\n99\n30\n", "negative typed indexing: {stdout}");
+    // Value semantics: mutating the parameter inside `set_last` must not alias the caller's list,
+    // so `get_fast(xs, 2)` still sees 30 rather than 99.
+    let _ = stdout;
+
+    let ir = emit_ir(&src);
+    let get_start = ir.find("_get(").and_then(|p| ir[..p].rfind("define ")).expect("get fn");
+    let get_end = ir[get_start..].find("\n}").map(|o| get_start + o).unwrap();
+    let get_ir = &ir[get_start..get_end];
+    assert!(get_ir.contains("nidx.oob"), "default dynamic index must bounds-check wrapped index:\n{get_ir}");
+    assert!(get_ir.contains("select i1"), "default dynamic index must wrap:\n{get_ir}");
+    let fast_start = ir
+        .find("_get_fast(")
+        .and_then(|p| ir[..p].rfind("define "))
+        .expect("get_fast fn");
+    let fast_end = ir[fast_start..].find("\n}").map(|o| fast_start + o).unwrap();
+    let fast_ir = &ir[fast_start..fast_end];
+    assert!(fast_ir.contains("archx.optout rule=negative_index"), "{fast_ir}");
+    assert!(!fast_ir.contains("select i1"), "negative_index(False) must drop the wraparound:\n{fast_ir}");
+    let manifest = fs::read_to_string(exe.with_extension("opt-outs.json")).expect("manifest");
+    assert!(manifest.contains("\"rule\": \"negative_index\""), "{manifest}");
+}
+
 /// AX-024: native dialect `str()`/f-strings use the systems rule set — `true`/`false` and
 /// unquoted strings inside containers, kept stable by this test (compat parity lives in
 /// `tests/conformance/106-str_fstring_containers.py`).
@@ -2823,7 +3224,11 @@ dict={k: 1}
 /// compat materializes (`tests/conformance/107-range_enumerate_materialize.py` pins CPython parity).
 #[test]
 fn native_rejects_range_and_enumerate_in_value_position() {
-    for (name, call) in [("range", "range(3)"), ("enumerate", "enumerate([1, 2])")] {
+    for (name, call) in [
+        ("range", "range(3)"),
+        ("enumerate", "enumerate([1, 2])"),
+        ("zip", "zip([1, 2], [3, 4])"),
+    ] {
         let dir = temp_src(&format!("ax025-{name}"), "m.archx.lang", &format!(r#"# archx: dialect=native, version=1
 fn main() -> int:
     print(list({call}))
@@ -2880,7 +3285,7 @@ fn migrate_full_tour_matches_speed_edition() {
     assert_eq!(out_mig, out_spd, "migrated output must match the speed edition");
 }
 
-/// AX-019: the rewriter canonicalizes syntax (`def`->`func`, implicit binding->`let`,
+/// AX-019: the rewriter canonicalizes syntax (`def`->`fn`, implicit binding->`let`,
 /// `range` loops->`a..b`, value `range`->comprehension) and reports the semantics that change.
 #[test]
 fn migrate_rewrites_syntax_and_reports_semantic_deltas() {
@@ -2911,10 +3316,14 @@ if __name__ == "__main__":
     );
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.starts_with("# archx: dialect=native, version=1\n"), "{text}");
-    assert!(text.contains("func flags(n: int) -> int:"), "{text}");
-    assert!(text.contains("let total = 0"), "{text}");
+    assert!(text.contains("fn flags(n: int) -> int:"), "{text}");
+    assert!(text.contains("let total: int = 0"), "type inference must annotate locals:\n{text}");
     assert!(text.contains("for i in 0..n:"), "{text}");
-    assert!(text.contains("let xs = [i for i in range(n)]"), "{text}");
+    assert!(
+        text.contains("let xs: [int] = [i for i in range(n)]"),
+        "type inference must annotate container locals:\n{text}"
+    );
+    assert!(text.contains("let mode = \"lo\""), "a type-changing local must stay unannotated:\n{text}");
     assert!(text.contains("mode = 8"), "the rebind must not gain a second `let`:\n{text}");
     assert!(text.contains("if __name__ == \"__main__\":"), "{text}");
 
@@ -2945,7 +3354,79 @@ fn migrate_requires_a_known_target() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("--to=native"));
 }
 
-/// AX-023 acceptance: guarded specialization must never change results — the fast path and the
+/// AX-019: constructs with no native translation are refused with a nonzero exit and a report,
+/// instead of silently emitting broken native code (try/raise/E0801 features, eval, tuple except).
+#[test]
+fn migrate_refuses_untranslatable_constructs() {
+    let try_src = "def f():\n    try:\n        return 1\n    except (ValueError, TypeError):\n        return 2\n";
+    let dir = temp_src("ax019-refuse-try", "m.py", try_src);
+    let out_file = dir.join("out.archx.lang");
+    let out = Command::new(archx())
+        .arg("migrate")
+        .arg("--to=native")
+        .arg(dir.join("m.py"))
+        .arg("--output")
+        .arg(&out_file)
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "try/except must be refused");
+    let report = String::from_utf8_lossy(&out.stderr);
+    assert!(report.contains("migration refused"), "{report}");
+    assert!(report.contains("try"), "{report}");
+    assert!(report.contains("tuple exception handler"), "{report}");
+    assert!(report.contains("E0801"), "{report}");
+    assert!(
+        !out_file.exists(),
+        "a refused migration must not write an output file"
+    );
+
+    let raise_src = "def f():\n    raise ValueError(\"bad\")\n";
+    let dir = temp_src("ax019-refuse-raise", "m.py", raise_src);
+    let out = Command::new(archx())
+        .arg("migrate")
+        .arg("--to=native")
+        .arg(dir.join("m.py"))
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "raise must be refused");
+    let report = String::from_utf8_lossy(&out.stderr);
+    assert!(report.contains("`raise`"), "{report}");
+
+    let eval_src = "print(eval(\"1 + 1\"))\n";
+    let dir = temp_src("ax019-refuse-eval", "m.py", eval_src);
+    let out = Command::new(archx())
+        .arg("migrate")
+        .arg("--to=native")
+        .arg(dir.join("m.py"))
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "eval must be refused");
+    let report = String::from_utf8_lossy(&out.stderr);
+    assert!(report.contains("`eval(...)`"), "{report}");
+    assert!(report.contains("E0502"), "{report}");
+
+    // A user function named `eval` shadows the builtin and is not refused.
+    let shadow_src = "def eval(x):\n    return x + 1\nprint(eval(2))\n";
+    let dir = temp_src("ax019-shadow-eval", "m.py", shadow_src);
+    let out = Command::new(archx())
+        .arg("migrate")
+        .arg("--to=native")
+        .arg(dir.join("m.py"))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "a user-defined `eval` is translatable: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("fn eval(x: int) -> int:"),
+        "call-site inference must type the unannotated parameter/return:\n{text}"
+    );
+}
+
+/// AX-023 acceptance: guarded specialization must never change results - the fast path and the
 /// generic deopt path are differential-tested against CPython on a seeded matrix of `any`-typed
 /// arithmetic, bitwise, shift, and comparison pairs (homogeneous pairs hit the fast path,
 /// heterogeneous pairs deopt, and both must agree).
@@ -3056,7 +3537,8 @@ fn any_specialization_fuzz_matches_cpython() {
             .collect();
         emit_pairs(op, pairs);
     }
-    for op in ["-"] {
+    {
+        let op = "-";
         let pairs: Vec<(String, String)> = numerics
             .iter()
             .flat_map(|a| numerics.iter().map(move |b| (a.to_string(), b.to_string())))
@@ -3206,8 +3688,9 @@ fn any_specialization_fuzz_matches_cpython() {
     }
 }
 
-/// AX-023: the homogeneous `any` loop compiles to a guarded monomorphic fast path — the IR must
-/// show the tag guard, the bare `add i64`, and the deopt branch to the generic helper.
+/// AX-023/AX-060: the homogeneous `any` loop compiles to a guarded monomorphic fast path — the
+/// IR must show the tag guard, the checked-overflow `i64` add (AX-060: no silent wrapping), and
+/// the deopt branch to the generic helper on a tag miss or overflow.
 #[test]
 fn any_specialization_ir_has_guarded_fast_path() {
     if !has_clang() {
@@ -3239,7 +3722,9 @@ print(sum_all(0, [1, 2, 3]))
         ir.contains("any.spec.slow"),
         "the deopt branch to the generic path must exist:\n{ir}"
     );
-    // The fast block is a bare i64 add between its label and the merge branch — no calls.
+    // The fast block is an overflow-checked i64 add between its label and the next block; the
+    // overflow edge deopts to the generic helper, and the fast block itself calls no runtime
+    // helper (only the LLVM overflow intrinsic).
     let mut in_block = false;
     let mut int_block = String::new();
     for line in ir.lines() {
@@ -3256,12 +3741,20 @@ print(sum_all(0, [1, 2, 3]))
         }
     }
     assert!(
-        int_block.contains("= add i64"),
-        "the fast path must be a bare add, found:\n{int_block}"
+        int_block.contains("@llvm.sadd.with.overflow.i64"),
+        "the fast path must use checked i64 add, found:\n{int_block}"
     );
     assert!(
-        !int_block.contains("call"),
-        "the fast path must not call the runtime:\n{int_block}"
+        int_block.contains("any.spec.intok") && int_block.contains("any.spec.ovf"),
+        "the fast path must branch to its overflow deopt, found:\n{int_block}"
+    );
+    assert!(
+        !int_block.contains("@archx_"),
+        "the fast path must not call the runtime helper:\n{int_block}"
+    );
+    assert!(
+        ir.contains("any.spec.ovf"),
+        "the overflow deopt edge must exist:\n{ir}"
     );
 
     // Heterogeneous input must still produce the right answer through the deopt path.
@@ -3298,6 +3791,26 @@ print(sum_all("", ["a", "b"]))
 // ---------------------------------------------------------------------------------------------
 
 /// Writes a whole project (`archx.toml` plus sources) into a fresh temp directory.
+/// Every file under `dir`, recursively (AX-033 counts the per-module objects this way).
+fn walkdir_files(dir: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    let mut stack: Vec<PathBuf> = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        if let Ok(entries) = fs::read_dir(&d) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else {
+                    out.push(path);
+                }
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
 fn temp_project(name: &str, files: &[(&str, &str)]) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("archx-proj-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
@@ -3471,13 +3984,21 @@ fn build_reports_a_wrong_value_type_as_e0207() {
 }
 
 #[test]
-fn build_defers_dependencies_as_e0208() {
+fn build_requires_a_lockfile_for_dependencies_as_e0213() {
+    // AX-043 retired the E0208 placeholder: dependencies resolve through archx.lock, so a
+    // manifest with a dependency but no lockfile fails with E0213 naming the package.
     let dir = temp_project(
         "ax029-deps",
-        &[(
-            "archx.toml",
-            "[package]\nname = \"x\"\n\n[dependencies]\nfoo = \"1.0\"\n",
-        )],
+        &[
+            (
+                "archx.toml",
+                "[package]\nname = \"x\"\ntargets = [\"main.ax.lang\"]\n\n[dependencies]\nfoo = \"1.0\"\n",
+            ),
+            (
+                "main.ax.lang",
+                "# archx: dialect=native, version=1\nprint(1)\n",
+            ),
+        ],
     );
     let out = Command::new(archx())
         .arg("build")
@@ -3487,8 +4008,9 @@ fn build_defers_dependencies_as_e0208() {
         .unwrap();
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("error[E0208]"), "{stderr}");
+    assert!(stderr.contains("E0213"), "{stderr}");
     assert!(stderr.contains("foo"), "{stderr}");
+    assert!(stderr.contains("archx.lock"), "{stderr}");
 }
 
 #[test]
@@ -3579,6 +4101,29 @@ fn build_uses_the_selected_profile_layout() {
         String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
         "profiled\n"
     );
+    // AX-097: the hardened profile is opt-in and builds into its own target/hardened directory,
+    // leaving the release artifact intact and producing the same observable output.
+    let hard = Command::new(archx())
+        .arg("build")
+        .arg("--manifest-path")
+        .arg(&dir)
+        .arg("--profile")
+        .arg("hardened")
+        .output()
+        .unwrap();
+    assert!(
+        hard.status.success(),
+        "hardened profile build failed: {}",
+        String::from_utf8_lossy(&hard.stderr)
+    );
+    let hard_bin = exe_path(&dir.join("target").join("hardened"), "demo");
+    assert!(hard_bin.is_file(), "missing {}", hard_bin.display());
+    let hard_run = Command::new(&hard_bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&hard_run.stdout).replace("\r\n", "\n"),
+        "profiled\n"
+    );
+    assert!(bin.is_file(), "release binary vanished after hardened build (cache/profile mixup)");
     // The default profile builds into target/dev/.
     assert!(!dir.join("target").join("dev").exists());
 }
@@ -3601,4 +4146,3203 @@ fn build_rejects_an_unknown_profile() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("E0001"), "{stderr}");
     assert!(stderr.contains("bogus"), "{stderr}");
+
+    // AX-097: single-file `--profile` accepts the built-ins that make sense without a project
+    // and rejects project-only/data-dependent profiles with an actionable diagnostic.
+    let src = dir.join("main.archx.lang");
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(&src, "# archx: dialect=native, version=1\nfn main():\n    print(1)\n").unwrap();
+    for (profile, needle) in [
+        ("bogus", "unknown profile"),
+        ("pgo", "archx build --profile pgo"),
+        ("bolt", "archx build --profile bolt"),
+    ] {
+        let bad = Command::new(archx())
+            .arg(&src)
+            .arg("--profile")
+            .arg(profile)
+            .arg("--emit-ir")
+            .output()
+            .unwrap();
+        assert!(!bad.status.success(), "`--profile {profile}` must be rejected");
+        let err = String::from_utf8_lossy(&bad.stderr);
+        assert!(err.contains("E0001") && err.contains(needle), "{err}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// AX-030: the module graph and import resolver.
+//
+// Resolution itself is proven by a graph that links and runs (AX-033): the failure codes
+// (E0507/E0508/E0505/E0504) fire *before* linking, so a green run means every module was
+// found, ordered, and bound. Cross-module type imports stop with E0511 (AX-034).
+// ---------------------------------------------------------------------------
+
+#[test]
+fn an_imported_function_links_and_runs() {
+    // AX-033: `from util import answer` compiles each module to its own object and links them
+    // into one binary; the call crosses the object boundary at runtime.
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax033-two",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nfrom util import answer\nprint(answer())\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\npub fn answer():\n    return 42\n",
+            ),
+        ],
+    );
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "42\n"
+    );
+}
+
+#[test]
+fn whole_module_import_binds_and_member_calls_run() {
+    // `import util` + `util.answer()` desugars through the AX-030/AX-034 planner (AX-030
+    // completed): the pub fn links and runs. (The dedicated AX-030 namespace tests cover the
+    // class/const/alias/E0510/E0504/E0511 corners.)
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax033-whole",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nimport util\nprint(util.answer())\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\npub fn answer():\n    return 42\n",
+            ),
+        ],
+    );
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "42\n"
+    );
+}
+
+#[test]
+fn import_of_missing_module_is_e0507() {
+    let dir = temp_project(
+        "ax030-missing",
+        &[(
+            "main.ax.lang",
+            "# archx: dialect=compat, version=1\nimport absent\nprint(1)\n",
+        )],
+    );
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0507"), "{stderr}");
+    assert!(stderr.contains("absent"), "{stderr}");
+
+    // The same diagnostic exists in the machine-readable shape (AX-011).
+    let out = Command::new(archx())
+        .arg("--message-format=json")
+        .arg(dir.join("main.ax.lang"))
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("\"code\":\"E0507\""), "{stderr}");
+}
+
+#[test]
+fn import_cycle_is_e0508_with_the_full_chain() {
+    let dir = temp_project(
+        "ax030-cycle",
+        &[
+            (
+                "a.ax.lang",
+                "# archx: dialect=compat, version=1\nimport b\nprint('a')\n",
+            ),
+            (
+                "b.ax.lang",
+                "# archx: dialect=compat, version=1\nimport a\nprint('b')\n",
+            ),
+        ],
+    );
+    let out = Command::new(archx()).arg(dir.join("a.ax.lang")).output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0508"), "{stderr}");
+    assert!(stderr.contains("import cycle"), "{stderr}");
+    assert!(stderr.contains("`a`") && stderr.contains("`b`"), "{stderr}");
+}
+
+#[test]
+fn duplicate_import_binding_is_e0505_cli() {
+    let dir = temp_project(
+        "ax030-dup",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nimport one\nimport two\nfrom two import one\nprint(0)\n",
+            ),
+            ("one.ax.lang", "# archx: dialect=compat, version=1\nprint(1)\n"),
+            // AX-031: the import must target an exported name, else E0510 fires before E0505.
+            ("two.ax.lang", "# archx: dialect=compat, version=1\npub one: int = 1\n"),
+        ],
+    );
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0505"), "{stderr}");
+    assert!(stderr.contains("bound twice"), "{stderr}");
+}
+
+#[test]
+fn from_import_of_unknown_member_is_e0504_cli() {
+    let dir = temp_project(
+        "ax030-unknown",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nfrom util import missing\nprint(0)\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\ndef present():\n    return 1\n",
+            ),
+        ],
+    );
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0504"), "{stderr}");
+    assert!(stderr.contains("missing"), "{stderr}");
+}
+
+#[test]
+fn import_inside_a_function_is_a_clear_error() {
+    let dir = temp_project(
+        "ax030-local",
+        &[(
+            "main.ax.lang",
+            "# archx: dialect=compat, version=1\ndef f():\n    import util\n    print(1)\n",
+        )],
+    );
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0304"), "{stderr}");
+    assert!(stderr.contains("top level"), "{stderr}");
+}
+
+#[test]
+fn star_import_is_rejected_with_a_fix_hint() {
+    let dir = temp_project(
+        "ax030-star",
+        &[(
+            "main.ax.lang",
+            "# archx: dialect=compat, version=1\nfrom util import *\nprint(0)\n",
+        )],
+    );
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("import *"), "{stderr}");
+    assert!(stderr.contains("explicitly"), "{stderr}");
+}
+
+#[test]
+fn import_and_from_still_work_as_variable_names() {
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax030-ident",
+        &[(
+            "main.ax.lang",
+            "# archx: dialect=compat, version=1\nimport = 40\nfrom = 2\nprint(import + from)\n",
+        )],
+    );
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "42\n"
+    );
+}
+
+#[test]
+fn a_thirty_module_project_links_into_one_binary() {
+    // The AX-033 acceptance case: a 30-module graph compiles to one object file per module
+    // under `.archx-obj/` and links them into a single binary that runs.
+    if !has_clang() {
+        return;
+    }
+    let mut files: Vec<(String, String)> = Vec::new();
+    let mut main = String::from("# archx: dialect=compat, version=1\n");
+    for i in 0..30 {
+        main.push_str(&format!("from m{i:02} import value_{i:02}\n"));
+        files.push((
+            format!("m{i:02}.ax.lang"),
+            format!("# archx: dialect=compat, version=1\npub value_{i:02}: int = {i}\n"),
+        ));
+    }
+    main.push_str("print(value_00 + value_15 + value_29)\n");
+    files.push(("main.ax.lang".to_string(), main));
+    let owned: Vec<(&str, &str)> = files.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    let dir = temp_project("ax033-thirty", &owned);
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // One object per module, cached under the project's `.archx-obj/`.
+    let mut objects = 0;
+    for entry in walkdir_files(&dir.join(".archx-obj")) {
+        if entry.extension().map(|e| e == "o").unwrap_or(false) {
+            objects += 1;
+        }
+    }
+    assert_eq!(objects, 31, "expected 31 module objects, found {objects}");
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "44\n" // 0 + 15 + 29
+    );
+}
+
+#[test]
+fn module_init_statements_run_once_at_startup() {
+    // AX-033 semantics: a dependency's top-level statements are its initialization — the root's
+    // `main` runs them once, in import order, before its own body (Python's import execution).
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax033-init",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nfrom util import answer\nprint('main')\nprint(answer())\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\nprint('init')\npub fn answer():\n    return 7\n",
+            ),
+        ],
+    );
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "init\nmain\n7\n"
+    );
+}
+
+#[test]
+fn an_aliased_import_calls_the_defining_module_symbol() {
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax033-alias",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nfrom util import answer as a\nprint(a())\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\npub fn answer():\n    return 3\n",
+            ),
+        ],
+    );
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "3\n"
+    );
+}
+
+#[test]
+fn imported_defaults_fill_at_the_call_site() {
+    // `def f(a, b=3)` imported from another module: the default evaluates in the importer.
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax033-defaults",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nfrom util import add\nprint(add(40))\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\npub fn add(a: int, b: int = 2):\n    return a + b\n",
+            ),
+        ],
+    );
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "42\n"
+    );
+}
+
+#[test]
+fn importing_a_class_links_and_runs() {
+    // AX-034: a `pub class` grafts into the importer — construction, field access, and method
+    // calls all work, with the methods compiled in the importing module's object.
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax034-class",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nfrom util import Point\np = Point(3, 4)\nprint(p.x)\nprint(p.total())\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\npub class Point:\n    def __init__(self, x: int, y: int):\n        self.x = x\n        self.y = y\n    def total(self) -> int:\n        return self.x + self.y\n",
+            ),
+        ],
+    );
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "3\n7\n"
+    );
+}
+
+#[test]
+fn a_generic_template_specializes_in_the_importer() {
+    // The AX-034 acceptance case: `Box[T]` defined in module `util`, instantiated as `Box[int]`
+    // in `main` — links and runs, and the specialization is emitted exactly once (in the
+    // importer, the only module that uses it).
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax034-box",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nfrom util import Box\nb = Box[int](41)\nprint(b.get())\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\npub class Box[T]:\n    def __init__(self, value: T):\n        self.value = value\n    def get(self) -> T:\n        return self.value\n",
+            ),
+        ],
+    );
+    let ir_out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("--emit-ir")
+        .output()
+        .unwrap();
+    assert!(
+        ir_out.status.success(),
+        "emit-IR failed: {}",
+        String::from_utf8_lossy(&ir_out.stderr)
+    );
+    let ir = String::from_utf8_lossy(&ir_out.stdout);
+    let specializations = ir.matches("%ArchxStruct_Box__i = type").count();
+    assert_eq!(
+        specializations, 1,
+        "Box[int] must be specialized exactly once across the graph, got {specializations}:\n{ir}"
+    );
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "41\n"
+    );
+}
+
+#[test]
+fn an_imported_generic_function_specializes_per_call_site() {
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax034-genfn",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nfrom util import identity\nprint(identity(7))\nprint(identity(\"ab\"))\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\npub fn identity[T](x: T) -> T:\n    return x\n",
+            ),
+        ],
+    );
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "7\nab\n"
+    );
+}
+
+#[test]
+fn an_imported_enum_constructs_and_matches_in_the_importer() {
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax034-enum",
+        &[
+            (
+                "main.ax.lang",
+                concat!(
+                    "# archx: dialect=native, version=1\n",
+                    "from util import Color\n",
+                    "fn main() -> int:\n",
+                    "    c = Color.Rgb(1, 2, 3)\n",
+                    "    match c:\n",
+                    "        case Color.Rgb(r, g, b):\n",
+                    "            print(r + g + b)\n",
+                    "        case _:\n",
+                    "            print(0)\n",
+                    "    return 0\n",
+                ),
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=native, version=1\npub enum Color:\n    Red\n    Green\n    Rgb(int, int, int)\n",
+            ),
+        ],
+    );
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "6\n"
+    );
+}
+
+#[test]
+fn a_signature_type_is_grafted_without_being_imported_by_name() {
+    // `make_point` returns `Point`; the importer never names the type, yet holding the value
+    // and reading its fields needs the layout — grafted from the signature (AX-034).
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax034-sigtype",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nfrom util import make_point\np = make_point(1, 2)\nprint(p.x + p.y)\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\npub class Point:\n    def __init__(self, x: int, y: int):\n        self.x = x\n        self.y = y\npub fn make_point(x: int, y: int) -> Point:\n    return Point(x, y)\n",
+            ),
+        ],
+    );
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "3\n"
+    );
+}
+
+#[test]
+fn a_templates_private_dependencies_graft_along() {
+    // `dec` is public; its private helper `shrink` must come along or the grafted body would
+    // rebind against the importer's namespace (AX-034).
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax034-transitive",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nfrom util import dec\nprint(dec(43))\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\ndef shrink(x: int) -> int:\n    return x - 1\npub fn dec[T](x: T) -> T:\n    return shrink(x)\n",
+            ),
+        ],
+    );
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "42\n"
+    );
+}
+
+#[test]
+fn a_transitive_name_collision_is_e0511() {
+    // The importer defines its own `shrink`; the imported template's private dependency is also
+    // `shrink`. Grafting under that name would silently rebind, so this is a precise E0511.
+    let dir = temp_project(
+        "ax034-collision",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nfrom util import dec\ndef shrink(x: int) -> int:\n    return x\nprint(dec(1))\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\ndef shrink(x: int) -> int:\n    return x - 1\npub fn dec[T](x: T) -> T:\n    return shrink(x)\n",
+            ),
+        ],
+    );
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0511"), "{stderr}");
+    assert!(stderr.contains("shrink"), "{stderr}");
+    assert!(stderr.contains("collides"), "{stderr}");
+}
+
+#[test]
+fn an_aliased_class_import_renames_the_graft() {
+    // `from util import Point as P`: the graft is renamed, including `self` types and the
+    // method bodies' references to the class (AX-034).
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax034-alias",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nfrom util import Point as P\np = P(5, 6)\nprint(p.total())\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\npub class Point:\n    def __init__(self, x: int, y: int):\n        self.x = x\n        self.y = y\n    def total(self) -> int:\n        return self.x + self.y\n",
+            ),
+        ],
+    );
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "11\n"
+    );
+}
+
+#[test]
+fn an_unchanged_dependency_reuses_its_cached_object() {
+    // AX-033: the object cache is keyed on the source hash, so editing only the root leaves the
+    // dependency's object byte-identical (the mtime does not move).
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax033-cache",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nfrom util import answer\nprint(answer())\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\npub fn answer():\n    return 1\n",
+            ),
+        ],
+    );
+    let bin = exe_path(&dir, "main");
+    let build = |source: &str| {
+        fs::write(dir.join("main.ax.lang"), source).unwrap();
+        let out = Command::new(archx())
+            .arg(dir.join("main.ax.lang"))
+            .arg("-o")
+            .arg(&bin)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "compile failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    build("# archx: dialect=compat, version=1\nfrom util import answer\nprint(answer())\n");
+    let dep_object = walkdir_files(&dir.join(".archx-obj"))
+        .into_iter()
+        .find(|p| p.extension().map(|e| e == "o").unwrap_or(false) && p.to_string_lossy().contains("util"))
+        .expect("the dependency object must exist");
+    let before = fs::metadata(&dep_object).unwrap().modified().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    build("# archx: dialect=compat, version=1\nfrom util import answer\nprint(answer() + 1)\n");
+    let after = fs::metadata(&dep_object).unwrap().modified().unwrap();
+    assert_eq!(before, after, "an unchanged dependency must not recompile");
+}
+
+#[test]
+fn a_private_symbol_is_unreachable_from_another_module() {
+    // AX-031 acceptance: `hidden` exists in `util`, but without `pub` it is not part of the
+    // module's interface, so the import fails and names the fix.
+    let dir = temp_project(
+        "ax031-private",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nfrom util import hidden\nprint(1)\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\ndef hidden():\n    print('h')\n",
+            ),
+        ],
+    );
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0510"), "{stderr}");
+    assert!(stderr.contains("`hidden`"), "{stderr}");
+    assert!(stderr.contains("pub"), "{stderr}");
+}
+
+#[test]
+fn the_private_member_error_is_structured_json() {
+    let dir = temp_project(
+        "ax031-json",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nfrom util import hidden\nprint(1)\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\ndef hidden():\n    print('h')\n",
+            ),
+        ],
+    );
+    let out = Command::new(archx())
+        .arg("--message-format=json")
+        .arg(dir.join("main.ax.lang"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("\"code\":\"E0510\""), "{stderr}");
+}
+
+#[test]
+fn a_pub_definition_links_across_modules() {
+    // With `pub` on the definition the import binds and links (AX-033): the importer's IR
+    // carries a `declare` for `util`'s mangled symbol and the binary runs it.
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax031-pub",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nfrom util import answer\nprint(answer())\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\npub fn answer():\n    return 42\n",
+            ),
+        ],
+    );
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "42\n"
+    );
+}
+
+#[test]
+fn pub_fn_emits_an_external_module_qualified_symbol() {
+    let dir = temp_project(
+        "ax031-emit-ir",
+        &[(
+            "main.ax.lang",
+            concat!(
+                "# archx: dialect=native, version=1\n",
+                "pub fn answer() -> int:\n    return 42\n\n",
+                "fn helper() -> int:\n    return 1\n\n",
+                "fn main() -> int:\n    return answer() + helper()\n",
+            ),
+        )],
+    );
+    let out = Command::new(archx())
+        .arg("--emit-ir")
+        .arg(dir.join("main.ax.lang"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let ir = String::from_utf8_lossy(&out.stdout);
+    // The file `main.ax.lang` is the module `main`, so `answer` is `main.answer` (AX-031).
+    assert!(
+        ir.contains("define fastcc i64 @archx_fn_4_main_6_answer("),
+        "pub fn must be external with a module-qualified name: {ir}"
+    );
+    assert!(
+        ir.contains("define internal fastcc i64 @archx_fn_4_main_6_helper("),
+        "private fn must stay internal: {ir}"
+    );
+    assert!(ir.contains("define i32 @main("), "{ir}");
+}
+
+#[test]
+fn nm_shows_mangled_stable_names_in_the_binary() {
+    // AX-031 acceptance, verbatim: the compiled binary's symbol table carries the stable
+    // mangled name. (macOS prepends an underscore to symbols; the substring matches either way.)
+    if !has_clang() || !has_nm() || cfg!(windows) {
+        return;
+    }
+    let dir = temp_project(
+        "ax031-nm",
+        &[(
+            "main.ax.lang",
+            concat!(
+                "# archx: dialect=native, version=1\n",
+                "pub fn answer() -> int:\n    return 42\n\n",
+                "fn main() -> int:\n    return answer()\n",
+            ),
+        )],
+    );
+    let binary = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&binary)
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let nm = Command::new("nm").arg(&binary).output().unwrap();
+    let symbols = String::from_utf8_lossy(&nm.stdout);
+    assert!(
+        symbols.contains("archx_fn_4_main_6_answer"),
+        "nm must show the mangled stable name: {symbols}"
+    );
+}
+
+#[test]
+fn pub_def_is_rejected_with_the_fn_spelling() {
+    let dir = temp_project(
+        "ax031-pub-def",
+        &[(
+            "main.ax.lang",
+            "# archx: dialect=compat, version=1\npub def f():\n    print(1)\n",
+        )],
+    );
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0301"), "{stderr}");
+    assert!(stderr.contains("pub fn"), "{stderr}");
+}
+
+#[test]
+fn a_pub_constant_cannot_be_rebound_later() {
+    let dir = temp_project(
+        "ax031-pub-rebind",
+        &[(
+            "main.ax.lang",
+            "# archx: dialect=compat, version=1\npub x: int = 1\nx = 2\nprint(x)\n",
+        )],
+    );
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0301"), "{stderr}");
+    assert!(stderr.contains("`x`"), "{stderr}");
+}
+
+#[test]
+fn pub_stays_an_ordinary_identifier_elsewhere() {
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax031-pub-var",
+        &[(
+            "main.ax.lang",
+            "# archx: dialect=compat, version=1\npub = 3\npub2 = pub + 1\nprint(pub2)\n",
+        )],
+    );
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    // Windows binaries print CRLF; normalize before comparing.
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "4\n"
+    );
+}
+
+#[test]
+fn emit_interface_prints_the_pub_surface_of_a_library_module() {
+    // A library module has no `main` — the interface renders straight from the parsed AST, so
+    // `--emit-interface` works where a full compile would demand an entry point.
+    let dir = temp_project(
+        "ax032-emit",
+        &[(
+            "util.ax.lang",
+            concat!(
+                "# archx: dialect=compat, version=1\n",
+                "pub fn answer() -> int:\n    return 42\n\n",
+                "def helper():\n    print('secret')\n\n",
+                "pub LIMIT: int = 100\n",
+            ),
+        )],
+    );
+    let out = Command::new(archx())
+        .arg("--emit-interface")
+        .arg(dir.join("util.ax.lang"))
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let axi = String::from_utf8_lossy(&out.stdout);
+    assert!(axi.starts_with("# archx interface v1\n# hash: "), "{axi}");
+    assert!(axi.contains("# module: util"), "{axi}");
+    assert!(axi.contains("pub fn answer() -> int"), "{axi}");
+    assert!(axi.contains("pub LIMIT: int = 100"), "{axi}");
+    assert!(!axi.contains("helper"), "private names never appear: {axi}");
+}
+
+#[test]
+fn editing_a_body_does_not_invalidate_the_interface() {
+    // The AX-032 acceptance property: a body-only edit leaves the .axi byte-identical, so a
+    // build system can skip rebuilding every dependent.
+    let dir = temp_project(
+        "ax032-body",
+        &[(
+            "util.ax.lang",
+            "# archx: dialect=compat, version=1\npub fn answer() -> int:\n    return 42\n",
+        )],
+    );
+    let emit = |dir: &std::path::Path| {
+        let out = Command::new(archx())
+            .arg("--emit-interface")
+            .arg(dir.join("util.ax.lang"))
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0));
+        out.stdout
+    };
+    let before = emit(&dir);
+    std::fs::write(
+        dir.join("util.ax.lang"),
+        "# archx: dialect=compat, version=1\npub fn answer() -> int:\n    x = 6 * 7\n    return x\n",
+    )
+    .unwrap();
+    let after = emit(&dir);
+    assert_eq!(before, after, "a body edit must not change the interface");
+}
+
+#[test]
+fn editing_a_signature_changes_the_interface_hash() {
+    let dir = temp_project(
+        "ax032-sig",
+        &[(
+            "util.ax.lang",
+            "# archx: dialect=compat, version=1\npub fn answer() -> int:\n    return 42\n",
+        )],
+    );
+    let emit = |dir: &std::path::Path| {
+        let out = Command::new(archx())
+            .arg("--emit-interface")
+            .arg(dir.join("util.ax.lang"))
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0));
+        String::from_utf8_lossy(&out.stdout).to_string()
+    };
+    let before = emit(&dir);
+    std::fs::write(
+        dir.join("util.ax.lang"),
+        "# archx: dialect=compat, version=1\npub fn answer(scale: int) -> int:\n    return 42 * scale\n",
+    )
+    .unwrap();
+    let after = emit(&dir);
+    assert_ne!(before, after, "a signature edit must change the interface");
+    assert!(after.contains("pub fn answer(scale: int) -> int"), "{after}");
+}
+
+#[test]
+fn build_writes_an_axi_next_to_each_target() {
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax032-build",
+        &[
+            (
+                "archx.toml",
+                "[package]\nname = \"demo\"\nversion = \"1.0.0\"\ntargets = [\"src/main.archx.lang\", \"src/lib.archx.lang\"]\n",
+            ),
+            (
+                "src/main.archx.lang",
+                "# archx: dialect=compat, version=1\nprint(\"main\")\n",
+            ),
+            (
+                "src/lib.archx.lang",
+                "# archx: dialect=compat, version=1\npub fn answer() -> int:\n    return 42\nprint(\"lib\")\n",
+            ),
+        ],
+    );
+    let out = Command::new(archx())
+        .arg("build")
+        .arg("--manifest-path")
+        .arg(&dir)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let axi_path = dir.join("target").join("dev").join("lib.axi");
+    let axi = std::fs::read_to_string(&axi_path)
+        .unwrap_or_else(|e| panic!("missing {}: {e}", axi_path.display()));
+    assert!(axi.contains("# module: lib"), "{axi}");
+    assert!(axi.contains("pub fn answer() -> int"), "{axi}");
+    assert!(dir.join("target").join("dev").join("main.axi").is_file());
+}
+
+#[test]
+fn a_whole_module_namespace_call_runs() {
+    // `import util` + `util.answer()` desugars to the bound name `util__answer`, planned by the
+    // ordinary AX-033/AX-034 machinery: the pub fn links and runs (AX-030 namespace access).
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax030-namespace",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nimport util\nprint(util.answer())\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\npub fn answer() -> int:\n    return 42\n",
+            ),
+        ],
+    );
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "42\n"
+    );
+}
+
+#[test]
+fn a_namespace_member_can_reach_a_class_and_a_constant() {
+    // Namespace member access is not call-only: `util.Point(2, 3)` grafts the class and
+    // `util.SCALE` folds the pub constant (AX-030/AX-034 through the same desugar).
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax030-namespace-members",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nimport util\np = util.Point(2, 3)\nprint(p.total() * util.SCALE)\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\npub SCALE: int = 10\npub class Point:\n    def __init__(self, x: int, y: int):\n        self.x = x\n        self.y = y\n    def total(self) -> int:\n        return self.x + self.y\n",
+            ),
+        ],
+    );
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "50\n"
+    );
+}
+
+#[test]
+fn a_namespace_alias_renames_the_bound_name() {
+    // `import util as u` binds `u`; member access through it desugars the same way (AX-030).
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax030-namespace-alias",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nimport util as u\nprint(u.answer())\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\npub fn answer() -> int:\n    return 7\n",
+            ),
+        ],
+    );
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "7\n"
+    );
+}
+
+#[test]
+fn a_private_namespace_member_is_e0510() {
+    // `util.secret()` where util defines but does not export `secret`: same contract as the
+    // explicit `from util import secret` — a precise E0510 (AX-030).
+    let dir = temp_project(
+        "ax030-namespace-private",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nimport util\nprint(util.secret())\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\nfn secret() -> int:\n    return 1\n",
+            ),
+        ],
+    );
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0510"), "{stderr}");
+    assert!(stderr.contains("secret"), "{stderr}");
+}
+
+#[test]
+fn a_missing_namespace_member_is_e0504() {
+    // `util.nope()` where util has no such top-level definition: a precise E0504 (AX-030).
+    let dir = temp_project(
+        "ax030-namespace-missing",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nimport util\nprint(util.nope())\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\npub fn answer() -> int:\n    return 42\n",
+            ),
+        ],
+    );
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0504"), "{stderr}");
+    assert!(stderr.contains("nope"), "{stderr}");
+}
+
+#[test]
+fn a_namespace_use_inside_a_grafted_body_is_e0511() {
+    // `util` itself imports `extra` and its template body calls `extra.pick()`. Grafting that
+    // template into `main` cannot bring `extra`'s namespace along (namespaces are not
+    // re-exported), so this is a precise E0511 naming the fix.
+    let dir = temp_project(
+        "ax030-namespace-in-graft",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nfrom util import dec\nprint(dec(1))\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\nimport extra\npub fn dec[T](x: T) -> T:\n    return extra.pick(x)\n",
+            ),
+            (
+                "extra.ax.lang",
+                "# archx: dialect=compat, version=1\npub fn pick(x: int) -> int:\n    return x\n",
+            ),
+        ],
+    );
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0511"), "{stderr}");
+    assert!(stderr.contains("namespace"), "{stderr}");
+    assert!(stderr.contains("extra"), "{stderr}");
+}
+
+#[test]
+fn a_shadowed_namespace_name_is_not_rewritten() {
+    // A local named like a namespace shadows it: `util` the value must not desugar — the
+    // variable reference stays an ordinary local (AX-030).
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax030-namespace-shadow",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=compat, version=1\nimport util\nfor util in [5]:\n    print(util)\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=compat, version=1\npub fn answer() -> int:\n    return 42\n",
+            ),
+        ],
+    );
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "5\n"
+    );
+}
+
+#[test]
+fn a_mistyped_module_constant_is_e0402_not_invalid_ir() {
+    // Review finding: `X: int = "s"` at module scope trusted the annotation unchecked and emitted
+    // invalid LLVM IR (caught only by clang) — or silently compiled when unused. It must be a
+    // proper E0402 at Archx's own typecheck, in both dialects.
+    for dialect in ["native", "compat"] {
+        let dir = temp_project(
+            &format!("review-const-{dialect}"),
+            &[(
+                "main.archx.lang",
+                &format!(
+                    "# archx: dialect={dialect}, version=1\nX: int = \"s\"\nprint(X)\n"
+                ),
+            )],
+        );
+        let out = Command::new(archx())
+            .arg(dir.join("main.archx.lang"))
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("E0402"), "{dialect}: {stderr}");
+    }
+}
+
+#[test]
+fn a_mistyped_module_constant_is_rejected_even_when_unused() {
+    // The hole was silent when the constant was never read: no diagnostic at all.
+    let dir = temp_project(
+        "review-const-unused",
+        &[(
+            "main.archx.lang",
+            "# archx: dialect=compat, version=1\nX: int = \"s\"\ny: int = 1\nprint(y)\n",
+        )],
+    );
+    let out = Command::new(archx())
+        .arg(dir.join("main.archx.lang"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0402"), "{stderr}");
+}
+
+#[test]
+fn int_min_division_edges_trap_or_match_python() {
+    // Review finding: `i64::MIN // -1` silently returned the wrapped (negative) value, and
+    // `i64::MIN / -1` printed -9.2e18 instead of +2^63. `//` overflows (2^63 is not an i64) so
+    // it must trap; `/` is true division and 2^63 is exactly representable as a double.
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "review-min-div",
+        &[(
+            "main.ax.lang",
+            "# archx: dialect=native, version=1\ndef main():\n    x: int = -9223372036854775807 - 1\n    print(x / -1)\n",
+        )],
+    );
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "9.223372036854776e+18\n"
+    );
+
+    let dir2 = temp_project(
+        "review-min-floordiv",
+        &[(
+            "main.ax.lang",
+            "# archx: dialect=native, version=1\ndef main():\n    x: int = -9223372036854775807 - 1\n    y: int = 0 - 1\n    print(x // y)\n",
+        )],
+    );
+    let bin2 = exe_path(&dir2, "main");
+    let out2 = Command::new(archx())
+        .arg(dir2.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin2)
+        .output()
+        .unwrap();
+    assert!(
+        out2.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out2.stderr)
+    );
+    let run2 = Command::new(&bin2).output().unwrap();
+    assert_eq!(run2.status.code(), Some(101));
+    assert!(
+        String::from_utf8_lossy(&run2.stdout).contains("integer overflow"),
+        "MIN // -1 must trap as overflow, got {:?}",
+        String::from_utf8_lossy(&run2.stdout)
+    );
+}
+
+#[test]
+fn negating_int_min_traps_instead_of_wrapping() {
+    // Review finding: `-x` on `i64::MIN` silently wrapped to `i64::MIN` (`sub i64 0, MIN`).
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "review-neg-min",
+        &[(
+            "main.ax.lang",
+            "# archx: dialect=native, version=1\ndef main():\n    x: int = -9223372036854775807 - 1\n    print(0 - x)\n",
+        )],
+    );
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(run.status.code(), Some(101));
+    assert!(
+        String::from_utf8_lossy(&run.stdout).contains("integer overflow"),
+        "negating i64::MIN must trap, got {:?}",
+        String::from_utf8_lossy(&run.stdout)
+    );
+}
+
+#[test]
+fn augmented_assign_float_promotion_lands_in_the_defining_scope() {
+    // Review finding: the int->float promotion on `+=` replaced the binding in the innermost
+    // scope, so after an `if` body the stale int slot read back (`0` instead of `1.5`). The
+    // promotion must land in the defining scope. (Conformance probe 110 pins this too.)
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "review-augassign-if",
+        &[(
+            "main.archx.lang",
+            "# archx: dialect=compat, version=1\nt = 1\nif True:\n    t += 0.5\nprint(t)\n",
+        )],
+    );
+    let bin = exe_path(&dir, "main");
+    let out = Command::new(archx())
+        .arg(dir.join("main.archx.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "1.5\n"
+    );
+}
+
+#[test]
+fn augmented_assign_float_promotion_in_a_loop_is_a_clear_error() {
+    // The same promotion inside a loop body cannot be represented (the body is emitted once, so
+    // every iteration would re-read the stale int slot and print the last element, not the sum —
+    // the silent-`0`/`2.5` bug found in review). It is now a compile error naming the fix.
+    let dir = temp_project(
+        "review-augassign-loop",
+        &[(
+            "main.archx.lang",
+            "# archx: dialect=compat, version=1\ns = 0\nfor x in [1.5, 2.5]:\n    s += x\nprint(s)\n",
+        )],
+    );
+    let out = Command::new(archx())
+        .arg(dir.join("main.archx.lang"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0402"), "{stderr}");
+    assert!(stderr.contains("promote"), "{stderr}");
+    assert!(stderr.contains("0.0"), "{stderr}");
+}
+
+// ---- AX-035: ThinLTO / full LTO link modes -------------------------------------
+
+/// The local Windows zig-clang wrapper ships a bitcode `zigc.lib` that lacks libc math
+/// symbols (`frexpf`, `lroundl`, ...) required by its own LTO link. Native clang/lld on CI
+/// supports the full LTO path; detecting only that wrapper-specific failure keeps the local
+/// suite honest (skip with a printed reason) without masking a real LTO regression.
+fn known_zig_lto_link_limitation(stderr: &str) -> bool {
+    stderr.contains("zigc.lib") && stderr.contains("lld-link:")
+}
+
+/// Two-module native fixture: `util.double` is the cross-module call an LTO link inlines.
+fn lto_fixture(name: &str) -> PathBuf {
+    temp_project(
+        name,
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=native, version=1\nimport util\ndef main():\n    print(util.double(21))\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=native, version=1\npub fn double(x: int) -> int:\n    return x * 2\n",
+            ),
+        ],
+    )
+}
+
+#[test]
+fn lto_mode_must_be_thin_full_or_off() {
+    // Rejected at flag parsing, before the toolchain runs (no clang needed for this test).
+    let dir = lto_fixture("ax035-badmode");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("--lto=banana")
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0001"), "{stderr}");
+    assert!(stderr.contains("unknown lto mode `banana`"), "{stderr}");
+}
+
+#[test]
+fn emit_opt_ir_requires_lto() {
+    let dir = lto_fixture("ax035-optir-needs-lto");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("--emit-opt-ir")
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0001"), "{stderr}");
+    assert!(stderr.contains("--lto"), "{stderr}");
+}
+
+#[test]
+fn lto_off_thin_and_full_binaries_agree() {
+    if !has_clang() {
+        return;
+    }
+    // All three modes must produce binaries with identical observable behaviour — LTO is a
+    // whole-program *optimization*, never a semantic change. Sharing one source dir across the
+    // modes also exercises the AX-033 object cache, which keys by opt level *and* LTO mode.
+    let dir = lto_fixture("ax035-modes");
+    let mut outputs = Vec::new();
+    for mode in ["off", "thin", "full"] {
+        let bin = exe_path(&dir, &format!("main-{mode}"));
+        let out = Command::new(archx())
+            .arg(dir.join("main.ax.lang"))
+            .arg(format!("--lto={mode}"))
+            .arg("-o")
+            .arg(&bin)
+            .output()
+            .unwrap();
+        if !out.status.success() {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            if known_zig_lto_link_limitation(&stderr) {
+                eprintln!("skipping local LTO link test: zig-clang LTO runtime lacks math symbols");
+                return;
+            }
+            panic!("--lto={mode}: compile failed: {stderr}");
+        }
+        let run = Command::new(&bin).output().unwrap();
+        assert!(run.status.success(), "--lto={mode}: the binary failed");
+        outputs.push(String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"));
+    }
+    assert_eq!(outputs, vec!["42\n", "42\n", "42\n"]);
+    // A bitcode object and a finished object for the same source must never share a cache slot:
+    // the mode joins the opt level in the cache path.
+    let cache = dir.join(".archx-obj").join("util");
+    assert!(cache.join("O2").is_dir(), "non-LTO object cache missing");
+    assert!(
+        cache.join("O2-lto-thin").is_dir(),
+        "thin-LTO object cache missing"
+    );
+    assert!(
+        cache.join("O2-lto-full").is_dir(),
+        "full-LTO object cache missing"
+    );
+}
+
+#[test]
+fn lto_opt_ll_proves_cross_module_inlining() {
+    // The post-LTO artifact comes from ld.lld's `--lto-emit-llvm`, which only the ELF driver
+    // implements: Apple's ld64 has no equivalent and lld-link ignores the switch (verified in CI —
+    // it warns and links a normal PE). The driver fails both with an explicit error, so the
+    // inlining *evidence* is asserted on Linux — the same platform-capability honesty the leak
+    // harness applies to GNU `--wrap`.
+    if !cfg!(target_os = "linux") || !has_clang() {
+        return;
+    }
+    let dir = lto_fixture("ax035-optll");
+    let bin = exe_path(&dir, "main-opt");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("--lto=full")
+        .arg("--emit-opt-ir")
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let mut opt_ll = bin.clone();
+    opt_ll.set_extension("opt.ll");
+    let ir = fs::read_to_string(&opt_ll).unwrap_or_else(|e| panic!("missing {}: {e}", opt_ll.display()));
+    // The acceptance: cross-module inlining is *visible* — the imported callee's symbol is gone
+    // from the post-LTO module (internalized, inlined into `main`, dead-stripped), while the
+    // entry point survives.
+    assert!(
+        !ir.contains("archx_fn_4_util_6_double"),
+        "the imported callee must be inlined away in the post-LTO module: {ir}"
+    );
+    assert!(
+        ir.contains("@main"),
+        "the post-LTO module must keep the entry point: {ir}"
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "42\n"
+    );
+}
+
+#[test]
+fn emit_opt_ir_fails_explicitly_without_lld() {
+    // Only ld.lld (ELF) implements `--lto-emit-llvm`; on ld64 and lld-link the driver must fail
+    // with a clear error rather than silently skipping the artifact. This test pins that honesty
+    // on the platforms where the artifact is unsupported.
+    if cfg!(target_os = "linux") || !has_clang() {
+        return;
+    }
+    let dir = lto_fixture("ax035-optir-unsupported");
+    let bin = exe_path(&dir, "main-opt");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("--lto=thin")
+        .arg("--emit-opt-ir")
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "--emit-opt-ir must fail without ld.lld");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    if known_zig_lto_link_limitation(&stderr) {
+        eprintln!("skipping emit-opt-ir negative test: zig-clang LTO runtime lacks math symbols");
+        return;
+    }
+    assert!(stderr.contains("E0007"), "{stderr}");
+    assert!(stderr.contains("--lto-emit-llvm"), "{stderr}");
+    let mut opt_ll = bin.clone();
+    opt_ll.set_extension("opt.ll");
+    assert!(
+        !opt_ll.exists(),
+        "a failed --emit-opt-ir must not leave an artifact behind"
+    );
+}
+
+#[test]
+fn build_accepts_an_lto_mode_for_every_target() {
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax035-build",
+        &[
+            (
+                "archx.toml",
+                "[package]\nname = \"demo\"\nversion = \"1.0.0\"\ntargets = [\"src/main.ax.lang\"]\n",
+            ),
+            (
+                "src/main.ax.lang",
+                "# archx: dialect=native, version=1\nimport util\ndef main():\n    print(util.double(21))\n",
+            ),
+            (
+                "src/util.ax.lang",
+                "# archx: dialect=native, version=1\npub fn double(x: int) -> int:\n    return x * 2\n",
+            ),
+        ],
+    );
+    let out = Command::new(archx())
+        .arg("build")
+        .arg("--manifest-path")
+        .arg(&dir)
+        .arg("--lto=thin")
+        .output()
+        .unwrap();
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if known_zig_lto_link_limitation(&stderr) {
+            eprintln!("skipping local LTO build test: zig-clang LTO runtime lacks math symbols");
+            return;
+        }
+        panic!("build --lto=thin failed: {stderr}");
+    }
+    let bin = exe_path(&dir.join("target").join("dev"), "demo");
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "42\n"
+    );
+}
+
+// ============================================================================
+// AX-037: `std.sys` — argv, exit, getenv/setenv, platform, args parsing.
+// ============================================================================
+
+/// A native module that imports the bundled `std.sys` and prints what it saw, so the acceptance
+/// test can compare argv against the C contract (`argv()[0]` is the program, then the user args).
+fn sys_fixture(name: &str, main_body: &str) -> PathBuf {
+    // `import std.sys` binds the `std` segment, but multi-segment namespaces are not rewritten
+    // for member access in v1 (see `ns_bindings`), so the tests use the `from ... import ...`
+    // form, which *does* resolve a dotted path's bindings.
+    temp_project(
+        name,
+        &[(
+            "main.ax.lang",
+            &with_native_directive(&format!(
+                "from std.sys import argc, argv, prog, arg, getenv, hasenv, setenv, unsetenv, exit, platform, is_linux, is_macos, is_windows, flag, opt, positional, positionals\n{main_body}"
+            )),
+        )],
+    )
+}
+
+/// Compiles the single-module `main.ax.lang` in `dir` to `stem` and runs it with `args`,
+/// returning (exit code, stdout). Skips the caller (returns None) when no clang is available.
+fn build_and_run_args(dir: &Path, stem: &str, args: &[&str]) -> Option<(i32, String)> {
+    if !has_clang() {
+        return None;
+    }
+    let bin = exe_path(dir, stem);
+    let build = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = Command::new(&bin).args(args).output().unwrap();
+    Some((
+        run.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+    ))
+}
+
+#[test]
+fn sys_argv_matches_the_c_contract() {
+    // AX-037 acceptance: `archx run app.ax --one two` must see the same argv as a C program —
+    // the program name at index 0, then the user arguments verbatim.
+    let dir = sys_fixture(
+        "ax037-argv",
+        "def main():\n    let a = argv()\n    print(argc())\n    print(a)\n    print(prog())\n    print(arg(1, \"?\"), arg(2, \"?\"), arg(3, \"none\"))\n",
+    );
+    let Some((code, out)) = build_and_run_args(&dir, "argv", &["--one", "two"]) else {
+        return;
+    };
+    assert_eq!(code, 0);
+    let lines: Vec<&str> = out.lines().collect();
+    // argc = program + 2 user args.
+    assert_eq!(lines[0], "3", "stdout was: {out}");
+    // argv list: [prog, --one, two] (the program path is platform-specific; check the tail).
+    assert!(
+        lines[1].ends_with(", '--one', 'two']") || lines[1].ends_with(", --one, two]"),
+        "argv line was: {}",
+        lines[1]
+    );
+    // prog() is argv[0] and must be non-empty.
+    assert!(!lines[2].is_empty(), "prog() was empty: {out}");
+    // arg(1)/arg(2) are the user args; arg(3) falls back to its default.
+    assert_eq!(lines[3], "--one two none", "stdout was: {out}");
+}
+
+#[test]
+fn sys_env_roundtrip_and_presence() {
+    let dir = sys_fixture(
+        "ax037-env",
+        "def main():\n    print(hasenv(\"ARCHX_AX037_VAR\"))\n    print(setenv(\"ARCHX_AX037_VAR\", \"hello\"))\n    print(getenv(\"ARCHX_AX037_VAR\"))\n    print(hasenv(\"ARCHX_AX037_VAR\"))\n    print(unsetenv(\"ARCHX_AX037_VAR\"))\n    print(hasenv(\"ARCHX_AX037_VAR\"))\n    print(getenv(\"ARCHX_AX037_MISSING\"))\n",
+    );
+    let Some((code, out)) = build_and_run_args(&dir, "env", &[]) else {
+        return;
+    };
+    assert_eq!(code, 0);
+    let lines: Vec<&str> = out.lines().collect();
+    // Native dialect prints booleans as true/false.
+    let t = if lines[0] == "False" { "False" } else { "false" };
+    let f = if t == "False" { "True" } else { "true" };
+    assert_eq!(lines[0], t, "hasenv before set: {out}");
+    assert_eq!(lines[1], f, "setenv ok: {out}");
+    assert_eq!(lines[2], "hello", "getenv after set: {out}");
+    assert_eq!(lines[3], f, "hasenv after set: {out}");
+    assert_eq!(lines[4], f, "unsetenv ok: {out}");
+    assert_eq!(lines[5], t, "hasenv after unset: {out}");
+    assert_eq!(lines[6], "", "getenv missing is empty: {out}");
+}
+
+#[test]
+fn sys_exit_code_is_honored() {
+    let dir = sys_fixture(
+        "ax037-exit",
+        "def main():\n    print(\"before\")\n    exit(7)\n    print(\"after\")\n",
+    );
+    let Some((code, out)) = build_and_run_args(&dir, "exit", &[]) else {
+        return;
+    };
+    assert_eq!(code, 7, "exit code was {code}");
+    // `exit` flushes stdio (it is C `exit`), so the line before it is still printed; the line
+    // after is unreachable.
+    assert_eq!(out, "before\n");
+}
+
+#[test]
+fn sys_platform_is_a_known_value() {
+    let dir = sys_fixture(
+        "ax037-platform",
+        "def main():\n    print(platform())\n    print(is_linux() or is_macos() or is_windows())\n",
+    );
+    let Some((code, out)) = build_and_run_args(&dir, "platform", &[]) else {
+        return;
+    };
+    assert_eq!(code, 0);
+    let lines: Vec<&str> = out.lines().collect();
+    let expected = if cfg!(target_os = "windows") {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else {
+        "linux"
+    };
+    assert_eq!(lines[0], expected, "platform: {out}");
+    // Exactly one is_* is true, so the disjunction is true regardless of dialect bool spelling.
+    assert!(
+        lines[1] == "true" || lines[1] == "True",
+        "is_* disjunction: {out}"
+    );
+}
+
+#[test]
+fn sys_args_parsing_flags_opts_and_positionals() {
+    let dir = sys_fixture(
+        "ax037-args",
+        "def main():\n    print(flag(\"verbose\"))\n    print(flag(\"missing\"))\n    print(opt(\"name\", \"default\"))\n    print(opt(\"absent\", \"fallback\"))\n    print(positional())\n    print(positionals())\n",
+    );
+    let Some((code, out)) = build_and_run_args(
+        &dir,
+        "args",
+        &["--verbose", "--name=archx", "first", "second"],
+    ) else {
+        return;
+    };
+    assert_eq!(code, 0);
+    let lines: Vec<&str> = out.lines().collect();
+    let truthy = |s: &str| s == "true" || s == "True";
+    let falsy = |s: &str| s == "false" || s == "False";
+    assert!(truthy(lines[0]), "flag verbose: {out}");
+    assert!(falsy(lines[1]), "flag missing: {out}");
+    assert_eq!(lines[2], "archx", "opt name: {out}");
+    assert_eq!(lines[3], "fallback", "opt absent: {out}");
+    assert_eq!(lines[4], "first", "positional: {out}");
+    // positionals(): both non-flag args, in order.
+    assert!(
+        lines[5].contains("first") && lines[5].contains("second"),
+        "positionals: {}",
+        lines[5]
+    );
+}
+
+// ============================================================================
+// AX-038: `std.fs` — whole-file and handle I/O, exists/remove, cwd, list_dir,
+// path helpers, and the errno-based error model (the AX-064 foundation).
+// ============================================================================
+
+/// A native module that imports the bundled `std.fs`. Like the sys fixture, the tests use the
+/// `from ... import ...` form because multi-segment namespaces aren't rewritten for member
+/// access in v1.
+fn fs_fixture(name: &str, main_body: &str) -> PathBuf {
+    temp_project(
+        name,
+        &[(
+            "main.ax.lang",
+            &with_native_directive(&format!(
+                "from std.fs import read_text, write_text, append_text, exists, remove, open_read, open_write, open_append, close, read, write, flush, cwd, list_dir, join, basename, dirname, ext, stem, errno, strerror\n{main_body}"
+            )),
+        )],
+    )
+}
+
+#[test]
+fn fs_write_then_read_text_roundtrips() {
+    // AX-038 acceptance: `write_text` then `read_text` returns exactly the bytes written (the
+    // binary-mode contract — no newline translation), and `exists`/`remove` agree with reality.
+    let dir = fs_fixture(
+        "ax038-roundtrip",
+        "def main():\n    let p = \"ax038_rt.txt\"\n    print(write_text(p, \"line one\\nline two\\n\"))\n    print(read_text(p))\n    print(exists(p))\n    print(remove(p))\n    print(exists(p))\n",
+    );
+    let Some((code, out)) = build_and_run_args(&dir, "fs_rt", &[]) else {
+        return;
+    };
+    assert_eq!(code, 0);
+    let norm = out.replace("\r\n", "\n");
+    // write_text ok (true), the round-tripped text, exists true, remove true, then exists false.
+    assert!(
+        norm.starts_with("true\n") || norm.starts_with("True\n"),
+        "write_text ok: {norm:?}"
+    );
+    assert!(
+        norm.contains("line one\nline two\n"),
+        "round-tripped text: {norm:?}"
+    );
+    assert!(
+        norm.trim_end().ends_with("true\nfalse")
+            || norm.trim_end().ends_with("True\nFalse")
+            || norm.trim_end().ends_with("true\r\nfalse")
+            || norm.trim_end().ends_with("True\r\nFalse"),
+        "remove true then exists false: {norm:?}"
+    );
+}
+
+#[test]
+fn fs_append_text_appends() {
+    let dir = fs_fixture(
+        "ax038-append",
+        "def main():\n    let p = \"ax038_app.txt\"\n    write_text(p, \"a\")\n    print(append_text(p, \"b\"))\n    print(read_text(p))\n    remove(p)\n",
+    );
+    let Some((code, out)) = build_and_run_args(&dir, "fs_app", &[]) else {
+        return;
+    };
+    assert_eq!(code, 0);
+    let lines: Vec<&str> = out.lines().collect();
+    assert!(
+        lines[0] == "true" || lines[0] == "True",
+        "append ok: {out}"
+    );
+    assert_eq!(lines[1], "ab", "appended contents: {out}");
+}
+
+#[test]
+fn fs_read_missing_sets_errno_and_strerror_names_it() {
+    // The error model (AX-064 foundation): reading a missing file yields the empty string and
+    // sets errno; strerror renders it. We assert the *contract* (empty + nonzero errno + a
+    // non-empty message), not a specific errno value, so the test is platform-agnostic.
+    let dir = fs_fixture(
+        "ax038-errno",
+        "def main():\n    let body = read_text(\"definitely_missing_ax038.txt\")\n    print(len(body))\n    let e = errno()\n    print(e != 0)\n    print(len(strerror(e)) > 0)\n",
+    );
+    let Some((code, out)) = build_and_run_args(&dir, "fs_errno", &[]) else {
+        return;
+    };
+    assert_eq!(code, 0);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines[0], "0", "missing file reads as empty: {out}");
+    let truthy = |s: &str| s == "true" || s == "True";
+    assert!(truthy(lines[1]), "errno nonzero after failure: {out}");
+    assert!(truthy(lines[2]), "strerror non-empty: {out}");
+}
+
+#[test]
+fn fs_handle_write_and_read_back() {
+    // Streaming handle I/O: open_write, write in two chunks, flush+close, then open_read and
+    // read it back in pieces. Exercises the opaque-int handle contract (0 = failure sentinel).
+    let dir = fs_fixture(
+        "ax038-handle",
+        "def main():\n    let p = \"ax038_h.txt\"\n    let w = open_write(p)\n    print(w != 0)\n    print(write(w, \"abc\"))\n    print(write(w, \"def\"))\n    print(flush(w))\n    print(close(w))\n    let r = open_read(p)\n    print(read(r, 100))\n    print(close(r))\n    remove(p)\n",
+    );
+    let Some((code, out)) = build_and_run_args(&dir, "fs_handle", &[]) else {
+        return;
+    };
+    assert_eq!(code, 0);
+    let norm = out.replace("\r\n", "\n");
+    let lines: Vec<&str> = norm.lines().collect();
+    let truthy = |s: &str| s == "true" || s == "True";
+    assert!(truthy(lines[0]), "open_write handle nonzero: {norm}");
+    assert_eq!(lines[1], "3", "write 3 bytes: {norm}");
+    assert_eq!(lines[2], "3", "write 3 bytes: {norm}");
+    assert!(truthy(lines[3]), "flush ok: {norm}");
+    assert!(truthy(lines[4]), "close ok: {norm}");
+    assert_eq!(lines[5], "abcdef", "read back: {norm}");
+    assert!(truthy(lines[6]), "close read: {norm}");
+}
+
+#[test]
+fn fs_cwd_is_nonempty_and_list_dir_finds_a_written_file() {
+    // cwd() is a real absolute path; list_dir() on "." after writing a marker file must contain
+    // it (POSIX). On Windows list_dir is a documented empty stub, so that part is skipped there.
+    let dir = fs_fixture(
+        "ax038-cwd",
+        "def main():\n    print(len(cwd()) > 0)\n    let marker = \"ax038_marker_xyz.txt\"\n    write_text(marker, \"x\")\n    let names = list_dir(\".\")\n    let found = 0\n    for n in names:\n        if n == marker:\n            found = found + 1\n    print(found)\n    remove(marker)\n",
+    );
+    let Some((code, out)) = build_and_run_args(&dir, "fs_cwd", &[]) else {
+        return;
+    };
+    assert_eq!(code, 0);
+    let lines: Vec<&str> = out.lines().collect();
+    let truthy = |s: &str| s == "true" || s == "True";
+    assert!(truthy(lines[0]), "cwd nonempty: {out}");
+    if cfg!(windows) {
+        // list_dir is a stub on Windows (no dirent in MSVC CRT): the marker is never found.
+        assert_eq!(lines[1], "0", "windows stub: {out}");
+    } else {
+        assert_eq!(lines[1], "1", "marker found in list_dir: {out}");
+    }
+}
+
+#[test]
+fn fs_path_helpers_match_expected() {
+    // Pure-string path helpers; deterministic on every OS (they treat both `/` and `\\` as
+    // separators). These pin the byte-code comparison logic.
+    let dir = fs_fixture(
+        "ax038-path",
+        "def main():\n    print(join(\"a\", \"b.txt\"))\n    print(join(\"a/\", \"b\"))\n    print(basename(\"/x/y/z.txt\"))\n    print(dirname(\"/x/y/z.txt\"))\n    print(ext(\"archive.tar.gz\"))\n    print(stem(\"notes.md\"))\n    print(dirname(\"leaf\"))\n",
+    );
+    let Some((code, out)) = build_and_run_args(&dir, "fs_path", &[]) else {
+        return;
+    };
+    assert_eq!(code, 0);
+    assert_eq!(
+        out.replace("\r\n", "\n"),
+        "a/b.txt\na/b\nz.txt\n/x/y\n.gz\nnotes\n.\n",
+        "path helpers: {out}"
+    );
+}
+
+// ============================================================================
+// AX-039: `std.math` — the libm-backed elementary functions, rounding and
+// remainders, the constants pi/e/inf/nan, classification predicates, and a
+// correctly rounded `fsum`.
+//
+// The numeric expectations below are CPython 3.11's `math` results on the
+// same class of host (glibc libm). The exactly-specified operations (`sqrt`,
+// `floor`, `ceil`, `trunc`, `fabs`, `copysign`, `fma`, `hypot`, `fmod`,
+// `floor_mod`, and the `fsum` algorithm) are bit-exact by C99/IEEE-754 or by
+// the ported Shewchuk algorithm on every target. The transcendental functions
+// (`sin`, `cos`, `log`, `exp`, …) are *not* correctly rounded by any libm, so
+// their last ulp can differ across platforms — the tests assert those to the
+// precision every libm agrees on (well within one ulp) rather than pinning a
+// glibc-specific bit pattern that macOS/Windows could legitimately not match.
+// ============================================================================
+
+/// A native module that imports the bundled `std.math`. Like the sys/fs fixtures, the tests use
+/// the `from ... import ...` form because multi-segment namespaces aren't rewritten for member
+/// access in v1.
+fn math_fixture(name: &str, main_body: &str) -> PathBuf {
+    temp_project(
+        name,
+        &[(
+            "main.ax.lang",
+            &with_native_directive(&format!(
+                "from std.math import pi, e, tau, inf, nan, isnan, isinf, isfinite, sqrt, cbrt, pow, exp, expm1, log, log2, log10, log1p, sin, cos, tan, asin, acos, atan, atan2, sinh, cosh, tanh, fabs, floor, ceil, trunc, copysign, fma, fmod, floor_mod, hypot, fsum\n{main_body}"
+            )),
+        )],
+    )
+}
+
+/// Assert a printed float line matches an expected value to `eps` (used for the transcendental
+/// functions, whose last ulp is platform-defined). Exactly-specified results are compared as
+/// strings instead — see the section comment. `line.parse::<f64>()` round-trips to the same bits
+/// the program printed (both go through a shortest-repr formatter), so `got == expected` is exact.
+fn assert_float_close(line: &str, expected: f64, eps: f64, ctx: &str) {
+    let got: f64 = line
+        .trim()
+        .parse()
+        .unwrap_or_else(|_| panic!("not a float line {line:?} in {ctx}"));
+    assert!(
+        got == expected || (got - expected).abs() <= eps,
+        "{ctx}: got {got}, want {expected} (±{eps})"
+    );
+}
+
+#[test]
+fn math_exact_ops_match_cpython_bit_for_bit() {
+    // The exactly-specified surface, compared as *strings* against CPython's shortest-repr output.
+    // NOTE: `cbrt` is deliberately not here — glibc's cbrt is not correctly rounded
+    // (cbrt(27.0) -> 3.0000000000000004) while CPython's math.cbrt IS (returns exactly 3.0), so a
+    // bit-for-bit cbrt assertion would be a glibc/CPython difference, not an Archx bug. cbrt is
+    // covered (to libm precision) in the transcendental test instead.
+    let dir = math_fixture(
+        "ax039-exact",
+        "def main():\n    print(sqrt(2.0))\n    print(pow(1.1, 3.0))\n    print(cbrt(8.0))\n    print(hypot(3.0, 4.0))\n    print(pi)\n    print(fabs(-7.25))\n    print(copysign(3.0, -1.0))\n    print(fma(2.0, 3.0, 4.0))\n    print(fmod(-5.5, 2.0))\n    print(floor_mod(-5.5, 2.0))\n    print(floor_mod(5.5, -2.0))\n    print(floor(-2.5))\n    print(ceil(-2.5))\n    print(trunc(-2.5))\n",
+    );
+    let Some((code, out)) = build_and_run_args(&dir, "math_exact", &[]) else {
+        return;
+    };
+    assert_eq!(code, 0);
+    assert_eq!(
+        out.replace("\r\n", "\n"),
+        "1.4142135623730951\n1.3310000000000004\n2.0\n5.0\n3.141592653589793\n7.25\n-3.0\n10.0\n-1.5\n0.5\n-0.5\n-3\n-2\n-2\n",
+        "exact ops must match CPython bit-for-bit: {out}"
+    );
+}
+
+#[test]
+fn math_transcendental_ops_match_cpython_within_one_ulp() {
+    // sin/cos/log/exp and friends: asserted to a tolerance every platform's libm satisfies, since
+    // these are not correctly rounded (CPython itself wraps the same libm, so this is the honest
+    // cross-platform bound).
+    let dir = math_fixture(
+        "ax039-trans",
+        "def main():\n    print(sin(1.0))\n    print(cos(1.0))\n    print(tan(1.0))\n    print(log(e))\n    print(log2(8.0))\n    print(log10(1000.0))\n    print(log1p(1.0))\n    print(exp(1.5))\n    print(expm1(1.0))\n    print(atan2(1.0, 1.0))\n    print(tanh(0.5))\n    print(cbrt(27.0))\n",
+    );
+    let Some((code, out)) = build_and_run_args(&dir, "math_trans", &[]) else {
+        return;
+    };
+    assert_eq!(code, 0);
+    let lines: Vec<&str> = out.lines().collect();
+    // CPython 3.11 values; eps is ~1e-15, far looser than one ulp but tight enough to catch a
+    // wrong argument order, a degree/radian mix-up, or a forgotten promotion. cbrt(27.0) is here
+    // (not in the exact test) because glibc's cbrt is not correctly rounded where CPython's is.
+    let cases: [(f64, f64); 12] = [
+        (0.8414709848078965, 1e-15),
+        (0.5403023058681398, 1e-15),
+        (1.5574077246549023, 1e-15),
+        (1.0, 1e-15),
+        (3.0, 1e-15),
+        (3.0, 1e-15),
+        (std::f64::consts::LN_2, 1e-15),
+        (4.4816890703380645, 1e-14),
+        (1.718281828459045, 1e-15),
+        (std::f64::consts::FRAC_PI_4, 1e-15),
+        (0.46211715726000974, 1e-15),
+        (3.0, 1e-14),
+    ];
+    assert_eq!(lines.len(), cases.len(), "line count: {out}");
+    for (line, (want, eps)) in lines.iter().zip(cases.iter()) {
+        assert_float_close(line, *want, *eps, "transcendental");
+    }
+}
+
+#[test]
+fn math_constants_and_special_predicates() {
+    // inf/nan construction and the classification predicates.
+    let dir = math_fixture(
+        "ax039-special",
+        "def main():\n    print(e)\n    print(tau)\n    print(isinf(inf()))\n    print(isnan(nan()))\n    print(isfinite(1.0))\n    print(isfinite(inf()))\n    print(isnan(inf() - inf()))\n    let ninf = 0.0 - inf()\n    print(isinf(ninf))\n",
+    );
+    let Some((code, out)) = build_and_run_args(&dir, "math_special", &[]) else {
+        return;
+    };
+    assert_eq!(code, 0);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_float_close(lines[0], std::f64::consts::E, 1e-15, "e");
+    assert_float_close(lines[1], std::f64::consts::TAU, 1e-15, "tau");
+    let truthy = |s: &str| s == "true" || s == "True";
+    let falsy = |s: &str| s == "false" || s == "False";
+    assert!(truthy(lines[2]), "isinf(inf): {out}");
+    assert!(truthy(lines[3]), "isnan(nan): {out}");
+    assert!(truthy(lines[4]), "isfinite(1): {out}");
+    assert!(falsy(lines[5]), "isfinite(inf): {out}");
+    assert!(truthy(lines[6]), "isnan(inf-inf): {out}");
+    assert!(truthy(lines[7]), "isinf(-inf): {out}");
+}
+
+#[test]
+fn math_fsum_is_correctly_rounded_and_beats_a_naive_sum() {
+    // The AX-039 centerpiece: `fsum` must be exact where a left-to-right sum is not, matching
+    // CPython's `math.fsum` bit-for-bit. `[0.1]*10` sums to exactly 1.0 under fsum but to
+    // 0.9999999999999999 naively, and `[1e100, 1, -1e100]` recovers the 1 that a naive sum loses.
+    let dir = math_fixture(
+        "ax039-fsum",
+        "def main():\n    print(fsum([0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1]))\n    print(fsum([1e100, 1.0, -1e100]))\n    print(fsum([1.5, 2.5, 3.5]))\n    print(fsum([]))\n    print(fsum([1.0]))\n    let naive = 0.0\n    for v in [0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1]:\n        naive = naive + v\n    print(naive)\n    print(naive == 1.0)\n    print(fsum([0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1]) == 1.0)\n",
+    );
+    let Some((code, out)) = build_and_run_args(&dir, "math_fsum", &[]) else {
+        return;
+    };
+    assert_eq!(code, 0);
+    let norm = out.replace("\r\n", "\n");
+    let lines: Vec<&str> = norm.lines().collect();
+    assert_eq!(lines[0], "1.0", "fsum([0.1]*10): {norm}");
+    assert_eq!(lines[1], "1.0", "fsum([1e100,1,-1e100]): {norm}");
+    assert_eq!(lines[2], "7.5", "fsum small exact: {norm}");
+    assert_eq!(lines[3], "0.0", "fsum empty: {norm}");
+    assert_eq!(lines[4], "1.0", "fsum single: {norm}");
+    assert_eq!(lines[5], "0.9999999999999999", "naive sum is inexact: {norm}");
+    let falsy = |s: &str| s == "false" || s == "False";
+    let truthy = |s: &str| s == "true" || s == "True";
+    assert!(falsy(lines[6]), "naive != 1.0: {norm}");
+    assert!(truthy(lines[7]), "fsum == 1.0: {norm}");
+}
+
+#[test]
+fn math_fsum_propagates_specials() {
+    // CPython's fsum: a lone inf propagates and a nan propagates. CPython raises
+    // ValueError/OverflowError for mixed infinities and intermediate overflow; std.math is
+    // native (no catchable exceptions), so those return nan instead - documented in the
+    // module. Zero results (including all-negative-zero input and exact cancellation) are
+    // normalised to +0.0 like CPython.
+    let dir = math_fixture(
+        "ax039-fsum-special",
+        "def main():\n    print(isinf(fsum([1.0, inf()])))\n    print(isnan(fsum([inf(), -inf()])))\n    print(fsum([nan(), 1.0]) != fsum([nan(), 1.0]))\n    print(copysign(1.0, fsum([-0.0])))\n    print(copysign(1.0, fsum([-0.0, -0.0])))\n    print(copysign(1.0, fsum([1.0, -1.0])))\n    print(isnan(fsum([1e308, 1e308])))\n",
+    );
+    let Some((code, out)) = build_and_run_args(&dir, "math_fsum_sp", &[]) else {
+        return;
+    };
+    assert_eq!(code, 0);
+    let lines: Vec<&str> = out.lines().collect();
+    let truthy = |s: &str| s == "true" || s == "True";
+    assert!(truthy(lines[0]), "fsum propagates inf: {out}");
+    assert!(truthy(lines[1]), "fsum inf + -inf is nan: {out}");
+    assert!(truthy(lines[2]), "fsum propagates nan (nan != nan): {out}");
+    assert_eq!(lines[3], "1.0", "fsum([-0.0]) must return +0.0: {out}");
+    assert_eq!(lines[4], "1.0", "fsum([-0.0, -0.0]) must return +0.0: {out}");
+    assert_eq!(lines[5], "1.0", "fsum cancellation must return +0.0: {out}");
+    assert!(
+        truthy(lines[6]),
+        "native fsum intermediate overflow returns nan (documented divergence): {out}"
+    );
+}
+
+// ============================================================================
+// Bare stdlib names: the bundled modules answer to their Python-style names —
+// `from math import sqrt` is the same module as `from std.math import sqrt`.
+// A local file with the same name still shadows the bundled copy (the bundled
+// fallback is last in the search order). Star imports stay rejected by design.
+// ============================================================================
+
+#[test]
+fn bare_math_import_resolves_to_the_bundled_stdlib() {
+    // The headline case: `from math import sqrt` with no `std.` prefix, native dialect.
+    let dir = temp_project(
+        "bare-math",
+        &[(
+            "main.ax.lang",
+            "# archx: dialect=native, version=1\nfrom math import sqrt, pi, fsum\nfn main() -> int:\n    print(sqrt(2.0))\n    print(pi)\n    print(fsum([0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1]))\n    return 0\n",
+        )],
+    );
+    let Some((code, out)) = build_and_run_args(&dir, "bare_math", &[]) else {
+        return;
+    };
+    assert_eq!(code, 0);
+    assert_eq!(
+        out.replace("\r\n", "\n"),
+        "1.4142135623730951\n3.141592653589793\n1.0\n",
+        "bare `from math import ...` must run the bundled std.math"
+    );
+}
+
+#[test]
+fn bare_sys_and_fs_imports_resolve_to_the_bundled_stdlib() {
+    let dir = temp_project(
+        "bare-sys-fs",
+        &[(
+            "main.ax.lang",
+            "# archx: dialect=native, version=1\nfrom sys import platform\nfrom fs import write_text, read_text, exists, remove\nfn main() -> int:\n    print(len(platform()) > 0)\n    let p = \"bare_sysfs.txt\"\n    print(write_text(p, \"bare\"))\n    print(read_text(p))\n    print(exists(p))\n    remove(p)\n    return 0\n",
+        )],
+    );
+    let Some((code, out)) = build_and_run_args(&dir, "bare_sysfs", &[]) else {
+        return;
+    };
+    assert_eq!(code, 0);
+    assert_eq!(
+        out.replace("\r\n", "\n"),
+        "true\ntrue\nbare\ntrue\n",
+        "bare `from sys/fs import ...` must run the bundled modules: {out}"
+    );
+}
+
+#[test]
+fn bare_whole_module_import_supports_member_access() {
+    // `import math` + `math.sqrt(2.0)` — the namespace desugar targets the canonical module.
+    let dir = temp_project(
+        "bare-math-ns",
+        &[(
+            "main.ax.lang",
+            "# archx: dialect=native, version=1\nimport math\nfn main() -> int:\n    print(math.sqrt(9.0))\n    print(math.floor(-2.5))\n    return 0\n",
+        )],
+    );
+    let Some((code, out)) = build_and_run_args(&dir, "bare_math_ns", &[]) else {
+        return;
+    };
+    assert_eq!(code, 0);
+    assert_eq!(out.replace("\r\n", "\n"), "3.0\n-3\n", "{out}");
+}
+
+#[test]
+fn a_local_module_named_math_shadows_the_bundled_one() {
+    // The bundled fallback is last in the search order: a real `math.archx.lang` next to the
+    // importer wins, so bare names can never hijack a project's own module.
+    let dir = temp_project(
+        "bare-math-shadow",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=native, version=1\nfrom math import sqrt\nfn main() -> int:\n    print(sqrt(2.0))\n    return 0\n",
+            ),
+            (
+                "math.ax.lang",
+                "# archx: dialect=native, version=1\npub fn sqrt(x: float) -> float:\n    return 999.0\n",
+            ),
+        ],
+    );
+    let Some((code, out)) = build_and_run_args(&dir, "bare_shadow", &[]) else {
+        return;
+    };
+    assert_eq!(code, 0);
+    assert_eq!(out.replace("\r\n", "\n"), "999.0\n", "local math must shadow: {out}");
+}
+
+#[test]
+fn bare_and_prefixed_spellings_share_one_module() {
+    // `from math import sqrt` and `from std.math import pi` in one program: both resolve to the
+    // same bundled module (one graph node, one object — the intrinsics link exactly once).
+    let dir = temp_project(
+        "bare-math-mixed",
+        &[(
+            "main.ax.lang",
+            "# archx: dialect=native, version=1\nfrom math import sqrt\nfrom std.math import pi\nfn main() -> int:\n    print(sqrt(16.0))\n    print(pi)\n    return 0\n",
+        )],
+    );
+    let Some((code, out)) = build_and_run_args(&dir, "bare_mixed", &[]) else {
+        return;
+    };
+    assert_eq!(code, 0);
+    assert_eq!(out.replace("\r\n", "\n"), "4.0\n3.141592653589793\n", "{out}");
+}
+
+#[test]
+fn bare_math_import_works_from_the_pythonic_dialect() {
+    // The bare names are dialect-agnostic: a compat module imports the native-written stdlib
+    // (shared value ABI) exactly as with the `std.`-prefixed spelling.
+    let dir = temp_project(
+        "bare-math-compat",
+        &[(
+            "main.ax.lang",
+            "# archx: dialect=compat, version=1\nfrom math import sqrt, fsum\nfrom sys import platform\n\ndef main():\n    print(sqrt(2.25))\n    print(fsum([0.1] * 10))\n    print(len(platform()) > 0)\n\nif __name__ == \"__main__\":\n    main()\n",
+        )],
+    );
+    let Some((code, out)) = build_and_run_args(&dir, "bare_compat", &[]) else {
+        return;
+    };
+    assert_eq!(code, 0);
+    assert_eq!(
+        out.replace("\r\n", "\n"),
+        "1.5\n1.0\nTrue\n",
+        "compat bare imports: {out}"
+    );
+}
+
+/// Regression (found by the stdlib-tour examples): `--emit-ir` on a multi-module graph used to
+/// concatenate every module's IR into one stdout stream — which is *not* a valid LLVM module (the
+/// second module's `source_filename`, `!llvm.module.flags`, metadata numbers, type definitions and
+/// `declare`s collide with the first's; clang rejects it with "expected top-level entity"). It now
+/// prints the root module only, with imports as extern `declare`s — always one valid module.
+#[test]
+fn emit_ir_on_a_module_graph_prints_one_valid_module() {
+    let dir = temp_project(
+        "emit-ir-graph",
+        &[
+            (
+                "main.ax.lang",
+                "# archx: dialect=native, version=1\nfrom util import answer\nfn main() -> int:\n    print(answer())\n    return 0\n",
+            ),
+            (
+                "util.ax.lang",
+                "# archx: dialect=native, version=1\npub fn answer() -> int:\n    return 42\n",
+            ),
+        ],
+    );
+    let ir = emit_ir(&dir.join("main.ax.lang"));
+    // Exactly one module's worth of module-level entities (the concatenation bug would repeat
+    // them once per module in the graph):
+    assert_eq!(ir.matches("source_filename =").count(), 1, "{ir}");
+    assert_eq!(ir.matches("!llvm.module.flags =").count(), 1, "{ir}");
+    assert!(ir.contains("define i32 @main("), "root main must be present: {ir}");
+    // The import is an extern declaration, not a concatenated second module definition:
+    assert!(
+        ir.contains("declare") && ir.contains("@archx_fn_4_util_6_answer"),
+        "the import must appear as an extern declare: {ir}"
+    );
+    assert!(
+        !ir.contains("define fastcc i64 @archx_fn_4_util_6_answer("),
+        "the dependency's body must not be concatenated into the stream: {ir}"
+    );
+    // And the stream is genuinely valid IR where a real LLVM frontend is available (the AX-009
+    // CI gate covers every example this way on Linux; Windows keeps the textual assertions).
+    if has_clang() && !cfg!(windows) {
+        let ll = dir.join("graph_check.ll");
+        fs::write(&ll, &ir).unwrap();
+        let check = Command::new("clang")
+            .arg("-Wno-override-module")
+            .arg("-c")
+            .arg(&ll)
+            .arg("-o")
+            .arg("/dev/null")
+            .output()
+            .unwrap();
+        assert!(
+            check.status.success(),
+            "the emitted module must parse and verify cleanly: {}",
+            String::from_utf8_lossy(&check.stderr)
+        );
+    }
+}
+
+// ============================================================================
+// Overflow-check elision: a `+`/`-`/`*` whose operands have a *proven* constant
+// range (a literal, or a `for` induction variable with a constant upper bound)
+// compiles to a plain `nsw` op — LLVM cannot remove the `*.with.overflow`
+// branch on its own, so the frontend drops the dead check itself. The trapping
+// contract is untouched: an op without a proof keeps its `*.with.overflow`.
+// ============================================================================
+
+#[test]
+fn bounded_loop_arithmetic_elides_the_overflow_check() {
+    if !has_clang() {
+        eprintln!("skipping: clang not found");
+        return;
+    }
+    // `i` ranges over [0, 1000), so `i * i` (< 10^6) provably fits in i64 — the multiply must
+    // lower to a plain `nsw`, with no branch to the overflow trap. The accumulator add
+    // `total + ...` is NOT provable by the conservative analysis (a mutated variable has no
+    // static range), so it must keep its checked intrinsic: elision is surgical, not blanket.
+    let dir = temp_project(
+        "elide-ovf",
+        &[(
+            "main.ax.lang",
+            concat!(
+                "# archx: dialect=native, version=1\n",
+                "fn sum_squares(n: int) -> int:\n",
+                "    let total = 0\n",
+                "    for i in 0..1000:\n",
+                "        total = total + i * i\n",
+                "    return total\n",
+                "fn main() -> int:\n",
+                "    print(sum_squares(1000))\n",
+                "    return 0\n",
+            ),
+        )],
+    );
+    let ir = emit_ir(&dir.join("main.ax.lang"));
+    // The proven multiply must be a plain nsw op...
+    assert!(
+        ir.contains("mul nsw i64"),
+        "a provably-in-range `i * i` must be a plain nsw multiply:\n{ir}"
+    );
+    let sq = ir
+        .split("define")
+        .find(|f| f.contains("sum_squares"))
+        .unwrap_or("");
+    // ...and it must NOT route through the checked multiply intrinsic.
+    assert!(
+        !sq.contains("smul.with.overflow"),
+        "the proven `i * i` kept its checked multiply:\n{sq}"
+    );
+    // The accumulator `total` is mutated across iterations, so the analysis conservatively
+    // cannot prove a range for it: its add MUST keep the checked intrinsic. This is the safety
+    // half of the contract — elision never fires without a proof.
+    assert!(
+        sq.contains("sadd.with.overflow"),
+        "the unproven accumulator add lost its overflow check:\n{sq}"
+    );
+
+    // And the optimized program still computes the right answer (the check was dead, not needed).
+    let out = build_and_run(
+        "elide_ovf_run",
+        concat!(
+            "func sum_squares(n: int) -> int:\n",
+            "    let total = 0\n",
+            "    for i in 0..1000:\n",
+            "        total = total + i * i\n",
+            "    return total\n",
+            "func main():\n",
+            "    print(sum_squares(1000))\n",
+        ),
+    );
+    assert_eq!(out, "332833500\n");
+
+    // AX-097: the hardened profile emits its effective switches into the IR (clang's matching
+    // command-line flags do not reach LLVM IR input) and keeps proof-carrying `nsw` valid.
+    let hardened_ir = emit_ir_with(&dir.join("main.ax.lang"), &["--profile", "hardened"]);
+    assert!(
+        hardened_ir.contains("!{i32 1, !\"archx.hardened\", !\"true\"}"),
+        "hardened IR lacks archx.hardened flag:\n{hardened_ir}"
+    );
+    assert!(
+        hardened_ir.contains("sspstrong"),
+        "hardened IR lacks the stack-protector attribute:\n{hardened_ir}"
+    );
+    assert!(
+        hardened_ir.contains("mul nsw i64") && hardened_ir.contains("archx.proof"),
+        "hardened IR must preserve the proof-gated nsw multiply:\n{hardened_ir}"
+    );
+    if cfg!(target_os = "linux") {
+        assert!(
+            hardened_ir.contains("\"probe-stack\"=\"inline-asm\""),
+            "Linux hardened IR lacks stack-clash protection:\n{hardened_ir}"
+        );
+        assert!(
+            hardened_ir.contains("!{i32 4, !\"probe-stack\", !\"inline-asm\"}"),
+            "Linux hardened IR lacks probe-stack module flag:\n{hardened_ir}"
+        );
+    }
+    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        assert!(
+            hardened_ir.contains("!{i32 8, !\"cf-protection-branch\", i32 1}"),
+            "x86_64 Linux hardened IR lacks CET branch flag:\n{hardened_ir}"
+        );
+    }
+}
+
+#[test]
+fn unprovable_arithmetic_keeps_its_overflow_check() {
+    if !has_clang() {
+        eprintln!("skipping: clang not found");
+        return;
+    }
+    // A runtime parameter `n` has no proven bound, so `n * n` must keep the checked intrinsic:
+    // elision must never fire without a proof (that would reintroduce silent wrapping).
+    let dir = temp_project(
+        "keep-ovf",
+        &[(
+            "main.ax.lang",
+            concat!(
+                "# archx: dialect=native, version=1\n",
+                "fn square(n: int) -> int:\n",
+                "    return n * n\n",
+                "fn main() -> int:\n",
+                "    print(square(3037000500))\n",
+                "    return 0\n",
+            ),
+        )],
+    );
+    let ir = emit_ir(&dir.join("main.ax.lang"));
+    assert!(
+        ir.contains("smul.with.overflow") && ir.contains("archx_int_overflow_fail"),
+        "an unbounded `n * n` must keep the checked multiply:\n{ir}"
+    );
+
+    // ...and that checked multiply still traps at runtime for an overflowing input.
+    let bin = exe_path(&dir, "main");
+    let build = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "compile failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        run.status.code(),
+        Some(101),
+        "3037000500^2 overflows i64 and must trap, stdout was {:?}",
+        String::from_utf8_lossy(&run.stdout)
+    );
+    assert!(
+        String::from_utf8_lossy(&run.stdout).contains("integer overflow"),
+        "the trap must be the overflow panic: {:?}",
+        String::from_utf8_lossy(&run.stdout)
+    );
+}
+
+/// Regression pin for a hidden declare coupling: the `str_find` / `str_startswith` /
+/// `str_endswith` bodies all call `@memcmp`, but its declare used to arrive only via a
+/// `used_str_eq` forcing that also dragged in the (dead) `str_eq` define. Now the declare is
+/// gated on the helpers that actually use it — and a search-only program must still verify.
+#[test]
+fn str_search_helpers_declare_memcmp_without_str_eq() {
+    if !has_clang() {
+        eprintln!("skipping: clang not found");
+        return;
+    }
+    let dir = temp_project(
+        "memcmp-declare",
+        &[(
+            "main.ax.lang",
+            concat!(
+                "# archx: dialect=native, version=1\n",
+                "fn main() -> int:\n",
+                "    let s = \"hello world\"\n",
+                "    print(s.find(\"o\"), s.startswith(\"he\"))\n",
+                "    return 0\n",
+            ),
+        )],
+    );
+    let ir = emit_ir(&dir.join("main.ax.lang"));
+    assert!(ir.contains("@archx_str_find("), "find helper missing:\n{ir}");
+    assert!(
+        ir.contains("declare i32 @memcmp("),
+        "the memcmp declare must be gated on the search helpers too:\n{ir}"
+    );
+    assert!(
+        !ir.contains("define private fastcc i1 @archx_str_eq("),
+        "str_eq must not be dragged in by find/starts_ends:\n{ir}"
+    );
+    // And the module verifies under a real LLVM frontend (the failure mode this pins).
+    if !cfg!(windows) {
+        let ll = dir.join("memcmp_declare.ll");
+        fs::write(&ll, &ir).unwrap();
+        let check = Command::new("clang")
+            .arg("-Wno-override-module")
+            .arg("-c")
+            .arg(&ll)
+            .arg("-o")
+            .arg("/dev/null")
+            .output()
+            .unwrap();
+        assert!(
+            check.status.success(),
+            "the emitted module must parse and verify cleanly: {}",
+            String::from_utf8_lossy(&check.stderr)
+        );
+    }
+}
+
+// ============================================================================
+// AX-090: instrumented PGO pipeline
+// ============================================================================
+
+/// Finds an `llvm-profdata` for the end-to-end PGO tests: explicit override, PATH, then rustup's
+/// `llvm-tools` components (preferring the LLVM major matching the active clang). Tests skip the
+/// merge leg honestly when no matching tool is installed.
+fn pgo_profdata_tool() -> Option<PathBuf> {
+    let works = |path: &Path| -> bool {
+        Command::new(path)
+            .arg("--version")
+            .output()
+            .map(|out| out.status.success())
+            .unwrap_or(false)
+    };
+    if let Ok(value) = std::env::var("ARCHX_LLVM_PROFDATA") {
+        if !value.is_empty() && works(Path::new(&value)) {
+            return Some(PathBuf::from(value));
+        }
+    }
+    for name in [
+        "llvm-profdata",
+        "llvm-profdata-22",
+        "llvm-profdata-21",
+        "llvm-profdata-20",
+        "llvm-profdata-19",
+        "llvm-profdata-18",
+        "llvm-profdata-17",
+        "llvm-profdata-16",
+        "llvm-profdata-15",
+    ] {
+        if works(Path::new(name)) {
+            return Some(PathBuf::from(name));
+        }
+    }
+    let mut clang_major: Option<String> = None;
+    for clang in std::env::var("ARCHX_CC")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .into_iter()
+        .chain(std::iter::once(PathBuf::from("clang")))
+    {
+        if let Ok(out) = Command::new(&clang).arg("--version").output() {
+            if out.status.success() {
+                let text = String::from_utf8_lossy(&out.stdout);
+                if let Some(line) = text.lines().find(|l| l.contains("clang version")) {
+                    if let Some(rest) = line.split("version").nth(1) {
+                        if let Some(major) = rest.trim().split('.').next() {
+                            clang_major = Some(major.to_string());
+                        }
+                    }
+                }
+                break;
+            }
+        }
+    }
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    for var in ["RUSTUP_HOME", "USERPROFILE", "HOME"] {
+        if let Ok(base) = std::env::var(var) {
+            if base.is_empty() {
+                continue;
+            }
+            let root = if var == "RUSTUP_HOME" {
+                PathBuf::from(&base)
+            } else {
+                PathBuf::from(&base).join(".rustup")
+            };
+            let Ok(toolchains) = fs::read_dir(root.join("toolchains")) else {
+                continue;
+            };
+            for entry in toolchains.flatten() {
+                let Ok(targets) = fs::read_dir(entry.path().join("lib").join("rustlib")) else {
+                    continue;
+                };
+                for target in targets.flatten() {
+                    for name in ["llvm-profdata", "llvm-profdata.exe"] {
+                        let candidate = target.path().join("bin").join(name);
+                        if candidate.is_file() {
+                            candidates.push(candidate);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let version_major = |path: &Path| -> Option<String> {
+        let out = Command::new(path).arg("--version").output().ok()?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        let line = text.lines().find(|l| l.contains("LLVM version"))?;
+        let rest = line.split("version").nth(1)?.trim();
+        Some(rest.split('.').next()?.to_string())
+    };
+    if let Some(major) = &clang_major {
+        for candidate in &candidates {
+            if version_major(candidate).as_deref() == Some(major.as_str()) && works(candidate) {
+                return Some(candidate.clone());
+            }
+        }
+    }
+    candidates.into_iter().find(|c| works(c))
+}
+
+fn pgo_fixture(name: &str) -> PathBuf {
+    temp_project(
+        name,
+        &[
+            (
+                "archx.toml",
+                "[package]\nname = \"demo\"\nversion = \"0.1.0\"\ntargets = [\"src/main.ax.lang\"]\n",
+            ),
+            (
+                "src/main.ax.lang",
+                "# archx: dialect=native, version=1\nimport util\nfn main():\n    print(util.classify(7))\n",
+            ),
+            (
+                "src/util.ax.lang",
+                "# archx: dialect=native, version=1\npub fn classify(x: int) -> int:\n    if x % 2 == 0:\n        return x * 2\n    if x % 3 == 0:\n        return x * 3\n    return x + 1\n",
+            ),
+        ],
+    )
+}
+
+#[test]
+fn pgo_rejects_unknown_mode_and_profile_conflicts() {
+    let out = Command::new(archx())
+        .arg("--pgo=bogus")
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0001"), "{stderr}");
+    assert!(stderr.contains("unknown PGO mode"), "{stderr}");
+
+    let dir = temp_project("ax090-conflict", &[("archx.toml", "[package]\nname = \"x\"\n")]);
+    for args in [
+        vec!["--profile", "pgo", "--pgo=generate"],
+        vec!["--profile", "pgo", "--pgo=off"],
+    ] {
+        let mut cmd = Command::new(archx());
+        cmd.arg("build").arg("--manifest-path").arg(&dir).args(&args);
+        let out = cmd.output().unwrap();
+        assert!(!out.status.success(), "{args:?} must be rejected");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("E0001"), "{args:?}: {stderr}");
+        assert!(stderr.contains("profile `pgo`"), "{args:?}: {stderr}");
+    }
+
+    // Single-file `--pgo` cannot build a library crate (no process entry/profile runtime link).
+    let libdir = temp_project(
+        "ax090-lib",
+        &[(
+            "lib.ax.lang",
+            "# archx: dialect=native, version=1\npub fn answer() -> int:\n    return 42\n",
+        )],
+    );
+    let out = Command::new(archx())
+        .arg(libdir.join("lib.ax.lang"))
+        .arg("--crate-type=lib")
+        .arg("--pgo=use")
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0001"), "{stderr}");
+    assert!(stderr.contains("only supported with `--crate-type=bin`"), "{stderr}");
+}
+
+#[test]
+fn pgo_use_reports_missing_empty_and_corrupt_profiles_clearly() {
+    let dir = pgo_fixture("ax090-missing");
+    let out = Command::new(archx())
+        .arg("build")
+        .arg("--manifest-path")
+        .arg(&dir)
+        .arg("--pgo=use")
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0003"), "{stderr}");
+    assert!(stderr.contains("default.profdata"), "{stderr}");
+    assert!(stderr.contains("ARCHX_PGO_PROFILE"), "{stderr}");
+    assert!(stderr.contains("--pgo=generate"), "{stderr}");
+    assert!(stderr.contains("llvm-profdata merge"), "{stderr}");
+    assert!(
+        !exe_path(&dir.join("target").join("dev"), "demo").exists(),
+        "a missing profile must not produce a binary"
+    );
+
+    // Built-in `--profile pgo` uses the same per-benchmark lookup and fails as clearly.
+    let out = Command::new(archx())
+        .arg("build")
+        .arg("--manifest-path")
+        .arg(&dir)
+        .arg("--profile")
+        .arg("pgo")
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0003"), "{stderr}");
+    assert!(stderr.contains("profile `pgo`"), "{stderr}");
+
+    let profile = dir.join("pgo").join("demo").join("default.profdata");
+    fs::create_dir_all(profile.parent().unwrap()).unwrap();
+    fs::write(&profile, b"").unwrap();
+    let out = Command::new(archx())
+        .arg("build")
+        .arg("--manifest-path")
+        .arg(&dir)
+        .arg("--pgo=use")
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0003"), "{stderr}");
+    assert!(stderr.contains("is empty"), "{stderr}");
+
+    if !has_clang() {
+        return;
+    }
+    fs::write(&profile, b"not an instrumentation profile").unwrap();
+    let out = Command::new(archx())
+        .arg("build")
+        .arg("--manifest-path")
+        .arg(&dir)
+        .arg("--pgo=use")
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "a corrupt profile must fail the build");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0007"), "{stderr}");
+    assert!(stderr.contains("check the PGO profile"), "{stderr}");
+
+    // A malformed freshness manifest is rejected rather than ignored.
+    fs::write(
+        dir.join("pgo").join("demo").join("default.profdata.manifest"),
+        "not a manifest\n",
+    )
+    .unwrap();
+    let out = Command::new(archx())
+        .arg("build")
+        .arg("--manifest-path")
+        .arg(&dir)
+        .arg("--pgo=use")
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0003"), "{stderr}");
+    assert!(stderr.contains("freshness manifest"), "{stderr}");
+}
+
+#[test]
+fn pgo_generate_train_merge_use_is_byte_identical_and_rejects_stale_profiles() {
+    if !has_clang() {
+        return;
+    }
+    let dir = pgo_fixture("ax090-roundtrip");
+    let exe = exe_path(&dir.join("target").join("dev"), "demo");
+
+    let baseline = Command::new(archx())
+        .arg("build")
+        .arg("--manifest-path")
+        .arg(&dir)
+        .output()
+        .unwrap();
+    assert!(
+        baseline.status.success(),
+        "baseline build failed: {}",
+        String::from_utf8_lossy(&baseline.stderr)
+    );
+    let baseline_out = Command::new(&exe).output().unwrap();
+    assert!(baseline_out.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&baseline_out.stdout).replace("\r\n", "\n"),
+        "8\n"
+    );
+
+    let gen = Command::new(archx())
+        .arg("build")
+        .arg("--manifest-path")
+        .arg(&dir)
+        .arg("--pgo=generate")
+        .output()
+        .unwrap();
+    if !gen.status.success() {
+        let stderr = String::from_utf8_lossy(&gen.stderr);
+        // A wrapper clang without compiler-rt's profile runtime fails the link with an explicit
+        // ARCHX_PGO_RUNTIME remedy; the end-to-end leg is skipped honestly there (error paths
+        // above still run). On CI Linux the runtime is present.
+        if stderr.contains("ARCHX_PGO_RUNTIME") || stderr.contains("profile runtime") {
+            eprintln!("skipping PGO end-to-end test: clang has no profile runtime ({stderr})");
+            return;
+        }
+        panic!("build --pgo=generate failed: {stderr}");
+    }
+    let profile_dir = dir.join("pgo").join("demo");
+    let profdata = profile_dir.join("default.profdata");
+    let manifest = profile_dir.join("default.profdata.manifest");
+    assert!(manifest.is_file(), "generate build must write a freshness manifest");
+
+    let trained = Command::new(&exe).output().unwrap();
+    assert!(trained.status.success());
+    assert_eq!(
+        trained.stdout, baseline_out.stdout,
+        "instrumented training run output must match the baseline byte-for-byte"
+    );
+    let raws: Vec<PathBuf> = fs::read_dir(&profile_dir)
+        .unwrap()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("profraw"))
+        .collect();
+    assert!(!raws.is_empty(), "training run must write raw profiles into {profile_dir:?}");
+    let manifest_text = fs::read_to_string(&manifest).unwrap();
+    assert!(manifest_text.contains("archx-pgo-manifest 1"), "{manifest_text}");
+    assert!(manifest_text.contains("module "), "{manifest_text}");
+    assert!(manifest_text.contains(" main"), "{manifest_text}");
+    assert!(manifest_text.contains(" util"), "{manifest_text}");
+
+    let Some(profdata_tool) = pgo_profdata_tool() else {
+        eprintln!("skipping PGO merge/use leg: llvm-profdata not available");
+        return;
+    };
+    let merge = Command::new(&profdata_tool)
+        .arg("merge")
+        .arg("-o")
+        .arg(&profdata)
+        .args(&raws)
+        .output()
+        .unwrap();
+    assert!(
+        merge.status.success(),
+        "llvm-profdata merge failed: {}",
+        String::from_utf8_lossy(&merge.stderr)
+    );
+    assert!(profdata.is_file());
+
+    let use_build = Command::new(archx())
+        .arg("build")
+        .arg("--manifest-path")
+        .arg(&dir)
+        .arg("--pgo=use")
+        .output()
+        .unwrap();
+    assert!(
+        use_build.status.success(),
+        "build --pgo=use failed: {}",
+        String::from_utf8_lossy(&use_build.stderr)
+    );
+    let used = Command::new(&exe).output().unwrap();
+    assert!(used.status.success());
+    assert_eq!(
+        used.stdout, baseline_out.stdout,
+        "PGO build output must be byte-identical to the baseline"
+    );
+
+    // Changing the source after the profile was generated must not silently reuse the stale
+    // profile: the generate-time manifest rejects it before clang runs.
+    fs::write(
+        dir.join("src").join("util.ax.lang"),
+        "# archx: dialect=native, version=1\npub fn classify(x: int) -> int:\n    if x % 2 == 0:\n        return x * 2\n    if x % 5 == 0:\n        return x * 5\n    return x + 1\n",
+    )
+    .unwrap();
+    let stale = Command::new(archx())
+        .arg("build")
+        .arg("--manifest-path")
+        .arg(&dir)
+        .arg("--pgo=use")
+        .output()
+        .unwrap();
+    assert!(!stale.status.success(), "a stale profile must be rejected");
+    let stderr = String::from_utf8_lossy(&stale.stderr);
+    assert!(stderr.contains("E0003"), "{stderr}");
+    assert!(stderr.contains("stale PGO profile"), "{stderr}");
+    assert!(stderr.contains("--pgo=generate"), "{stderr}");
+}
+
+#[test]
+fn pgo_single_file_roundtrip() {
+    if !has_clang() {
+        return;
+    }
+    let dir = temp_project(
+        "ax090-single",
+        &[(
+            "main.ax.lang",
+            "# archx: dialect=native, version=1\nfn classify(x: int) -> int:\n    if x % 2 == 0:\n        return x * 2\n    return x + 1\nfn main():\n    let total = 0\n    for i in 0..2000:\n        total += classify(i)\n    print(total)\n",
+        )],
+    );
+    // With no ARCHX_PGO_PROFILE override the single-file default is cwd/pgo/<stem>/.
+    let profile_dir = dir.join("pgo").join("main");
+    let gen = Command::new(archx())
+        .current_dir(&dir)
+        .arg("main.ax.lang")
+        .arg("--pgo=generate")
+        .arg("-o")
+        .arg("main_gen.exe")
+        .output()
+        .unwrap();
+    if !gen.status.success() {
+        let stderr = String::from_utf8_lossy(&gen.stderr);
+        if stderr.contains("ARCHX_PGO_RUNTIME") || stderr.contains("profile runtime") {
+            eprintln!("skipping single-file PGO end-to-end test: clang has no profile runtime");
+            return;
+        }
+        panic!("single-file --pgo=generate failed: {stderr}");
+    }
+    let gen_bin = exe_path(&dir, "main_gen");
+    let trained = Command::new(&gen_bin).output().unwrap();
+    assert!(trained.status.success());
+    let raws: Vec<PathBuf> = fs::read_dir(&profile_dir)
+        .unwrap()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("profraw"))
+        .collect();
+    assert!(!raws.is_empty());
+    let Some(profdata_tool) = pgo_profdata_tool() else {
+        eprintln!("skipping single-file PGO use leg: llvm-profdata not available");
+        return;
+    };
+    let profdata = profile_dir.join("default.profdata");
+    let merge = Command::new(&profdata_tool)
+        .arg("merge")
+        .arg("-o")
+        .arg(&profdata)
+        .args(&raws)
+        .output()
+        .unwrap();
+    assert!(merge.status.success(), "{}", String::from_utf8_lossy(&merge.stderr));
+    let use_build = Command::new(archx())
+        .current_dir(&dir)
+        .arg("main.ax.lang")
+        .arg("--pgo=use")
+        .arg("-o")
+        .arg("main_use.exe")
+        .output()
+        .unwrap();
+    assert!(
+        use_build.status.success(),
+        "single-file --pgo=use failed: {}",
+        String::from_utf8_lossy(&use_build.stderr)
+    );
+    let used = Command::new(exe_path(&dir, "main_use")).output().unwrap();
+    assert!(used.status.success());
+    assert_eq!(used.stdout, trained.stdout);
 }

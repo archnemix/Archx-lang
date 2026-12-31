@@ -1,7 +1,7 @@
 //! Indentation-aware lexical scanner converting `.archx.lang` UTF-8 source into tokens with spans.
 
 use crate::diag::{Diagnostic, Result, Span};
-use crate::token::{Token, TokenKind};
+use crate::token::{FStrField, FStrTokenPart, Token, TokenKind};
 
 /// An indentation-aware lexer, in the style of Python.
 ///
@@ -262,6 +262,10 @@ impl<'a> Lexer<'a> {
                     self.bump();
                     tokens.push(Token::new(TokenKind::Tilde, span));
                 }
+                b'?' => {
+                    self.bump();
+                    tokens.push(Token::new(TokenKind::Question, span));
+                }
                 b'"' | b'\'' => {
                     let value = self.lex_string(c)?;
                     tokens.push(Token::new(TokenKind::Str(value), span));
@@ -422,7 +426,8 @@ impl<'a> Lexer<'a> {
             // `pub` stays an identifier everywhere except immediately before a function
             // definition (`pub fn ...`); a plain `pub` as an expression or name keeps working.
             "pub" => TokenKind::Ident("pub".to_string()),
-            "class" | "struct" => TokenKind::Struct,
+            "class" => TokenKind::Class,
+            "struct" => TokenKind::Struct,
             "region" => TokenKind::Region,
             "with" => TokenKind::With,
             "pass" => TokenKind::Pass,
@@ -439,6 +444,11 @@ impl<'a> Lexer<'a> {
             "in" => TokenKind::In,
             "break" => TokenKind::Break,
             "continue" => TokenKind::Continue,
+            "try" => TokenKind::Try,
+            "except" => TokenKind::Except,
+            "finally" => TokenKind::Finally,
+            "raise" => TokenKind::Raise,
+            "yield" => TokenKind::Yield,
             "and" => TokenKind::And,
             "or" => TokenKind::Or,
             "not" => TokenKind::Not,
@@ -489,7 +499,7 @@ impl<'a> Lexer<'a> {
             && !self
                 .src
                 .get(self.pos + 1)
-                .map_or(false, |&b| is_ident_start(b))
+                .is_some_and(|&b| is_ident_start(b))
         {
             is_float = true;
             self.bump();
@@ -541,7 +551,7 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    fn lex_fstring(&mut self, quote: u8, start_span: Span) -> Result<Vec<(bool, String)>> {
+    fn lex_fstring(&mut self, quote: u8, start_span: Span) -> Result<Vec<FStrTokenPart>> {
         self.bump(); // opening quote
         let mut parts = Vec::new();
         let mut lit = String::new();
@@ -559,7 +569,7 @@ impl<'a> Lexer<'a> {
             if c == quote {
                 self.bump();
                 if !lit.is_empty() {
-                    parts.push((false, lit));
+                    parts.push(FStrTokenPart::Lit(lit));
                 }
                 return Ok(parts);
             }
@@ -571,103 +581,35 @@ impl<'a> Lexer<'a> {
                     continue;
                 }
                 if !lit.is_empty() {
-                    parts.push((false, std::mem::take(&mut lit)));
+                    parts.push(FStrTokenPart::Lit(std::mem::take(&mut lit)));
                 }
                 let expr_span = self.span();
-                let mut expr_src = String::new();
-                let mut depth = 1usize;
-                let mut in_str: Option<u8> = None;
-                while depth > 0 {
-                    let Some(ec) = self.peek() else {
-                        return Err(Diagnostic::new(
-                            "unterminated `{...}` in f-string",
-                            expr_span,
-                        ));
-                    };
-                    if ec == b'\n' {
-                        return Err(Diagnostic::new(
-                            "newline inside f-string `{...}` expression",
-                            expr_span,
-                        ));
-                    }
-                    if let Some(sq) = in_str {
-                        let ch = self.next_char();
-                        expr_src.push(ch);
-                        if ch == '\\' {
-                            if let Some(_) = self.peek() {
-                                expr_src.push(self.next_char());
-                            }
-                        } else if ch as u8 == sq {
-                            in_str = None;
-                        }
-                    } else {
-                        match ec {
-                            b'\'' | b'"' => {
-                                in_str = Some(ec);
-                                expr_src.push(self.next_char());
-                            }
-                            b'{' => {
-                                depth += 1;
-                                expr_src.push(self.next_char());
-                            }
-                            b'}' => {
-                                depth -= 1;
-                                if depth == 0 {
-                                    self.bump();
-                                } else {
-                                    expr_src.push(self.next_char());
-                                }
-                            }
-                            _ => expr_src.push(self.next_char()),
-                        }
-                    }
-                }
-                if expr_src.trim().is_empty() {
+                // Scan the entire replacement field with a nested-aware raw scanner: braces inside
+                // expressions, nested strings and nested f-strings (including Python 3.12's same-
+                // quote reuse) must not terminate the field early.
+                let rest = &self.src[self.pos..];
+                let mut scan = FStrRawScan::new(rest);
+                scan.skip_field_after_open().map_err(|msg| {
+                    Diagnostic::new(fstr_scan_message(msg), expr_span)
+                })?;
+                let raw_end = scan.pos.saturating_sub(1); // exclude the field-closing `}`
+                let consumed = scan.pos;
+                let raw = std::str::from_utf8(&rest[..raw_end]).map_err(|_| {
+                    Diagnostic::new("invalid UTF-8 inside f-string field", expr_span)
+                })?;
+                let field = split_fstr_field(raw).map_err(|msg| {
+                    Diagnostic::new(format!("in f-string: {msg}"), expr_span)
+                })?;
+                if field.expr.trim().is_empty() {
                     return Err(Diagnostic::new(
                         "f-string: empty expression not allowed",
                         expr_span,
                     ));
                 }
-                // Split `expr:spec` at the first top-level `:` so `{x:>8}` and `{d['a']}` both work.
-                // The colon is encoded as a leading `:` on the payload, which the parser splits.
-                let mut split_at: Option<usize> = None;
-                {
-                    let bytes = expr_src.as_bytes();
-                    let mut depth = 0i32;
-                    let mut quote: Option<u8> = None;
-                    let mut i = 0usize;
-                    while i < bytes.len() {
-                        let b = bytes[i];
-                        if let Some(q) = quote {
-                            if b == b'\\' {
-                                i += 1;
-                            } else if b == q {
-                                quote = None;
-                            }
-                        } else {
-                            match b {
-                                b'\'' | b'"' => quote = Some(b),
-                                b'(' | b'[' | b'{' => depth += 1,
-                                b')' | b']' | b'}' => depth -= 1,
-                                b':' if depth == 0 => {
-                                    split_at = Some(i);
-                                    break;
-                                }
-                                _ => {}
-                            }
-                        }
-                        i += 1;
-                    }
+                for _ in 0..consumed {
+                    self.bump();
                 }
-                const SEP: char = '\u{1}';
-                match split_at {
-                    Some(i) => {
-                        let body = expr_src[..i].to_string();
-                        let spec = expr_src[i + 1..].to_string();
-                        parts.push((true, format!("{body}{SEP}{spec}")));
-                    }
-                    None => parts.push((true, expr_src)),
-                }
+                parts.push(FStrTokenPart::Field(field));
                 continue;
             }
             if c == b'}' {
@@ -809,6 +751,391 @@ impl<'a> Lexer<'a> {
     }
 }
 
+/// Scanner over the raw bytes of an f-string replacement field (or a nested f-string literal
+/// inside one). It only tracks lexical shape — braces, quotes and nested f-strings — never Python
+/// expression semantics, so same-quote nested f-strings (PEP 701) do not confuse field boundaries.
+///
+/// AX-102: `fmt` reuses the same scanner so f-strings (including nested fields) are kept as one
+/// lossless verbatim token.
+pub(crate) struct FStrRawScan<'a> {
+    b: &'a [u8],
+    pub(crate) pos: usize,
+}
+
+impl<'a> FStrRawScan<'a> {
+    pub(crate) fn new(b: &'a [u8]) -> Self {
+        Self { b, pos: 0 }
+    }
+
+    fn peek(&self) -> Option<u8> {
+        self.b.get(self.pos).copied()
+    }
+
+    fn peek_n(&self, n: usize) -> Option<u8> {
+        self.b.get(self.pos + n).copied()
+    }
+
+    fn bump(&mut self) -> Option<u8> {
+        let c = self.peek()?;
+        self.pos += 1;
+        Some(c)
+    }
+
+    /// If a quoted string or f-string starts here, returns `(prefix_len, is_fstring)`.
+    fn starts_quoted(&self) -> Option<(usize, bool)> {
+        let c = self.peek()?;
+        if c == b'\'' || c == b'"' {
+            return Some((0, false));
+        }
+        let q = |x: Option<u8>| matches!(x, Some(b'\'') | Some(b'"'));
+        if matches!(c, b'f' | b'F') {
+            if q(self.peek_n(1)) {
+                return Some((1, true));
+            }
+            if matches!(self.peek_n(1), Some(b'r') | Some(b'R')) && q(self.peek_n(2)) {
+                return Some((2, true));
+            }
+        }
+        if matches!(c, b'r' | b'R') {
+            if q(self.peek_n(1)) {
+                return Some((1, false));
+            }
+            if matches!(self.peek_n(1), Some(b'f') | Some(b'F')) && q(self.peek_n(2)) {
+                return Some((2, true));
+            }
+        }
+        None
+    }
+
+    /// Skips an ordinary string literal starting at the opening quote.
+    pub(crate) fn skip_plain_string(&mut self) -> std::result::Result<(), &'static str> {
+        let q = self.bump().ok_or("unterminated string literal")?;
+        let triple = self.peek() == Some(q) && self.peek_n(1) == Some(q);
+        if triple {
+            self.bump();
+            self.bump();
+        }
+        loop {
+            let c = self.peek().ok_or("unterminated string literal")?;
+            if c == b'\\' {
+                self.bump();
+                if self.peek().is_none() {
+                    return Err("unterminated string literal");
+                }
+                self.bump();
+                continue;
+            }
+            if c == q {
+                if !triple {
+                    self.bump();
+                    return Ok(());
+                }
+                if self.peek_n(1) == Some(q) && self.peek_n(2) == Some(q) {
+                    self.bump();
+                    self.bump();
+                    self.bump();
+                    return Ok(());
+                }
+                self.bump();
+                continue;
+            }
+            if c == b'\n' && !triple {
+                return Err("unterminated string literal (newline inside string)");
+            }
+            self.bump();
+        }
+    }
+
+    /// Skips a nested f-string literal; `self.pos` is at the opening quote (the prefix was already
+    /// consumed by the caller).
+    pub(crate) fn skip_fstring_literal(&mut self) -> std::result::Result<(), &'static str> {
+        let q = self.bump().ok_or("unterminated f-string literal")?;
+        let triple = self.peek() == Some(q) && self.peek_n(1) == Some(q);
+        if triple {
+            self.bump();
+            self.bump();
+        }
+        loop {
+            let c = self.peek().ok_or("unterminated f-string literal")?;
+            if c == b'\\' {
+                self.bump();
+                if self.peek().is_none() {
+                    return Err("unterminated f-string literal");
+                }
+                self.bump();
+                continue;
+            }
+            if c == q {
+                if !triple {
+                    self.bump();
+                    return Ok(());
+                }
+                if self.peek_n(1) == Some(q) && self.peek_n(2) == Some(q) {
+                    self.bump();
+                    self.bump();
+                    self.bump();
+                    return Ok(());
+                }
+                self.bump();
+                continue;
+            }
+            if c == b'{' {
+                self.bump();
+                if self.peek() == Some(b'{') {
+                    self.bump();
+                } else {
+                    self.skip_field_after_open()?;
+                }
+                continue;
+            }
+            if c == b'}' {
+                self.bump();
+                if self.peek() == Some(b'}') {
+                    self.bump();
+                    continue;
+                }
+                return Err("single `}` is not allowed in f-string");
+            }
+            if c == b'\n' && !triple {
+                return Err("newline inside f-string literal");
+            }
+            self.bump();
+        }
+    }
+
+    /// Skips one replacement field after its opening `{` (which the caller consumed), consuming the
+    /// matching closing `}`. Nested braces, strings and f-strings are skipped as units.
+    fn skip_field_after_open(&mut self) -> std::result::Result<(), &'static str> {
+        let mut depth = 1usize;
+        loop {
+            let c = self.peek().ok_or("unterminated `{...}` in f-string")?;
+            if c == b'\n' {
+                return Err("newline inside f-string `{...}` expression");
+            }
+            if let Some((plen, is_f)) = self.starts_quoted() {
+                for _ in 0..plen {
+                    self.bump();
+                }
+                if is_f {
+                    self.skip_fstring_literal()?;
+                } else {
+                    self.skip_plain_string()?;
+                }
+                continue;
+            }
+            match c {
+                b'{' => {
+                    depth += 1;
+                    self.bump();
+                }
+                b'}' => {
+                    depth -= 1;
+                    self.bump();
+                    if depth == 0 {
+                        return Ok(());
+                    }
+                }
+                _ => {
+                    self.bump();
+                }
+            }
+        }
+    }
+}
+
+/// Splits a raw format specification into literal text and nested `{expr}` replacement fields.
+pub(crate) fn split_format_spec_template(
+    raw: &str,
+) -> std::result::Result<Vec<(bool, String)>, String> {
+    let bytes = raw.as_bytes();
+    let mut pos = 0usize;
+    let mut lit = String::new();
+    let mut out = Vec::new();
+    while pos < bytes.len() {
+        let c = bytes[pos];
+        if c == b'{' {
+            if bytes.get(pos + 1) == Some(&b'{') {
+                lit.push('{');
+                pos += 2;
+                continue;
+            }
+            let mut scan = FStrRawScan::new(&bytes[pos + 1..]);
+            scan.skip_field_after_open().map_err(|e| e.to_string())?;
+            let content_len = scan.pos.saturating_sub(1);
+            let content = std::str::from_utf8(&bytes[pos + 1..pos + 1 + content_len])
+                .map_err(|_| "invalid UTF-8 in format spec field".to_string())?;
+            if content.trim().is_empty() {
+                return Err("empty expression not allowed in format spec".to_string());
+            }
+            if !lit.is_empty() {
+                out.push((false, std::mem::take(&mut lit)));
+            }
+            out.push((true, content.to_string()));
+            pos += 1 + scan.pos;
+        } else if c == b'}' {
+            if bytes.get(pos + 1) == Some(&b'}') {
+                lit.push('}');
+                pos += 2;
+                continue;
+            }
+            return Err("single `}` is not allowed in format spec".to_string());
+        } else {
+            let ch = raw[pos..].chars().next().unwrap();
+            lit.push(ch);
+            pos += ch.len_utf8();
+        }
+    }
+    if !lit.is_empty() {
+        out.push((false, lit));
+    }
+    Ok(out)
+}
+
+fn fstr_scan_message(msg: &'static str) -> String {
+    match msg {
+        "unterminated `{...}` in f-string" => "unterminated `{...}` in f-string".to_string(),
+        "newline inside f-string `{...}` expression" => {
+            "newline inside f-string `{...}` expression".to_string()
+        }
+        other => format!("invalid f-string literal: {other}"),
+    }
+}
+
+/// Splits one raw replacement field into `expr[=][!conv][:spec]`, preserving the exact debug
+/// prefix text for `{expr=}` (Python includes the source text through `=`, including any spaces).
+fn split_fstr_field(raw: &str) -> std::result::Result<FStrField, String> {
+    let bytes = raw.as_bytes();
+    let mut scan = FStrRawScan::new(bytes);
+    let mut depth: i32 = 0;
+    let mut colon: Option<usize> = None;
+    let mut conv: Option<(usize, char)> = None;
+    let mut debug_eq: Option<usize> = None;
+
+    while scan.pos < bytes.len() {
+        let c = scan.peek().unwrap();
+        if let Some((plen, is_f)) = scan.starts_quoted() {
+            for _ in 0..plen {
+                scan.bump();
+            }
+            if is_f {
+                scan.skip_fstring_literal().map_err(|e| e.to_string())?;
+            } else {
+                scan.skip_plain_string().map_err(|e| e.to_string())?;
+            }
+            continue;
+        }
+        match c {
+            b'(' | b'[' | b'{' => {
+                depth += 1;
+                scan.bump();
+            }
+            b')' | b']' | b'}' => {
+                if depth == 0 {
+                    return Err("unmatched closing bracket in f-string expression".to_string());
+                }
+                depth -= 1;
+                scan.bump();
+            }
+            b':' if depth == 0 => {
+                colon = Some(scan.pos);
+                break;
+            }
+            b'!' if depth == 0 => {
+                if scan.peek_n(1) == Some(b'=') {
+                    scan.bump();
+                    scan.bump();
+                } else {
+                    let Some(ch) = scan.peek_n(1) else {
+                        return Err("incomplete conversion in f-string".to_string());
+                    };
+                    if !matches!(ch, b'r' | b's' | b'a') {
+                        return Err(format!(
+                            "invalid conversion character `{}` (expected `r`, `s`, or `a`)",
+                            ch as char
+                        ));
+                    }
+                    if conv.is_some() {
+                        return Err("multiple conversions in f-string field".to_string());
+                    }
+                    conv = Some((scan.pos, ch as char));
+                    scan.bump();
+                    scan.bump();
+                }
+            }
+            b'=' if depth == 0 => {
+                let prev = if scan.pos > 0 {
+                    Some(bytes[scan.pos - 1])
+                } else {
+                    None
+                };
+                let next = scan.peek_n(1);
+                let part_of_op = next == Some(b'=') || prev == Some(b'=')
+                    || matches!(
+                        prev,
+                        Some(b'!')
+                            | Some(b'<')
+                            | Some(b'>')
+                            | Some(b'+')
+                            | Some(b'-')
+                            | Some(b'*')
+                            | Some(b'/')
+                            | Some(b'%')
+                            | Some(b'&')
+                            | Some(b'|')
+                            | Some(b'^')
+                            | Some(b':')
+                    );
+                if part_of_op {
+                    scan.bump();
+                    if next == Some(b'=') {
+                        scan.bump();
+                    }
+                } else {
+                    if debug_eq.is_some() {
+                        return Err("multiple debug `=` markers in f-string field".to_string());
+                    }
+                    debug_eq = Some(scan.pos);
+                    scan.bump();
+                }
+            }
+            _ => {
+                scan.bump();
+            }
+        }
+    }
+
+    let tail_end = colon.unwrap_or(raw.len());
+    let conv_pos = conv.map(|(i, _)| i);
+    let expr_end = debug_eq.or(conv_pos).unwrap_or(tail_end);
+    if let Some(ci) = conv_pos {
+        if !raw[ci + 2..tail_end].chars().all(|c| c.is_whitespace()) {
+            return Err("unexpected text after conversion in f-string field".to_string());
+        }
+    }
+    let debug = if let Some(eq) = debug_eq {
+        if let Some(ci) = conv_pos {
+            if eq > ci {
+                return Err("debug `=` must precede conversion in f-string field".to_string());
+            }
+        }
+        let prefix_end = conv_pos.or(colon).unwrap_or(raw.len());
+        if !raw[eq + 1..prefix_end].chars().all(|c| c.is_whitespace()) {
+            return Err("unexpected text after debug `=` in f-string field".to_string());
+        }
+        Some(raw[..prefix_end].to_string())
+    } else {
+        None
+    };
+    let expr = raw[..expr_end].trim().to_string();
+    let spec = colon.map(|c| raw[c + 1..].to_string());
+    Ok(FStrField {
+        debug,
+        expr,
+        conv: conv.map(|(_, ch)| ch),
+        spec,
+    })
+}
+
 fn is_ident_start(c: u8) -> bool {
     c.is_ascii_alphabetic() || c == b'_'
 }
@@ -879,7 +1206,7 @@ mod tests {
         assert_eq!(k[4], TokenKind::And);
         assert_eq!(k[5], TokenKind::Not);
         assert_eq!(k[6], TokenKind::Ident("c".into()));
-        assert!(k.iter().any(|t| *t == TokenKind::Bool(true)));
+        assert!(k.contains(&TokenKind::Bool(true)));
     }
 
     #[test]
@@ -902,23 +1229,24 @@ mod tests {
         assert_eq!(k[3], TokenKind::Int(0));
         assert_eq!(k[4], TokenKind::DotDot);
         assert_eq!(k[5], TokenKind::Int(10));
-        assert!(k.iter().any(|t| *t == TokenKind::While));
-        assert!(k.iter().any(|t| *t == TokenKind::Break));
-        assert!(k.iter().any(|t| *t == TokenKind::Continue));
+        assert!(k.contains(&TokenKind::While));
+        assert!(k.contains(&TokenKind::Break));
+        assert!(k.contains(&TokenKind::Continue));
     }
 
     #[test]
     fn array_elif_and_compound_assign_tokens() {
         let k = kinds("let a = [0; 10]\nif x == 1:\n    a[0] += 2\nelif x == 2:\n    a[1] -= 3\n");
-        assert!(k.iter().any(|t| *t == TokenKind::LBracket));
-        assert!(k.iter().any(|t| *t == TokenKind::Semicolon));
-        assert!(k.iter().any(|t| *t == TokenKind::RBracket));
-        assert!(k.iter().any(|t| *t == TokenKind::PlusEq));
-        assert!(k.iter().any(|t| *t == TokenKind::Elif));
-        assert!(k.iter().any(|t| *t == TokenKind::MinusEq));
+        assert!(k.contains(&TokenKind::LBracket));
+        assert!(k.contains(&TokenKind::Semicolon));
+        assert!(k.contains(&TokenKind::RBracket));
+        assert!(k.contains(&TokenKind::PlusEq));
+        assert!(k.contains(&TokenKind::Elif));
+        assert!(k.contains(&TokenKind::MinusEq));
     }
 
     #[test]
+    #[allow(clippy::approx_constant)] // probes the lexer with the literal `3.14`
     fn pythonic_keywords_floats_underscores_and_fstrings() {
         let k = kinds(
             "def f(x: float) -> None:\n    y = 1_000_000 // 3 + 2 ** 4\n    z = 3.14 + 1e-5\n    s = f\"v={x + 1.0} {{ok}}\"\n    assert True and not False\n    pass\n",

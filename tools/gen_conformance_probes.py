@@ -40,8 +40,8 @@ PROBES: list[tuple[str, str, str | None]] = [
     ("func_recursion", "def fib(n):\n    if n < 2:\n        return n\n    return fib(n - 1) + fib(n - 2)\n\nprint(fib(10))\n", None),
     ("func_closure_scope", "def outer(x):\n    def inner(y):\n        return x + y\n    return inner(10)\n\nprint(outer(5))\n", "nested `def` is not implemented"),
     ("func_multiple_return", "def stats(xs):\n    lo = min(xs)\n    hi = max(xs)\n    return lo, hi\n\nlo, hi = stats([3, 9, 1])\nprint(lo, hi)\n", "`min(seq)`/`max(seq)` accept only `list[int]`/`list[float]`, not a general iterable"),
-    ("func_varargs", "def total(*args):\n    s = 0\n    for a in args:\n        s += a\n    return s\n\nprint(total(1, 2, 3))\n", "*args is not implemented"),
-    ("func_kwargs_star", "def show(**kw):\n    return len(kw)\n\nprint(show(a=1, b=2))\n", "**kwargs is not implemented"),
+    ("func_varargs", "def total(*args):\n    s = 0\n    for a in args:\n        s += a\n    return s\n\nprint(total(1, 2, 3))\n", None),
+    ("func_kwargs_star", "def show(**kw):\n    return len(kw)\n\nprint(show(a=1, b=2))\n", None),
     ("func_lambda", "f = lambda x: x * 3\nprint(f(4), sorted([3, 1, 2], key=lambda v: -v))\n", None),
     ("func_global", "count = 0\n\ndef bump():\n    global count\n    count += 1\n\nbump()\nbump()\nprint(count)\n", None),
     # --- 3. operators ----------------------------------------------------
@@ -101,7 +101,7 @@ PROBES: list[tuple[str, str, str | None]] = [
     # --- 6. collections --------------------------------------------------
     ("list_build_index", "xs = [10, 20, 30]\nprint(xs, len(xs), xs[0], xs[-1], xs[1])\n", None),
     ("list_append_pop", "xs = [1, 2]\nxs.append(3)\nxs.append(4)\nprint(xs, xs.pop(), xs)\n", "arguments to one call are formatted before later ones run, so `print(xs, xs.pop())` shows the post-pop list"),
-    ("list_insert_remove", "xs = [1, 2, 3]\nxs.insert(1, 9)\nxs.remove(3)\nprint(xs)\n", "internal error: `list.insert` rejects a list that has no storage slot (a `list()` call result)"),
+    ("list_insert_remove", "xs = [1, 2, 3]\nxs.insert(1, 9)\nxs.remove(3)\nprint(xs)\n", None),
     ("list_slice_assign", "xs = [1, 2, 3, 4, 5]\nprint(xs[1:3], xs[:2], xs[3:], xs[::2])\nxs[0] = 9\nprint(xs)\n", None),
     ("list_sort", "xs = [3, 1, 2]\nxs.sort()\nprint(xs, sorted([5, 2, 9]), sorted([5, 2, 9], reverse=True))\n", None),
     ("list_reverse", "xs = [1, 2, 3]\nxs.reverse()\nprint(xs, list(reversed([1, 2, 3])))\n", "`reversed()` is not implemented"),
@@ -119,16 +119,16 @@ PROBES: list[tuple[str, str, str | None]] = [
     ("set_ops", "print(sorted({1, 2} | {2, 3}), sorted({1, 2} & {2, 3}), sorted({1, 2} - {2}))\n", "`sorted()` accepts only lists, not sets"),
     ("tuple_basic", "t = (1, 2, 3)\nprint(t, len(t), t[0], t[-1], t[1:])\n", "tuple slicing is not implemented"),
     ("tuple_unpack", "a, b = 1, 2\na, b = b, a\nprint(a, b)\n", None),
-    ("sorted_key", "print(sorted(['bb', 'a', 'ccc'], key=len), sorted([3, 1, 2], key=lambda v: -v))\n", "`key=` accepts only a `lambda`, not a named function such as `len`"),
+    ("sorted_key", "print(sorted(['bb', 'a', 'ccc'], key=len), sorted([3, 1, 2], key=lambda v: -v))\n", None),
     ("sum_any_all", "print(sum([1, 2, 3]), any([0, 1]), all([1, 1]), all([1, 0]), sum(range(5)))\n", "`any`/`all` are not implemented"),
     ("enumerate_zip", "for i, v in enumerate(['a', 'b']):\n    print(i, v)\nfor x, y in zip([1, 2], [3, 4]):\n    print(x, y)\n", None),
     # --- 7. errors -------------------------------------------------------
-    ("err_try_except", "try:\n    print(1)\nexcept ValueError:\n    print('err')\n", "try/except is not implemented"),
-    ("err_raise", "def f():\n    raise ValueError('boom')\n\nf()\n", "raise is not implemented"),
-    ("err_zero_division", "print(1 / 0)\n", "compat division by zero traps instead of raising ZeroDivisionError"),
-    ("err_index_error", "xs = [1]\nprint(xs[5])\n", "compat index errors trap instead of raising IndexError"),
-    ("err_key_error", "d = {}\nprint(d['missing'])\n", "compat missing keys trap instead of raising KeyError"),
-    ("err_else_finally", "try:\n    pass\nexcept Exception:\n    pass\nelse:\n    print('ok')\nfinally:\n    print('done')\n", "try/except/else/finally is not implemented"),
+    ("err_try_except", "try:\n    raise ValueError('caught')\nexcept ValueError as e:\n    print(e)\n", None),
+    ("err_raise", "def f():\n    raise ValueError('boom')\n\ntry:\n    f()\nexcept ValueError as e:\n    print('caught', e)\n", None),
+    ("err_zero_division", "try:\n    print(1 / 0)\nexcept ZeroDivisionError as e:\n    print('zero', e)\n", None),
+    ("err_index_error", "xs = [1]\ni = 5\ntry:\n    print(xs[i])\nexcept IndexError as e:\n    print('index', e)\n", None),
+    ("err_key_error", "d = {}\ntry:\n    print(d['missing'])\nexcept KeyError as e:\n    print('key', e)\n", None),
+    ("err_else_finally", "try:\n    pass\nexcept Exception:\n    pass\nelse:\n    print('ok')\nfinally:\n    print('done')\n", None),
     # --- 8. modules ------------------------------------------------------
     ("mod_import_math", "import math\nprint(math.floor(2.7), math.ceil(2.1))\n", "import is not implemented"),
     ("mod_from_import", "from math import sqrt\nprint(sqrt(9.0))\n", "import is not implemented"),
@@ -175,7 +175,7 @@ def main() -> None:
             text += f"# conformance: xfail {xfail}\n"
         if not re.match(r"^#", body):
             text += body
-        (OUT / name).write_text(text)
+        (OUT / name).write_text(text, encoding="utf-8", newline="\n")
     print(f"wrote {len(PROBES)} probes to {OUT.relative_to(ROOT)}")
 
 

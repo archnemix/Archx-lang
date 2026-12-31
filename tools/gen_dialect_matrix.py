@@ -32,11 +32,18 @@ different things: `1 << 64` is `0` under native and `18446744073709551616` under
 compiler refuses to guess (`E0100`), and `--dialect` can override a directive that is present but
 never substitute for one that is missing.
 
+Archx is **not Python and does not replace it**. The two dialects are two points on one design:
+`compat` keeps **Pythonic syntax and readability** — the familiar spelling, indexing and `repr`
+that make code a pleasure to read and write, and that let a module *check* its stdout against
+CPython as a conformance gate. `native` keeps the same readable surface but **focuses solely on
+speed**: trapping machine-word arithmetic and systems semantics, no CPython-compatibility burden.
+You pick per module; neither is "the Python one".
+
 | | `dialect=compat` | `dialect=native` |
 |---|---|---|
 | Promise | byte-identical stdout to CPython 3.12+ | documented Archx semantics |
 | `int` | arbitrary precision — `int ** int` and large literals grow (narrowing to a machine word traps) | trapping `i64` |
-| Intended for | porting Python unchanged, verifying against CPython | new programs, systems work, performance |
+| Optimised for | Pythonic syntax & readability (stdout can be verified against CPython) | speed above all (systems work, new programs) |
 
 Both contracts are *safe* in the same sense: neither wraps silently, both bounds-check, both are
 leak-free under ASan/LSan. What differs is observable behaviour — spelling, indexing units, and how a
@@ -44,12 +51,15 @@ runtime failure is reported.
 
 ## How a divergence is decided
 
-All of them live in one table, `ROWS` in `src/dialect_rules.rs`. Nothing in the backend tests the
-dialect enum directly: a consumer asks the table for a row's value. That is why `print(True)` and an
-f-string cannot disagree, and why this document is generated from the same rows the compiler reads.
+The user-visible decisions in this table live in `ROWS` in `src/dialect_rules.rs`; a consumer asks the
+table for a row's value. That is why `print(True)` and an f-string cannot disagree, and why this
+document is generated from the same rows the compiler reads. Some parser/codegen feature gates still
+test the dialect enum directly (for things like native-only `Result`/`extern "C"` and compat
+exceptions); migrating those checks onto table rows is part of the remaining AX-016 work.
 
-A row marked **planned** is part of the intended contract but not implemented yet; it is also listed in
-[`LIMITATIONS.md`](LIMITATIONS.md). A row marked **enforced** is implemented and covered by a test.
+A row marked **planned** is part of the intended contract but not implemented yet; it is tracked in the
+v1 backlog/tracker rather than in the generated conformance-limitations list. A row marked **enforced**
+is implemented and covered by a test.
 
 ## The matrix
 
@@ -69,9 +79,10 @@ def binary() -> Path:
 
 
 def render() -> str:
-    listing = subprocess.run(
-        [str(binary()), "--dialect-matrix"], capture_output=True, text=True, check=True
+    raw = subprocess.run(
+        [str(binary()), "--dialect-matrix"], capture_output=True, check=True
     ).stdout
+    listing = raw.decode("utf-8")
     # Drop the CLI's own title lines; the document supplies its own framing.
     lines = [
         line
@@ -102,7 +113,7 @@ def main() -> int:
     args = parser.parse_args()
 
     expected = render()
-    current = DOC.read_text() if DOC.is_file() else ""
+    current = DOC.read_text(encoding="utf-8") if DOC.is_file() else ""
 
     if args.check:
         if current == expected:
@@ -112,7 +123,7 @@ def main() -> int:
         return 1
 
     if current != expected:
-        DOC.write_text(expected)
+        DOC.write_text(expected, encoding="utf-8", newline="\n")
         print("docs/DIALECTS.md regenerated")
     else:
         print("docs/DIALECTS.md already up to date")
