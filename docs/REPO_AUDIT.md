@@ -109,6 +109,19 @@ green** — the dead-CI period hid real, pre-existing failures:
 | `sanitizers-arm64` | ❌ HWASan fail / ShadowCallStack clean | HWASan: 5/11 targets exit `-4` (SIGILL) — `structs_regions`, `full_tour_pythonic`, `nbody_float`, `dict_bench`, `dict_dynamic`; self-test passes, ShadowCallStack 11/11 clean (`ci/logs/sanitizers-arm64.log`) |
 | `cross-targets` (AX-046) | ❌ cross-compile step | Exact error unavailable in-repo: the step tees no log and its staging step is not `if: always()`, and the sandbox cannot fetch the job log (`EOF` from the log receiver — the known workaround limitation). First fix on retry: tee the step output to `ci/logs/cross-targets.log` |
 
+**Follow-up runs** (same day): 52895109267 (macos-15 leg first executed: `any_hardening`
+5/6 link-failed with `undefined symbol _stderr` from `l_archx_exc_print_uncaught` →
+fixed by emitting Darwin's `__stdinp`/`__stdoutp`/`__stderrp` globals in
+`runtime_io.rs`/`runtime_exc.rs`, after two ruled-out spellings `@stderr` and
+`@__stderr`), 52897806039 (`___stderr` undefined — spelling ruled out), and
+**52898376583: macOS leg runs the full suite — 159 passed, 1 failed**
+(`pgo_single_file_roundtrip`, the same failure as Linux). The macOS stdio fix is
+verified; Linux remains 158/160 CLI (`lto-emit-llvm` vs lld 18 + PGO) and Windows
+remains blocked on the `any` fuzz compiler stack overflow. `conformance-report`
+flipped from pass (52894601299, status BELOW_TARGET) to fail (status FAILED) with
+identical per-version checks — only the ≥95% target check fails in both; the gate's
+exit-status logic needs its own look (recorded, not chased here).
+
 These are **pre-existing Wave-2-era defects**, not regressions from the cleanup commit
 (the cleanup touched no compiler code; the YAML fix only let CI start). They are recorded
 in `IMPLEMENTATION_STATUS.md` §3a with repro test names. Fixing them (lld flag probing,
