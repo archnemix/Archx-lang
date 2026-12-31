@@ -1115,3 +1115,24 @@ whose formatted output now fails re-validation ("expected `)`, found string
 literal / identifier `xFF`") — a suspected B5-parser interaction to triage
 once cargo test runs again. Fix: `fmt` discovery now skips `integrator/`
 (scratch folder charter; invalid fixtures must never read as format drift).
+
+## Round 50 - B5 verification unmasked a latent -O2 use-after-free (fixed)
+
+With AX-102/AX-003 fixed, the Linux suite finally runs end-to-end (it had been
+skipped since Round 39 and fail-fast masked each next failure). B5's own 3
+tests passed immediately. The remaining failures, in unmasking order:
+script_body (test -o stem bug, fixed), every_compiler_diagnostic_has_a_code
+(7 unclassified literals from Phase A + B5 truthiness, ruled E0202/E0204/E0402
+with precise per-radix lexer messages), exceptions (ASan test double directive;
+CPython-exact per-operation zero-divisor messages), numeric (native source used
+float**int against Round 38's RequireMatching; test fixed to 1024.0).
+
+Last: `result_region_error_payload_is_promoted` garbled at -O1/-O2, correct at
+-O0 and under ASan. -O1 IR proved the optimiser sank the return-promotion clone
+BELOW the region-slab release and memcpy'd from the freed slab: our
+`archx_region_alloc*` definitions claimed a `noalias` return, but they return
+slab-interior pointers whose slab base is stored in the passed region struct —
+a false promise licensing the reorder. Fix: drop `noalias` from the three
+allocator definitions (malloc callsites keep theirs; they are true). This was a
+real memory-safety bug in shipped-codegen IR, latent since the region runtime
+gained the attribute, not a B5 regression.

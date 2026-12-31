@@ -480,101 +480,11 @@ fn main():
     let (stdout, stderr, status) = build_and_run("region_result", source);
     assert!(status.success(), "stdout={stdout} stderr={stderr}");
     assert_eq!(stderr, "");
-    if stdout != "region-payload-allocated-in-the-arena-buffer\n" {
-        // Keep the IR in the failure log: the promotion/clone chain is codegen-internal
-        // and the garbled bytes alone do not say which copy went wrong.
-        let dir = temp_dir("region_result_ir");
-        let src = dir.join("region_result.archx.lang");
-        fs::write(&src, source).unwrap();
-        let ir = emit_ir(&src);
-        // Replay matrix: the driver build (-O2) garbles but an -O1 ASan build did not
-        // (run 52964539736), so isolate the optimisation level and sanitizer effect.
-        let mut asan_report = String::from("(clang unavailable)");
-        if let Some(clang) = clang_program() {
-            let ll = dir.join("region_result.ll");
-            let _ = fs::write(&ll, &ir);
-            let mut report = String::new();
-            for (label, extra) in [
-                ("O0", vec!["-O0"]),
-                ("O2", vec!["-O2"]),
-                ("O2-fno-inline", vec!["-O2", "-fno-inline"]),
-                ("O2-fno-builtin", vec!["-O2", "-fno-builtin"]),
-                ("O2-fno-vectorize", vec!["-O2", "-fno-vectorize-loops", "-fno-vectorize-slp", "-fno-slp-vectorize"]),
-                ("O1", vec!["-O1"]),
-                ("O2-asan", vec!["-O2", "-fsanitize=address", "-fno-omit-frame-pointer"]),
-            ] {
-                let obj = dir.join(format!("rr_{label}.o"));
-                let exe = exe_path(&dir, &format!("rr_{label}"));
-                let mut cargs: Vec<String> = extra.iter().map(|s| s.to_string()).collect();
-                cargs.extend(["-g".into(), "-Wno-override-module".into(), "-c".into(), ll.to_string_lossy().into_owned(), "-o".into(), obj.to_string_lossy().into_owned()]);
-                let compiled = Command::new(&clang).args(&cargs).output();
-                let built = match compiled {
-                    Ok(o) if o.status.success() => {
-                        let mut largs: Vec<String> = extra.iter().map(|s| s.to_string()).collect();
-                        largs.extend([obj.to_string_lossy().into_owned(), "-o".into(), exe.to_string_lossy().into_owned()]);
-                        Command::new(&clang).args(&largs).output()
-                    }
-                    Ok(o) => { report.push_str(&format!("{label}: COMPILE FAILED\n{}\n", String::from_utf8_lossy(&o.stderr))); continue; }
-                    Err(e) => { report.push_str(&format!("{label}: SPAWN FAILED {e}\n")); continue; }
-                };
-                match built {
-                    Ok(o) if o.status.success() => {
-                        let run = Command::new(&exe).env("ASAN_OPTIONS", "detect_leaks=0:halt_on_error=1").output().unwrap();
-                        report.push_str(&format!("{label}: exit={:?} stdout={:?} stderr_prefix={:.400}\n", run.status.code(), String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr)));
-                    }
-                    Ok(o) => report.push_str(&format!("{label}: LINK FAILED\n{}\n", String::from_utf8_lossy(&o.stderr))),
-                    Err(e) => report.push_str(&format!("{label}: SPAWN FAILED {e}\n")),
-                }
-            }
-            asan_report = report;
-        }
-        // Feature bisect: drop one ingredient at a time (region / concat / Result / match).
-        let variants: [(&str, &str); 4] = [
-            ("V1-noregion", "# archx: dialect=native, version=1\nfn fail_in_region() -> Result[int, str]:\n    let msg = \"region-payload-\" + \"allocated-in-the-arena-buffer\"\n    return Err(msg)\n\nfn main():\n    match fail_in_region():\n        case Ok(v):\n            print(\"ok\", v)\n        case Err(e):\n            print(e)\n"),
-            ("V2-noconcat", "# archx: dialect=native, version=1\nfn fail_in_region() -> Result[int, str]:\n    with region:\n        let msg = \"region-payload-allocated-in-the-arena-buffer\"\n        return Err(msg)\n\nfn main():\n    match fail_in_region():\n        case Ok(v):\n            print(\"ok\", v)\n        case Err(e):\n            print(e)\n"),
-            ("V3-noresult", "# archx: dialect=native, version=1\nfn fail_in_region() -> str:\n    with region:\n        let msg = \"region-payload-\" + \"allocated-in-the-arena-buffer\"\n        return msg\n\nfn main():\n    print(fail_in_region())\n"),
-            ("V4-inregion-print", "# archx: dialect=native, version=1\nfn main():\n    with region:\n        let msg = \"region-payload-\" + \"allocated-in-the-arena-buffer\"\n        print(msg)\n"),
-        ];
-        let mut bisect_report = String::new();
-        for (label, code) in variants {
-            let vdir = temp_dir(&format!("rr_{label}"));
-            let vsrc = vdir.join(format!("{label}.archx.lang"));
-            let _ = fs::write(&vsrc, code);
-            let vexe = exe_path(&vdir, &format!("rr_{label}"));
-            let built = Command::new(archx()).arg(&vsrc).arg("-o").arg(&vexe).output();
-            match built {
-                Ok(b) if b.status.success() => {
-                    let run = Command::new(&vexe).output().unwrap();
-                    bisect_report.push_str(&format!("{label}: stdout={:?} stderr={:.200}\n", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr)));
-                }
-                Ok(b) => bisect_report.push_str(&format!("{label}: BUILD FAILED {:.300}\n", String::from_utf8_lossy(&b.stderr))),
-                Err(e) => bisect_report.push_str(&format!("{label}: SPAWN FAILED {e}\n")),
-            }
-            let _ = fs::remove_dir_all(&vdir);
-        }
-        // Optimised-IR dump of the helpers on the fault path (-O1 transform vs the -O0 IR below).
-        let mut opt_report = String::new();
-        if let Some(clang) = clang_program() {
-            let ll = dir.join("region_result.ll");
-            let _ = fs::write(&ll, &ir);
-            match Command::new(&clang).args(["-O1", "-S", "-emit-llvm", ll.to_string_lossy().as_ref(), "-o", "-"]).output() {
-                Ok(o) if o.status.success() => {
-                    let text = String::from_utf8_lossy(&o.stdout);
-                    for fname in ["archx_str_concat", "archx_str_clone", "archx_result_clone_R_i_s", "archx_region_alloc_slow", "archx_region_alloc_fallback", "fail_in_region"] {
-                        if let Some(start) = text.find(&format!("@{fname}(")) {
-                            let dstart = text[..start].rfind("define ").unwrap_or(start);
-                            let dend = text[start..].find("\n}\n").map(|e| start + e + 3).unwrap_or(text.len());
-                            opt_report.push_str(&format!("--- {fname} (O1) ---\n{}\n", &text[dstart..dend]));
-                        }
-                    }
-                }
-                Ok(o) => opt_report = format!("O1 IR emit failed: {}", String::from_utf8_lossy(&o.stderr)),
-                Err(e) => opt_report = format!("spawn failed: {e}"),
-            }
-        }
-        let _ = fs::remove_dir_all(&dir);
-        panic!("stdout garbled: {stdout:?}\n--- BISECT ---\n{bisect_report}\n--- ASAN ---\n{asan_report}\n--- OPTIR ---\n{opt_report}\n--- IR ---\n{ir}");
-    }
+    // Regression guard (run 52977556521): the region allocators must not claim a
+    // `noalias` return — they return slab-interior pointers whose slab base is stored
+    // in the passed region struct, and the false promise let -O1 sink the promotion
+    // clone below the slab release (use-after-free read of the freed slab).
+    assert_eq!(stdout, "region-payload-allocated-in-the-arena-buffer\n");
 }
 
 #[test]
