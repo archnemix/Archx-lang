@@ -144,8 +144,12 @@ jobs:
         # repo would change; it never writes. It scans `.archx.lang`/`.ax.lang` files plus `.py`
         # probes carrying an `# archx:` directive.
         run: |
+          set -o pipefail
           cargo build --quiet
-          ./target/debug/archx fmt --check
+          mkdir -p ci/logs
+          # Tee to a committed log: a bare failing step hid which files drifted for a whole
+          # cycle (run 52944352970) because the runner log is not readable from outside the UI.
+          ./target/debug/archx fmt --check 2>&1 | tee ci/logs/fmt-check.log
 
       - name: Validate conformance probes and matrix gate (AX-115)
         # Probe markers must carry a real failure code and the cross-version gate script is tested
