@@ -580,7 +580,12 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ci-cross-targets
-          path: ci/logs/**
+          # Only this job's own logs: uploading ci/logs/** wholesale also ships stale
+          # checkout copies of every other job's logs, which save-ci-records then copied
+          # back over fresh files (root cause of the AX-098 stale-log bug, Round 45).
+          path: |
+            ci/logs/cross-targets.log
+            ci/logs/hardened-cross.log
           if-no-files-found: warn
 
   cross-platform-test:
@@ -862,12 +867,21 @@ jobs:
             rm -f ci/logs/hwasan.log ci/logs/shadow_call_stack.log \
                   ci/logs/sanitizers-arm64.log ci/logs/sanitizers-arm64-run.log \
                   ci/logs/toolchain-arm64.log ci/logs/build-arm64.log
-            find /tmp/ci-collected/ci-sanitizers-arm64 -type f -name '*.log' -exec cp {} ci/logs/ \;
+            # Explicit arm64-owned names only (Round 45): the artifact also carries stale
+            # checkout copies of other jobs' logs; a wholesale find-copy could overwrite
+            # fresher files from those jobs' own artifacts.
+            for f in hwasan.log shadow_call_stack.log sanitizers-arm64.log \
+                     sanitizers-arm64-run.log toolchain-arm64.log build-arm64.log \
+                     zz-arm64-staging-proof.log; do
+              find /tmp/ci-collected/ci-sanitizers-arm64 -name "$f" -type f -exec cp {} ci/logs/ \; 2>/dev/null || true
+            done
           fi
           # AX-046: cross-targets.log (captured stdout/stderr of the four-triple cross build).
-          if [ -d /tmp/ci-collected/ci-cross-targets ]; then
-            find /tmp/ci-collected/ci-cross-targets -type f -name '*.log' -exec cp {} ci/logs/ \;
-          fi
+          # Explicit names only (Round 45): a wholesale find-copy here previously overwrote
+          # fresh sanitizer logs with this job's stale checkout copies.
+          for f in cross-targets.log hardened-cross.log; do
+            find /tmp/ci-collected/ci-cross-targets -name "$f" -type f -exec cp {} ci/logs/ \; 2>/dev/null || true
+          done
           if [ -f /tmp/ci-collected/ci-macos/macos-test.log ]; then
             cp /tmp/ci-collected/ci-macos/macos-test.log "$VDIR/macos-test.log"
           fi
