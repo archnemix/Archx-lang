@@ -414,7 +414,9 @@ print("script-body")
         ("both.archx.lang", "script-body\nexplicit-main\n"),
         ("script_only.archx.lang", "script-body\n"),
     ] {
-        let bin = exe_path(&dir, source);
+        // `exe_path` takes a stem: passing the full source name made `-o` target the
+        // source itself on Unix (E0005) — Windows passed by accident via `.exe`.
+        let bin = exe_path(&dir, source.strip_suffix(".archx.lang").unwrap_or(source));
         let built = build(&archx(), &dir, source, &bin, &[]);
         assert!(
             built.status.success(),
