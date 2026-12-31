@@ -215,73 +215,25 @@ fn taskctl_cli_lifecycle_and_error_paths() {
     let out = run(&p, &["--file", "tasks.db", "bogus"], None);
     assert_eq!(out.status.code(), Some(2));
     assert_eq!(norm(&out.stderr), "taskctl: unknown command `bogus`\n");
-    // DIAGNOSTIC PROBE (run 53010671746): W2 segfaults; stubbing EITHER the
-    // run_self_test() call OR the usage() calls fixes it — layout-sensitive.
-    // v8: isolate call-vs-body for both, plus dump main IR windows.
+    // DIAGNOSTIC PROBE (run 53012130327): crash toggles on unrelated
+    // bodies; main allocas %var.path/%var.rest have NO zeroinitializer.
+    // Dump every main-IR line touching those slots, with context.
     let probe_report: String = {
         let repo_src = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("examples/third_party/cli_tool/taskctl.archx.lang");
-        let real = fs::read_to_string(&repo_src).unwrap();
-        let stub_dispatch = |s: &str| {
-            s.replace("return run_add(path, tail)", "return 2")
-                .replace("return run_list(path, tail)", "return 2")
-                .replace("return run_done(path, tail)", "return 2")
-                .replace("return run_remove(path, tail)", "return 2")
-                .replace("return run_search(path, tail)", "return 2")
-                .replace("return run_stats(path)", "return 2")
-        };
-        let w2 = stub_dispatch(&real);
-        let x1 = w2.replace("print(usage())", "print(\"usage\")");
-        let x2 = real.replace("return \"\\n\".join(lines)", "return \"usage\"");
-        let x3 = {
-            let start = real.find("def run_self_test() -> int:\n").unwrap();
-            let body_start = start + "def run_self_test() -> int:\n".len();
-            let end = real[body_start..].find("\ndef ").unwrap() + body_start + 1;
-            let mut s = real.clone();
-            s.replace_range(body_start..end, "    return 0\n\n");
-            s
-        };
-        let variants: Vec<(&str, String)> = vec![
-            ("x1-w2-nousage", x1),
-            ("x2-usage-nojoin", x2),
-            ("x3-selftest-stubbody", x3),
-        ];
         let mut report = String::new();
-        for (name, text) in variants {
-            let dir =
-                std::env::temp_dir().join(format!("archx-probe-{name}-{}", std::process::id()));
-            let _ = fs::remove_dir_all(&dir);
-            fs::create_dir_all(&dir).unwrap();
-            let src = dir.join("taskctl.archx.lang");
-            fs::write(&src, &text).unwrap();
-            let exe = exe_path(&dir, "taskctl");
-            let build = Command::new(archx())
-                .arg(&src)
-                .arg("-o")
-                .arg(&exe)
-                .output()
-                .unwrap();
-            if !build.status.success() {
-                let se = String::from_utf8_lossy(&build.stderr).to_string();
-                let head: String = se.chars().take(400).collect();
-                report.push_str(&format!("{name}: BUILD FAILED {head}\n"));
-                continue;
-            }
-            let out = Command::new(&exe).args(["--file"]).output().unwrap();
-            let se = String::from_utf8_lossy(&out.stderr).to_string();
-            report.push_str(&format!("{name}: status={:?} stderr={se:?}\n", out.status));
-            let _ = fs::remove_dir_all(&dir);
-        }
-        // IR windows from the verbatim source.
         let ir = Command::new(archx())
             .arg(&repo_src)
             .arg("--emit-ir")
             .output()
             .unwrap();
-        if ir.status.success() {
+        if !ir.status.success() {
+            let se = String::from_utf8_lossy(&ir.stderr).to_string();
+            let head: String = se.chars().take(400).collect();
+            report.push_str(&format!("emit-ir FAILED {head}\n"));
+        } else {
             let text = String::from_utf8_lossy(&ir.stdout).to_string();
             let lines: Vec<&str> = text.lines().collect();
-            // main function span: define line mentioning "4main" .. next "^}"
             let mut mstart: Option<usize> = None;
             for (idx, ln) in lines.iter().enumerate() {
                 if ln.starts_with("define") && ln.contains("main") {
@@ -290,49 +242,47 @@ fn taskctl_cli_lifecycle_and_error_paths() {
                 }
             }
             match mstart {
-                None => report.push_str("IR: no main define found\n"),
+                None => report.push_str("IR: no main define\n"),
                 Some(ms) => {
                     let mut mend = lines.len();
-                    for idx in ms + 1..lines.len() {
-                        if lines[idx] == "}" {
-                            mend = idx;
+                    for ln in lines.iter().skip(ms + 1) {
+                        if *ln == "}" {
+                            mend = ms + 1 + lines[ms + 1..].iter().position(|l| *l == "}").unwrap();
                             break;
                         }
                     }
-                    report.push_str(&format!("IR main lines {}..{}\n", ms, mend));
-                    let upto = (ms + 130).min(mend);
-                    for ln in &lines[ms..upto] {
-                        report.push_str(ln);
-                        report.push_str("\n");
-                    }
-                    // window around first ValueError mention inside main
-                    let mut hit: Option<usize> = None;
-                    for idx in ms..mend {
-                        if lines[idx].contains("ValueError") {
-                            hit = Some(idx);
-                            break;
-                        }
-                    }
-                    match hit {
-                        Some(h) => {
-                            report.push_str(&format!("IR ValueError window at {h}:\n"));
-                            let lo = h.saturating_sub(20);
-                            let hi = (h + 45).min(mend);
-                            for ln in &lines[lo..hi] {
-                                report.push_str(ln);
-                                report.push_str("\n");
+                    let main_lines = &lines[ms..mend];
+                    // slot names for path/rest allocas
+                    let mut slots: Vec<String> = Vec::new();
+                    for ln in main_lines.iter() {
+                        if ln.contains("alloca") && (ln.contains(".path.") || ln.contains(".rest.")) {
+                            if let Some(tok) = ln.split_whitespace().nth(1) {
+                                slots.push(tok.to_string());
                             }
                         }
-                        None => report.push_str("IR: no ValueError in main\n"),
+                    }
+                    report.push_str(&format!("slots: {slots:?}\n"));
+                    let mut shown: Vec<usize> = Vec::new();
+                    for (i, ln) in main_lines.iter().enumerate() {
+                        if slots.iter().any(|s| ln.contains(s.as_str())) {
+                            let lo = i.saturating_sub(3);
+                            let hi = (i + 4).min(main_lines.len());
+                            for k in lo..hi.min(main_lines.len()) {
+                                if !shown.contains(&k) {
+                                    shown.push(k);
+                                    report.push_str(&format!("{k}: {}\n", main_lines[k]));
+                                }
+                            }
+                            report.push('\n');
+                            if report.len() > 9000 {
+                                break;
+                            }
+                        }
                     }
                 }
             }
-        } else {
-            let se = String::from_utf8_lossy(&ir.stderr).to_string();
-            let head: String = se.chars().take(400).collect();
-            report.push_str(&format!("emit-ir FAILED {head}\n"));
         }
-        let capped: String = report.chars().take(14000).collect();
+        let capped: String = report.chars().take(11000).collect();
         capped
     };
     let out = run(&p, &["--file"], None);
