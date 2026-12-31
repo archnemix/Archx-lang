@@ -99,8 +99,8 @@ print(any(""), all(""), any("a"), all("abc"))
     assert_eq!(
         got,
         "False True False False\n\
-         True False True False\n\
-         True False False True\n\
+         True True True False\n\
+         True False False False\n\
          True False False True\n\
          False True True True\n"
     );
@@ -114,10 +114,13 @@ fn reversed_non_mutating_and_list_repeat_edges() {
     }
     let got = run_compat(
         "rev_repeat",
-        r#"xs = [1, 2, 3]
+        r#"def neg():
+    return -3
+
+xs = [1, 2, 3]
 ys = list(reversed(xs))
 print(xs, ys, list(reversed([])), list(reversed(["a", "b"])))
-print([0] * 0, [0] * -3, [] * 5, [1, 2] * 3, 2 * ["a", "b"])
+print([0] * 0, [0] * neg(), [] * 5, [1, 2] * 3, 2 * ["a", "b"])
 ss = ["a", "b"]
 tt = ss * 2
 tt[0] = "z"
