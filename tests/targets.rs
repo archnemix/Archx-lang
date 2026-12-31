@@ -322,7 +322,9 @@ fn ar_objects(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
             (name, bytes[start..start + size].to_vec())
         };
         if name != "/" && name != "/SYM64/" && name != "//" && !name.starts_with("__.SYMDEF") {
-            out.push((name.trim_end_matches('/').to_string(), data));
+            // Darwin-flavoured writers NUL-pad the BSD name area (`probe.o\0\0\0\0\0`).
+            let clean = name.trim_end_matches('\0').trim_end_matches('/');
+            out.push((clean.to_string(), data));
         }
         pos = start + size;
         if pos % 2 == 1 {
