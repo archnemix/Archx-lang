@@ -1076,3 +1076,17 @@ reporting that a tree passed its leak or reproducibility checks when its test su
 its own misleading record, and the honest fix for them is the PGO lane landing. The distinction I used
 is measurement versus verification: refresh records, keep gates.
 
+
+## Round 47 - B2 integrated and verified (AX-035)
+
+Cherry-picked B2's 8 authored commits (core `db249a5` first). Conflicts resolved
+preserving integrator content: Round 45 allowlists in ci.yml (synthesized with B2's
+name-matching collector, Linux collected last per B2 run 52922133172), B1/B3 status
+rows, Round 45 docs. B2's tier-2 `--save-temps=precodegen` path is the operative
+one on CI's lld 18.1.3.
+
+Verification run 52941502438: `lto_opt_ll_proves_cross_module_inlining ... ok`,
+`emit_opt_ir_*` ok, Linux leg fully green (all suites ok, 0 FAILED). Remaining reds
+are the known pre-existing rows only: Windows 2x graft-link, macOS script_body.
+AX-035 emit path closed on the pinned toolchain; tier 1 (lld 19+) remains
+implemented-but-unexecuted anywhere (no lld >=19 runner).
