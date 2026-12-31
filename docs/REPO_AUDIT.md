@@ -14,7 +14,7 @@ A zero-dependency Rust compiler (`Cargo.toml`: no `[dependencies]`, `Cargo.lock`
 compiling Pythonic/native-dialect source to textual LLVM IR through `clang -O2`, with RAII/region
 memory management (no GC), trapping `i64` arithmetic, planar-SIMD `dict`/`set`, tuples/`enum`/`match`,
 compat exceptions, generators, inheritance, FFI, and an 8-module bundled stdlib. Test surface:
-**452 `#[test]`s** (149 unit + 297 integration/CLI + 2 conformance + 4 diagnostics — counted, and
+**457 `#[test]`s** (152 unit + 299 integration/CLI + 2 conformance + 4 diagnostics — counted, and
 `tools/check_test_count.py` agrees), **139 conformance probes** vs CPython (117 match, 22 coded
 xfails = 84.2% strict).
 
@@ -83,7 +83,7 @@ before pushing, and never trust a green badge from memory.**
 
 ### Local (sandbox, Python-level gates — no `cargo`/`clang` in sandbox by design)
 - `tools/check_binaries.py` — no tracked binaries (516 files scanned after cleanup) ✅
-- `tools/check_test_count.py` — 452 = 149 + 297 + 2 + 4 ✅
+- `tools/check_test_count.py` — 457 = 152 + 299 + 2 + 4 ✅
 - `tools/gen_limitations.py --check`, `tools/gen_tracker.py --check`,
   `tools/sync_readme_benchmarks.py --check` — all generated docs in sync ✅
 - `tools/test_conformance_matrix.py` — 15/15 ✅
@@ -121,6 +121,19 @@ remains blocked on the `any` fuzz compiler stack overflow. `conformance-report`
 flipped from pass (52894601299, status BELOW_TARGET) to fail (status FAILED) with
 identical per-version checks — only the ≥95% target check fails in both; the gate's
 exit-status logic needs its own look (recorded, not chased here).
+
+**AX-035 lane runs** (`52906131068` baseline, `52913344256` with the driver fix): the fix removed
+the `--lto-emit-llvm` version assumption (lld 15..18 now get the post-LTO module through
+`--save-temps=precodegen`), and `--emit-opt-ir` requires `--lto=full`. Run 52913344256 then failed
+the **Linux** leg one step *earlier* than before — at `Reject compiler warnings and clippy lints` —
+which skipped `cargo test`, so two CI observability defects had to be fixed before the lane could
+be judged: the AX-004 gate aborted every later step (a lint hid the entire test/LTO/sanitizer
+record; it now records its verdict, annotates the diagnostics, and is re-raised at the end of the
+job), and `save-ci-records` never collected the `ci-linux` artifact at all, which is why the
+committed `ci/logs/*.log` disagreed with the runs named above. Both are in
+`.github/workflows/ci.yml`; the macOS and Windows legs of 52913344256 compiled the new code with a
+clean `-D warnings` build and ran the new `emit_opt_ir_*` tests green, leaving only the pre-existing
+`pgo_single_file_roundtrip` (macOS) and `any_10k_fuzz_matches_cpython` (Windows) failures.
 
 These are **pre-existing Wave-2-era defects**, not regressions from the cleanup commit
 (the cleanup touched no compiler code; the YAML fix only let CI start). They are recorded

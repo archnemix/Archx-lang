@@ -966,7 +966,7 @@ fn precodegen_temps(dir: &Path) -> Vec<PathBuf> {
         return Vec::new();
     };
     let mut temps: Vec<PathBuf> = entries
-        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter_map(|entry| entry.ok().map(|e| e.path()))
         .filter(|path| {
             path.file_name()
                 .map(|name| is_precodegen_temp(&name.to_string_lossy()))
@@ -1035,18 +1035,16 @@ fn try_bitcode_to_text(
     failures: &mut Vec<String>,
 ) -> bool {
     trace_clang_command(cmd);
-    match cmd.output() {
-        Ok(output) if output.status.success() && out.is_file() => true,
-        Ok(output) => {
-            let _ = fs::remove_file(out);
-            failures.push(format!("{label}: {}", toolchain_failure_line(&output)));
-            false
-        }
-        Err(error) => {
-            failures.push(format!("{label}: {error}"));
-            false
-        }
-    }
+    let refusal = match cmd.output() {
+        Ok(output) if output.status.success() && out.is_file() => return true,
+        Ok(output) => toolchain_failure_line(&output),
+        Err(error) => error.to_string(),
+    };
+    // Nothing usable came out of it: drop whatever the tool left behind and keep its own words for
+    // the diagnostic the caller eventually reports.
+    let _ = fs::remove_file(out);
+    failures.push(format!("{label}: {refusal}"));
+    false
 }
 
 /// Renders the post-LTO bitcode as textual IR at `out`.

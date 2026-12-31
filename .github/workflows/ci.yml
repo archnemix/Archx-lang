@@ -157,10 +157,62 @@ jobs:
       - name: Reject compiler warnings and clippy lints (AX-004)
         # AX-004: a warning is a defect that has not been triaged yet. Gate rustc warnings and the
         # full clippy lint set (`-D warnings`) so the tree stays clean rather than drifting back up.
+        # The verdict is *recorded* here instead of raised in place: aborting the job at this step
+        # skips every later Linux step, so a one-line lint hides the test, LTO A/B, reproducibility
+        # and IR evidence that the rest of the job produces (run 52913344256: step 12 failed and
+        # `ci/logs/test.log` silently kept reporting an older run). `Fail on the recorded AX-004
+        # verdict` below re-raises it, so the gate stays hard; it only stops being first.
         run: |
           set -o pipefail
-          RUSTFLAGS="-D warnings" cargo build --all-targets 2>&1 | tee ci/logs/warnings.log
-          cargo clippy --all-targets -- -D warnings 2>&1 | tee -a ci/logs/warnings.log
+          mkdir -p ci/logs
+          gate_status=0
+          RUSTFLAGS="-D warnings" cargo build --all-targets 2>&1 | tee ci/logs/warnings.log || gate_status=$?
+          cargo clippy --all-targets -- -D warnings 2>&1 | tee -a ci/logs/warnings.log || gate_status=$?
+          echo "ax004_status=$gate_status" >> "$GITHUB_ENV"
+
+      - name: Report the AX-004 gate diagnostics
+        # The runner's raw log is only readable in the Actions UI (the log/artifact hosts answer
+        # with an EOF for any client outside it), while check annotations come back through the
+        # REST API. So the gate's own words are published as annotations, with the lint names first:
+        # `gh api repos/<owner>/<repo>/check-runs/<job>/annotations` is then enough to triage.
+        if: always()
+        run: |
+          # Default 1, not 0: a gate step that never recorded a verdict is a failure to report,
+          # never a pass.
+          if [ "${ax004_status:-1}" = "0" ]; then
+            exit 0
+          fi
+          python3 - ci/logs/warnings.log <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          path = Path(sys.argv[1])
+          raw = path.read_text(errors="replace") if path.is_file() else ""
+          plain = re.sub(r"\x1b\[[0-9;]*m", "", raw)
+          lines = plain.splitlines()
+          print(plain)
+
+          # Annotation messages must survive the workflow-command encoding: `%`, `#` and newlines
+          # are the characters with meaning there, and a check run only carries a handful.
+          def emit(text):
+              text = text.replace("%", "%25").replace("#", "%23").replace("\n", "%0A")
+              print(f"::error::AX-004: {text[:6000]}")
+
+          names = sorted(set(re.findall(r"(?:clippy|rustc)::[a-z0-9_-]+", plain)))
+          names += sorted(set(re.findall(r"error\[(E\d{4})\]", plain)))
+          heads = [
+              line.strip()
+              for line in lines
+              if re.match(r"^(error|warning)(:|\[)", line) or re.match(r"^\s*--> ", line)
+          ]
+          if names:
+              emit("denied lints/codes: " + ", ".join(names))
+          if heads:
+              emit("\n".join(heads[:12]))
+          if not names and not heads:
+              emit("exited non-zero without a diagnostic; tail: " + " | ".join(lines[-8:]))
+          PY
 
       - name: Unit & integration tests (Linux)
         run: |
@@ -375,6 +427,20 @@ jobs:
           path: |
             ci/logs/**
             ci/out/**
+
+      - name: Fail on the recorded AX-004 verdict
+        # Re-raises the warning/clippy gate (see the gate step above): the job stays red for a lint,
+        # but only after every later step has produced the evidence the branch's logs are for.
+        if: always()
+        run: |
+          if [ -z "${ax004_status:-}" ]; then
+            echo "::error::AX-004: the warning/clippy gate recorded no verdict (step skipped or aborted)"
+            exit 1
+          fi
+          if [ "$ax004_status" != "0" ]; then
+            echo "the warning/clippy gate failed with status $ax004_status; see ci/logs/warnings.log"
+            exit "$ax004_status"
+          fi
 
       - name: Stage the release binary (verification/artifact)
         if: success()
@@ -844,17 +910,20 @@ jobs:
           mkdir -p ci/logs ci/out "$VDIR"
 
           if [ -d /tmp/ci-collected/ci-linux ]; then
-            cp -r /tmp/ci-collected/ci-linux/logs/* ci/logs/ 2>/dev/null || true
-            cp -r /tmp/ci-collected/ci-linux/out/* ci/out/ 2>/dev/null || true
-            # Arm64-owned logs must never come from this artifact: the Linux job's checkout
-            # carries stale committed copies of them, and copying ci/logs wholesale here has
-            # been observed to win over the later ci-sanitizers-arm64 copy for exactly those
-            # names (zz-save-debug.log below records the evidence; Round 44 follow-up).
-            find /tmp/ci-collected/ci-linux/ci/logs -maxdepth 1 -type f \
+# B2: search by directory component instead of assuming an artifact-internal prefix —
+            # multi-path upload resolution made the old `ci-linux/logs/` + `ci-linux/ci/logs/`
+            # assumptions unreliable (Linux logs silently never landed here).
+            # Integrator (Round 45): arm64-owned names excluded — this artifact carries stale
+            # checkout copies of them; they must only come from ci-sanitizers-arm64.
+            find /tmp/ci-collected/ci-linux -type f -path '*/logs/*' -name '*.log' \
               ! -name 'hwasan.log' ! -name 'shadow_call_stack.log' \
               ! -name 'sanitizers-arm64*.log' ! -name 'toolchain-arm64.log' ! -name 'build-arm64.log' \
               -exec cp {} ci/logs/ \; 2>/dev/null || true
-            cp -r /tmp/ci-collected/ci-linux/ci/out/* ci/out/ 2>/dev/null || true
+            # `-runtime-corpus`: `cargo test` regenerates one IR module per runtime subsystem there
+            # and it is gitignored; a flattened copy would commit dozens of generated files.
+            find /tmp/ci-collected/ci-linux -type f -path '*/out/*' -not -path '*runtime-corpus*' \
+              \( -name '*.txt' -o -name '*.ll' -o -name '*.md' -o -name '*.json' -o -name '*.csv' \) \
+              -exec cp {} ci/out/ \; 2>/dev/null || true
             cp ci/logs/test.log "$VDIR/linux-test.log" 2>/dev/null || true
           fi
           # AX-098: AArch64 HWASan + ShadowCallStack logs (hwasan.log, shadow_call_stack.log,

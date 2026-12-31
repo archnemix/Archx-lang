@@ -70,9 +70,11 @@ Full notes live in `docs/backlog/status.json`; the decisive gaps are:
 
 | Test / job | Platform | Exact current behaviour |
 |---|---|---|
-| `lto_opt_ll_proves_cross_module_inlining` (`tests/cli.rs`) | Linux CI (clang/lld 18) | `ld.lld: error: unknown argument '--lto-emit-llvm'` → `E0007`; the post-LTO emit-LLVM path assumes an lld newer than the pinned 18 |
+| `lto_opt_ll_proves_cross_module_inlining` (`tests/cli.rs`) | Linux CI (clang/lld 18) | **Driver fixed in `db249a5`, Linux evidence pending:** was `ld.lld: error: unknown argument '--lto-emit-llvm'` → `E0007` because the emit path hard-coded the switch lld only gains in 19 (pinned 18.1.3). `--emit-opt-ir` now probes `ld.lld` by behaviour — `--lto-emit-llvm`, then `--save-temps=precodegen` (lld 15..18) — requires `--lto=full` (E0001), and reports both attempts verbatim if the linker refuses both. The macOS/Windows legs execute the new `emit_opt_ir_*` tests green (run 52913344256); the Linux leg's run of the test is pending, see the two rows below |
 | `pgo_single_file_roundtrip` (`tests/cli.rs`) | Linux/macOS CI | **Fixed (B1 integrated, verified run 52922473646):** root cause was the test itself — it built with a literal `-o main_gen.exe` but spawned `exe_path(dir, "main_gen")` (no suffix on Unix), so the training binary was never found and no profile was written; Windows passed by accident. Test now passes the `exe_path` value as `-o`. Remaining AX-090 gap: ≥5% `full_tour` gain still unconfirmed |
 | `any_10k_fuzz_matches_cpython` (`tests/any_hardening.rs`) | Windows CI | **Fixed (B3 integrated):** compiler crashed with `thread 'main' has overflowed its stack` compiling the 10k-op fuzz program (22-branch `elif` chain in `try:` in `for:`). Proven site (builder CI 52912017083 + 52912563279): per-`elif` recursion in parser and `expand_generics_and_lambdas` exhausted the ~1MiB Windows main-thread stack. Fix: iterative `elif` handling in parser + generics rewrite (`MAX_NESTING=128` charge/error unchanged) plus a measured 64MiB-stack driver worker thread as safety net for remaining recursive walks. Regression: `deep_elif_chain_and_nesting_compile_without_stack_overflow` (60-branch elif + 40-deep nesting vs CPython) + parser unit test. Unmasked by the fix (cargo fail-fast previously stopped at `any_hardening`): two PRE-EXISTING Windows CLI graft-link failures (`a_signature_type_is_grafted_without_being_imported_by_name`, `imported_defaults_fill_at_the_call_site`, clang exit 1227) — bisect-proven unrelated, need their own investigation |
+| AX-004 gate aborted every later Linux step | Linux CI (`build-and-test`) | **Fixed in this commit:** run 52913344256 died at `Reject compiler warnings and clippy lints`, so steps 13-27 (`cargo test`, reproducibility, ASan/LSan, benchmarks, the LTO A/B record) never executed. The gate now records its verdict, publishes the diagnostics it produced as check annotations (readable through the REST API — the raw runner log is not), and is re-raised by a final `Fail on the recorded AX-004 verdict` step, so a lint still makes the job red but never hides the evidence |
+| `save-ci-records` never collected the Linux artifact | GitHub Actions | **Fixed in this commit:** the copy assumed `ci-linux/logs/*` or `ci-linux/ci/logs/*` prefixes that the uploaded artifact does not use, and every fallback was `\|\| true`, so **no** Linux log ever reached the tree — `ci/logs/test.log` kept reporting whatever run last wrote it, and `ci/logs/warnings.log` has been unchanged since `680f2bc`. `docs/BUILDER_PROMPTS.md` B2 requires "outputs in-repo (ci/logs, ci/out), never artifact-only"; the copy now finds files by directory component |
 | macOS leg of `cross-platform-test` | GitHub Actions | **Fixed during audit:** runner label `macos-14` retired by GitHub → `macos-15`; raw-IR `@stderr`/`@__stderr` undefined on Darwin → now emits libSystem's `__stdinp`/`__stdoutp`/`__stderrp`. Verified run 52898376583: leg executes fully, 159 passed / 1 failed (only the shared PGO failure below) |
 | HWASan profile (AX-098) | AArch64 Linux CI | **RESOLVED (run 52930792719, job SUCCESS):** 11/11 targets clean, self-test PASS. Root cause was two stacked bugs: (1) clang 18 emits MTE SUBG tag instructions for HWASan tagged globals, SIGILL on the non-MTE runner (gdb-proven, 0xb2e77fe0); fixed with `-mllvm -hwasan-globals=0` in the HWASan profile (trade-off: globals unchecked; heap/stack unaffected). (2) save-ci-records overwrote fresh arm64 logs with stale checkout copies shipped in the ci-cross-targets artifact; fixed with allowlist uploads/copies (Round 45) |
 | `cross-targets` job (AX-046) | Linux CI | **Fixed (run 52912162725, job SUCCESS).** Earlier failure was `archx: error: E0007: clang failed to compile module std.fs ... unable to parse target query 'x86_64-w64-windows-gnu': UnknownOperatingSystem` (archx passes the GNU triple from `src/target.rs`; zig spells it `x86_64-windows-gnu`). The zig wrapper now rewrites `-w64-windows` to `-windows`. Step output is captured in `ci/logs/cross-targets.log` (all four triples built and verified: x86_64-linux, aarch64-linux, x86_64-windows, arm64-macos; host probe ran `linux true true true true`). Staging is `if: always()` and `save-ci-records` copies it. |
@@ -81,6 +83,32 @@ Full notes live in `docs/backlog/status.json`; the decisive gaps are:
 Everything else in the Linux suite passed on that run (158/160 CLI tests + all other
 binaries), Windows passed except the fuzz crash above, and conformance matched on
 CPython 3.11/3.12/3.13 (117/139, §4).
+
+**Later runs of the AX-035 lane** (`docs/REPO_AUDIT.md` §6 records the earlier ones):
+
+- **52906131068** (`06b29c7`): `build-and-test` reached `cargo test` and failed on
+  `lto_opt_ll_proves_cross_module_inlining` — the baseline this lane exists to fix. The gate
+  steps above it (including AX-004) passed, which is what proves the warning failure below is new.
+- **52913344256** (`db249a5`, the driver/test fix): `conformance-python` ×3, `conformance-report`
+  and `save-ci-records` passed. `build-and-test` failed at the AX-004 gate (step 12 of 29) and so
+  skipped `cargo test` — no Linux LTO evidence yet, and the exact lint is still unknown because
+  neither the runner log nor the artifact log host is reachable from the sandbox (`EOF`) and the
+  ci-linux artifact was never collected (both fixed above). The macOS leg *did* compile and run the
+  new tests: 152 unit and `emit_opt_ir_requires_full_lto`,
+  `emit_opt_ir_reports_both_lld_emit_paths_when_the_linker_refuses`,
+  `emit_opt_ir_fails_explicitly_without_lld` all `ok`; its only CLI failure is the pre-existing
+  `pgo_single_file_roundtrip`. The Windows leg's warning gate was clean too and failed on the
+  pre-existing `any_10k_fuzz_matches_cpython` stack overflow.
+- Since rustc `-D warnings` passed on both other legs with the same toolchain (1.101.0) and the
+  same sources, the Linux failure is a **clippy-only** diagnostic. The new code was therefore
+  rewritten onto idioms the tree already uses (`let-else` instead of
+  `Result::map(..).unwrap_or_default()`, a match without a shared trailing statement, the
+  `filter_map(|e| e.path())` spelling, a lookup table instead of an if-chain), and the follow-up run
+  either comes back green or names the lint in an annotation.
+- Stale-record warning: `ci/logs/test.log` and `ci/test-history/v0.9.1/linux-test.log` in the
+  `save-ci-records` commits of this branch show
+  `lto_opt_ll_proves_cross_module_inlining ... ok` for runs whose test step never ran. Do not cite
+  them as evidence; re-check them after the collection fix lands.
 
 ## 4. Not implemented yet — CPython conformance gaps (exact behaviour)
 

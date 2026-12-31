@@ -899,3 +899,64 @@ trade-off above, revisit if clang learns non-MTE tagged-globals codegen.
 **Chosen design.** Two mechanisms in order, both ELF/lld: `-Wl,--lto-emit-llvm` (documented, deterministic `-o` path, lld 19+), then `-Wl,--save-temps=precodegen` (lld 15..18 - CI's 18.1.3 takes this branch) inside a private temp directory, whose single `.precodegen.bc` is copied out and the whole directory removed. The emit link mirrors the real link's flags (opt level, target, profile/PGO and manifest link flags), because an artifact built with different flags than the program is not the program's post-LTO module. Every stage's stderr is captured and only the last non-empty line is surfaced, so a refused emit reports both attempts verbatim instead of a guess about the cause. Rendering bitcode to text is the one step no linker offers: `clang -S -emit-llvm <bc>` first, then `llvm-dis`/`opt -S` discovered from the *same* installation (`PATH`, `llvm-dis-<clang major>`, clang's own directory, `<llvm root>/bin` via `clang -print-resource-dir`) - nothing is installed, nothing is downloaded, and a toolchain that has none of them says so.
 
 **The semantics tightening the research forced.** `--emit-opt-ir` now requires `--lto=full`, rejected at flag parsing (E0001) on every platform. ThinLTO has no single post-LTO module - the backend compiles one partition per task - and on lld 19+ the emit hook is per-task, so every partition would write the same bitcode path concurrently: the previous thin behaviour was not merely imprecise, it was a data race over the artifact. `emit_opt_ir_requires_full_lto` pins the rejection, `lto_opt_ll_proves_cross_module_inlining` now reports which mechanism the toolchain accepted (via `ARCHX_TRACE=1`), asserts the artifact is text (no NUL bytes, contains a `define`) and that no driver temp leaked, and a new `#[cfg(unix)]` test drives a clang wrapper that rejects both switches to prove the degrade leg fails loudly (E0007 naming both) *while still leaving a working `--lto=full` binary* - the two failure modes the task forbids, a hard failure on a supported toolchain and a silent skip that hides a compile path, are now each covered by a test.
+
+## Round 38 - Reading a CI failure you cannot read: the AX-004 gate, the artifact that never landed, and lint-proofing by precedent
+
+**The fix is not verified until the leg that runs it is green.** `52913344256` came back red with
+`conformance-*` green, and `build-and-test` failing at *step 12 of 29* — the AX-004 warning/clippy
+gate — so `cargo test`, the LTO A/B record, reproducibility and the leak gates were all skipped. The
+AX-035 change is therefore unproven on the only platform where the artifact exists, and the honest
+statement in `docs/IMPLEMENTATION_STATUS.md` §3a is "driver fixed, Linux evidence pending" rather
+than "green".
+
+**Narrowing an unreadable failure by elimination.** The runner's raw log is unreachable from the
+sandbox (`gh api .../actions/jobs/<id>/logs` and `gh run view --log` both redirect to the blob
+host, which answers EOF; the artifact zip endpoint uses the same host), and there is no local
+rustc/cargo/clippy (only `python3`, and `static.rust-lang.org`/`sh.rustup.rs` are outside the egress
+allowlist), so the failure had to be localized from what *is* in-repo. Two facts did the work.
+(1) The committed `ci/test-history/v0.9.1/macos-test.log` and `windows-test.log` are produced by a
+step that runs the identical `RUSTFLAGS="-D warnings" cargo build --all-targets` with the identical
+toolchain (1.101.0) and contains no `warning:`/`error:` lines at all, then runs the new
+`emit_opt_ir_*` tests green — so the code compiles warning-free and the tests behave. (2) The Linux
+job is the only one that ever invokes `cargo clippy`. Conclusion: a **clippy-only** diagnostic, and
+not a `cfg`-dependent one — nothing in the diff is behind `cfg(target_os = ...)`, and `cfg(unix)`
+covers macOS as well.
+
+**Choosing the fix strategy: precedent, not guesswork.** Rather than sprinkle
+`#[allow(clippy::...)]` over code for an unnamed lint, every construct in the new code was checked
+against the tree that already passes the gate: `match ...as_slice() { [one] => one.clone(), ... }`
+exists in `src/cli_cmds.rs:911`, the version banner parse is byte-for-byte the code in
+`src/pgo.rs:464`, `chars().take(240)` already sits in `src/toolchain.rs:364`, `.map(..).unwrap_or(false)`
+in `src/codegen/fn_values.rs:105`, `filter_map(|e| e.path())` in four places, `for _ in 0..N` in
+`src/fmt.rs:887`. Anything with precedent cannot be the lint (the gate is version-stable across legs
+because every leg pins 1.101.0). Four constructs had no precedent and were rewritten into shapes that
+do: `Result::map(closure).unwrap_or_default()` → `let Ok(entries) = ... else { return Vec::new() }`
+(the spelling `precodegen_temps` already uses), a `match` whose last two arms both ended in `false` →
+one value-producing match plus straight-line code (`branches_sharing_code` territory), an
+if/else-if chain ending in `panic!` → a lookup table iterated in the driver's own attempt order, and
+a closure parameter shadowing the outer one → the tree's `|e|` idiom. A tree-sitter parse of all four
+edited files reports zero error nodes, which is as far as local verification can go.
+
+**Making the gate observable is part of fixing the bug, not a detour.** `docs/BUILDER_PROMPTS.md`
+B2 requires "outputs in-repo (ci/logs, ci/out), never artifact-only", and the branch was violating
+it silently: `ci/logs/warnings.log` has not changed since `680f2bc`, and neither has any other
+Linux log, because `save-ci-records` copies `/tmp/ci-collected/ci-linux/logs/*` (and a
+`ci/logs/*` fallback) while the artifact's actual prefix is neither — every copy is wrapped in
+`2>/dev/null || true`, so a wrong guess is indistinguishable from an unchanged file. That is also
+why `ci/logs/test.log` could advertise `lto_opt_ll_proves_cross_module_inlining ... ok` for runs in
+which the step never executed: stale provenance masquerading as a green result, the exact failure
+mode this lane is supposed to remove. The copy now finds files by directory component
+(`-path '*/logs/*'`, `-path '*/out/*'` minus the gitignored `runtime-corpus`), which is
+layout-independent.
+
+**Fail loudly, but fail last.** Keeping the hard gate and moving the *reporting* is the only change
+that satisfies both constraints: the gate records `ax004_status` into `$GITHUB_ENV`, a following
+`if: always()` step strips ANSI codes and publishes the denied lint names and diagnostic headers as
+`::error::` check annotations (the one channel the sandbox can read back with
+`gh api repos/.../check-runs/<job>/annotations`), and a final step re-raises the recorded status so
+the run is still red and `Stage the release binary`'s `if: success()` still excludes a linting tree.
+What that buys is a run that answers the question either way: if the precedent-based rewrite was
+sufficient, the Linux leg reaches `cargo test` and prints the emit mechanism; if not, the annotation
+names the lint. The alternative that was rejected first — silencing clippy (`-A clippy::all`) or
+dropping `-D warnings` — turns a defect into a policy, which is precisely what AX-004 exists to
+prevent.

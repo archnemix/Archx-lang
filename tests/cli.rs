@@ -5985,11 +5985,23 @@ fn lto_opt_ll_proves_cross_module_inlining() {
         String::from_utf8_lossy(&out.stderr)
     );
     let trace = String::from_utf8_lossy(&out.stderr);
-    let mechanism = if trace.contains("--save-temps=precodegen") {
-        "lld `--save-temps=precodegen` (the lld 15..18 path)"
-    } else if trace.contains("--lto-emit-llvm") {
-        "lld `--lto-emit-llvm` (lld 19+)"
-    } else {
+    // Same order the driver tries them in, so the label names the mechanism that actually won: a
+    // `--save-temps` line in the trace means the documented switch was refused first.
+    let emitted_via = [
+        (
+            "--save-temps=precodegen",
+            "lld `--save-temps=precodegen` (the lld 15..18 path)",
+        ),
+        ("--lto-emit-llvm", "lld `--lto-emit-llvm` (lld 19+)"),
+    ];
+    let mut mechanism = None;
+    for (switch, label) in emitted_via {
+        if trace.contains(switch) {
+            mechanism = Some(label);
+            break;
+        }
+    }
+    let Some(mechanism) = mechanism else {
         panic!("no post-LTO emit switch reached the linker:\n{trace}");
     };
     eprintln!("lto_opt_ll_proves_cross_module_inlining: emitted via {mechanism}");
@@ -6040,18 +6052,16 @@ fn lto_opt_ll_proves_cross_module_inlining() {
 /// so an unrelated `archx` process cannot make the assertion flaky.
 fn driver_temp_leaks(pid: u32) -> Vec<String> {
     let prefix = format!("archx-{pid}-");
-    fs::read_dir(std::env::temp_dir())
-        .map(|entries| {
-            entries
-                .flatten()
-                .map(|entry| entry.file_name().to_string_lossy().to_string())
-                .filter(|name| {
-                    name.starts_with(&prefix)
-                        && (name.ends_with("-ltoemit") || name.ends_with(".bc"))
-                })
-                .collect::<Vec<String>>()
+    let Ok(entries) = fs::read_dir(std::env::temp_dir()) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().to_string())
+        .filter(|name| {
+            name.starts_with(&prefix) && (name.ends_with("-ltoemit") || name.ends_with(".bc"))
         })
-        .unwrap_or_default()
+        .collect()
 }
 
 #[test]

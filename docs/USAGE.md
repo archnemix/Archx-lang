@@ -181,13 +181,40 @@ archx src/main.ax.lang --lto=full --emit-opt-ir   # also writes app.opt.ll — t
 ```
 
 `--emit-opt-ir` writes the *post-LTO* optimized IR next to the binary (`app.opt.ll`), which is
-where cross-module inlining is visible — the same `.opt.ll` convention CI uses. It needs
-`ld.lld`'s `--lto-emit-llvm` switch, so it is a **Linux artifact**: on macOS (ld64) and Windows
-(lld-link ignores the switch) the driver fails with an explicit error rather than silently
-skipping the artifact, while the `--lto` build itself works on all three platforms. An LTO link
-needs a bitcode-aware linker: `lld` on Linux, LLVM's `lld-link` on Windows; the compiler installs
-nothing and says so if the link fails. LTO never changes observable behaviour — the test suite
-runs the same program through `off`/`thin`/`full` and asserts identical output.
+where cross-module inlining is visible — the same `.opt.ll` convention CI uses. It requires
+`--lto=full`: ThinLTO produces one module per partition, so there is no single post-LTO module to
+write, and `--lto=thin` is refused with `E0001` before the toolchain runs. The whole-program module
+exists only inside the linker's LTO pipeline, so the artifact comes from a second link that mirrors
+the real one's flags (opt level, target, profile, PGO, manifest `link-libs`/`link-paths`). The
+driver asks the linker for that module instead of guessing a version — what an `ld.lld` accepts is
+the only capability test that cannot go stale against a vendor build:
+
+1. `-Wl,--lto-emit-llvm` — the documented switch, added in lld 19; it writes the post-optimization
+   module to the `-o` path and stops before codegen, so it is a separate link.
+2. `-Wl,--save-temps=precodegen` — the same pre-codegen module through lld's `-save-temps` stage
+   filter, which lld 15..18 already implements (CI's pinned clang/lld **18.1.3** takes this
+   branch). The driver links into a private temporary directory, copies the one
+   `.precodegen.bc` out, and deletes the directory, so no throwaway binary or bitcode survives
+   the build. More than one pre-codegen module (a non-default `--lto-partitions`) is refused by
+   name rather than silently picking one.
+
+lld's older `--plugin-opt=emit-llvm` is deliberately unused: on lld 18 and earlier it fires after
+internalization but *before* import and inlining, so the artifact would look like the post-LTO
+module while still containing every un-inlined callee.
+
+The bitcode is rendered to text by `clang -S -emit-llvm`, then by `llvm-dis` or `opt -S` from the
+*same* LLVM installation (searched as `PATH` name, `llvm-dis-<clang major>`, clang's own directory,
+and the `bin` sibling of `clang -print-resource-dir`); nothing is installed and nothing is
+downloaded.
+
+The artifact is a **Linux artifact**: only `ld.lld`'s ELF driver implements either switch — Apple's
+ld64 has no equivalent, and lld-link *ignores* `--lto-emit-llvm` (verified on CI: it warns
+"ignoring unknown argument" and links a normal PE). There the driver fails with an explicit error
+naming both switches rather than silently skipping the artifact, while the `--lto` build itself
+works on all three platforms. An LTO link needs a bitcode-aware linker: `lld` on Linux, LLVM's
+`lld-link` on Windows; the compiler installs nothing and says so if the link fails. LTO never
+changes observable behaviour — the test suite runs the same program through `off`/`thin`/`full` and
+asserts identical output.
 
 ### `archx migrate --to=native` (AX-019)
 
