@@ -1563,14 +1563,19 @@ impl<'a> Monomorphizer<'a> {
         ))
     }
 
-    /// Rewrites a keyword-argument list, treating `key=` specially.
+    /// Rewrites a keyword-argument list. Only a sort callee (`sorted(...)` /
+    /// `xs.sort(...)`) gets the `key=` treatment: any other call's `key` kwarg
+    /// is an ordinary argument (a user `**kw` function must accept `key=<str>`
+    /// — applying the sort rewrite there rejected `pack(key=s)` and silently
+    /// wrapped function values in synthetic lambdas).
     fn rewrite_kw_args(
         &mut self,
         kw_args: &[(String, Expr, Span)],
+        is_sort: bool,
     ) -> Result<Vec<(String, Expr, Span)>> {
         let mut out = Vec::with_capacity(kw_args.len());
         for (name, val, sp) in kw_args {
-            let v = if name == "key" {
+            let v = if is_sort && name == "key" {
                 self.rewrite_sort_key(val)?
             } else {
                 self.rewrite_expr(val)?
@@ -1764,7 +1769,7 @@ impl<'a> Monomorphizer<'a> {
                     .iter()
                     .map(|a| self.rewrite_expr(a))
                     .collect::<Result<_>>()?,
-                kw_args: self.rewrite_kw_args(kw_args)?,
+                kw_args: self.rewrite_kw_args(kw_args, method == "sort")?,
             },
             ExprKind::Call { name, args } => {
                 // `map(lambda x: ..., xs)` / `filter(lambda x: ..., xs)` are inlined by the
@@ -1843,7 +1848,7 @@ impl<'a> Monomorphizer<'a> {
                     .iter()
                     .map(|a| self.rewrite_expr(a))
                     .collect::<Result<_>>()?;
-                let kw_args = self.rewrite_kw_args(kw_args)?;
+                let kw_args = self.rewrite_kw_args(kw_args, name == "sorted")?;
                 if let Some(lifted) = self.direct_defs.get(name).cloned() {
                     let origin = crate::ast::NodeOrigin::new(self.dialect, span);
                     let mut call_args: Vec<Expr> = lifted
