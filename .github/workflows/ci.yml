@@ -882,6 +882,19 @@ jobs:
           # Retain at most the latest 3 version directories (previous 2 + current):
           ls -1dt ci/test-history/v* 2>/dev/null | tail -n +4 | xargs -r rm -rf
 
+          # Persistence debug (integrator): record what the sanitizers artifact contained and
+          # what landed, so any future stale-copy regression is diagnosable from the repo.
+          {
+            echo "save debug run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT"
+            echo "-- ci-sanitizers-arm64 artifact contents --"
+            find /tmp/ci-collected/ci-sanitizers-arm64 -type f -name '*.log' -exec ls -la {} + 2>&1
+            echo "-- md5: artifact vs landed --"
+            for f in hwasan.log sanitizers-arm64-run.log; do
+              find /tmp/ci-collected/ci-sanitizers-arm64 -name "$f" -exec md5sum {} + 2>&1
+              md5sum "ci/logs/$f" 2>&1
+            done
+          } > ci/logs/zz-save-debug.log 2>&1 || true
+
           # The README table is generated from the report this job is about to commit, so regenerate it
           # here: otherwise each benchmark run would leave the README stale for the next run's check.
           python3 tools/sync_readme_benchmarks.py || true
