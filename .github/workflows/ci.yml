@@ -447,7 +447,12 @@ jobs:
       - name: Stamp sanitizer log for persistence check
         if: always()
         run: |
-          { echo "--- staging stamp (integrator) ---"; ls -la ci/logs/ 2>&1; } >> ci/logs/sanitizers-arm64-run.log 2>/dev/null || true
+          { echo "--- staging stamp (integrator) run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT ---"; ls -la ci/logs/ 2>&1; } >> ci/logs/sanitizers-arm64-run.log 2>/dev/null || true
+          # Decisive persistence probe (Round 44 follow-up): a brand-new unique filename that
+          # cannot collide with any checkout copy. If this lands but the run log above does not
+          # update, the loss is filename-specific in save-ci-records; if neither lands, the
+          # ci-sanitizers-arm64 artifact/download path itself is broken.
+          { echo "arm64 staging proof run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT"; ls -la ci/logs/ 2>&1; } > ci/logs/zz-arm64-staging-proof.log 2>/dev/null || true
 
       - name: Stage AArch64 sanitizer logs
         if: always()
