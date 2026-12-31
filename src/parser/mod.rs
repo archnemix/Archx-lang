@@ -1448,6 +1448,35 @@ print(f\"count={len(nums)}\", end=\"\\n\")
     }
 
     #[test]
+    fn elif_chains_are_iterative_and_keep_the_nesting_bound() {
+        // The chain is walked iteratively (no per-branch parser frames), but
+        // each branch still charges one `MAX_NESTING` level: a long chain
+        // inside the bound parses, and one past it is a clean error rather
+        // than a stack overflow.
+        let chain = |branches: usize| {
+            let mut src = String::from("x = 0\nif x == 0:\n    x = 1\n");
+            for k in 1..branches {
+                src.push_str(&format!("elif x == {k}:\n    x = {k}\n"));
+            }
+            src.push_str("else:\n    x = -1\n");
+            src
+        };
+        let tokens = Lexer::new(&chain(60)).tokenize().unwrap();
+        assert!(Parser::new(tokens, crate::dialect::Dialect::Native)
+            .parse_program()
+            .is_ok());
+        let tokens = Lexer::new(&chain(200)).tokenize().unwrap();
+        let err = Parser::new(tokens, crate::dialect::Dialect::Native)
+            .parse_program()
+            .expect_err("200-branch elif chain exceeds the nesting bound");
+        assert!(
+            err.message.contains(&format!("maximum nesting depth ({MAX_NESTING})")),
+            "unexpected diagnostic: {}",
+            err.message
+        );
+    }
+
+    #[test]
     fn rejects_invalid_assignment_target() {
         let tokens = Lexer::new("func main():\n    1 + 2 = 3\n")
             .tokenize()

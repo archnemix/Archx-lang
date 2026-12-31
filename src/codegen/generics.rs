@@ -712,14 +712,76 @@ impl<'a> Monomorphizer<'a> {
                 cond,
                 then_body,
                 else_body,
-            } => StmtKind::If {
-                cond: self.rewrite_expr(cond)?,
-                then_body: self.rewrite_block(then_body)?,
-                else_body: match else_body {
-                    Some(b) => Some(self.rewrite_block(b)?),
-                    None => None,
-                },
-            },
+            } => {
+                // Iterative `elif` rewrite. The parser nests each `elif` as a
+                // lone `If` in `else_body`; recursing one `rewrite_stmt` frame
+                // (a very large match function) per branch overflowed the
+                // ~1MiB Windows main-thread stack on a 22-branch chain in
+                // debug builds. Walk the chain by reference, rewrite each
+                // branch in source order (preserving every `env_types` side
+                // effect order), then fold the rewritten branches back into
+                // the nested shape bottom-up on the heap.
+                let mut branches: Vec<(NodeOrigin, Expr, Vec<Stmt>)> = Vec::new();
+                let mut cur_cond: &Expr = cond;
+                let mut cur_then: &[Stmt] = then_body;
+                let mut cur_else: &Option<Vec<Stmt>> = else_body;
+                // Match the wrapper below (`NodeOrigin::new(dialect, span)`)
+                // so inner branches keep exactly the origin the recursive
+                // rewrite produced for them.
+                let mut cur_span = span;
+                let rewritten_else: Option<Vec<Stmt>>;
+                loop {
+                    branches.push((
+                        NodeOrigin::new(self.dialect, cur_span),
+                        self.rewrite_expr(cur_cond)?,
+                        self.rewrite_block(cur_then)?,
+                    ));
+                    match cur_else {
+                        Some(body) if body.len() == 1 => {
+                            match &body[0].kind {
+                                StmtKind::If {
+                                    cond: next_cond,
+                                    then_body: next_then,
+                                    else_body: next_else,
+                                } => {
+                                    cur_span = body[0].span;
+                                    cur_cond = next_cond;
+                                    cur_then = next_then;
+                                    cur_else = next_else;
+                                    continue;
+                                }
+                                _ => {
+                                    rewritten_else = Some(self.rewrite_block(body)?);
+                                    break;
+                                }
+                            }
+                        }
+                        Some(body) => {
+                            rewritten_else = Some(self.rewrite_block(body)?);
+                            break;
+                        }
+                        None => {
+                            rewritten_else = None;
+                            break;
+                        }
+                    }
+                }
+                let mut folded = rewritten_else;
+                for (origin, bcond, bthen) in branches.into_iter().rev() {
+                    folded = Some(vec![Stmt {
+                        kind: StmtKind::If {
+                            cond: bcond,
+                            then_body: bthen,
+                            else_body: folded,
+                        },
+                        origin,
+                    }]);
+                }
+                folded
+                    .and_then(|mut v| v.pop())
+                    .map(|s| s.kind)
+                    .expect("elif fold yields the outermost If")
+            }
             StmtKind::While {
                 cond,
                 body,

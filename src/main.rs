@@ -245,7 +245,42 @@ fn json_escape(text: &str) -> String {
     out
 }
 
+/// Stack reserved for the driver worker thread (see `main`).
+///
+/// Measured basis: the AX-060 10k fuzz program (a 22-branch `elif` chain inside
+/// `try:` inside `for:`) overflowed the ~1MiB Windows main-thread stack in
+/// debug builds (CI runs 52912017083/52912563279, `thread 'main' has overflowed
+/// its stack`), i.e. the recursive AST walks cost tens of KiB of unoptimised
+/// frame per Python nesting level there. The parser bounds nesting at 128
+/// levels (`MAX_NESTING` in `src/parser/mod.rs`), so even at a pathological
+/// 100KiB per level the deepest legal program needs ~13MiB; 64MiB covers that
+/// with >4x margin while costing only virtual address space (committed pages
+/// grow with actual use). This is a safety net for the remaining recursive
+/// walks (escape analysis, codegen, AST drop): the proven hot spots — parser
+/// `elif` chains and the generics/lambda rewrite — are iterative by design and
+/// do not rely on it.
+const DRIVER_STACK_BYTES: usize = 64 * 1024 * 1024;
+
 fn main() {
+    // Run the driver on a deliberately large-stack worker thread, named `main`
+    // so panic and stack-overflow messages keep their traditional wording.
+    // If the platform refuses the thread, run inline rather than failing the
+    // build outright.
+    match std::thread::Builder::new()
+        .name("main".to_string())
+        .stack_size(DRIVER_STACK_BYTES)
+        .spawn(real_main)
+    {
+        Ok(handle) => {
+            if let Err(payload) = handle.join() {
+                std::panic::resume_unwind(payload);
+            }
+        }
+        Err(_) => real_main(),
+    }
+}
+
+fn real_main() {
     let args: Vec<String> = env::args().skip(1).collect();
 
     // `--message-format=json` is parsed before anything else, because it decides *how* every later
@@ -1381,7 +1416,6 @@ fn compile_module(input: &Path, options: &CompileOptions, json: bool) -> DriverR
         entry_name,
         is_program_entry,
     )?;
-
     if options.emit_interface {
         print!("{}", interface::render_interface(&parsed.program, &module));
         return Ok(0);

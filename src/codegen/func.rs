@@ -330,7 +330,6 @@ impl Codegen {
         } else {
             body.push_str(&setup_body);
         }
-
         self.gen_block(&func.body, &mut body)?;
 
         if let Some(ctx) = &gen_ctx {
