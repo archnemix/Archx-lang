@@ -329,7 +329,7 @@ def main():
     print(6.0 % -3.0, -6.0 % 3.0, 5.0 % float('inf'), -5.0 % float('inf'))
     print(5.0 // float('inf'), -5.0 // float('inf'), -0.0 // 3.0)
     print(2 ** 10, 2 ** 0, (-2) ** 3, 2 ** -2, (-2) ** -3)
-    // 1024.0, not 1024: native RequireMatching (AX-069) rejects float-to-int mixes.
+    # 1024.0, not 1024: native RequireMatching (AX-069) rejects float-to-int mixes.
     print(0.0 ** 0.0, 0.0 ** -1.0, 2.0 ** 1024.0)
     print(7 / 2, -7 / 2, 1 / 3, 9223372036854775807 / 2)
     print(0.0, -0.0, 1.0 / 0.0, -1.0 / 0.0, 0.0 / 0.0)
