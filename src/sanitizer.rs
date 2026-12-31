@@ -163,6 +163,13 @@ impl Sanitizer {
                     // armv8-a selects the MOVK-based tagged-globals sequence instead, so
                     // the same fully-instrumented binary runs on MTE and non-MTE hosts.
                     "-march=armv8-a",
+                    // ...but -march alone does not stop clang 18's driver/HWASan pass from
+                    // emitting SUBG for tagged globals on AArch64 (CI run 52928658039: same
+                    // 0xb2e77fe0 SIGILL with the flag present). Disabling globals tagging
+                    // removes the emission site; heap/stack instrumentation is unaffected.
+                    // Trade-off recorded: HWASan stops checking tagged globals (AX-098).
+                    "-mllvm",
+                    "-hwasan-globals=0",
                     "-fno-omit-frame-pointer",
                     "-g",
                 ],
