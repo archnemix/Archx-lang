@@ -255,6 +255,27 @@ def load_baseline(path: Path) -> dict[str, Any]:
     return data
 
 
+def _is_matrix_report(path: Path) -> bool:
+    """True for this tool's own consolidated report JSON (``report.json`` shape).
+
+    Directory scans must not mistake a previously committed matrix report for a
+    per-version leg result: the report has no ``python`` object, so loading it
+    as a leg failed the gate closed on every run after the first one committed
+    it into the leg-upload directory (CI runs 52895109267+). Only files found
+    by directory scan are filtered this way; explicitly passed --results files
+    and genuinely malformed JSON still fail closed in load_result.
+    """
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001 - malformed files stay in and fail closed downstream
+        return False
+    return (
+        isinstance(data, dict)
+        and "python" not in data
+        and {"checks", "status", "baseline"} <= data.keys()
+    )
+
+
 def collect_result_files(results: list[Path], results_dir: Path | None) -> list[Path]:
     files: list[Path] = []
     for path in results:
@@ -262,7 +283,9 @@ def collect_result_files(results: list[Path], results_dir: Path | None) -> list[
     if results_dir is not None:
         if not results_dir.is_dir():
             raise GateError(f"results directory `{results_dir}` does not exist")
-        files.extend(sorted(results_dir.rglob("*.json")))
+        files.extend(
+            path for path in sorted(results_dir.rglob("*.json")) if not _is_matrix_report(path)
+        )
     # Deduplicate identical paths while preserving deterministic order.
     seen: set[str] = set()
     unique: list[Path] = []

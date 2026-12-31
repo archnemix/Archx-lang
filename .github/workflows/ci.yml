@@ -697,7 +697,14 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: conformance-py${{ matrix.python }}
-          path: ci/out/conformance/
+          # Only this leg's own files — never the whole directory: a committed
+          # matrix report.json in ci/out/conformance/ would be re-uploaded by
+          # every leg and then mis-loaded as a leg result by the consolidator
+          # (self-poisoning, CI runs 52895109267+; see tools/conformance_matrix.py).
+          path: |
+            ci/out/conformance/result-py${{ matrix.python }}.json
+            ci/out/conformance/conformance-py${{ matrix.python }}.log
+            ci/out/conformance/toolchain-py${{ matrix.python }}.log
           if-no-files-found: error
 
   conformance-report:
@@ -789,10 +796,13 @@ jobs:
 
           # AX-115: persist the cross-version conformance matrix report next to the other CI outputs
           # so the published percentage is visible in Git even when artifact hosts are unreachable.
+          # Its own directory (conformance-matrix/), NOT ci/out/conformance/: leg runners check
+          # out this tree and upload ci/out/conformance/*, so a report.json committed there is
+          # re-uploaded by every leg and mis-loaded as a leg result (self-poisoning, 52895109267+).
           if [ -d /tmp/ci-collected/conformance-matrix ]; then
-            mkdir -p ci/out/conformance
+            mkdir -p ci/out/conformance-matrix
             find /tmp/ci-collected/conformance-matrix -maxdepth 4 -type f \
-              -exec cp {} ci/out/conformance/ \; 2>/dev/null || true
+              -exec cp {} ci/out/conformance-matrix/ \; 2>/dev/null || true
           fi
 
           # NOTE (2026-12-31 repo audit): the built Linux binary is NOT committed to the

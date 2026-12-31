@@ -285,6 +285,32 @@ class ConformanceMatrixTests(unittest.TestCase):
             self.assertEqual(code, 1, stdout)
             self.assertIn("target cannot be lowered", stdout)
 
+    def test_matrix_report_inside_results_dir_is_not_a_leg_result(self) -> None:
+        # Regression (CI 52895109267+): save-ci-records committed the consolidated
+        # report.json into ci/out/conformance/, legs uploaded the whole directory,
+        # and the collector then tried to load our own report as a leg result
+        # ("missing `python` object"), failing every later consolidation.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            make_artifacts(tmp_path, matched=111)
+            (tmp_path / "report.json").write_text(
+                json.dumps(
+                    {
+                        "status": "FAILED",
+                        "checks": {"target_met": False},
+                        "baseline": {"minimum_pass_rate_percent": 84.1726},
+                        "versions": [],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            code, stdout, _ = run_cli(
+                ["--results-dir", str(tmp_path), "--baseline", str(make_baseline(tmp_path))]
+            )
+            self.assertEqual(code, 0, stdout)
+            self.assertIn("Status: **BELOW_TARGET**", stdout)
+            self.assertNotIn("missing `python` object", stdout)
+
     def test_missing_duplicate_and_unexpected_versions_fail_closed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
