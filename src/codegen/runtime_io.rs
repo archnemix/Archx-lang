@@ -14,7 +14,9 @@
 //! no startup handshake.
 //!
 //! On POSIX the three standard streams are the libc extern globals `@stdin`/`@stdout`/`@stderr`
-//! (each a `ptr` holding a `FILE*`), so each stream intrinsic loads the pointer and widens it to
+//! — except Darwin, where libSystem exports `@__stdin`/`@__stdout`/`@__stderr` (the C headers
+//! macro-map `stdin` to `__stdin`; raw IR bypasses the headers, so `@stderr` fails to link
+//! on macOS). Each a `ptr` holding a `FILE*`, so each stream intrinsic loads the pointer and widens it to
 //! `int` with `ptrtoint`. On Windows the UCRT does not export those globals; the portable accessor
 //! is `__acrt_iob_func(0|1|2)`. After obtaining the stream, each Windows accessor also calls
 //! `_setmode(fd, _O_BINARY)` so the CRT does not translate newline bytes or mangle binary data on
@@ -43,6 +45,18 @@
 use super::*;
 
 impl Codegen {
+    /// The IR global name for a C standard stream (`stdin`/`stdout`/`stderr`) on this target.
+    /// Darwin's libSystem exports `__stdin`/`__stdout`/`__stderr`; every other POSIX target
+    /// exports the plain names. Raw IR must use the exported spelling — `@stderr` is an
+    /// undefined symbol on macOS (found by CI run 52895109267, any_hardening link failures).
+    pub(super) fn std_stream_global(&self, name: &str) -> String {
+        if self.target.is_macos() {
+            format!("__{name}")
+        } else {
+            name.to_string()
+        }
+    }
+
     /// Emits the `__archx_io_*` intrinsics that back `stdlib/io.archx.lang`: the libc stream
     /// declares, the platform stream accessors, and the write/flush/read/eof/set_buffer bodies.
     pub(super) fn emit_io_runtime(&self, out: &mut String) {
@@ -65,15 +79,17 @@ impl Codegen {
         self.emit_errno_helpers(out, "io");
 
         // Standard streams. POSIX exposes `@stdin`/`@stdout`/`@stderr` as extern globals holding
-        // the `FILE*`; Windows gets them through `__acrt_iob_func` and switches each descriptor to
-        // binary mode so no CRLF translation happens.
+        // the `FILE*` (Darwin: `@__stdin`/`@__stdout`/`@__stderr` — see module docs); Windows gets
+        // them through `__acrt_iob_func` and switches each descriptor to binary mode so no CRLF
+        // translation happens.
         if self.target.is_windows() {
             out.push_str("declare ptr @__acrt_iob_func(i32) nounwind\n");
             out.push_str("declare i32 @_setmode(i32, i32) nounwind\n");
         } else {
-            out.push_str("@stdin = external global ptr\n");
-            out.push_str("@stdout = external global ptr\n");
-            out.push_str("@stderr = external global ptr\n");
+            for name in ["stdin", "stdout", "stderr"] {
+                let global = self.std_stream_global(name);
+                out.push_str(&format!("@{global} = external global ptr\n"));
+            }
         }
         out.push('\n');
 
@@ -142,9 +158,10 @@ bad:
             }
         } else {
             for name in ["stdin", "stdout", "stderr"] {
+                let global = self.std_stream_global(name);
                 let _ = writeln!(
                     out,
-                    "define fastcc i64 @__archx_io_{name}() {{\nentry:\n  %p = load ptr, ptr @{name}, align 8\n  %h = ptrtoint ptr %p to i64\n  ret i64 %h\n}}\n"
+                    "define fastcc i64 @__archx_io_{name}() {{\nentry:\n  %p = load ptr, ptr @{global}, align 8\n  %h = ptrtoint ptr %p to i64\n  ret i64 %h\n}}\n"
                 );
             }
         }
