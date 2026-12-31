@@ -305,7 +305,7 @@ jobs:
             echo "CLEAN: $target (0 live blocks)"
           done 2>&1 | tee ci/logs/leakcheck.log
 
-      - name: Sanitizer matrix (AX-098): UBSan, MSan, TSan, CFI, safe-stack on x86_64 Linux
+      - name: "Sanitizer matrix (AX-098): UBSan, MSan, TSan, CFI, safe-stack on x86_64 Linux"
         # Runs all 11 ASan/LSan targets under each profile, verifies each profile actually
         # instrumented the IR/binary (clang's UBSan/CFI/safestack/shadowcallstack frontend flags
         # are silent no-ops on raw LLVM IR; Archx emits those checks itself), runs planted-finding
@@ -422,7 +422,7 @@ jobs:
           set -o pipefail
           cargo build --release 2>&1 | tee ci/logs/build-arm64.log
 
-      - name: Sanitizer matrix (AX-098): HWASan + ShadowCallStack on AArch64 Linux
+      - name: "Sanitizer matrix (AX-098): HWASan + ShadowCallStack on AArch64 Linux"
         run: |
           set -o pipefail
           python3 ci/sanitizers.py --archx ./target/release/archx \

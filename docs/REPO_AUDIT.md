@@ -30,6 +30,18 @@ No feature was found claimed-but-absent; the 7 partial + 1 blocked AX items and 
 already honestly recorded in `status.json`/`LIMITATIONS.md` and are now consolidated in
 `IMPLEMENTATION_STATUS.md` §3–§4 with exact missing behaviour.
 
+### Broken CI (found by running it — fixed in this commit)
+The first CI run on the cleaned tree failed at startup in 0s with no jobs — and so had
+**every run since the Wave-2 sync**: last green run was PR #1 (46878500297, 28 days before
+the audit); the PR #2 merge run on `main` (52892918276) and all Wave-2 branch runs failed
+identically. Root cause: two step names in `.github/workflows/ci.yml` contained an unquoted
+`: ` (`Sanitizer matrix (AX-098): UBSan…`, lines 308/425), which is invalid YAML — GitHub
+rejects the whole workflow at parse time, so **no test has run in CI since**. The names are
+now quoted and the file re-validates (`yaml.safe_load`: 7 jobs parse). Any "green on
+Linux/macOS/Windows" prose predating this fix refers to the pre-breakage era or local runs,
+not to CI on current `main`. **Lesson encoded in Rules §5.1/§5.2: validate workflow YAML
+before pushing, and never trust a green badge from memory.**
+
 ### Stale dumps removed (this commit)
 | Removed | Evidence |
 |---|---|
