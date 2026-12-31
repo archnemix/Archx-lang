@@ -21,7 +21,9 @@ copy-paste prompts. The same method binds the integrator and every builder.
    (only as the very first action on their fresh assigned branch, before any own commits),
    then commit only to their assigned branch and push only there.
 2. The integrator branch is the only integration target. Nobody else commits to it.
-3. Integration = owner brings the builder's handoff prompt → integrator fetches the builder
+3. **Integrator folder is off-limits:** builders must not touch `integrator/` (the main AI's
+   working folder — roadmap, manual tests, personal working files). See `integrator/README.md`.
+4. Integration = owner brings the builder's handoff prompt → integrator fetches the builder
    branch, reviews the diff, re-runs local gates + CI on the integrated result, resolves
    conflicts, updates status docs, commits and pushes. Unintegrated builder work is never
    called "done".
@@ -83,7 +85,7 @@ what was verified, known limitations/conflicts with other work, and the exact re
 comparison (LLVM options ruled out and why, per dialect). The owner pastes that prompt to
 the integrator, who verifies independently before integrating anything.
 
-## Integrator todo (started 2026-12-31)
+## Integrator todo (started 2026-12-31) — canonical list now lives in `integrator/ROADMAP.md`
 
 - [x] Audit + cleanup + CI resurrection (see `docs/REPO_AUDIT.md`); macOS stdio fix verified
 - [x] This workflow + 5 builder prompts (`docs/BUILDER_PROMPTS.md`)
