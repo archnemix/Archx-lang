@@ -108,75 +108,6 @@ fn run(prog: &Program, args: &[&str], stdin_data: Option<&[u8]>) -> Output {
 }
 
 
-/// Probe for the taskctl `--file`-no-value crash (run 52989288139: correct
-/// stderr text, then the process died without an exit code). Variants peel
-/// one ingredient at a time from main()'s tail: except-print(f-string of e,
-/// file=stderr()) -> return 2 -> exit(2).
-#[test]
-fn taskctl_catch_exit_probe() {
-    if !has_clang() {
-        eprintln!("skipping taskctl_catch_exit_probe: clang not found");
-        return;
-    }
-    let head = "from std.sys import argv, exit\nfrom std.io import stderr\n";
-    let variants: &[(&str, &str, Option<i32>)] = &[
-        (
-            "full",
-            "def boom() -> None:\n    raise ValueError(\"missing value after --file\")\n\ndef main() -> int:\n    try:\n        boom()\n        return 0\n    except ValueError as e:\n        print(f\"taskctl: {e}\", file=stderr())\n        return 2\n\nif __name__ == \"__main__\":\n    code = main()\n    if code != 0:\n        exit(code)\n",
-            Some(2),
-        ),
-        (
-            "plain-print",
-            "def boom() -> None:\n    raise ValueError(\"missing value after --file\")\n\ndef main() -> int:\n    try:\n        boom()\n        return 0\n    except ValueError as e:\n        print(\"taskctl: x\", file=stderr())\n        return 2\n\nif __name__ == \"__main__\":\n    code = main()\n    if code != 0:\n        exit(code)\n",
-            Some(2),
-        ),
-        (
-            "no-exit",
-            "def boom() -> None:\n    raise ValueError(\"missing value after --file\")\n\ndef main() -> int:\n    try:\n        boom()\n        return 0\n    except ValueError as e:\n        print(f\"taskctl: {e}\", file=stderr())\n        return 2\n\nif __name__ == \"__main__\":\n    main()\n",
-            Some(2),
-        ),
-        (
-            "stdout",
-            "def boom() -> None:\n    raise ValueError(\"missing value after --file\")\n\ndef main() -> int:\n    try:\n        boom()\n        return 0\n    except ValueError as e:\n        print(f\"taskctl: {e}\")\n        return 2\n\nif __name__ == \"__main__\":\n    code = main()\n    if code != 0:\n        exit(code)\n",
-            Some(2),
-        ),
-    ];
-    let mut report = String::new();
-    for (name, body, _want) in variants {
-        let dir = std::env::temp_dir().join(format!(
-            "archx-probe-{name}-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let src = dir.join("probe.archx.lang");
-        fs::write(&src, format!("# archx: dialect=compat, version=1\n{head}{body}")).unwrap();
-        let exe = exe_path(&dir, "probe");
-        let build = Command::new(archx())
-            .arg(&src)
-            .arg("-o")
-            .arg(&exe)
-            .output()
-            .unwrap();
-        if !build.status.success() {
-            report.push_str(&format!(
-                "{name}: BUILD FAILED\n{}\n",
-                String::from_utf8_lossy(&build.stderr)
-            ));
-            continue;
-        }
-        let out = Command::new(&exe).output().unwrap();
-        report.push_str(&format!(
-            "{name}: status={:?} stdout={:?} stderr={:?}\n",
-            out.status,
-            String::from_utf8_lossy(&out.stdout).to_string(),
-            String::from_utf8_lossy(&out.stderr).to_string()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-    }
-    panic!("taskctl catch-exit probe:\n{report}");
-}
-
 #[test]
 fn taskctl_cli_lifecycle_and_error_paths() {
     let Some(p) = compile_third_party("taskctl", "cli_tool/taskctl.archx.lang", "taskctl.archx.lang")
@@ -284,14 +215,61 @@ fn taskctl_cli_lifecycle_and_error_paths() {
     let out = run(&p, &["--file", "tasks.db", "bogus"], None);
     assert_eq!(out.status.code(), Some(2));
     assert_eq!(norm(&out.stderr), "taskctl: unknown command `bogus`\n");
+    // DIAGNOSTIC PROBE (run 52990847434): peel ingredients from main()'s
+    // catch-print-return-exit tail around the --file-no-value crash.
+    let probe_report: String = {
+        let head = "from std.sys import argv, exit\nfrom std.io import stderr\n";
+        let tail_exit = "\nif __name__ == \"__main__\":\n    code = main()\n    if code != 0:\n        exit(code)\n";
+        let defs = "def boom() -> None:\n    raise ValueError(\"missing value after --file\")\n\ndef main() -> int:\n    try:\n        boom()\n        return 0\n    except ValueError as e:\n";
+        let variants: &[(&str, String)] = &[
+            (
+                "full",
+                format!("{defs}        print(f\"taskctl: {e}\", file=stderr())\n        return 2\n{tail_exit}"),
+            ),
+            (
+                "plain-print",
+                format!("{defs}        print(\"taskctl: x\", file=stderr())\n        return 2\n{tail_exit}"),
+            ),
+            (
+                "no-exit",
+                format!("{defs}        print(f\"taskctl: {e}\", file=stderr())\n        return 2\n\nif __name__ == \"__main__\":\n    main()\n"),
+            ),
+            (
+                "stdout",
+                format!("{defs}        print(f\"taskctl: {e}\")\n        return 2\n{tail_exit}"),
+            ),
+        ];
+        let mut report = String::new();
+        for (name, body) in variants {
+            let dir = std::env::temp_dir().join(format!("archx-probe-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            let src = dir.join("probe.archx.lang");
+            fs::write(&src, format!("# archx: dialect=compat, version=1\n{head}{body}")).unwrap();
+            let exe = exe_path(&dir, "probe");
+            let build = Command::new(archx()).arg(&src).arg("-o").arg(&exe).output().unwrap();
+            if !build.status.success() {
+                let se = String::from_utf8_lossy(&build.stderr).to_string();
+                report.push_str(&format!("{name}: BUILD FAILED {se}\n"));
+                continue;
+            }
+            let out = Command::new(&exe).output().unwrap();
+            let so = String::from_utf8_lossy(&out.stdout).to_string();
+            let se = String::from_utf8_lossy(&out.stderr).to_string();
+            report.push_str(&format!("{name}: status={:?} stdout={so:?} stderr={se:?}\n", out.status));
+            let _ = fs::remove_dir_all(&dir);
+        }
+        report
+    };
     let out = run(&p, &["--file"], None);
     assert_eq!(
         out.status.code(),
         Some(2),
-        "status: {:?}\nstdout: {}\nstderr: {}",
+        "status: {:?}\nstdout: {}\nstderr: {}\nprobe:\n{}",
         out.status,
         norm(&out.stdout),
-        norm(&out.stderr)
+        norm(&out.stderr),
+        probe_report
     );
     assert_eq!(norm(&out.stderr), "taskctl: missing value after --file\n");
 

@@ -138,8 +138,8 @@ fn normalize_zero_divisor_messages(s: &str) -> String {
         .replace("zero integer modulo by zero", "zero division by zero")
         .replace("zero float division by zero", "zero division by zero")
         .replace("zero float floor division by zero", "zero division by zero")
-        .replace("zero float modulo", "zero division by zero")
         .replace("zero float modulo by zero", "zero division by zero")
+        .replace("zero float modulo", "zero division by zero")
 }
 
 fn assert_matches_cpython(tag: &str, code: &str) {
