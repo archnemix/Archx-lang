@@ -792,13 +792,12 @@ jobs:
               -exec cp {} ci/out/conformance/ \; 2>/dev/null || true
           fi
 
-          # Ship the built Linux binary to the branch as base64 so a network-restricted
-          # sandbox (which cannot reach the artifact-download hosts) can fetch it via git.
-          if [ -f /tmp/ci-collected/archx-linux/archx ]; then
-            base64 -w 76 /tmp/ci-collected/archx-linux/archx > ci/out/archx-linux.base64
-            sha256sum /tmp/ci-collected/archx-linux/archx > ci/out/archx-linux.sha256
-            printf 'run=%s\nsha256=' "${GITHUB_RUN_ID}" >> ci/out/archx-linux.sha256
-          fi
+          # NOTE (2026-12-31 repo audit): the built Linux binary is NOT committed to the
+          # branch as base64 any more. A compiled binary does not belong in the source
+          # tree (AX-005: binaries are build output, never source); it remains available
+          # as the `archx-linux` workflow artifact above and, for releases, as a GitHub
+          # Release asset. Logs/IR/benchmark text outputs still commit back per
+          # docs/Workaround.md Rule 1.
 
           # Retain at most the latest 3 version directories (previous 2 + current):
           ls -1dt ci/test-history/v* 2>/dev/null | tail -n +4 | xargs -r rm -rf

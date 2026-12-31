@@ -1,31 +1,62 @@
 <!-- Directory overview for `docs/`: user guides, language design fundamentals, optimization proofs, and engineering tracking docs. -->
+<!-- Index rebuilt 2026-12-31 (repo audit): every file in this directory is listed below. Keep it that way. -->
 
 # `docs/` — Documentation Index
 
 All user-facing guides, architectural specifications, and engineering tracking files for Archx live here.
+Status truth (what is/isn't implemented) is [`IMPLEMENTATION_STATUS.md`](IMPLEMENTATION_STATUS.md);
+the forward plan is [`Roadmap.md`](Roadmap.md). Generated files are marked *(generated)* — never hand-edit them.
 
-## User & Language Documentation
-- [`LANGUAGE.md`](LANGUAGE.md) — **current compact language guide**: syntax, types, safety rules, and Python/C/Rust comparison.
+## Start here
+
+- [`IMPLEMENTATION_STATUS.md`](IMPLEMENTATION_STATUS.md) — **claims vs. reality register**: implemented / partial / not implemented (exact behaviour), version truth. Read before trusting any other doc's status claims.
+- [`LANGUAGE.md`](LANGUAGE.md) — current compact language guide: syntax, types, safety rules, and Python/C/Rust comparison.
+- [`USAGE.md`](USAGE.md) — complete user guide: every CLI option and language construct, with examples.
+
+## Language specification
+
+- [`SPEC.md`](SPEC.md) — normative semantics: dialects, numerics, ownership/RAII, ABI layouts, error model, UB boundaries, CPython divergence traceability.
+- [`GRAMMAR.md`](GRAMMAR.md) — the rendered grammar *(generated from `src/grammar/spec.rs` via `tools/grammar_gen.py`)*.
+- [`DIALECTS.md`](DIALECTS.md) — compat/native divergence matrix *(generated from `src/dialect_rules.rs`)*.
+- [`ERROR_CODES.md`](ERROR_CODES.md) — every diagnostic code *(generated from the compiler via `archx explain`)*.
+- [`LIMITATIONS.md`](LIMITATIONS.md) — measured list of what is not supported yet: the 22 coded conformance xfails *(generated from `tests/conformance/`)*.
+- [`IO_ERRORS.md`](IO_ERRORS.md) — portable `IoError` mapping and the `try_*` stdlib I/O APIs.
+
+## Architecture & performance
+
+- [`Architecture.md`](Architecture.md) — compiler pipeline, runtime ABI layouts, `src/` module map.
+- [`FUNDAMENTALS.md`](FUNDAMENTALS.md) — language philosophy, memory model, binary size, readability, safety principles.
+- [`Technical.md`](Technical.md) — tech stack and file-by-file inputs/outputs/responsibilities.
+- [`Logic.md`](Logic.md) — call-chain and execution-flow map across CLI, lexer, parser, codegen.
+- [`OPTIMIZATION.md`](OPTIMIZATION.md) — optimization strategy and `-O2` LLVM IR proofs (SoA, `region:`, 16B SSO, planar SIMD `dict`/`set`, zero-heap tuples/`T | None`/`enum`).
+- [`OPTIMIZATION_AB.md`](OPTIMIZATION_AB.md) — A/B optimization measurements referenced by `OPTIMIZATION.md`.
 - [`AUDIT_AND_OPTIMIZATIONS.md`](AUDIT_AND_OPTIMIZATIONS.md) — December 2026 implementation audit and safe LLVM/clang optimization research.
-- [`DIALECTS.md`](DIALECTS.md) — the compat/native divergence matrix, generated from the table the compiler obeys.
-- [`ERROR_CODES.md`](ERROR_CODES.md) — every diagnostic code, generated from the compiler (`archx explain`).
-- [`LIMITATIONS.md`](LIMITATIONS.md) — the measured list of what is not supported yet, generated from the conformance probes.
-- [`USAGE.md`](USAGE.md) — **Start here**: complete guide to everything built so far (`v0.8.0`) and how to use every CLI option and language construct.
-- [`FUNDAMENTALS.md`](FUNDAMENTALS.md) — Core language philosophy, memory model, binary size, readability, and safety principles.
-- [`OPTIMIZATION.md`](OPTIMIZATION.md) — Optimization strategy, `-O2` LLVM IR proofs (`SoA`, `region:`, `16B SSO`, Planar SIMD `dict`/`set`, zero-heap tuples/`T | None`/`enum`), and 7-suite `Python 3` / `C` / `Rust` / `Archx` CI timings.
+- [`REPO_AUDIT.md`](REPO_AUDIT.md) — 2026-12-31 whole-repo audit: structure cleanup, claims check, test evidence.
+- [`VERIFICATION.md`](VERIFICATION.md) — dated real-execution verification & speed report (historical runs; provenance corrected 2026-12-31).
 
-## Architecture & Roadmap
-- [`Architecture.md`](Architecture.md) — End-to-end compiler pipeline, runtime ABI layouts, and `src/` module map (`v0.8.0`).
-- [`Roadmap.md`](Roadmap.md) — Completed Milestones 1–8 and ordered next steps (Milestones 9–10).
-- [`Technical.md`](Technical.md) — Tech stack and file-by-file inputs, outputs, and responsibilities (`v0.8.0`).
-- [`Logic.md`](Logic.md) — Call-chain and execution flow map across CLI, lexer, parser, and codegen (`v0.8.0`).
+## Roadmap & tracking
 
-## Governance, History & Machine-Readable Indexes
-- [`Rules.md`](Rules.md) — Standing engineering, modularity, testing, and CI rules.
-- [`Thinking.md`](Thinking.md) — Chronological engineering decision and bug-resolution log.
-- [`Changelog.md`](Changelog.md) — Version-by-version release history (`v0.1.0` – `v0.8.0`).
-- [`Change.md`](Change.md) — Log of user-requested additions and roadmap updates.
-- [`Workaround.md`](Workaround.md) — Documented CI/sandbox and cross-OS linker workarounds.
-- [`Secrets.md`](Secrets.md) — Repository secrets registry.
-- [`Files_Info.json`](Files_Info.json) — Structured JSON manifest of repository files, inputs, and outputs.
-- [`Research.json`](Research.json) — Indexed external research summaries and reference URLs.
+- [`Roadmap.md`](Roadmap.md) — completed Milestones 1–9.1 and the Phase 0→3 path to a published 1.0.
+- [`V1_Tracker.md`](V1_Tracker.md) — every AX-* work order with its state *(generated from `docs/backlog/status.json`)*.
+- [`backlog/`](backlog/README.md) — the AX-* work orders (`Archx-v1-backlog.md`) and their machine-readable states (`status.json`).
+- [`Changelog.md`](Changelog.md) — version-by-version release history. Note: v0.9.2/v0.9.3 entries describe unreleased development state until Phase 0 ships them (see `IMPLEMENTATION_STATUS.md` §1).
+- [`Change.md`](Change.md) — log of user-requested additions and how they entered the roadmap.
+- [`Thinking.md`](Thinking.md) — chronological engineering decision & bug-resolution log (why choices were made, root causes, exact fixes).
+
+## Governance & processes
+
+- [`Rules.md`](Rules.md) — **standing rules for every contributor/agent**: structure, testing, CI, and §5 agent working rules (search-before-coding, evidence, no dumps, commit+push). Read first.
+- [`Workaround.md`](Workaround.md) — sandbox/GitHub Actions workaround: repo-committed logs/outputs, trigger file, ≤5 runners, secrets-by-name.
+- [`Secrets.md`](Secrets.md) — registry of GitHub secret **names** (never values) used by workflows.
+- [`REVIEW.md`](REVIEW.md) — review notes and audit dispositions.
+- [`Research.json`](Research.json) — keyed external-research summaries (Rust/C/Python/LLVM comparisons) recorded before implementing features.
+
+## Feature design notes (AX-*)
+
+One design note per major work order, referenced from `V1_Tracker.md` and `status.json`:
+
+- Functions & closures: [`AX049_FN_VALUES.md`](AX049_FN_VALUES.md), [`AX050_NESTED_CLOSURES.md`](AX050_NESTED_CLOSURES.md), [`AX054_VARARGS.md`](AX054_VARARGS.md)
+- Generators & types: [`AX051_GENERATORS.md`](AX051_GENERATORS.md), [`AX052_INHERITANCE.md`](AX052_INHERITANCE.md), [`AX060_ANY_HARDENING.md`](AX060_ANY_HARDENING.md)
+- Semantics: [`AX066_SEMANTICS.md`](AX066_SEMANTICS.md), [`AX067_ENTRY_POINT.md`](AX067_ENTRY_POINT.md), [`AX068_PROOF_REGISTRY.md`](AX068_PROOF_REGISTRY.md)
+- Performance & hardening: [`AX090_PGO.md`](AX090_PGO.md), [`AX094_ESCAPE.md`](AX094_ESCAPE.md), [`AX097_HARDENING.md`](AX097_HARDENING.md), [`AX098_SANITIZERS.md`](AX098_SANITIZERS.md), [`OPTIMIZATION.md`](OPTIMIZATION.md)
+- Tooling & conformance: [`AX101_PROJECT_COMMANDS.md`](AX101_PROJECT_COMMANDS.md), [`AX102_FMT.md`](AX102_FMT.md), [`AX113_GRAMMAR.md`](AX113_GRAMMAR.md), [`AX115_CONFORMANCE_MATRIX.md`](AX115_CONFORMANCE_MATRIX.md), [`AX119_THIRD_PARTY.md`](AX119_THIRD_PARTY.md)

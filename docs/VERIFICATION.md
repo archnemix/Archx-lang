@@ -17,7 +17,7 @@ taken from the CI records (`ci/out/benchmarks.txt`, run 47544885990) and are lab
 | C baseline | **gcc 12.2.0** `-O2` (Debian 12.2.0-14+deb12u1) |
 | IR codegen driver | **clang 22.1.8** via `zig cc` (ziglang 0.17.1 wheel; target `x86_64-linux-gnu`) |
 | Compiler under test | **archx 0.9.1**, CI-built release binary |
-| Binary provenance | CI run **47545476110**, artifact `archx-linux`, **sha256 `14e0f53f270c11b05f63f694c863b2a572442d90d99fe91cc592d022afe0d032`** (verified byte-for-byte after base64 transfer) |
+| Binary provenance | CI run **47545476110**, artifact `archx-linux` (historical; the base64-in-repo transfer used then was retired 2026-12-31 — the sha256 originally recorded here no longer matched the committed blob, see `REPO_AUDIT.md`) |
 | `[CI]` columns | CI run **47544885990**: Python 3.14.4, Ubuntu clang 21.1.8 `-O2`, rustc 1.100.1 `-O`, archx 0.9.1 release |
 
 > This is the **sandbox** environment (gcc, no native clang), not the CI runners. `zig cc` was used
@@ -27,9 +27,12 @@ taken from the CI records (`ci/out/benchmarks.txt`, run 47544885990) and are lab
 
 ## How the binary was obtained
 
-GitHub's artifact-download hosts (Azure blob storage) are unreachable from this sandbox. The release
-binary was base64-encoded by the `save-ci-records` job into `ci/out/archx-linux.base64`, committed to
-the branch (the git channel works), decoded locally, and verified against the recorded sha256.
+GitHub's artifact-download hosts (Azure blob storage) were unreachable from that sandbox, so the
+release binary was base64-encoded by the `save-ci-records` job into `ci/out/archx-linux.base64`,
+committed to the branch (the git channel works), decoded locally, and verified against the recorded
+sha256 at the time. **Retired 2026-12-31:** committed binary blobs do not belong in a source tree
+(AX-005); binaries are now distributed as workflow artifacts / GitHub Release assets only, and the
+stale blob (whose hash no longer matched the table above) was removed. See `REPO_AUDIT.md`.
 
 ## Functional verification (all run here)
 
@@ -148,4 +151,4 @@ Local = this sandbox (median ms). `[CI]` = CI records for toolchains unavailable
 - Local Python is 3.11.2; CI Python is 3.14.4 (noticeably faster on scalar loops — see primes).
 - 2-core shared sandbox CPU → absolute times are noisy; speedup ratios are the meaningful figure.
 
-## Status: 217 tests green on Linux/macOS/Windows (CI run 47544885990), all 34 work orders done, 0 partial.
+## Status (historical, at CI run 47544885990): 217 tests green on Linux/macOS/Windows. **Superseded:** current counts and partial-work truth live in `IMPLEMENTATION_STATUS.md` and `REPO_AUDIT.md` (452 tests; 54 done / 7 partial / 1 blocked AX items at audit time).

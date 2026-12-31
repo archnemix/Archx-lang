@@ -1,0 +1,96 @@
+<!-- Whole-repo audit report: state of Archx, cleanup performed, and test evidence. -->
+
+# Repo Audit — 2026-12-31
+
+Scope: everything tracked (526 files at audit start). Method: code/docs/CI cross-checks in the
+sandbox (Python-level gates + structural audits), then a full CI run on the cleaned tree via the
+`docs/Workaround.md` policy (repo-committed logs in `ci/logs/`, ≤5 runners). Companion docs:
+`docs/IMPLEMENTATION_STATUS.md` (claims vs. reality), `docs/Roadmap.md` (renewed plan),
+`docs/Rules.md` §5 (new agent working rules).
+
+## 1. What Archx is (verified, not quoted)
+
+A zero-dependency Rust compiler (`Cargo.toml`: no `[dependencies]`, `Cargo.lock` = 1 package)
+compiling Pythonic/native-dialect source to textual LLVM IR through `clang -O2`, with RAII/region
+memory management (no GC), trapping `i64` arithmetic, planar-SIMD `dict`/`set`, tuples/`enum`/`match`,
+compat exceptions, generators, inheritance, FFI, and an 8-module bundled stdlib. Test surface:
+**452 `#[test]`s** (149 unit + 297 integration/CLI + 2 conformance + 4 diagnostics — counted, and
+`tools/check_test_count.py` agrees), **139 conformance probes** vs CPython (117 match, 22 coded
+xfails = 84.2% strict).
+
+## 2. Findings (each with evidence)
+
+### Claims vs. reality — the one big lie-by-staleness: versions
+`README.md`/`docs/Changelog.md`/`docs/USAGE.md` describe v0.9.2/v0.9.3 features, but
+`Cargo.toml` is **0.9.1** and the roadmap stopped at 9.1 with Milestone 10's items (imports,
+exceptions, generators, inheritance, fn-values…) unchecked — all of which **are** implemented
+with tests (see `IMPLEMENTATION_STATUS.md` §2). `docs/README.md` still labelled five docs
+"v0.8.0". Verdict: features real, versioning/release hygiene not done → Roadmap Phase 0.
+No feature was found claimed-but-absent; the 7 partial + 1 blocked AX items and 22 xfails are
+already honestly recorded in `status.json`/`LIMITATIONS.md` and are now consolidated in
+`IMPLEMENTATION_STATUS.md` §3–§4 with exact missing behaviour.
+
+### Stale dumps removed (this commit)
+| Removed | Evidence |
+|---|---|
+| `handoff.md` | Session handoff for old branch `arena/fc59159e…`, dated 2026-12-28, **0 references** anywhere |
+| `docs/WAVE2_ROADMAP.md` | Dec-2026 parallel-builder plan; all 10 orders merged; only ref was `handoff.md` |
+| `docs/Files_Info.json` | Hand-maintained index drifted to 64/526 files, version 0.9.0, entry for deleted `src/parser.rs`, no generator exists. Replaced by `IMPLEMENTATION_STATUS.md` + `git ls-files` |
+| `ci/out/archx-linux.base64` (4.9 MB) + `.sha256` | Compiled binary committed as base64 — violates AX-005 ("binaries are build output, never source"); `VERIFICATION.md`'s recorded sha256/run-id no longer matched the committed blob. CI no longer generates it (workflows/ci.yml comment); binaries belong in artifacts/releases |
+| `ci/test-history/v0.8.0/` | Oldest of 3 retained versions; Rules retain last-2 + current |
+| `ci/logs/.gitkeep`, `ci/out/.gitkeep` | Redundant — both directories are populated and recreated by CI |
+
+### Structure fixes
+- **16 directory READMEs added** (`tools/`, `stdlib/`, `src/{parser,grammar,migrate,graft}/`,
+  `docs/backlog/`, `tests/fmt/fixtures/`, `benchmarks/crossmod/`, `examples/third_party/**`) —
+  the repo's own Rules §1.4 require one per directory; 11+ were missing.
+- **`docs/README.md` rebuilt** as a complete index: 26 of 47 docs (incl. `SPEC.md`,
+  `VERIFICATION.md`, all 18 `AX*.md` design notes) were previously unlisted.
+- **`docs/VERIFICATION.md` corrected**: binary provenance and the stale "217 tests, 0 partial"
+  status line now point at the living registers; the dated speed tables are kept as history.
+- **`CONTRIBUTING.md` + `SECURITY.md` added** (root) — a published language needs both; neither existed.
+- **`docs/Roadmap.md` renewed**: stale Milestone-10 checklist replaced with Phase 0 (release
+  hygiene) → Phase 1 (1.0 criteria) → Phase 2 (LSP/debugger/packaging/docs-site) → Phase 3
+  (concurrency etc.), each with binary exit criteria.
+- **`docs/Rules.md` §5 added**: mandatory agent working rules (search-before-coding,
+  evidence-for-claims, record-exact-gaps, generated-docs discipline, no-dumps, workaround
+  policy, commit+push) with an owner-additions log (§5.8).
+
+### Known issues recorded, deliberately NOT churned in this cleanup
+- **Conformance numbering**: probes 109–113 each appear twice, 119–120 are missing
+  (139 files, max number 136). Cosmetic; renumbering touches generated docs for no behaviour
+  gain. Fix opportunistically when a probe in that range changes.
+- **Oversized source files**: 39 `src/` files exceed the Rules ~1,100-line guideline
+  (worst: `src/codegen/runtime_any_ops.rs`, 3,972 lines; `src/main.rs`, 2,965). Splitting is
+  tracked in Roadmap Phase 3 — a big-bang split without feature work is risk without evidence.
+- **Doc sprawl**: 47 files in `docs/`. Mitigated by the rebuilt index + status register;
+  merging the AX-* design notes is Phase 1/2 work, not a drive-by deletion (they are linked
+  from code, tests, and the tracker).
+
+## 3. Test evidence
+
+### Local (sandbox, Python-level gates — no `cargo`/`clang` in sandbox by design)
+- `tools/check_binaries.py` — no tracked binaries (516 files scanned after cleanup) ✅
+- `tools/check_test_count.py` — 452 = 149 + 297 + 2 + 4 ✅
+- `tools/gen_limitations.py --check`, `tools/gen_tracker.py --check`,
+  `tools/sync_readme_benchmarks.py --check` — all generated docs in sync ✅
+- `tools/test_conformance_matrix.py` — 15/15 ✅
+- Own structural audits: every non-exempt directory has a `README.md`; every `docs/*.md` is
+  indexed; no references to removed files remain (except intentional historical notes);
+  all 139 conformance probes `py_compile` clean under CPython; all 22 xfail markers match
+  `[CODE] reason` format; all 8 stdlib modules resolve in `src/resolve.rs`; no dead modules
+  (`mod` declarations match files in `src/` and `src/codegen/`).
+- `tools/test_grammar.py` — needs a built compiler; covered by CI below.
+
+### CI (full suite on the cleaned tree, via GitHub Actions)
+- __CI_SECTION__
+
+## 4. Bottom line
+
+Archx is a real, broadly-implemented pre-1.0 compiler whose engineering gates (generated
+docs, binary scan, test counts, conformance xfails) genuinely work — the audit found **no
+fake features**. What was fake was the *framing*: version labels ahead of the crate, a stale
+roadmap, a binary blob in the tree, and indexes pointing at ghosts. The work needed to be a
+published language is now Roadmap Phases 0–3, in that order; the biggest missing language
+pieces are concurrency, editor/debugger tooling, and a release/install story — not more
+syntax.
