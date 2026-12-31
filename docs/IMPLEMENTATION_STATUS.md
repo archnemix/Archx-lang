@@ -66,6 +66,21 @@ Full notes live in `docs/backlog/status.json`; the decisive gaps are:
 | AX-098 | partial | Implemented sanitizer/stack-hardening profiles beyond ASan/LSan: new src/sanitizer.rs, src/codegen/sanitize_ir.rs (Archx-IR checks for nsw/nuw overflow, div/rem zero/INT_MIN/-1, shift counts, float->int casts; CFI `!type` metadata/tests + hidden LTO; safestack/shadowcallstack attributes), driver `--sanitizer` and proje |
 | AX-115 | partial | Implemented harden conformance matrix: coded xfail markers with mandatory non-empty reason ([CODE] reason), 6 IR/ownership generator probes 131-136, tools/conformance_matrix.py + 15 unittests, CPython 3.11/3.12/3.13 CI matrix + report jobs and max-parallel:1, baseline ratchet tests/conformance/baseline.json target 95%  |
 
+## 3a. Implemented but failing on CI legs (found 2026-12-31, run 52894601299 — first CI execution since the Wave-2 sync broke workflow YAML; see `REPO_AUDIT.md`)
+
+| Test / job | Platform | Exact current behaviour |
+|---|---|---|
+| `lto_opt_ll_proves_cross_module_inlining` (`tests/cli.rs`) | Linux CI (clang/lld 18) | `ld.lld: error: unknown argument '--lto-emit-llvm'` → `E0007`; the post-LTO emit-LLVM path assumes an lld newer than the pinned 18 |
+| `pgo_single_file_roundtrip` (`tests/cli.rs:7311`) | Linux CI | `--pgo=generate` + training run exit 0, but the profile directory is never created (`read_dir` → `NotFound`, no `.profraw` files) — profile-dir contract broken on clang-18 env |
+| `any_10k_fuzz_matches_cpython` (`tests/any_hardening.rs:107`) | Windows CI | Compiler crashes: `thread 'main' has overflowed its stack` while compiling the generated 10k-op fuzz program (unbounded recursion in the compiler) |
+| macOS leg of `cross-platform-test` | GitHub Actions | Job cancelled at startup: runner label `macos-14` retired by GitHub. Fixed to `macos-15` in the audit follow-up commit; needs a green run to confirm the leg itself |
+| HWASan profile (AX-098) | AArch64 Linux CI | 5/11 targets die with SIGILL (exit `-4`): `structs_regions`, `full_tour_pythonic`, `nbody_float`, `dict_bench`, `dict_dynamic`; ShadowCallStack is 11/11 clean |
+| `cross-targets` job (AX-046) | Linux CI | Fails in the cross-compile/verify step; exact error not captured in-repo (step tees no log — fix capture before debugging) |
+
+Everything else in the Linux suite passed on that run (158/160 CLI tests + all other
+binaries), Windows passed except the fuzz crash above, and conformance matched on
+CPython 3.11/3.12/3.13 (117/139, §4).
+
 ## 4. Not implemented yet — CPython conformance gaps (exact behaviour)
 
 Snapshot generated from the probe markers on 2026-12-31. The living source of truth is

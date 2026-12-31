@@ -95,7 +95,28 @@ before pushing, and never trust a green badge from memory.**
 - `tools/test_grammar.py` — needs a built compiler; covered by CI below.
 
 ### CI (full suite on the cleaned tree, via GitHub Actions)
-- __CI_SECTION__
+Run **52894601299** on commit `2707afb` (after the YAML fix; logs committed back by
+`save-ci-records` as `8e89a89` — read them in `ci/logs/` + `ci/test-history/v0.9.1/`).
+This was the first CI run to actually execute jobs since the Wave-2 sync. Result: **not
+green** — the dead-CI period hid real, pre-existing failures:
+
+| Job | Result | Exact failure (from committed logs) |
+|---|---|---|
+| `conformance-python` ×3 (3.11/3.12/3.13) + `conformance-report` | ✅ pass (gate: BELOW_TARGET vs 95%, no regression below 84.1726% floor) | 139 probes: 117 matched / 22 xfail / 0 diverged on every version (`ci/out/conformance/report.md`) |
+| `build-and-test` (Linux) | ❌ `cargo test --test cli`: **158 passed, 2 failed** | `lto_opt_ll_proves_cross_module_inlining`: `ld.lld: error: unknown argument '--lto-emit-llvm'` (lld 18 in the pinned clang-18 toolchain lacks the flag the test/driver assumes) · `pgo_single_file_roundtrip`: panics at `tests/cli.rs:7311`, `fs::read_dir(profile_dir)` → `NotFound` (generate+train exited 0 but no `.profraw` dir was produced) |
+| `cross-platform-test (windows-2022)` | ❌ exit 101 | `any_10k_fuzz_matches_cpython` (`tests/any_hardening.rs:107`): the **compiler itself** dies with `thread 'main' has overflowed its stack` compiling the generated fuzz program (deep recursion; Windows default stack) |
+| `cross-platform-test (macos-14)` | 🚫 cancelled, 0 steps | GitHub retired the `macos-14` image (`'macos-14-arm64-us-default' is not supported`). Fixed in the follow-up commit: `macos-14` → `macos-15` |
+| `sanitizers-arm64` | ❌ HWASan fail / ShadowCallStack clean | HWASan: 5/11 targets exit `-4` (SIGILL) — `structs_regions`, `full_tour_pythonic`, `nbody_float`, `dict_bench`, `dict_dynamic`; self-test passes, ShadowCallStack 11/11 clean (`ci/logs/sanitizers-arm64.log`) |
+| `cross-targets` (AX-046) | ❌ cross-compile step | Exact error unavailable in-repo: the step tees no log and its staging step is not `if: always()`, and the sandbox cannot fetch the job log (`EOF` from the log receiver — the known workaround limitation). First fix on retry: tee the step output to `ci/logs/cross-targets.log` |
+
+These are **pre-existing Wave-2-era defects**, not regressions from the cleanup commit
+(the cleanup touched no compiler code; the YAML fix only let CI start). They are recorded
+in `IMPLEMENTATION_STATUS.md` §3a with repro test names. Fixing them (lld flag probing,
+PGO profile-dir contract, compiler stack-depth/`any` fuzz recursion, HWASan-on-runner
+support, cross-target log capture) is Roadmap Phase 0/1 work for a session with a local
+toolchain — they are not safely fixable blind from the sandbox, and this audit does not
+pretend otherwise. A follow-up CI run on the macos-15 fix verifies the macOS leg executes;
+its result is appended here when it lands.
 
 ## 4. Bottom line
 

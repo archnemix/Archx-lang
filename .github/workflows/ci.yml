@@ -525,7 +525,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14
+          # macos-14 was retired by GitHub (run 52894601299: "configuration
+          # 'macos-14-arm64-us-default' is not supported", job cancelled with
+          # zero steps run). macos-15 is the current supported ARM64 image.
+          - os: macos-15
             label: macos
           - os: windows-2022
             label: windows
