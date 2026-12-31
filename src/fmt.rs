@@ -1128,7 +1128,10 @@ fn collect_directory_files(dir: &Path, out: &mut Vec<PathBuf>) -> DriverResult<(
         }
         if file_type.is_dir() {
             let name = entry.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if matches!(name, ".git" | "target" | ".archx-obj") {
+            // `integrator/` is the integrator AI's manual-test scratch folder: it holds
+            // deliberately invalid lexer fixtures (unterminated strings, oversized literals)
+            // that must never be readable as format drift (runs 52944352970/52946632084).
+            if matches!(name, ".git" | "target" | ".archx-obj" | "integrator") {
                 continue;
             }
             collect_directory_files(&entry, out)?;

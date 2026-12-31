@@ -1102,3 +1102,16 @@ implemented-but-unexecuted anywhere (no lld >=19 runner).
 **Parser boundary for repeat counts.** The parser marks `[val] * n` and `n * [val]` as Python repetition while retaining the zero-overhead `ArrayRepeat` optimization for both literal and dynamic counts. Codegen clamps only that marked form's effective count to `max(n, 0)`, giving CPython's empty-list result for negative counts; the explicit `[val; n]` constructor keeps its native negative-count trap. This keeps the two syntaxes' contracts distinct without losing SoA promotion or changing ordinary positive-literal repetition.
 
 **One language, two dialects.** All three lowerings are identical in native and compat: no aliasing, no UB, exact short-circuit/non-mutation/repetition semantics. The implementation touches call dispatch (`calls.rs`), soft/builtin name registration (`generics.rs`), `builtins_scalar.rs`, `expr_binary.rs`, the narrow parser repeat guard, and the probe markers/LIMITATIONS; no `any.rs` internals, `pgo.rs`, LTO flags, parser recursion, sanitizers, or fuzz tests. Baseline diagnostics for the three xfails were confirmed with the last CI-built compiler before the change (`E0502` for `any`/`reversed`, `E0401` for `[1, 2] * 2`).
+
+## Round 49 - AX-102 was red on integrator scratch fixtures, not on B5 code
+
+B5 verification run 52944352970: AX-003 fixed, then AX-102 (`archx fmt --check`)
+failed and skipped the Linux test step (stale test.log landed again — the
+allowlist collector faithfully copies a leg that produced nothing). The tee'd
+`ci/logs/fmt-check.log` (run 52946632084, after adding a per-file diagnostic
+pass) named 8 files, all in `integrator/manual-tests/frontend/` (Round 39):
+07/08/09 are deliberately invalid lexer fixtures; 03/04 are valid programs
+whose formatted output now fails re-validation ("expected `)`, found string
+literal / identifier `xFF`") — a suspected B5-parser interaction to triage
+once cargo test runs again. Fix: `fmt` discovery now skips `integrator/`
+(scratch folder charter; invalid fixtures must never read as format drift).

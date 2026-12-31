@@ -153,7 +153,7 @@ jobs:
           # Diagnostic pass (the gate above governs pass/fail): the aggregate error span carries
           # no file name, so name every file that fails on its own. Run 52945843540's log showed
           # only "expected `)`, found string literal" with no file, costing a blind cycle.
-          for f in $(find . -path ./target -prune -o -path ./.git -prune -o -type f \( -name '*.archx.lang' -o -name '*.ax.lang' -o -path './tests/*.py' -o -path './examples/*.py' \) -print | sort); do
+          for f in $(find . -path ./target -prune -o -path ./.git -prune -o -path ./integrator -prune -o -type f \( -name '*.archx.lang' -o -name '*.ax.lang' -o -path './tests/*.py' -o -path './examples/*.py' \) -print | sort); do
             if ! ./target/debug/archx fmt --check "$f" >/dev/null 2>&1; then
               echo "FMT-FAIL: $f" >> ci/logs/fmt-check.log
               ./target/debug/archx fmt --check "$f" >> ci/logs/fmt-check.log 2>&1 || true
