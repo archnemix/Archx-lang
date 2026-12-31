@@ -215,60 +215,80 @@ fn taskctl_cli_lifecycle_and_error_paths() {
     let out = run(&p, &["--file", "tasks.db", "bogus"], None);
     assert_eq!(out.status.code(), Some(2));
     assert_eq!(norm(&out.stderr), "taskctl: unknown command `bogus`\n");
-    // DIAGNOSTIC PROBE (run 52997568355): shape-faithful minimal variants
-    // all exit 2; real taskctl segfaults after printing. Build the real
-    // source at -O0 and under ASan via --emit-ir + clang.
+    // DIAGNOSTIC PROBE (run 53000564912): minimal shapes pass; --emit-ir is
+    // root-module-only so manual ASan linking fails. Next: verbatim
+    // split_global_options + main prologue/try/excepts vs real argv, and a
+    // UBSan driver build of the same source.
     let probe_report: String = {
-        let clang = std::env::var("ARCHX_CC").unwrap_or_else(|_| "clang".to_string());
-        let src = p.dir.join("taskctl.archx.lang");
-        let ir = Command::new(archx()).arg(&src).arg("--emit-ir").output().unwrap();
+        let head = "from std.sys import argv, exit\nfrom std.io import stderr\n";
+        let split_fn = concat!(
+            "def split_global_options(args: list[str]) -> tuple[str, list[str]]:\n",
+            "    path = \"tasks.db\"\n    rest: list[str] = []\n    i = 0\n",
+            "    while i < len(args):\n        a = args[i]\n",
+            "        if a == \"--file\":\n            if i + 1 >= len(args):\n",
+            "                raise ValueError(\"missing value after --file\")\n",
+            "            path = args[i + 1]\n            i += 2\n",
+            "        elif a.startswith(\"--file=\"):\n            path = a[7:]\n",
+            "            if len(path) == 0:\n                raise ValueError(\"empty path in --file=\")\n",
+            "            i += 1\n        else:\n            rest.append(a)\n            i += 1\n",
+            "    return path, rest\n\n"
+        );
+        let main_fn = concat!(
+            "def usage() -> str:\n    return \"usage\"\n\n",
+            "def main() -> int:\n    raw = argv()\n    args: list[str] = []\n",
+            "    for i, a in enumerate(raw):\n        if i > 0:\n            args.append(a)\n",
+            "    if len(args) == 0:\n        print(usage())\n        return 2\n",
+            "    if args[0] == \"--help\" or args[0] == \"help\":\n",
+            "        print(usage())\n        return 0\n",
+            "    try:\n        path, rest = split_global_options(args)\n",
+            "        if len(rest) == 0:\n",
+            "            print(\"taskctl: missing command\", file=stderr())\n            return 2\n",
+            "        cmd = rest[0]\n        print(f\"taskctl: unknown command `{cmd}`\", file=stderr())\n",
+            "        return 2\n    except ValueError as e:\n",
+            "        print(f\"taskctl: {e}\", file=stderr())\n        return 2\n",
+            "    except RuntimeError as e:\n",
+            "        print(f\"taskctl: {e}\", file=stderr())\n        return 3\n\n"
+        );
+        let exit_tail = concat!(
+            "if __name__ == \"__main__\":\n    code = main()\n",
+            "    if code != 0:\n        exit(code)\n"
+        );
+        let body = format!("{split_fn}{main_fn}{exit_tail}");
         let mut report = String::new();
-        if !ir.status.success() {
-            let se = String::from_utf8_lossy(&ir.stderr).to_string();
-            report.push_str(&format!("emit-ir FAILED {se}\n"));
-        } else {
-            let ll = p.dir.join("taskctl_probe.ll");
-            fs::write(&ll, &ir.stdout).unwrap();
-            let variants: Vec<(&str, Vec<String>)> = vec![
-                ("taskctl-o0", vec!["-O0".to_string()]),
-                (
-                    "taskctl-asan",
-                    vec![
-                        "-O1".to_string(),
-                        "-g".to_string(),
-                        "-fsanitize=address".to_string(),
-                        "-fno-omit-frame-pointer".to_string(),
-                    ],
-                ),
-            ];
-            for (name, flags) in variants {
-                let exe = exe_path(&p.dir, name);
-                let mut cmd = Command::new(&clang);
-                cmd.args(&flags)
-                    .arg("-Wno-override-module")
-                    .arg(&ll)
-                    .arg("-o")
-                    .arg(&exe);
-                let build = cmd.output().unwrap();
-                if !build.status.success() {
-                    let se = String::from_utf8_lossy(&build.stderr).to_string();
-                    let head: String = se.chars().take(600).collect();
-                    report.push_str(&format!("{name}: BUILD FAILED {head}\n"));
-                    continue;
-                }
-                let out = Command::new(&exe)
-                    .args(["--file"])
-                    .env("ASAN_OPTIONS", "detect_leaks=0")
-                    .output()
-                    .unwrap();
-                let so = String::from_utf8_lossy(&out.stdout).to_string();
-                let se = String::from_utf8_lossy(&out.stderr).to_string();
-                let head: String = se.chars().take(2400).collect();
-                report.push_str(&format!(
-                    "{name}: status={:?} stdout={so:?} stderr={head:?}\n",
-                    out.status
-                ));
+        for (name, extra) in [
+            ("realshape", Vec::<String>::new()),
+            ("realshape-ubsan", vec!["--sanitizer=ubsan".to_string()]),
+        ] {
+            let dir =
+                std::env::temp_dir().join(format!("archx-probe-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            let src = dir.join("probe.archx.lang");
+            let full = format!("# archx: dialect=compat, version=1\n{head}{body}");
+            fs::write(&src, full).unwrap();
+            let exe = exe_path(&dir, "probe");
+            let mut cmd = Command::new(archx());
+            cmd.arg(&src).arg("-o").arg(&exe).args(&extra);
+            let build = cmd.output().unwrap();
+            if !build.status.success() {
+                let se = String::from_utf8_lossy(&build.stderr).to_string();
+                let head2: String = se.chars().take(600).collect();
+                report.push_str(&format!("{name}: BUILD FAILED {head2}\n"));
+                continue;
             }
+            let out = Command::new(&exe)
+                .args(["--file"])
+                .env("UBSAN_OPTIONS", "halt_on_error=1:print_stacktrace=1")
+                .output()
+                .unwrap();
+            let so = String::from_utf8_lossy(&out.stdout).to_string();
+            let se = String::from_utf8_lossy(&out.stderr).to_string();
+            let head2: String = se.chars().take(2400).collect();
+            report.push_str(&format!(
+                "{name}: status={:?} stdout={so:?} stderr={head2:?}\n",
+                out.status
+            ));
+            let _ = fs::remove_dir_all(&dir);
         }
         report
     };
