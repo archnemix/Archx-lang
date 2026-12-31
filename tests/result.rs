@@ -552,8 +552,28 @@ fn main():
             }
             let _ = fs::remove_dir_all(&vdir);
         }
+        // Optimised-IR dump of the helpers on the fault path (-O1 transform vs the -O0 IR below).
+        let mut opt_report = String::new();
+        if let Some(clang) = clang_program() {
+            let ll = dir.join("region_result.ll");
+            let _ = fs::write(&ll, &ir);
+            match Command::new(&clang).args(["-O1", "-S", "-emit-llvm", ll.to_string_lossy().as_ref(), "-o", "-"]).output() {
+                Ok(o) if o.status.success() => {
+                    let text = String::from_utf8_lossy(&o.stdout);
+                    for fname in ["archx_str_concat", "archx_str_clone", "archx_result_clone_R_i_s", "archx_region_alloc_slow", "archx_region_alloc_fallback", "fail_in_region"] {
+                        if let Some(start) = text.find(&format!("@{fname}(")) {
+                            let dstart = text[..start].rfind("define ").unwrap_or(start);
+                            let dend = text[start..].find("\n}\n").map(|e| start + e + 3).unwrap_or(text.len());
+                            opt_report.push_str(&format!("--- {fname} (O1) ---\n{}\n", &text[dstart..dend]));
+                        }
+                    }
+                }
+                Ok(o) => opt_report = format!("O1 IR emit failed: {}", String::from_utf8_lossy(&o.stderr)),
+                Err(e) => opt_report = format!("spawn failed: {e}"),
+            }
+        }
         let _ = fs::remove_dir_all(&dir);
-        panic!("stdout garbled: {stdout:?}\n--- BISECT ---\n{bisect_report}\n--- ASAN ---\n{asan_report}\n--- IR ---\n{ir}");
+        panic!("stdout garbled: {stdout:?}\n--- BISECT ---\n{bisect_report}\n--- ASAN ---\n{asan_report}\n--- OPTIR ---\n{opt_report}\n--- IR ---\n{ir}");
     }
 }
 
