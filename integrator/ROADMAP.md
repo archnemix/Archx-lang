@@ -166,3 +166,8 @@ rule out unsafe → apply dialect priorities → test candidates → keep only p
   User guide shipped: `docs/guides/dialects.md`. Next single thing: Phase A continues —
   lexer manual tests (docstrings/strings edge cases) OR the `MixedNumericArithmetic`
   enforced-flag cleanup in `dialect_rules.rs` (small, integrator-owned, closes the audit debt).
+- 2026-12-31: Audit #1 CI verification run 52913033961: all dialect tests pass
+  (unit `dialect::`/`dialect_rules::`, CLI `dialect_directive_*`, `E0102` mismatch,
+  matrix-obeys, any-dialect semantics); conformance legs + report green. Remaining red
+  jobs are the known builder-owned latent failures (PGO, LTO/lld, Windows fuzz stack,
+  HWASan, cross-targets), unchanged by this docs/research commit.
