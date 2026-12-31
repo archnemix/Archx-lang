@@ -9,6 +9,7 @@ the forward plan is [`Roadmap.md`](Roadmap.md). Generated files are marked *(gen
 
 ## Start here
 
+- [`guides/`](guides/README.md) — task-oriented user guides (start with [`guides/dialects.md`](guides/dialects.md): compat vs native, choice guidance, safety opt-outs).
 - [`IMPLEMENTATION_STATUS.md`](IMPLEMENTATION_STATUS.md) — **claims vs. reality register**: implemented / partial / not implemented (exact behaviour), version truth. Read before trusting any other doc's status claims.
 - [`LANGUAGE.md`](LANGUAGE.md) — current compact language guide: syntax, types, safety rules, and Python/C/Rust comparison.
 - [`USAGE.md`](USAGE.md) — complete user guide: every CLI option and language construct, with examples.

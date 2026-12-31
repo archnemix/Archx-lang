@@ -25,13 +25,13 @@ Items already covered by CI suites say so — manual pass still required (run it
 
 Manual tests (`integrator/manual-tests/frontend/`):
 - [ ] Lexer: indentation blocks, `#` comments, single/double strings + escapes, `_` numeric separators, hex/oct/bin literals, oversized literals (compat bigint growth vs native `E0202`)
-- [ ] Dialect directive: `# archx: dialect=compat|native, version=1` required/malformed cases; wrong-dialect constructs rejected with the coded hint (`E0801/E0802`)
+- [x] Dialect directive: `# archx: dialect=compat|native, version=1` required/malformed cases; wrong-dialect constructs rejected with the coded hint (`E0801/E0802`) — manual tests in `manual-tests/dialect/` (01 same-surface both dialects, compat side CPython-verified; 02 `E0801`; 03 `E0802`), automated coverage in CI (`dialect_directive_*`, matrix-obeys, `E0102` tests)
 - [ ] Parser: `def`/`fn`/`pub fn` spellings, nested `def`, decorators (`@archx.unsafe(...)` family), type syntax (`list[int]`, `tuple[...]`, `T | None`, `Fn[...]`, `dict[K,V]`, PEP 695 `[T]`)
 - [ ] Diagnostics: human output, `--message-format=json` parseable, `archx explain <code>`, unknown code handling; every shipped diagnostic has a code (CI gate exists — verify manually once)
 
 User docs to write/update:
 - [ ] `docs/guides/getting-started.md` — install/build compiler, run first program, `--emit-ir`, dialect directive explained (people must be able to run *something* in 5 minutes)
-- [ ] Dialect guide section: same program in compat vs native, what changes and why (table from `docs/DIALECTS.md`, in plain language)
+- [x] Dialect guide section: same program in compat vs native, what changes and why (table from `docs/DIALECTS.md`, in plain language) — `docs/guides/dialects.md`
 
 Optimisation research queue:
 - [ ] Lexer: single-pass tokenisation vs current structure — any redundant rescans? LLVM n/a (pure Rust), measure with a large-file timing in CI before changing anything
@@ -158,3 +158,11 @@ rule out unsafe → apply dialect priorities → test candidates → keep only p
   carrying file changes over — first commit duplicated history and was rejected. **Every
   session: `git fetch` + reset to `origin/arena/2980ada0-archx-lang` before committing**,
   then re-apply only the new files. Recovered cleanly; remote tip `b43d0d5`.
+
+- 2026-12-31: **Audit #1 (dialects) done end-to-end.** Research vs Python/C/Rust/Zig/Mojo/
+  Cython/TypeScript recorded in `docs/Research.json` (`dialect_system_audit_2026_12_31`) +
+  Thinking Round 37. Verdict: current design is the best of the compared options under both
+  dialect priority orders; keep it. Debts recorded (AX-015/022/027, unenforced-row bookkeeping).
+  User guide shipped: `docs/guides/dialects.md`. Next single thing: Phase A continues —
+  lexer manual tests (docstrings/strings edge cases) OR the `MixedNumericArithmetic`
+  enforced-flag cleanup in `dialect_rules.rs` (small, integrator-owned, closes the audit debt).

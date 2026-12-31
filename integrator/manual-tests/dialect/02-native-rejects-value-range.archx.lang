@@ -1,0 +1,6 @@
+# archx: dialect=native, version=1
+# Expected: compile error E0801 (range() is fused-loop-only in native; AX-025).
+# Existing automated coverage: tests/cli.rs native_rejects_range_and_enumerate_in_value_position.
+fn main():
+    let xs = list(range(3))
+    print(xs)

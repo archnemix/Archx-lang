@@ -355,5 +355,20 @@
     ],
     "chosen": "Safe deterministic integer/FP lowerings per dialect: guarded sdiv/srem + branchless sign correction; fast <=2^53 int division with exact bitwise long-division helper for large operands; CPython float // and % in compat, plain IEEE/native documented differences; llvm.pow with compat guards; decimal-exact round and shortest round-trip formatting; no fast-math attributes.",
     "evidence": "docs/SPEC.md; tests/numeric_semantics.rs (4 tests, 60+ edge cases, no-fast-math IR); probe 121; measured 3M division probe fast 18.4ms vs exact helper 54.7ms only for huge operands."
+  },
+  "dialect_system_audit_2026_12_31": {
+    "item": "Dialect system (compat/native) — was the implementation the best way? (integrator audit #1)",
+    "date": "2026-12-31",
+    "options_considered": [
+      "single semantics + runtime flags (Python-like: flexible, slow, unchecked)",
+      "single static semantics + opt-out directives, no proof gate (Cython boundscheck/wraparound/cdivision precedent: mystery segfaults when applied blindly)",
+      "one static language + foreign-runtime bridge for Python (Mojo: not source-compatible, per-call bridge cost, platform limits)",
+      "build-mode safety levels stripped in release (Zig ReleaseFast precedent: safety as suggestion, use-after-free accumulation at scale)",
+      "two explicit compile-time contracts, per-module directive, single divergence table (Archx current: dialect_rules.rs OWNS every difference; generated docs render from same rows)",
+      "gradual typing with erased types and no border checks (TypeScript/mypy precedent: illusion of safety, unsound any/Any escape)",
+      "sound gradual typing with border checks (correct but measured up to 100x slowdowns in research systems)"
+    ],
+    "chosen": "Keep current design: mandatory versioned per-module directive (E0100 if absent, no silent default), one enforced divergence table (14 rules, 12 enforced, 2 honestly flagged), coded rejection (E0801/E0802) instead of silent divergence, native-only safety opt-outs gated by @archx.unsafe(proof) (stricter than Cython). Verdict: best of the compared options under Safety>Speed>Flexibility (native) and Safety>Flexibility>Speed (compat). Known debts: AX-015 cross-dialect ABI partial, AX-022 block-level opt-outs missing, AX-027 compat bigint stop sites, MixedNumericArithmetic row not yet read through table.",
+    "evidence": "src/dialect.rs + src/dialect_rules.rs (22 rule() consumers); tests: dialect:: unit tests, tests/cli.rs dialect_directive_is_required_and_checked, dialect_matrix_is_the_table_the_compiler_obeys, build_rejects_a_dialect_mismatch_as_e0102, native_rejects_range_and_enumerate_in_value_position; manual tests integrator/manual-tests/dialect/01-03 (compat side CPython-verified); user guide docs/guides/dialects.md. Sources: Cython directives https://cython.readthedocs.io/en/latest/src/userguide/source_files_and_compilation.html ; Cython guidelines on blind directives https://cython-guidelines.readthedocs.io/en/latest/articles/directives.html ; Mojo https://en.wikipedia.org/wiki/Mojo_(programming_language) and https://docs.modular.com/mojo/manual/python/ ; Rust vs Zig tradeoffs https://toolchew.com/en/rust-vs-zig/ ; gradual typing soundness/cost https://www.javacodegeeks.com/2026/12/gradual-typing-the-theory-behind-typescript-and-python-type-hints.html"
   }
 }
