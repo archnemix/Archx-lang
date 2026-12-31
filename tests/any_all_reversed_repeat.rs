@@ -145,12 +145,12 @@ fn list_repeat_runtime_negative_count_is_empty() {
     // negative count is rejected earlier by the constant ArrayRepeat check E0601).
     let got = run_source(
         "neg_repeat",
-        r#"# archx: dialect=native, version=1
+        r"# archx: dialect=native, version=1
 def neg() -> int:
     return -3
 
 print([0] * neg(), [] * neg(), [1, 2] * 2)
-"#,
+",
     );
     assert_eq!(got, "[] [] [1, 2, 1, 2]\n");
 }
