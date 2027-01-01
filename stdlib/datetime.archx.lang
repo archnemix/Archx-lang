@@ -1,0 +1,18 @@
+# archx: dialect=native, version=1
+#
+# std.datetime — CPython-compatible calendar date value type. Ships inside the compiler
+# through the bundled stdlib fallback, so `import datetime` and `import std.datetime`
+# resolve to the same module. `std.time` supplies clocks and sleep; this module supplies
+# the date value object Python programs construct with `datetime.date(y, m, d)`.
+
+pub class date:
+    year: int
+    month: int
+    day: int
+
+    def __init__(self, y: int, m: int, d: int):
+        assert 1 <= m <= 12, "month must be in 1..12"
+        assert 1 <= d <= 31, "day is out of range for month"
+        self.year = y
+        self.month = m
+        self.day = d

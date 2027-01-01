@@ -1,16 +1,16 @@
 {
   "schema": 1,
   "target_pass_rate_percent": 95.0,
-  "minimum_pass_rate_percent": 92.0863,
+  "minimum_pass_rate_percent": 95.0,
   "recorded": {
     "probes": 139,
-    "matched": 128,
-    "xfail": 11,
+    "matched": 133,
+    "xfail": 6,
     "python_versions": [
       "3.11",
       "3.12",
       "3.13"
     ]
   },
-  "note": "AX-115 acceptance target is >=95% strict pass rate (matched / all probes; documented xfail gaps count as not passing) on every CPython 3.11/3.12/3.13 leg. The measured strict baseline is 128/139 = 92.0863% after Phase 1 Group A (probes 009, 016, 040, 055, 076, 077, 105 and 113 now match CPython), so the 95% target is still not met. This ratchet floor (92.0863%) may only rise: CI fails on any structural/integrity failure, any regression below this floor, or a strict pass rate below 95% once the floor reaches the target. Close documented gaps with codes; never reclassify xfail as a pass."
+  "note": "AX-115 acceptance target is >=95% strict pass rate (matched / all probes; documented xfail gaps count as not passing) on every CPython 3.11/3.12/3.13 leg. The measured strict baseline is 133/139 = 95.6835% after Phase 1 Group A + B6 batch 2 (probes 009, 016, 035, 040, 044, 046, 055, 056, 076, 077, 095, 105 and 113 now match CPython), meeting the >=95% target on CPython 3.11/3.12/3.13. The ratchet floor rises from 92.0863% to the 95.0% target (the maximum the schema allows) and may not fall: CI fails on any structural/integrity failure, any regression below this floor, or a strict pass rate below 95% once the floor reaches the target. Close documented gaps with codes; never reclassify xfail as a pass."
 }

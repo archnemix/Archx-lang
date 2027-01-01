@@ -7693,3 +7693,23 @@ fn ax027_compat_integer_arithmetic_i64_boundary_contract() {
         "expected the i64 boundary error, got {combined:?}"
     );
 }
+
+#[test]
+fn python_open_and_os_modules_defer_to_std_fs_and_std_sys_contract() {
+    // B6 decision (probes 091/093): the CPython `open()` builtin and `os`/`os.path` module are
+    // not bundled; `std.fs` (file I/O) and `std.sys` (platform) are the permanent Archx standard
+    // library contract. Probes 091-mod_open_file [E0502] and 093-mod_os_path [E0507] stay xfail
+    // by design rather than shipping half-compatible shims.
+    let dir = temp_project(
+        "std-contract-decision",
+        &[(
+            "main.ax.lang",
+            "# archx: dialect=native, version=1\nfrom std.fs import exists\nfrom std.sys import platform\nfn main() -> int:\n    print(exists(\"Cargo.toml\"))\n    print(len(platform()) > 0)\n    return 0\n",
+        )],
+    );
+    let Some((code, out)) = build_and_run_args(&dir, "std_contract", &[]) else {
+        return;
+    };
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out, "true\ntrue\n");
+}

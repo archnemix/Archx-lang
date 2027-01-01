@@ -257,6 +257,7 @@ const BUNDLED_STDLIB: &[(&str, &str)] = &[
     ("std.collections", include_str!("../stdlib/collections.archx.lang")),
     ("std.string", include_str!("../stdlib/string.archx.lang")),
     ("std.json", include_str!("../stdlib/json.archx.lang")),
+    ("std.datetime", include_str!("../stdlib/datetime.archx.lang")),
 ];
 
 /// The Python-style bare names the bundled modules also answer to: `from math import sqrt` is the
@@ -386,7 +387,7 @@ impl Graph<'_> {
                     &node.path,
                     &Diagnostic::new(
                         format!(
-                            "E0507: module `{}` not found (looked for `{}` next to `{}`, in the project root `{}`, and in vendored package roots; the bundled standard library provides `math`, `fs`, `sys`, `time`, `io`, `collections`, `string`, and `json` — also spelled `std.math`, `std.fs`, `std.sys`, `std.time`, `std.io`, `std.collections`, `std.string`, `std.json`)",
+                            "E0507: module `{}` not found (looked for `{}` next to `{}`, in the project root `{}`, and in vendored package roots; the bundled standard library provides `math`, `fs`, `sys`, `time`, `io`, `collections`, `string`, `json`, and `datetime` — also spelled `std.math`, `std.fs`, `std.sys`, `std.time`, `std.io`, `std.collections`, `std.string`, `std.json`, `std.datetime`)",
                             decl.path.join("."),
                             decl.path.join("/"),
                             node.path
