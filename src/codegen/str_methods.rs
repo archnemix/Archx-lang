@@ -179,6 +179,26 @@ impl Codegen {
                 });
                 Ok((Type::Str, res))
             }
+            "title" => {
+                if !args.is_empty() {
+                    return Err(Diagnostic::new("`str.title()` takes 0 arguments", span));
+                }
+                // Reuse the compat Unicode case tables for the first cased character of each word
+                // (upper) and every later cased character (lower).
+                self.used_str_ucase = true;
+                self.used_str_title = true;
+                let reg_arg = self.alloc_region_arg();
+                let res = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "  {res} = call fastcc %ArchxStr @archx_str_title(%ArchxStr {s_val}, ptr {reg_arg})"
+                );
+                self.stmt_temps.push(TempDrop {
+                    val: res.clone(),
+                    ty: Type::Str,
+                });
+                Ok((Type::Str, res))
+            }
             "upper" | "lower" => {
                 if !args.is_empty() {
                     return Err(Diagnostic::new(
@@ -262,6 +282,28 @@ impl Codegen {
                     "  {res} = call fastcc i1 @archx_str_classify(%ArchxStr {s_val}, i32 {id}, i1 {kind})"
                 );
                 Ok((Type::Bool, res))
+            }
+            "count" => {
+                if args.len() != 1 {
+                    return Err(Diagnostic::new(
+                        "`str.count()` takes exactly 1 `str` argument",
+                        span,
+                    ));
+                }
+                let (aty, aval) = self.eval_expr(&args[0], out)?;
+                if aty != Type::Str {
+                    return Err(Diagnostic::new(
+                        format!("`str.count()` expects `str`, found `{}`", aty.name()),
+                        args[0].span,
+                    ));
+                }
+                self.used_str_count = true;
+                let res = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "  {res} = call fastcc i64 @archx_str_count(%ArchxStr {s_val}, %ArchxStr {aval})"
+                );
+                Ok((Type::Int, res))
             }
             "find" => {
                 if args.len() != 1 {

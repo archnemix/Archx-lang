@@ -446,6 +446,7 @@ pub(super) struct Codegen {
     pub(super) used_input: bool,
     pub(super) used_str_repeat: bool,
     pub(super) used_str_find: bool,
+    pub(super) used_str_count: bool,
     pub(super) used_str_starts_ends: bool,
     pub(super) used_str_strip: bool,
     pub(super) used_str_strip_chars: bool,
@@ -537,6 +538,7 @@ pub(super) struct Codegen {
     pub(super) used_str_cp: bool,
     /// AX-028: full Unicode `str.upper`/`str.lower` (tables + runtime).
     pub(super) used_str_ucase: bool,
+    pub(super) used_str_title: bool,
     /// AX-028: compat format-width padding measures code points, not bytes.
     pub(super) used_str_pad_cp: bool,
     /// AX-068: compile-time proof records emitted with IR values/metadata.

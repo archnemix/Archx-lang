@@ -528,6 +528,95 @@ ret_neg1:
             );
         }
 
+        if self.used_str_count {
+            // Non-overlapping byte-substring count over valid UTF-8. A needle's lead byte never
+            // matches a continuation byte, so byte-level memcmp finds exactly the code-point
+            // boundaries CPython counts (without needing a code-point index conversion).
+            out.push_str(
+                r#"
+define private fastcc i64 @archx_str_count(%ArchxStr %hay, %ArchxStr %needle) nounwind {
+entry:
+  %atmp = alloca [12 x i8], align 4
+  %btmp = alloca [12 x i8], align 4
+  %hw0 = extractvalue %ArchxStr %hay, 0
+  %nw0 = extractvalue %ArchxStr %needle, 0
+  %hlen = and i64 %hw0, 4294967295
+  %nlen = and i64 %nw0, 4294967295
+  %nz = icmp eq i64 %nlen, 0
+  br i1 %nz, label %ret_empty_count, label %chk_len
+ret_empty_count:
+  %ec = add i64 %hlen, 1
+  ret i64 %ec
+chk_len:
+  %too_long = icmp ugt i64 %nlen, %hlen
+  br i1 %too_long, label %ret_zero, label %mat_a
+ret_zero:
+  ret i64 0
+mat_a:
+  %hw1 = extractvalue %ArchxStr %hay, 1
+  %hshort = icmp ule i64 %hlen, 12
+  br i1 %hshort, label %mat_as, label %mat_al
+mat_as:
+  %hp4 = lshr i64 %hw0, 32
+  %hp32 = trunc i64 %hp4 to i32
+  store i32 %hp32, ptr %atmp, align 4
+  %at4 = getelementptr inbounds i8, ptr %atmp, i64 4
+  store i64 %hw1, ptr %at4, align 4
+  br label %mat_b
+mat_al:
+  %hraw = and i64 %hw1, -4
+  %hlp = inttoptr i64 %hraw to ptr
+  br label %mat_b
+mat_b:
+  %hptr = phi ptr [ %atmp, %mat_as ], [ %hlp, %mat_al ]
+  %nw1 = extractvalue %ArchxStr %needle, 1
+  %nshort = icmp ule i64 %nlen, 12
+  br i1 %nshort, label %mat_bs, label %mat_bl
+mat_bs:
+  %np4 = lshr i64 %nw0, 32
+  %np32 = trunc i64 %np4 to i32
+  store i32 %np32, ptr %btmp, align 4
+  %bt4 = getelementptr inbounds i8, ptr %btmp, i64 4
+  store i64 %nw1, ptr %bt4, align 4
+  br label %loop_pre
+mat_bl:
+  %nraw = and i64 %nw1, -4
+  %nlp = inttoptr i64 %nraw to ptr
+  br label %loop_pre
+loop_pre:
+  %nptr = phi ptr [ %btmp, %mat_bs ], [ %nlp, %mat_bl ]
+  %max_i = sub nuw nsw i64 %hlen, %nlen ; archx.proof kind=loop-bound value=%max_i site=runtime detail=length comparison proves nlen <= hlen <= 2^32-1; loop i <= max_i <= 2^32-1
+  %first_b = load i8, ptr %nptr, align 1
+  br label %loop
+loop:
+  %i = phi i64 [ 0, %loop_pre ], [ %inext, %step ], [ %found_next, %found ]
+  %cnt = phi i64 [ 0, %loop_pre ], [ %cnt, %step ], [ %cnt1, %found ]
+  %in_range = icmp ule i64 %i, %max_i
+  br i1 %in_range, label %body, label %done
+body:
+  %hp = getelementptr inbounds i8, ptr %hptr, i64 %i
+  %hb = load i8, ptr %hp, align 1
+  %b_eq = icmp eq i8 %hb, %first_b
+  br i1 %b_eq, label %do_mc, label %step
+do_mc:
+  %mc = call i32 @memcmp(ptr nonnull %hp, ptr nonnull %nptr, i64 %nlen)
+  %hit = icmp eq i32 %mc, 0
+  br i1 %hit, label %found, label %step
+found:
+  %cnt1 = add i64 %cnt, 1
+  %found_next = add i64 %i, %nlen
+  br label %loop
+step:
+  %inext = add nuw nsw i64 %i, 1 ; archx.proof kind=loop-bound value=%inext site=runtime detail=length comparison proves nlen <= hlen <= 2^32-1; loop i <= max_i <= 2^32-1 and i + 1 fits i64
+  br label %loop
+done:
+  ret i64 %cnt
+}
+
+"#,
+            );
+        }
+
         if self.used_str_repeat {
             out.push_str(
                 r#"

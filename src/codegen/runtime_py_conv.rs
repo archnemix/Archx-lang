@@ -1339,12 +1339,19 @@ load_b:
             let block_start = out.len();
             out.push_str(
                 r#"
-define private fastcc i64 @archx_int_from_str(%ArchxStr %s) {
+define private fastcc i64 @archx_int_from_str(%ArchxStr %s, i64 %base) {
 entry:
   %tmp = alloca [12 x i8], align 4
   %w0 = extractvalue %ArchxStr %s, 0
   %w1 = extractvalue %ArchxStr %s, 1
   %len = and i64 %w0, 4294967295
+  %bvalid1 = icmp uge i64 %base, 2
+  %bvalid2 = icmp ule i64 %base, 36
+  %bvalid = and i1 %bvalid1, %bvalid2
+  br i1 %bvalid, label %bprep, label %fail
+bprep:
+  %b8 = trunc i64 %base to i8
+  %maxdiv = udiv i64 9223372036854775807, %base
   %short = icmp ule i64 %len, 12
   br i1 %short, label %mat_s, label %mat_l
 mat_s:
@@ -1421,16 +1428,29 @@ us_adv:
   br label %loop_next
 chk_dig:
   %dsub = sub i8 %dc, 48
-  %dig_ok = icmp ult i8 %dsub, 10
+  %dec_ok = icmp ult i8 %dsub, 10
+  %low = sub i8 %dc, 97
+  %low_ok = icmp ult i8 %low, 26
+  %lowv = add i8 %low, 10
+  %upc = sub i8 %dc, 65
+  %upc_ok = icmp ult i8 %upc, 26
+  %upcv = add i8 %upc, 10
+  %not_dec = xor i1 %dec_ok, true
+  %dv1 = select i1 %dec_ok, i8 %dsub, i8 %lowv
+  %use_low = and i1 %not_dec, %low_ok
+  %dv2 = select i1 %use_low, i8 %lowv, i8 %dv1
+  %use_up = and i1 %not_dec, %upc_ok
+  %dval = select i1 %use_up, i8 %upcv, i8 %dv2
+  %dig_ok = icmp ult i8 %dval, %b8
   br i1 %dig_ok, label %mul_add, label %fail
 mul_add:
-  %ovf_mul = icmp ugt i64 %acc, 922337203685477580
+  %ovf_mul = icmp ugt i64 %acc, %maxdiv
   br i1 %ovf_mul, label %fail, label %do_add
 do_add:
-  %m10 = mul nuw i64 %acc, 10 ; archx.proof kind=no-overflow value=%m10 site=runtime detail=guard acc <= 922337203685477580 dominates acc*10; product <= 9223372036854775800 fits i64
-  %d64 = zext i8 %dsub to i64
-  %cand = add i64 %m10, %d64
-  %ovf_add = icmp ult i64 %cand, %m10
+  %m = mul nuw i64 %acc, %base ; archx.proof kind=no-overflow value=%m site=runtime detail=guard acc <= floor((2^63-1)/base) dominates acc*base; product <= 2^63-1 fits i64
+  %d64 = zext i8 %dval to i64
+  %cand = add i64 %m, %d64
+  %ovf_add = icmp ult i64 %cand, %m
   %ovf_lim = icmp ugt i64 %cand, %limit
   %bad_add = or i1 %ovf_add, %ovf_lim
   br i1 %bad_add, label %fail, label %dig_ok_blk

@@ -1424,6 +1424,7 @@ fn lower_module(
         used_input: false,
         used_str_repeat: false,
         used_str_find: false,
+        used_str_count: false,
         used_str_starts_ends: false,
         used_str_strip: false,
         used_str_strip_chars: false,
@@ -1486,6 +1487,7 @@ fn lower_module(
         used_bigint_narrow_fail: false,
         used_str_cp: false,
         used_str_ucase: false,
+        used_str_title: false,
         used_str_pad_cp: false,
         used_str_classify: false,
         used_cstr_from_str: false,
@@ -1636,10 +1638,12 @@ fn lower_module(
         || cg.used_input
         || cg.used_str_repeat
         || cg.used_str_find
+        || cg.used_str_count
         || cg.used_str_starts_ends
         || cg.used_str_strip
         || cg.used_str_strip_chars
         || cg.used_str_case
+        || cg.used_str_title
         || cg.used_str_split_ws
         || cg.used_str_split_sep
         || cg.used_str_replace

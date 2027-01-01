@@ -14,6 +14,30 @@ impl Codegen {
         if args.is_empty() {
             return Ok((Type::Int, "0".to_string()));
         }
+        if args.len() == 2 {
+            let (ty, val) = self.eval_expr(&args[0], out)?;
+            if ty != Type::Str {
+                return Err(Diagnostic::new(
+                    format!("`int(x, base)` expects `str`, found `{}`", ty.name()),
+                    args[0].span,
+                ));
+            }
+            let (bty, bval) = self.eval_expr(&args[1], out)?;
+            if bty != Type::Int {
+                return Err(Diagnostic::new(
+                    format!("`int(x, base)` expects `int` base, found `{}`", bty.name()),
+                    args[1].span,
+                ));
+            }
+            self.used_int_from_str = true;
+            let r = self.next_tmp();
+            let _ = writeln!(
+                out,
+                "  {r} = call fastcc i64 @archx_int_from_str(%ArchxStr {val}, i64 {bval})"
+            );
+            self.emit_exc_check(span.line, out);
+            return Ok((Type::Int, r));
+        }
         if args.len() != 1 {
             return Err(Diagnostic::new("`int()` takes at most 1 argument", span));
         }
@@ -35,7 +59,7 @@ impl Codegen {
             Type::Str => {
                 self.used_int_from_str = true;
                 let r = self.next_tmp();
-                let _ = writeln!(out, "  {r} = call fastcc i64 @archx_int_from_str(%ArchxStr {val})");
+                let _ = writeln!(out, "  {r} = call fastcc i64 @archx_int_from_str(%ArchxStr {val}, i64 10)");
                 self.emit_exc_check(span.line, out);
                 Ok((Type::Int, r))
             }
@@ -124,7 +148,7 @@ impl Codegen {
         let parsed = self.next_tmp();
         let _ = writeln!(
             out,
-            "  {parsed} = call fastcc i64 @archx_int_from_str(%ArchxStr {s1})"
+            "  {parsed} = call fastcc i64 @archx_int_from_str(%ArchxStr {s1}, i64 10)"
         );
         self.emit_exc_check(span.line, out);
         let _ = writeln!(out, "  store i64 {parsed}, ptr {slot}, align 8");

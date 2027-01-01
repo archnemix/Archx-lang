@@ -1095,6 +1095,96 @@ p2done:
         );
     }
 
+        if self.used_str_title {
+            out.push_str(
+                r#"
+; CPython str.title: upper-case the first cased char of each word, lower-case the rest.
+define private fastcc %ArchxStr @archx_str_title(%ArchxStr %s, ptr %reg) {
+entry:
+  %scratch = alloca [16 x i8], align 8
+  %w0 = extractvalue %ArchxStr %s, 0
+  %len = and i64 %w0, 4294967295
+  %z = icmp eq i64 %len, 0
+  br i1 %z, label %ret_empty, label %go
+ret_empty:
+  ret %ArchxStr zeroinitializer
+go:
+  %base = call fastcc ptr @archx_str_bytes(%ArchxStr %s, ptr %scratch)
+  %bufsz = mul i64 %len, 4
+  %buflen = add i64 %bufsz, 8
+  %buf = call noalias ptr @malloc(i64 %buflen)
+  %isnull = icmp eq ptr %buf, null
+  br i1 %isnull, label %oom, label %pre
+oom:
+  call void @archx_oom_fail()
+  unreachable
+pre:
+  %off = alloca i64, align 8
+  %outpos = alloca i64, align 8
+  %word = alloca i1, align 1
+  store i64 0, ptr %off, align 8
+  store i64 0, ptr %outpos, align 8
+  store i1 false, ptr %word, align 1
+  br label %loop
+loop:
+  %i = load i64, ptr %off, align 8
+  %more = icmp slt i64 %i, %len
+  br i1 %more, label %body, label %done
+body:
+  %bp = getelementptr i8, ptr %base, i64 %i
+  %dc = call fastcc { i64, i64 } @archx_utf8_decode(ptr %bp)
+  %cp = extractvalue { i64, i64 } %dc, 0
+  %nb = extractvalue { i64, i64 } %dc, 1
+  %cased = call fastcc i1 @archx_ucase_cased(i64 %cp)
+  br i1 %cased, label %cased_cp, label %plain_cp
+cased_cp:
+  %inword = load i1, ptr %word, align 1
+  %upper = xor i1 %inword, true
+  %d = call fastcc i64 @archx_ucase_map(i64 %cp, i1 %upper)
+  %hasmap = icmp ne i64 %d, 9223372036854775807
+  br i1 %hasmap, label %mapped, label %copy_cased
+mapped:
+  %mcp = add i64 %cp, %d
+  %oi = load i64, ptr %outpos, align 8
+  %dst = getelementptr i8, ptr %buf, i64 %oi
+  %w = call fastcc i64 @archx_utf8_encode(i64 %mcp, ptr %dst)
+  %oin = add i64 %oi, %w
+  store i64 %oin, ptr %outpos, align 8
+  store i1 true, ptr %word, align 1
+  br label %next
+copy_cased:
+  %oi2 = load i64, ptr %outpos, align 8
+  %dst2 = getelementptr i8, ptr %buf, i64 %oi2
+  call void @llvm.memcpy.p0.p0.i64(ptr %dst2, ptr %bp, i64 %nb, i1 false)
+  %oin2 = add i64 %oi2, %nb
+  store i64 %oin2, ptr %outpos, align 8
+  store i1 true, ptr %word, align 1
+  br label %next
+plain_cp:
+  %oi3 = load i64, ptr %outpos, align 8
+  %dst3 = getelementptr i8, ptr %buf, i64 %oi3
+  call void @llvm.memcpy.p0.p0.i64(ptr %dst3, ptr %bp, i64 %nb, i1 false)
+  %oin3 = add i64 %oi3, %nb
+  store i64 %oin3, ptr %outpos, align 8
+  store i1 false, ptr %word, align 1
+  br label %next
+next:
+  %n = load i64, ptr %off, align 8
+  %n2 = add i64 %n, %nb
+  store i64 %n2, ptr %off, align 8
+  br label %loop
+done:
+  %tlen = load i64, ptr %outpos, align 8
+  %res = call fastcc %ArchxStr @archx_str_from_slice(ptr %buf, i64 %tlen, ptr %reg)
+  call void @free(ptr %buf)
+  ret %ArchxStr %res
+}
+
+"#,
+            );
+        }
+    }
+
     /// Compat format-width padding: width is measured in code points (CPython), bytes copied.
     fn emit_unicode_pad_runtime(&self, out: &mut String) {
         if !self.used_str_pad_cp {
