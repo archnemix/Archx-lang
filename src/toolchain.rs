@@ -614,9 +614,7 @@ pub(super) fn link_objects(objects: &[PathBuf], output: &Path, options: &Compile
     for lib in &options.link_libs {
         cmd.arg(format!("-l{lib}"));
     }
-    if let Err(detail) = run_clang_command(&mut cmd, options, "clang failed to link the module objects") {
-        return Err(detail);
-    }
+    run_clang_command(&mut cmd, options, "clang failed to link the module objects")?;
     if options.target.is_windows() {
         normalize_windows_pe(output).map_err(|error| {
             format!(
