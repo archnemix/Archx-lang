@@ -5830,26 +5830,14 @@ fn augmented_assign_float_promotion_lands_in_the_defining_scope() {
 }
 
 #[test]
-fn augmented_assign_float_promotion_in_a_loop_is_a_clear_error() {
-    // The same promotion inside a loop body cannot be represented (the body is emitted once, so
-    // every iteration would re-read the stale int slot and print the last element, not the sum —
-    // the silent-`0`/`2.5` bug found in review). It is now a compile error naming the fix.
-    let dir = temp_project(
+fn augmented_assign_float_promotion_in_a_loop_promotes_per_iteration() {
+    // A8: `s = 0` before the loop must widen dynamically on the first float `+=`, so every
+    // iteration accumulates into the previous iteration's float value (4.0, not 2.5).
+    let out = build_and_run(
         "review-augassign-loop",
-        &[(
-            "main.archx.lang",
-            "# archx: dialect=compat, version=1\ns = 0\nfor x in [1.5, 2.5]:\n    s += x\nprint(s)\n",
-        )],
+        "# archx: dialect=compat, version=1\ns = 0\nfor x in [1.5, 2.5]:\n    s += x\nprint(s)\n",
     );
-    let out = Command::new(archx())
-        .arg(dir.join("main.archx.lang"))
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(1));
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("E0402"), "{stderr}");
-    assert!(stderr.contains("promote"), "{stderr}");
-    assert!(stderr.contains("0.0"), "{stderr}");
+    assert_eq!(out.trim(), "4.0");
 }
 
 // ---- AX-035: ThinLTO / full LTO link modes -------------------------------------

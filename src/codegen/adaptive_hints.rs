@@ -766,7 +766,7 @@ pub(super) fn loop_float_promote_vars(stmts: &[Stmt]) -> HashSet<String> {
             match &s.kind {
                 StmtKind::Let { name, ty, value } => {
                     if !in_loop
-                        && ty.as_ref().map_or(true, |t| *t == Type::Int)
+                        && ty.as_ref().is_none_or(|t| *t == Type::Int)
                         && matches!(value.kind, ExprKind::Int(_))
                     {
                         int_bound.insert(name.clone());
@@ -774,18 +774,20 @@ pub(super) fn loop_float_promote_vars(stmts: &[Stmt]) -> HashSet<String> {
                     let t = ty.clone().or_else(|| simple_ty(value)).unwrap_or(Type::Any);
                     env.insert(name.clone(), t);
                 }
-                StmtKind::Assign { target, op, value } => {
-                    if let AssignTarget::Var(name) = target {
-                        if in_loop && op.is_some() && rhs_is_float(value, env) {
-                            promoted.insert(name.clone());
-                        }
-                        if !in_loop && op.is_none() {
-                            if let Some(t) = simple_ty(value) {
-                                if t == Type::Int {
-                                    int_bound.insert(name.clone());
-                                }
-                                env.insert(name.clone(), t);
+                StmtKind::Assign {
+                    target: AssignTarget::Var(name),
+                    op,
+                    value,
+                } => {
+                    if in_loop && op.is_some() && rhs_is_float(value, env) {
+                        promoted.insert(name.clone());
+                    }
+                    if !in_loop && op.is_none() {
+                        if let Some(t) = simple_ty(value) {
+                            if t == Type::Int {
+                                int_bound.insert(name.clone());
                             }
+                            env.insert(name.clone(), t);
                         }
                     }
                 }

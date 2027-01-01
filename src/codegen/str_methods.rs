@@ -142,35 +142,37 @@ impl Codegen {
     ) -> Result<(Type, String)> {
         match method {
 
-            "strip" => {
+            "strip" | "lstrip" | "rstrip" => {
                 if args.len() > 1 {
                     return Err(Diagnostic::new(
-                        "`str.strip()` takes at most 1 `str` argument",
+                        format!("`str.{method}()` takes at most 1 `str` argument"),
                         span,
                     ));
                 }
-                let reg_arg = self.alloc_region_arg();
-                let res = self.next_tmp();
-                if let Some(chars_arg) = args.first() {
+                let mode = match method {
+                    "lstrip" => 1,
+                    "rstrip" => 2,
+                    _ => 0,
+                };
+                let chars_val = if let Some(chars_arg) = args.first() {
                     let (cty, cval) = self.eval_expr(chars_arg, out)?;
                     if cty != Type::Str {
                         return Err(Diagnostic::new(
-                            format!("`str.strip()` expects `str`, found `{}`", cty.name()),
+                            format!("`str.{method}()` expects `str`, found `{}`", cty.name()),
                             chars_arg.span,
                         ));
                     }
-                    self.used_str_strip_chars = true;
-                    let _ = writeln!(
-                        out,
-                        "  {res} = call fastcc %ArchxStr @archx_str_strip_chars(%ArchxStr {s_val}, %ArchxStr {cval}, ptr {reg_arg})"
-                    );
+                    cval
                 } else {
-                    self.used_str_strip = true;
-                    let _ = writeln!(
-                        out,
-                        "  {res} = call fastcc %ArchxStr @archx_str_strip(%ArchxStr {s_val}, ptr {reg_arg})"
-                    );
-                }
+                    "zeroinitializer".to_string()
+                };
+                self.used_str_strip_chars = true;
+                let reg_arg = self.alloc_region_arg();
+                let res = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "  {res} = call fastcc %ArchxStr @archx_str_strip_chars(%ArchxStr {s_val}, %ArchxStr {chars_val}, i64 {mode}, ptr {reg_arg})"
+                );
                 self.stmt_temps.push(TempDrop {
                     val: res.clone(),
                     ty: Type::Str,

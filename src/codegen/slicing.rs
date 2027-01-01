@@ -466,6 +466,7 @@ impl Codegen {
     /// Tuple slicing: bounds must be compile-time integer constants so the resulting tuple's
     /// static element types are known. CPython's negative-index and stepped-slice normalisation
     /// is applied to the constant bounds, then elements are extracted/repacked as an LLVM struct.
+    #[allow(clippy::too_many_arguments)]
     fn eval_tuple_slice(
         &mut self,
         items: &[Type],

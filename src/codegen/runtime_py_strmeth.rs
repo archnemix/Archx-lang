@@ -74,9 +74,11 @@ ret_empty:
         }
 
         if self.used_str_strip_chars {
-            // `str.strip(chars)`: remove any code point occurring in `chars` from both ends.
-            // UTF-8 is self-synchronising, so comparing the byte sequence of one whole code
-            // point at each boundary is equivalent to CPython's code-point membership test.
+            // `str.strip(chars)` / `lstrip(chars)` / `rstrip(chars)`: remove any code point
+            // occurring in `chars` from the selected end(s). UTF-8 is self-synchronising, so
+            // comparing the byte sequence of one whole code point at each boundary is equivalent
+            // to CPython's code-point membership test. With no `chars` argument (empty string),
+            // ASCII whitespace is trimmed, matching the existing `@archx_str_strip` semantics.
             out.push_str(
                 r#"
 define private fastcc i64 @archx_str_strip_chars_cplen(ptr %p) nounwind {
@@ -104,11 +106,21 @@ r4:
 define private fastcc i1 @archx_str_strip_chars_has(ptr %sp, i64 %si, i64 %slen, ptr %cp, i64 %clen) nounwind {
 entry:
   %sp_i = getelementptr inbounds i8, ptr %sp, i64 %si
+  %empty_chars = icmp eq i64 %clen, 0
+  br i1 %empty_chars, label %ws, label %cps
+ws:
+  %wc = load i8, ptr %sp_i, align 1
+  %ws1 = icmp eq i8 %wc, 32
+  %wcs = sub i8 %wc, 9
+  %ws2 = icmp ult i8 %wcs, 5
+  %wres = or i1 %ws1, %ws2
+  ret i1 %wres
+cps:
   %snb = call fastcc i64 @archx_str_strip_chars_cplen(ptr %sp_i)
   %avail = sub i64 %slen, %si
   br label %cloop
 cloop:
-  %j = phi i64 [ 0, %entry ], [ %j_next, %cnext ]
+  %j = phi i64 [ 0, %cps ], [ %j_next, %cnext ]
   %more = icmp ult i64 %j, %clen
   br i1 %more, label %ccheck, label %no
 ccheck:
@@ -144,7 +156,7 @@ no:
   ret i1 false
 }
 
-define private fastcc %ArchxStr @archx_str_strip_chars(%ArchxStr %s, %ArchxStr %chars, ptr %reg) {
+define private fastcc %ArchxStr @archx_str_strip_chars(%ArchxStr %s, %ArchxStr %chars, i64 %mode, ptr %reg) {
 entry:
   %stmp = alloca [16 x i8], align 8
   %ctmp = alloca [16 x i8], align 8
@@ -186,19 +198,27 @@ cmerged:
 trim_l:
   %lo = phi i64 [ 0, %cmerged ], [ %lo_next, %trim_l_ws ]
   %lmore = icmp ult i64 %lo, %slen
-  br i1 %lmore, label %lchk, label %ret_empty
+  br i1 %lmore, label %lcheck_mode, label %ret_empty
+lcheck_mode:
+  %do_l = icmp ne i64 %mode, 2
+  br i1 %do_l, label %lchk, label %lskip
 lchk:
   %lhas = call fastcc i1 @archx_str_strip_chars_has(ptr %sp, i64 %lo, i64 %slen, ptr %cp, i64 %clen)
-  br i1 %lhas, label %trim_l_ws, label %trim_r
+  br i1 %lhas, label %trim_l_ws, label %lskip
+lskip:
+  br label %trim_r
 trim_l_ws:
   %lptr = getelementptr inbounds i8, ptr %sp, i64 %lo
   %lnb = call fastcc i64 @archx_str_strip_chars_cplen(ptr %lptr)
   %lo_next = add i64 %lo, %lnb
   br label %trim_l
 trim_r:
-  %hi = phi i64 [ %slen, %lchk ], [ %rstart, %trim_r_ws ]
+  %hi = phi i64 [ %slen, %lskip ], [ %rstart, %trim_r_ws ]
   %rgt = icmp ugt i64 %hi, %lo
-  br i1 %rgt, label %rfind, label %ret_empty
+  br i1 %rgt, label %rcheck_mode, label %ret_empty
+rcheck_mode:
+  %do_r = icmp ne i64 %mode, 1
+  br i1 %do_r, label %rfind, label %rskip
 rfind:
   %hprev = sub i64 %hi, 1
   %rptr = getelementptr inbounds i8, ptr %sp, i64 %hprev
@@ -210,9 +230,11 @@ rfind:
   br i1 %rcont, label %trim_r_ws, label %rchk
 rchk:
   %rhas = call fastcc i1 @archx_str_strip_chars_has(ptr %sp, i64 %rstart, i64 %slen, ptr %cp, i64 %clen)
-  br i1 %rhas, label %trim_r_ws, label %build
+  br i1 %rhas, label %trim_r_ws, label %rskip
 trim_r_ws:
   br label %trim_r
+rskip:
+  br label %build
 build:
   %sp2 = getelementptr inbounds i8, ptr %sp, i64 %lo
   %nlen = sub i64 %hi, %lo
