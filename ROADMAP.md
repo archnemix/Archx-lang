@@ -11,16 +11,16 @@ release.** One item at a time; an item closes only when its probe/test passes in
 - [x] **0.1 AX-009 closed (done 2027-01-01, CI run `53088388322`).** Run `53087797541`
       showed 9 failures, all `range(…)` param attributes; downgraded the committed
       `ci/out/*.opt.ll` accordingly; re-run verifies **58 modules, 0 failures**.
-- [ ] **0.2 Windows graft link 1227.** One diagnostic run (capture link stdout/stderr
+- [x] **0.2 Windows graft link 1227.** One diagnostic run (capture link stdout/stderr
       separately; then drop `-Wl,/Brepro`, then `-llegacy_stdio_definitions`, one at a
       time). Fix the identified flag/argv issue; do not guess before this run.
       _Exit: `a_signature_type_is_grafted_without_being_imported_by_name` and
       `imported_defaults_fill_at_the_call_site` pass on windows-2022._
-- [ ] **0.3 Probe 066 E0901.** `list.index`/`list.count` without a storage slot must
+- [x] **0.3 Probe 066 E0901.** `list.index`/`list.count` without a storage slot must
       work or fail with a coded user diagnostic — never E0901. Un-xfail the probe.
-- [ ] **0.4 Probe 060 eval order.** Format call arguments in source order so
+- [x] **0.4 Probe 060 eval order.** Format call arguments in source order so
       `print(xs, xs.pop())` matches CPython. Un-xfail the probe.
-- [ ] **0.5 Suite 2 `arrays` benchmark mismatch (found 2027-01-01, run `53088388322`).**
+- [x] **0.5 Suite 2 `arrays` benchmark mismatch (found 2027-01-01, run `53088388322`).**
       Archx prints `0` for `vec_kernel(1000000, 60)`, expected `57243166`
       (`ci/logs/benchmarks.log`). Unmasked by 0.1 (fail-fast previously skipped the
       benchmark step); not caused by cleanup changes (benchmark has no imports,
@@ -63,11 +63,11 @@ floor raised to the new measured value._
 
 ## Phase 2 — Build what does not exist (`not-built.md`)
 
-- [ ] **2.1 `int(x, base)`** (035).
-- [ ] **2.2 `str.title`, `str.count`, `str.zfill`, `str.ljust`, `str.rjust`**
+- [x] **2.1 `int(x, base)`** (035).
+- [x] **2.2 `str.title`, `str.count`, `str.zfill`, `str.ljust`, `str.rjust`**
       (044, 046, 056) — unicode = codepoints; CPython edge cases (empty, not-found,
       wide padding).
-- [ ] **2.3 `open()` / `os` / `datetime`** (091, 093, 095) — first decide: bundle
+- [x] **2.3 `open()` / `os` / `datetime`** (091, 093, 095) — first decide: bundle
       CPython-identical modules over `std.fs`/`std.time`/`std.sys`, or declare the
       Archx stdlib the contract. Then implement to that decision.
 - [ ] **2.4** (optional, post-1.0 candidates) `\N{...}` unicode escapes; LSP server

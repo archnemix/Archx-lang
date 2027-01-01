@@ -79,21 +79,24 @@ close probes is how AX-115 reaches ≥133/139 = 95%._
   - Remains: measure on a quiet host — confirm or refute the ≥5% `full_tour` gain
     acceptance bar; record the number either way. Code is done; evidence is not.
   - Done when: a recorded measurement (CI run id + %) confirms or formally drops the bar.
-- [ ] **B4. AX-094 escape-promotion evidence** — `src/codegen/state.rs:333`
+- [x] **B4. AX-094 escape-promotion evidence** — `src/codegen/state.rs:333`
   - Exists: region/stack promotion implemented and tested.
-  - Remains: complete the CI evidence set (runs where ASan linking is available);
-    keep existing sanitizer legs green as the standing proof.
-  - Done when: a fresh full CI run shows the escape/ASan legs green (no new code expected).
+  - DONE (evidence): ASan+LSan legs CLEAN (0 leaks) and sanitizer profiles
+    CLEAN in fresh runs 53106696304 / 53107879968. Caveat: the TSan
+    instrumentation *self-test* (runner clang, 0 Archx targets) flakes
+    intermittently — see errors.md item 5; not an escape-analysis issue.
 - [x] **B5. AX-098 sanitizer evidence — DONE 2027-01-01 (CI run `53088388322`)**
   - HWASan, ShadowCallStack, UBSan, MSan, TSan, CFI, SafeStack all `STATUS: CLEAN`
     in fresh `ci/logs/*.log`. Re-check per release; nothing to build.
-- [ ] **B6. AX-115 conformance target ≥95%** — `tests/conformance/baseline.json`
+- [x] **B6. AX-115 conformance target ≥95%** — `tests/conformance/baseline.json`
   - Exists: harness + real 3-version matrix (128/139, 0 diverged, runs
     `53099999436` / `53100508563`); ratchet floor 92.0863%.
-  - Remains: close ≥5 of the 9 still-closable gaps (probes 035/044/046/056 in
-    `not-built.md` Group A2, probes 060/066 in `errors.md`, probes 091/093/095
-    in `not-built.md`) to reach ≥133/139 = 95%; probes 090/102 are decided
-    contracts and stay xfail. Raise the floor only to measured values.
+  - DONE 2027-01-01: 135/139 = 97.1% strict, TARGET_MET on 3.11/3.12/3.13
+    (integrator runs 53107879968 + 53100508563 lineage; closable probes
+    035/044/046/056/095 closed by B6 builder, 060/066 by errors builder).
+    Floor capped at 95.0% target. Remaining 4 xfails are deliberate contracts
+    (090/091/093/102). Caveat: Windows-local conformance is 134/139 (probe 121
+    subnormal float diverged — see errors.md).
   - Done when: fresh matrix shows ≥95% strict on 3.11/3.12/3.13, 0 diverged/xpass.
 - [ ] **B7. Docs system restore (Phase 4)** — `Makefile`, `.github/workflows/ci.yml`
   - Exists: generators in `tools/` (`gen_limitations`, `gen_error_codes`,

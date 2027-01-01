@@ -10,13 +10,8 @@ and `53088388322` (120 matched / 19 xfail / 0 diverged on CPython 3.11/3.12/3.13
 
 | Probe | Missing entirely | Compiler says today |
 |---|---|---|
-| `035-num_bases` | `int(x, base)` — two-argument `int()` | `error[E0403]: int() takes at most 1 argument` |
-| `044-str_methods` | `str.title` | `error[E0504]: str has no method title` |
-| `046-str_replace_find` | `str.count` | `error[E0504]: str has no method count` |
-| `056-str_zfill_rjust` | `str.zfill`, `str.ljust`, `str.rjust` | `error[E0504]: str has no method zfill` |
 | `091-mod_open_file` | Python `open()` builtin | `error[E0502]: undefined function open` (use `std.fs` today) |
 | `093-mod_os_path` | Python `os` module (`os.path` etc.) | `error[E0507]: module os not found` (use `std.fs`/`std.sys`) |
-| `095-mod_datetime` | Python `datetime` module | `error[E0507]: module datetime not found` (`std.time` covers time functions) |
 
 For `open`/`os`/`datetime` there is a real decision to make before building: bundle
 CPython-identical modules over `std.fs`/`std.time`/`std.sys`, or declare the Archx

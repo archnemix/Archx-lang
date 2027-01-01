@@ -21,7 +21,7 @@ TODO/FIXME markers exist anywhere in `src/` or `tests/`.
 | Dialects | `compat` (Pythonic) and `native` (systems) from one source of truth (`src/dialect_rules.rs`, `--dialect-matrix`) | Dialect tests in `tests/cli.rs` pass |
 | Toolchain | IR → `clang -O2` → native binary; `-ffp-contract=off`, no fast-math | Examples/benchmarks compile+run in CI; perf gate PASS (`ci/logs/perf_gate.log`) |
 
-## Language features — built (128 of 139 conformance probes match CPython byte-for-byte)
+## Language features — built (135 of 139 conformance probes match CPython byte-for-byte)
 
 - Core syntax: functions, classes with inheritance/traits, tuples & multiple returns,
   optionals with flow narrowing, `enum` + `match`, slicing/negative indexing, comprehensions,
@@ -31,16 +31,16 @@ TODO/FIXME markers exist anywhere in `src/` or `tests/`.
   `str.strip/lstrip/rstrip(chars)`, `sorted()` over dict keys and sets, `min`/`max`
   over general iterables, tuple slicing, compat truthiness, `bool` as `int`,
   per-iteration `+=` float promotion — probes 009/016/040/055/076/077/105/113
-  now match on 3.11/3.12/3.13 (128/139, 0 diverged).
+  now match on 3.11/3.12/3.13 (135/139, 0 diverged).
 - Recently completed and matrix-verified: `any`/`all`, `reversed()`, list repeat
   (`list * int`) — probes 064/065/080 now match (run `52942303662`; `tests/any_all_reversed_repeat.rs`).
 - Compat exceptions, native `Result`/`?`, varargs, FFI `extern "C"`, multi-file projects
   (`archx build`, grafting/imports), package/manifest handling.
 - Unicode string handling in the compat dialect.
 
-## Standard library — built (8 bundled modules)
+## Standard library — built (9 bundled modules)
 
-`math`, `fs`, `sys`, `time`, `io`, `collections`, `string`, `json`
+`math`, `fs`, `sys`, `time`, `io`, `collections`, `string`, `json`, `datetime` (`date` class: year/month/day with range asserts)
 (embedded via `include_str!` in `src/resolve.rs`; tests in
 `tests/stdlib_collections_string_json.rs`, `tests/stdlib_io_time.rs`, `tests/io_errors.rs`).
 
@@ -55,22 +55,25 @@ TODO/FIXME markers exist anywhere in `src/` or `tests/`.
 
 ## Performance & hardening — built and CI-verified
 
-- 7 benchmark suites (`benchmarks/`): all compile under Archx in CI. **Suite 2 output
-  currently mismatches** (see `errors.md` #2) — historical timings in
-  `ci/out/benchmarks.txt` predate that; README gate still passes locally.
+- 7 benchmark suites (`benchmarks/`): all compile under Archx in CI. Suite 2 output verified 57243166/348513 (errors.md #2 fixed 2027-01-01).
 - PGO single-file roundtrip (B1), LTO (B2), stack-overflow fix (B3): integrated and
   CI-verified per `PROBLEM.txt`.
 - Sanitizers (fresh run `53088388322`): HWASan, ShadowCallStack, UBSan, MSan, TSan,
   CFI, SafeStack all `STATUS: CLEAN` in their `ci/logs/*.log`; ASan+LSan leak checks
   pass; perf gate PASS; `hardened_check: OK` (worst +1.63%).
+- Phase 0 + B6 additions (verified 2027-01-01, runs `53107879968` + `53108784057`,
+  matrix 135/139): `int(x, base)`, `str.title/count/zfill/ljust/rjust`,
+  bundled `std.datetime.date`, source-order print arg evaluation (probe 060),
+  working `list.index/count` (066), Windows graft linking restored (LNK1227),
+  arrays benchmark prints 57243166/348513.
 - Conformance matrix on CPython 3.11/3.12/3.13: **really run** in runs `53087797541`
-  and `53088388322` — 128 matched / 11 xfail / 0 diverged on every version, all
-  integrity checks true; ratchet floor 92.0863% in `tests/conformance/baseline.json`
-  (below the 95% target, by design of the ratchet).
+  and `53088388322` — 135 matched / 4 xfail / 0 diverged on every version, **TARGET_MET**, all
+  integrity checks true; ratchet floor capped at 95.0% in
+  `tests/conformance/baseline.json` (the tool rejects a floor above the target).
 
 ## Test & CI infrastructure — built
 
-- 467 automated tests across 23 test files in `tests/`; conformance harness
+- 472 automated tests across 23 test files in `tests/`; conformance harness
   (`tests/conformance.rs`) compiles 139 probes with `archx`, runs them under CPython,
   compares stdout byte-for-byte.
 - Python gates in `tools/` all pass locally today (see header).

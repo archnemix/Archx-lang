@@ -16,6 +16,38 @@ between the pre-run tree and each save commit, and each save commit message name
 the exact pushed sha it records (`for bd8e76f`, `for 8d88a9e`). Step-level failed
 steps were read from the GitHub API (`gh run view --json jobs`)._
 
+## Status update 2027-01-01 — integrator verification (runs 53107879968, 53108784057)
+
+Both builders' branches were merged here (partial-B6 `1d7eca4` fast-forward,
+errors `b386fcb` cherry-picked bd56cfc..b386fcb) and re-run independently.
+**Items 1-4 below are FIXED and verified** on the combined tree:
+- #1 Windows LNK1227: both graft tests `... ok`, LNK1227 count 0 in fresh
+  windows-test.log (both runs). Root cause was per-module COMDAT weak defs of
+  the exception slots; fixed single-definition in runtime_exc.rs.
+- #2 Suite-2 arrays: prints 57243166/348513, benchmark step completed and
+  saved fresh benchmarks.txt (run 53107879968). Fixed spurious deep-clone in
+  analysis.rs loop-fill handling.
+- #3 Probe 066 E0901 and #4 probe 060 eval order: both probes match; matrix
+  is 135/139 TARGET_MET (see below).
+Combined conformance (Linux legs): **135 matched / 4 xfail / 0 diverged** on
+CPython 3.11/3.12/3.13, floor capped at 95.0%. Linux/macOS 472 tests green.
+One integration lint (clippy question_mark in toolchain.rs) was found by the
+first combined run and fixed (7d80f44); AX-004 clean on re-run.
+
+**New open issue (pre-existing, unmasked by #1):** Windows-only probe
+`121-num_semantics_edges` diverges — `print(5e-324)` prints `0.0` on Windows
+CRT (subnormal flush in sprintf/strtod); Linux/CPython print `5e-324`.
+Windows conformance: 134/139, 1 diverged → windows job red on that single
+test. Fix direction: subnormal fast-path in float repr
+(`src/codegen/runtime_py_conv.rs`). Tracked here until fixed; NOT caused by
+the Phase 0/1 changes (masked before because the Windows job died at link).
+
+**TSan self-test (item 5 below):** intermittent runner failure — PASS/CLEAN
+in run 53107879968, FAIL in 53108784057 (0 Archx targets run either way the
+self-test goes). Infra flake, still open as a runner issue.
+
+## Former open errors (now fixed — kept for the record)
+
 ## Open errors (fix first — ROADMAP Phase 0)
 
 ### 1. Windows: two graft tests die at LINK with exit 1227 — undiagnosed
