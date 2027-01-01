@@ -7,17 +7,31 @@ Thread model: posix
 InstalledDir: C:\Program Files\LLVM\bin
 --- warning gate ---
 [1m[92m   Compiling[0m archx v0.9.1 (D:\a\Subagents\Subagents)
-[1m[91merror[0m[1m[97m: unexpected closing delimiter: `}`[0m
-    [1m[96m--> [0msrc\codegen\runtime_unicode.rs:1251:1
+[1m[91merror[0m[1m[97m: non-item in item list[0m
+    [1m[96m--> [0msrc\codegen\runtime_unicode.rs:1098:9
      [1m[96m|[0m
 [1m[96m 552[0m [1m[96m|[0m impl Codegen {
-     [1m[96m|[0m              [1m[96m-[0m [1m[96mthis delimiter might not be properly closed...[0m
+     [1m[96m|[0m              [1m[96m-[0m [1m[96mitem list starts here[0m
 [1m[96m...[0m
-[1m[96m1186[0m [1m[96m|[0m     }
-     [1m[96m|[0m     [1m[96m-[0m [1m[96m...as it matches this but it has different indentation[0m
+[1m[96m1098[0m [1m[96m|[0m         if self.used_str_title {
+     [1m[96m|[0m         [1m[91m^^[0m [1m[91mnon-item starts here[0m
 [1m[96m...[0m
-[1m[96m1251[0m [1m[96m|[0m }
-     [1m[96m|[0m [1m[91m^[0m [1m[91munexpected closing delimiter[0m
+[1m[96m1250[0m [1m[96m|[0m }
+     [1m[96m|[0m [1m[96m-[0m [1m[96mitem list ends here[0m
 
-[1m[91merror[0m: could not compile `archx` (bin "archx") due to 1 previous error
+[1m[91merror[E0599][0m[1m[97m: no method named `emit_unicode_pad_runtime` found for reference `&state::Codegen` in the current scope[0m
+   [1m[96m--> [0msrc\codegen\runtime_unicode.rs:547:14
+    [1m[96m|[0m
+[1m[96m547[0m [1m[96m|[0m         self.emit_unicode_pad_runtime(out);
+    [1m[96m|[0m              [1m[91m^^^^^^^^^^^^^^^^^^^^^^^^[0m
+    [1m[96m|[0m
+[1m[96mhelp[0m: there is a method `emit_unicode_runtime` with a similar name
+    [1m[96m|[0m
+[1m[96m547[0m [91m- [0m        self.[91memit_unicode_pad_runtime[0m(out);
+[1m[96m547[0m [92m+ [0m        self.[92memit_unicode_runtime[0m(out);
+    [1m[96m|[0m
+
+[1m[97mFor more information about this error, try `rustc --explain E0599`.[0m
+[1m[91merror[0m: could not compile `archx` (bin "archx") due to 2 previous errors
 [1m[93mwarning[0m: build failed, waiting for other jobs to finish...
+[1m[91merror[0m: could not compile `archx` (bin "archx" test) due to 2 previous errors
