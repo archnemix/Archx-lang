@@ -8,7 +8,7 @@ target triple = "x86_64-pc-linux-gnu"
 @str.1 = private unnamed_addr constant [35 x i8] c"archx runtime panic: out of memory\00", align 1
 
 ; Function Attrs: nounwind
-define noundef i32 @main(i32 %argc, ptr readnone captures(none) %argv) local_unnamed_addr #0 {
+define noundef i32 @main(i32 %argc, ptr readnone %argv) local_unnamed_addr #0 {
 entry:
   %t3.i = tail call noalias align 16 dereferenceable_or_null(8000000) ptr @calloc(i64 1000000, i64 8)
   %t4.i = icmp eq ptr %t3.i, null
@@ -39,7 +39,7 @@ calloc.oom.11.i:                                  ; preds = %calloc.ok.6.i
 for.body.13.i:                                    ; preds = %calloc.ok.6.i, %for.body.13.i
   %for.i.27.018.i = phi i64 [ %t78.i, %for.body.13.i ], [ 0, %calloc.ok.6.i ]
   %t33.i = getelementptr inbounds nuw i64, ptr %t3.i, i64 %for.i.27.018.i
-  %0 = trunc nuw nsw i64 %for.i.27.018.i to i32
+  %0 = trunc i64 %for.i.27.018.i to i32
   %1 = mul nuw nsw i32 %0, 7
   %t46.lhs.trunc.i = add nuw nsw i32 %1, 3
   %t4610.i = urem i32 %t46.lhs.trunc.i, 1000
@@ -290,40 +290,40 @@ entry:
 }
 
 ; Function Attrs: nofree nounwind
-declare noundef i32 @printf(ptr noundef readonly captures(none), ...) local_unnamed_addr #2
+declare noundef i32 @printf(ptr noundef readonly, ...) local_unnamed_addr #2
 
-; Function Attrs: mustprogress nofree nounwind willreturn allockind("alloc,uninitialized") allocsize(0) memory(inaccessiblemem: readwrite)
+; Function Attrs: mustprogress nofree nounwind willreturn allocsize(0)
 declare noalias noundef ptr @malloc(i64 noundef) local_unnamed_addr #3
 
-; Function Attrs: mustprogress nofree nounwind willreturn allockind("alloc,zeroed") allocsize(0,1) memory(inaccessiblemem: readwrite)
+; Function Attrs: mustprogress nofree nounwind willreturn allocsize(0,1)
 declare noalias noundef ptr @calloc(i64 noundef, i64 noundef) local_unnamed_addr #4
 
-; Function Attrs: mustprogress nounwind willreturn allockind("free") memory(argmem: readwrite, inaccessiblemem: readwrite)
-declare void @free(ptr allocptr noundef captures(none)) local_unnamed_addr #5
+; Function Attrs: mustprogress nounwind willreturn
+declare void @free(ptr allocptr noundef) local_unnamed_addr #5
 
-; Function Attrs: mustprogress nocallback nofree nounwind willreturn memory(argmem: write)
-declare void @llvm.memset.p0.i64(ptr writeonly captures(none), i8, i64, i1 immarg) #6
+; Function Attrs: mustprogress nocallback nofree nounwind willreturn
+declare void @llvm.memset.p0.i64(ptr writeonly, i8, i64, i1 immarg) #6
 
-; Function Attrs: mustprogress nocallback nofree nosync nounwind speculatable willreturn memory(none)
+; Function Attrs: mustprogress nocallback nofree nosync nounwind speculatable willreturn
 declare { i64, i1 } @llvm.sadd.with.overflow.i64(i64, i64) #7
 
-; Function Attrs: mustprogress nocallback nofree nosync nounwind speculatable willreturn memory(none)
+; Function Attrs: mustprogress nocallback nofree nosync nounwind speculatable willreturn
 declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64) #7
 
 ; Function Attrs: cold nofree noreturn nounwind
 declare void @exit(i32) local_unnamed_addr #1
 
 ; Function Attrs: nofree nounwind
-declare noundef i32 @puts(ptr noundef readonly captures(none)) local_unnamed_addr #2
+declare noundef i32 @puts(ptr noundef readonly) local_unnamed_addr #2
 
 attributes #0 = { nounwind }
 attributes #1 = { cold nofree noreturn nounwind }
 attributes #2 = { nofree nounwind }
-attributes #3 = { mustprogress nofree nounwind willreturn allockind("alloc,uninitialized") allocsize(0) memory(inaccessiblemem: readwrite) "alloc-family"="malloc" }
-attributes #4 = { mustprogress nofree nounwind willreturn allockind("alloc,zeroed") allocsize(0,1) memory(inaccessiblemem: readwrite) "alloc-family"="malloc" }
-attributes #5 = { mustprogress nounwind willreturn allockind("free") memory(argmem: readwrite, inaccessiblemem: readwrite) "alloc-family"="malloc" }
-attributes #6 = { mustprogress nocallback nofree nounwind willreturn memory(argmem: write) }
-attributes #7 = { mustprogress nocallback nofree nosync nounwind speculatable willreturn memory(none) }
+attributes #3 = { mustprogress nofree nounwind willreturn allocsize(0) "alloc-family"="malloc" }
+attributes #4 = { mustprogress nofree nounwind willreturn allocsize(0,1) "alloc-family"="malloc" }
+attributes #5 = { mustprogress nounwind willreturn "alloc-family"="malloc" }
+attributes #6 = { mustprogress nocallback nofree nounwind willreturn }
+attributes #7 = { mustprogress nocallback nofree nosync nounwind speculatable willreturn }
 
 !llvm.module.flags = !{!0, !1, !2, !3}
 
