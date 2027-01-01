@@ -271,7 +271,7 @@ enum.end.23:
   %t79 = ptrtoint ptr @.str.0 to i64
   %t80 = insertvalue %ArchxStr poison, i64 7018332391114539038, 0
   %t81 = insertvalue %ArchxStr %t80, i64 %t79, 1
-  %t83 = call fastcc %ArchxStr @archx_str_strip(%ArchxStr %t81, ptr %frame.region.82)
+  %t83 = call fastcc %ArchxStr @archx_str_strip_chars(%ArchxStr %t81, %ArchxStr zeroinitializer, i64 0, ptr %frame.region.82)
   %t84 = call fastcc %ArchxVec @archx_str_split_ws(%ArchxStr %t83)
   ; archx.proof kind=disjoint value=%t84 site=region-promote line=32 detail=escape analysis proved binding `words` of type `list[str]` never escapes its frame; its initializer performed 1 implicit frame-region allocation(s) instead of heap malloc/free
   call fastcc void @archx_str_drop(%ArchxStr %t83)
@@ -1433,62 +1433,164 @@ entry:
 }
 
 
-define private fastcc %ArchxStr @archx_str_strip(%ArchxStr %s, ptr %reg) {
+define private fastcc i64 @archx_str_strip_chars_cplen(ptr %p) nounwind {
 entry:
-  %tmp = alloca [12 x i8], align 4
-  %w0 = extractvalue %ArchxStr %s, 0
-  %w1 = extractvalue %ArchxStr %s, 1
-  %len = and i64 %w0, 4294967295
-  %short = icmp ule i64 %len, 12
-  br i1 %short, label %mat_s, label %mat_l
-mat_s:
-  %p4 = lshr i64 %w0, 32
-  %p4_32 = trunc i64 %p4 to i32
-  store i32 %p4_32, ptr %tmp, align 4
-  %t4 = getelementptr inbounds i8, ptr %tmp, i64 4
-  store i64 %w1, ptr %t4, align 4
-  br label %trim_l_pre
-mat_l:
-  %raw = and i64 %w1, -4
-  %lp = inttoptr i64 %raw to ptr
-  br label %trim_l_pre
-trim_l_pre:
-  %data = phi ptr [ %tmp, %mat_s ], [ %lp, %mat_l ]
+  %b = load i8, ptr %p, align 1
+  %bu = zext i8 %b to i64
+  %is1 = icmp ult i64 %bu, 128
+  br i1 %is1, label %r1, label %c2
+c2:
+  %is2 = icmp ult i64 %bu, 224
+  br i1 %is2, label %r2, label %c3
+c3:
+  %is3 = icmp ult i64 %bu, 240
+  br i1 %is3, label %r3, label %r4
+r1:
+  ret i64 1
+r2:
+  ret i64 2
+r3:
+  ret i64 3
+r4:
+  ret i64 4
+}
+
+define private fastcc i1 @archx_str_strip_chars_has(ptr %sp, i64 %si, i64 %slen, ptr %cp, i64 %clen) nounwind {
+entry:
+  %sp_i = getelementptr inbounds i8, ptr %sp, i64 %si
+  %empty_chars = icmp eq i64 %clen, 0
+  br i1 %empty_chars, label %ws, label %cps
+ws:
+  %wc = load i8, ptr %sp_i, align 1
+  %ws1 = icmp eq i8 %wc, 32
+  %wcs = sub i8 %wc, 9
+  %ws2 = icmp ult i8 %wcs, 5
+  %wres = or i1 %ws1, %ws2
+  ret i1 %wres
+cps:
+  %snb = call fastcc i64 @archx_str_strip_chars_cplen(ptr %sp_i)
+  %avail = sub i64 %slen, %si
+  br label %cloop
+cloop:
+  %j = phi i64 [ 0, %cps ], [ %j_next, %cnext ]
+  %more = icmp ult i64 %j, %clen
+  br i1 %more, label %ccheck, label %no
+ccheck:
+  %cp_j = getelementptr inbounds i8, ptr %cp, i64 %j
+  %cnb = call fastcc i64 @archx_str_strip_chars_cplen(ptr %cp_j)
+  %fits = icmp ule i64 %cnb, %avail
+  br i1 %fits, label %lfits, label %cnext
+lfits:
+  %same = icmp eq i64 %snb, %cnb
+  br i1 %same, label %bcmp, label %cnext
+bcmp:
+  br label %bloop
+bloop:
+  %k = phi i64 [ 0, %bcmp ], [ %k_next, %bnext ]
+  %done = icmp uge i64 %k, %snb
+  br i1 %done, label %yes, label %bcheck
+bcheck:
+  %ap = getelementptr inbounds i8, ptr %sp_i, i64 %k
+  %bp = getelementptr inbounds i8, ptr %cp_j, i64 %k
+  %av = load i8, ptr %ap, align 1
+  %bv = load i8, ptr %bp, align 1
+  %eq = icmp eq i8 %av, %bv
+  br i1 %eq, label %bnext, label %cnext
+bnext:
+  %k_next = add i64 %k, 1
+  br label %bloop
+cnext:
+  %j_next = add i64 %j, %cnb
+  br label %cloop
+yes:
+  ret i1 true
+no:
+  ret i1 false
+}
+
+define private fastcc %ArchxStr @archx_str_strip_chars(%ArchxStr %s, %ArchxStr %chars, i64 %mode, ptr %reg) {
+entry:
+  %stmp = alloca [16 x i8], align 8
+  %ctmp = alloca [16 x i8], align 8
+  %sw0 = extractvalue %ArchxStr %s, 0
+  %sw1 = extractvalue %ArchxStr %s, 1
+  %slen = and i64 %sw0, 4294967295
+  %sshort = icmp ule i64 %slen, 12
+  br i1 %sshort, label %smat, label %slong
+smat:
+  store i64 %sw0, ptr %stmp, align 8
+  %st8 = getelementptr inbounds i8, ptr %stmp, i64 8
+  store i64 %sw1, ptr %st8, align 8
+  %sb0 = getelementptr inbounds i8, ptr %stmp, i64 4
+  br label %smerged
+slong:
+  %sraw = and i64 %sw1, -4
+  %sb1 = inttoptr i64 %sraw to ptr
+  br label %smerged
+smerged:
+  %sp = phi ptr [ %sb0, %smat ], [ %sb1, %slong ]
+  %cw0 = extractvalue %ArchxStr %chars, 0
+  %cw1 = extractvalue %ArchxStr %chars, 1
+  %clen = and i64 %cw0, 4294967295
+  %cshort = icmp ule i64 %clen, 12
+  br i1 %cshort, label %cmat, label %clong
+cmat:
+  store i64 %cw0, ptr %ctmp, align 8
+  %ct8 = getelementptr inbounds i8, ptr %ctmp, i64 8
+  store i64 %cw1, ptr %ct8, align 8
+  %cb0 = getelementptr inbounds i8, ptr %ctmp, i64 4
+  br label %cmerged
+clong:
+  %craw = and i64 %cw1, -4
+  %cb1 = inttoptr i64 %craw to ptr
+  br label %cmerged
+cmerged:
+  %cp = phi ptr [ %cb0, %cmat ], [ %cb1, %clong ]
   br label %trim_l
 trim_l:
-  %lo = phi i64 [ 0, %trim_l_pre ], [ %lo_next, %trim_l_ws ]
-  %lo_lt = icmp ult i64 %lo, %len
-  br i1 %lo_lt, label %trim_l_chk, label %ret_empty
-trim_l_chk:
-  %lp_c = getelementptr inbounds i8, ptr %data, i64 %lo
-  %lc = load i8, ptr %lp_c, align 1
-  %ls1 = icmp eq i8 %lc, 32
-  %lc_s = sub i8 %lc, 9
-  %ls2 = icmp ult i8 %lc_s, 5
-  %lws = or i1 %ls1, %ls2
-  br i1 %lws, label %trim_l_ws, label %trim_r
+  %lo = phi i64 [ 0, %cmerged ], [ %lo_next, %trim_l_ws ]
+  %lmore = icmp ult i64 %lo, %slen
+  br i1 %lmore, label %lcheck_mode, label %ret_empty
+lcheck_mode:
+  %do_l = icmp ne i64 %mode, 2
+  br i1 %do_l, label %lchk, label %lskip
+lchk:
+  %lhas = call fastcc i1 @archx_str_strip_chars_has(ptr %sp, i64 %lo, i64 %slen, ptr %cp, i64 %clen)
+  br i1 %lhas, label %trim_l_ws, label %lskip
+lskip:
+  br label %trim_r
 trim_l_ws:
-  %lo_next = add nuw nsw i64 %lo, 1 ; archx.proof kind=range value=%lo_next site=runtime detail=trim loop bounds keep 0 <= lo <= hi <= string length <= 2^32-1; +/-1 and hi-lo fit i64
+  %lptr = getelementptr inbounds i8, ptr %sp, i64 %lo
+  %lnb = call fastcc i64 @archx_str_strip_chars_cplen(ptr %lptr)
+  %lo_next = add i64 %lo, %lnb
   br label %trim_l
 trim_r:
-  %hi = phi i64 [ %len, %trim_l_chk ], [ %hi_prev, %trim_r_ws ]
-  %hi_gt = icmp ugt i64 %hi, %lo
-  br i1 %hi_gt, label %trim_r_chk, label %ret_empty
-trim_r_chk:
-  %hi_prev = sub nuw nsw i64 %hi, 1 ; archx.proof kind=range value=%hi_prev site=runtime detail=trim loop bounds keep 0 <= lo <= hi <= string length <= 2^32-1; +/-1 and hi-lo fit i64
-  %rp_c = getelementptr inbounds i8, ptr %data, i64 %hi_prev
-  %rc = load i8, ptr %rp_c, align 1
-  %rs1 = icmp eq i8 %rc, 32
-  %rc_s = sub i8 %rc, 9
-  %rs2 = icmp ult i8 %rc_s, 5
-  %rws = or i1 %rs1, %rs2
-  br i1 %rws, label %trim_r_ws, label %build
+  %hi = phi i64 [ %slen, %lskip ], [ %rstart, %trim_r_ws ]
+  %rgt = icmp ugt i64 %hi, %lo
+  br i1 %rgt, label %rcheck_mode, label %ret_empty
+rcheck_mode:
+  %do_r = icmp ne i64 %mode, 1
+  br i1 %do_r, label %rfind, label %rskip
+rfind:
+  %hprev = sub i64 %hi, 1
+  %rptr = getelementptr inbounds i8, ptr %sp, i64 %hprev
+  %rb = load i8, ptr %rptr, align 1
+  %rmask = and i8 %rb, -64
+  %rcont = icmp eq i8 %rmask, -128
+  %rnb = call fastcc i64 @archx_str_strip_chars_cplen(ptr %rptr)
+  %rstart = sub i64 %hi, %rnb
+  br i1 %rcont, label %trim_r_ws, label %rchk
+rchk:
+  %rhas = call fastcc i1 @archx_str_strip_chars_has(ptr %sp, i64 %rstart, i64 %slen, ptr %cp, i64 %clen)
+  br i1 %rhas, label %trim_r_ws, label %rskip
 trim_r_ws:
   br label %trim_r
+rskip:
+  br label %build
 build:
-  %sp = getelementptr inbounds i8, ptr %data, i64 %lo
-  %nlen = sub nuw nsw i64 %hi, %lo ; archx.proof kind=range value=%nlen site=runtime detail=trim loop bounds keep 0 <= lo <= hi <= string length <= 2^32-1; +/-1 and hi-lo fit i64
-  %res = call fastcc %ArchxStr @archx_str_from_slice(ptr nonnull %sp, i64 %nlen, ptr %reg)
+  %sp2 = getelementptr inbounds i8, ptr %sp, i64 %lo
+  %nlen = sub i64 %hi, %lo
+  %res = call fastcc %ArchxStr @archx_str_from_slice(ptr nonnull %sp2, i64 %nlen, ptr %reg)
   ret %ArchxStr %res
 ret_empty:
   ret %ArchxStr zeroinitializer
@@ -1675,7 +1777,7 @@ declare double @strtod(ptr nocapture readonly, ptr nocapture writeonly) nounwind
 !2 = !{i32 1, !"archx.wrapping", !"false"}
 !3 = !{i32 1, !"archx.safety_optouts", !"none"}
 
-!archx.proofs = !{!4, !5, !6, !7, !8, !9, !10, !11, !12, !13, !14, !15, !16, !17, !18, !19, !20, !21, !22, !23, !24, !25, !26, !27, !28, !29, !30, !31, !32, !33, !34, !35, !36, !37, !38, !39, !40, !41, !42, !43}
+!archx.proofs = !{!4, !5, !6, !7, !8, !9, !10, !11, !12, !13, !14, !15, !16, !17, !18, !19, !20, !21, !22, !23, !24, !25, !26, !27, !28, !29, !30, !31, !32, !33, !34, !35, !36, !37, !38, !39, !40}
 !4 = !{!"function", !"main", !"value", !"%t20", !"kind", !"range", !"site", !"arithmetic", !"line", !"25", !"detail", !"ArchxVec capacity is in [-MAX_ARRAY_LEN, MAX_ARRAY_LEN] (heap capacity or negative region marker); negation fits i64"}
 !5 = !{!"function", !"main", !"value", !"%t39", !"kind", !"aligned", !"site", !"allocation", !"line", !"25", !"detail", !"malloc allocations are 16-byte aligned at the Archx ABI boundary (declared align 16)"}
 !6 = !{!"function", !"main", !"value", !"%t39", !"kind", !"noalias", !"site", !"allocation", !"line", !"25", !"detail", !"the malloc declaration carries noalias: a fresh allocation does not alias any other live object"}
@@ -1708,11 +1810,8 @@ declare double @strtod(ptr nocapture readonly, ptr nocapture writeonly) nounwind
 !33 = !{!"function", !"archx_fmt_float_buf", !"value", !"%kv1", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"float-format scratch counters are bounded by the fixed 80-byte buffer and digit counts; increments fit i64"}
 !34 = !{!"function", !"archx_fmt_float_buf", !"value", !"%adn1", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"float-format scratch counters are bounded by the fixed 80-byte buffer and digit counts; increments fit i64"}
 !35 = !{!"function", !"archx_fmt_float_buf", !"value", !"%adn2", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"float-format scratch counters are bounded by the fixed 80-byte buffer and digit counts; increments fit i64"}
-!36 = !{!"function", !"archx_str_strip", !"value", !"%lo_next", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"trim loop bounds keep 0 <= lo <= hi <= string length <= 2^32-1; +/-1 and hi-lo fit i64"}
-!37 = !{!"function", !"archx_str_strip", !"value", !"%hi_prev", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"trim loop bounds keep 0 <= lo <= hi <= string length <= 2^32-1; +/-1 and hi-lo fit i64"}
-!38 = !{!"function", !"archx_str_strip", !"value", !"%nlen", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"trim loop bounds keep 0 <= lo <= hi <= string length <= 2^32-1; +/-1 and hi-lo fit i64"}
-!39 = !{!"function", !"archx_str_case", !"value", !"%inext", !"kind", !"loop-bound", !"site", !"runtime", !"line", !"", !"detail", !"case-conversion loop index i < string length <= 2^32-1; i + 1 fits i64"}
-!40 = !{!"function", !"archx_str_split_ws", !"value", !"%i_ws", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"split bounds keep 0 <= i <= j <= string length <= 2^32-1 and result count <= slen+1; increments fit i64"}
-!41 = !{!"function", !"archx_str_split_ws", !"value", !"%jnext", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"split bounds keep 0 <= i <= j <= string length <= 2^32-1 and result count <= slen+1; increments fit i64"}
-!42 = !{!"function", !"archx_str_split_ws", !"value", !"%tlen", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"split bounds keep 0 <= i <= j <= string length <= 2^32-1 and result count <= slen+1; increments fit i64"}
-!43 = !{!"function", !"archx_str_split_ws", !"value", !"%vlen_next", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"split bounds keep 0 <= i <= j <= string length <= 2^32-1 and result count <= slen+1; increments fit i64"}
+!36 = !{!"function", !"archx_str_case", !"value", !"%inext", !"kind", !"loop-bound", !"site", !"runtime", !"line", !"", !"detail", !"case-conversion loop index i < string length <= 2^32-1; i + 1 fits i64"}
+!37 = !{!"function", !"archx_str_split_ws", !"value", !"%i_ws", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"split bounds keep 0 <= i <= j <= string length <= 2^32-1 and result count <= slen+1; increments fit i64"}
+!38 = !{!"function", !"archx_str_split_ws", !"value", !"%jnext", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"split bounds keep 0 <= i <= j <= string length <= 2^32-1 and result count <= slen+1; increments fit i64"}
+!39 = !{!"function", !"archx_str_split_ws", !"value", !"%tlen", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"split bounds keep 0 <= i <= j <= string length <= 2^32-1 and result count <= slen+1; increments fit i64"}
+!40 = !{!"function", !"archx_str_split_ws", !"value", !"%vlen_next", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"split bounds keep 0 <= i <= j <= string length <= 2^32-1 and result count <= slen+1; increments fit i64"}

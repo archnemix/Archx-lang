@@ -20,6 +20,7 @@ entry:
   %sso.i1115 = alloca [16 x i8], align 8
   %sso.i1073 = alloca [16 x i8], align 8
   %sso.i1030 = alloca [16 x i8], align 8
+  %sso.i989 = alloca [16 x i8], align 8
   %sso.i959 = alloca [16 x i8], align 8
   %sso.i = alloca [16 x i8], align 8
   %tmp.i896 = alloca [12 x i8], align 4
@@ -34,6 +35,7 @@ entry:
   %tmp.i683 = alloca [12 x i8], align 4
   %sbuf.i = alloca [64 x i8], align 8
   %sso.i.i = alloca [16 x i8], align 8
+  %tmp.i673 = alloca [12 x i8], align 4
   %tmp.i = alloca [12 x i8], align 4
   %buf.i635 = alloca [64 x i8], align 8
   %buf.i = alloca [32 x i8], align 8
@@ -655,33 +657,146 @@ do_free.i67:                                      ; preds = %archx_str_drop.exit
 
 enum.step.22:                                     ; preds = %do_free.i67, %archx_str_drop.exit59, %archx_method_8_pythonic_5_Stats_3_add.exit
   %exitcond1296.not = icmp eq i64 %t63, 5
-  br i1 %exitcond1296.not, label %build_long.i995, label %archx_method_8_pythonic_5_Stats_3_add.exit
+  br i1 %exitcond1296.not, label %rfind.i, label %archx_method_8_pythonic_5_Stats_3_add.exit
 
-build_long.i995:                                  ; preds = %enum.step.22
+rfind.i:                                          ; preds = %enum.step.22, %trim_r_ws.i
+  %hi21.i = phi i64 [ %rstart.i, %trim_r_ws.i ], [ 30, %enum.step.22 ]
+  %gep.i = getelementptr i8, ptr getelementptr ([31 x i8], ptr @.str.0, i64 -1, i64 30), i64 %hi21.i
+  %rb.i = load i8, ptr %gep.i, align 1
+  %rmask.i = and i8 %rb.i, -64
+  %rcont.i = icmp eq i8 %rmask.i, -128
+  %is1.i2.i = icmp sgt i8 %rb.i, -1
+  br i1 %is1.i2.i, label %archx_str_strip_chars_cplen.exit9.i, label %c2.i3.i
+
+c2.i3.i:                                          ; preds = %rfind.i
+  %is2.i4.i = icmp ult i8 %rb.i, -32
+  br i1 %is2.i4.i, label %archx_str_strip_chars_cplen.exit9.i, label %c3.i5.i
+
+c3.i5.i:                                          ; preds = %c2.i3.i
+  %is3.i6.i = icmp ult i8 %rb.i, -16
+  %..i7.neg.i = select i1 %is3.i6.i, i64 -3, i64 -4
+  br label %archx_str_strip_chars_cplen.exit9.i
+
+archx_str_strip_chars_cplen.exit9.i:              ; preds = %c3.i5.i, %c2.i3.i, %rfind.i
+  %common.ret.op.i8.neg.i = phi i64 [ %..i7.neg.i, %c3.i5.i ], [ -1, %rfind.i ], [ -2, %c2.i3.i ]
+  %rstart.i = add i64 %common.ret.op.i8.neg.i, %hi21.i
+  br i1 %rcont.i, label %trim_r_ws.i, label %rchk.i
+
+rchk.i:                                           ; preds = %archx_str_strip_chars_cplen.exit9.i
+  %sp_i.i10.i = getelementptr inbounds i8, ptr @.str.0, i64 %rstart.i
+  %wc.i11.i = load i8, ptr %sp_i.i10.i, align 1
+  switch i8 %wc.i11.i, label %build.i671 [
+    i8 32, label %trim_r_ws.i
+    i8 13, label %trim_r_ws.i
+    i8 12, label %trim_r_ws.i
+    i8 11, label %trim_r_ws.i
+    i8 10, label %trim_r_ws.i
+    i8 9, label %trim_r_ws.i
+  ]
+
+trim_r_ws.i:                                      ; preds = %rchk.i, %rchk.i, %rchk.i, %rchk.i, %rchk.i, %rchk.i, %archx_str_strip_chars_cplen.exit9.i
+  %rgt.i = icmp ugt i64 %rstart.i, 2
+  br i1 %rgt.i, label %rfind.i, label %archx_str_strip_chars.exit
+
+build.i671:                                       ; preds = %rchk.i
+  %nlen.i = add i64 %hi21.i, -2
+  call void @llvm.lifetime.start.p0(i64 16, ptr nonnull %sso.i989)
+  %z.i990 = icmp slt i64 %nlen.i, 1
+  br i1 %z.i990, label %archx_str_from_slice.exit1029, label %chk_big.i991
+
+chk_big.i991:                                     ; preds = %build.i671
+  %big.i992 = icmp ugt i64 %nlen.i, 2147483647
+  br i1 %big.i992, label %oom.i1028, label %chk_sso.i993
+
+oom.i1028:                                        ; preds = %chk_big.i991
+  call fastcc void @archx_oom_fail()
+  unreachable
+
+chk_sso.i993:                                     ; preds = %chk_big.i991
+  %short.i994 = icmp ult i64 %nlen.i, 13
+  br i1 %short.i994, label %pack_sso.i1020, label %build_long.i995
+
+pack_sso.i1020:                                   ; preds = %chk_sso.i993
+  %len32.i1022 = trunc i64 %nlen.i to i32
+  call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(16) %sso.i989, i8 0, i64 16, i1 false)
+  store i32 %len32.i1022, ptr %sso.i989, align 8
+  %sso.i989.4.sroa_idx = getelementptr inbounds i8, ptr %sso.i989, i64 4
+  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 4 %sso.i989.4.sroa_idx, ptr nonnull align 2 getelementptr inbounds ([31 x i8], ptr @.str.0, i64 0, i64 2), i64 %nlen.i, i1 false)
+  %sso.i989.0.sso.i989.0.sso.i989.0.sso.0.sso.0.sso.0.sw0.i1024 = load i64, ptr %sso.i989, align 8
+  %sso.i989.8.sroa_idx = getelementptr inbounds i8, ptr %sso.i989, i64 8
+  %sso.i989.8.sso.i989.8.sso.i989.8.sso.8.sso.8.sso.8.sw1.i1025 = load i64, ptr %sso.i989.8.sroa_idx, align 8
+  %ss0.i1026 = insertvalue %ArchxStr poison, i64 %sso.i989.0.sso.i989.0.sso.i989.0.sso.0.sso.0.sso.0.sw0.i1024, 0
+  %ss1.i1027 = insertvalue %ArchxStr %ss0.i1026, i64 %sso.i989.8.sso.i989.8.sso.i989.8.sso.8.sso.8.sso.8.sw1.i1025, 1
+  br label %archx_str_from_slice.exit1029
+
+build_long.i995:                                  ; preds = %chk_sso.i993
+  %a1.i.i996 = add nuw nsw i64 %hi21.i, 13
+  %aligned.i.i997 = and i64 %a1.i.i996, 4294967280
   %cur.i.i999 = load ptr, ptr %frame.region.82, align 8
   %end.i.i1000 = load ptr, ptr %.fca.1.gep, align 8
   %cur_i.i.i1001 = ptrtoint ptr %cur.i.i999 to i64
   %end_i.i.i1002 = ptrtoint ptr %end.i.i1000 to i64
   %rem.i.i1003 = sub i64 %end_i.i.i1002, %cur_i.i.i1001
-  %fits.not.i.i1004 = icmp slt i64 %rem.i.i1003, 32
+  %fits.not.i.i1004 = icmp slt i64 %rem.i.i1003, %aligned.i.i997
   br i1 %fits.not.i.i1004, label %fallback.i.i1018, label %fast.i.i1005
 
 fast.i.i1005:                                     ; preds = %build_long.i995
-  %next.i.i1006 = getelementptr inbounds i8, ptr %cur.i.i999, i64 32
+  %next.i.i1006 = getelementptr inbounds i8, ptr %cur.i.i999, i64 %aligned.i.i997
   store ptr %next.i.i1006, ptr %frame.region.82, align 8
-  br label %chk_ws.lr.ph.lr.ph.i
+  br label %archx_region_alloc.exit.i1007
 
 fallback.i.i1018:                                 ; preds = %build_long.i995
-  %res.i.i1019 = call fastcc nonnull align 16 ptr @archx_region_alloc_fallback(ptr nonnull %frame.region.82, i64 32)
+  %res.i.i1019 = call fastcc nonnull align 16 ptr @archx_region_alloc_fallback(ptr nonnull %frame.region.82, i64 %aligned.i.i997)
   %.pre.i = ptrtoint ptr %res.i.i1019 to i64
-  br label %chk_ws.lr.ph.lr.ph.i
+  br label %archx_region_alloc.exit.i1007
 
-chk_ws.lr.ph.lr.ph.i:                             ; preds = %fallback.i.i1018, %fast.i.i1005
+archx_region_alloc.exit.i1007:                    ; preds = %fallback.i.i1018, %fast.i.i1005
   %rp_i.pre-phi.i = phi i64 [ %cur_i.i.i1001, %fast.i.i1005 ], [ %.pre.i, %fallback.i.i1018 ]
   %common.ret.op.i.i1008 = phi ptr [ %cur.i.i999, %fast.i.i1005 ], [ %res.i.i1019, %fallback.i.i1018 ]
-  call void @llvm.memcpy.p0.p0.i64(ptr noundef nonnull align 16 dereferenceable(26) %common.ret.op.i.i1008, ptr noundef nonnull align 2 dereferenceable(26) getelementptr inbounds ([31 x i8], ptr @.str.0, i64 0, i64 2), i64 26, i1 false)
-  %raw.i677 = and i64 %rp_i.pre-phi.i, -4
+  %rtagged.i1009 = or disjoint i64 %rp_i.pre-phi.i, 2
+  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 16 %common.ret.op.i.i1008, ptr nonnull align 2 getelementptr inbounds ([31 x i8], ptr @.str.0, i64 0, i64 2), i64 %nlen.i, i1 false)
+  %pref32.i1011 = load i32, ptr %common.ret.op.i.i1008, align 16
+  %pref64.i1012 = zext i32 %pref32.i1011 to i64
+  %pref_sh.i1013 = shl nuw i64 %pref64.i1012, 32
+  %w0_out.i1014 = or disjoint i64 %pref_sh.i1013, %nlen.i
+  %ls0.i1015 = insertvalue %ArchxStr poison, i64 %w0_out.i1014, 0
+  %ls1.i1016 = insertvalue %ArchxStr %ls0.i1015, i64 %rtagged.i1009, 1
+  br label %archx_str_from_slice.exit1029
+
+archx_str_from_slice.exit1029:                    ; preds = %build.i671, %pack_sso.i1020, %archx_region_alloc.exit.i1007
+  %common.ret.op.i1017 = phi %ArchxStr [ %ss1.i1027, %pack_sso.i1020 ], [ %ls1.i1016, %archx_region_alloc.exit.i1007 ], [ zeroinitializer, %build.i671 ]
+  call void @llvm.lifetime.end.p0(i64 16, ptr nonnull %sso.i989)
+  br label %archx_str_strip_chars.exit
+
+archx_str_strip_chars.exit:                       ; preds = %trim_r_ws.i, %archx_str_from_slice.exit1029
+  %common.ret.op.i670 = phi %ArchxStr [ %common.ret.op.i1017, %archx_str_from_slice.exit1029 ], [ zeroinitializer, %trim_r_ws.i ]
+  call void @llvm.lifetime.start.p0(i64 12, ptr nonnull %tmp.i673)
+  %w0.i674 = extractvalue %ArchxStr %common.ret.op.i670, 0
+  %w1.i675 = extractvalue %ArchxStr %common.ret.op.i670, 1
+  %slen.i = and i64 %w0.i674, 4294967295
+  %short.i676 = icmp ult i64 %slen.i, 13
+  br i1 %short.i676, label %scan_pre.i, label %scan_pre.thread.i
+
+scan_pre.thread.i:                                ; preds = %archx_str_strip_chars.exit
+  %raw.i677 = and i64 %w1.i675, -4
   %lp.i = inttoptr i64 %raw.i677 to ptr
+  br label %chk_ws.lr.ph.lr.ph.i
+
+scan_pre.i:                                       ; preds = %archx_str_strip_chars.exit
+  %p4.i680 = lshr i64 %w0.i674, 32
+  %p32.i = trunc i64 %p4.i680 to i32
+  store i32 %p32.i, ptr %tmp.i673, align 4
+  %t4.i681 = getelementptr inbounds i8, ptr %tmp.i673, i64 4
+  store i64 %w1.i675, ptr %t4.i681, align 4
+  %more1031.not.i = icmp eq i64 %slen.i, 0
+  br i1 %more1031.not.i, label %archx_str_drop.exit81.thread, label %chk_ws.lr.ph.lr.ph.i
+
+archx_str_drop.exit81.thread:                     ; preds = %scan_pre.i
+  call void @llvm.lifetime.end.p0(i64 12, ptr nonnull %tmp.i673)
+  br label %idx.oob.28
+
+chk_ws.lr.ph.lr.ph.i:                             ; preds = %scan_pre.i, %scan_pre.thread.i
+  %data54.i = phi ptr [ %lp.i, %scan_pre.thread.i ], [ %tmp.i673, %scan_pre.i ]
   %sso.i.i.4.sroa_idx = getelementptr inbounds i8, ptr %sso.i.i, i64 4
   %sso.i.i.8.sroa_idx = getelementptr inbounds i8, ptr %sso.i.i, i64 8
   br label %chk_ws.lr.ph.i
@@ -690,14 +805,14 @@ chk_ws.lr.ph.i:                                   ; preds = %store_elem.i, %chk_
   %vcap.ph35.i = phi i64 [ 0, %chk_ws.lr.ph.lr.ph.i ], [ %vcap_next.i, %store_elem.i ]
   %vlen.ph34.i = phi i64 [ 0, %chk_ws.lr.ph.lr.ph.i ], [ %vlen_next.i, %store_elem.i ]
   %vptr.ph33.i = phi ptr [ null, %chk_ws.lr.ph.lr.ph.i ], [ %vptr_next.i, %store_elem.i ]
-  %i.ph32.i = phi i64 [ 0, %chk_ws.lr.ph.lr.ph.i ], [ %j.lcssa.i.ph, %store_elem.i ]
+  %i.ph32.i = phi i64 [ 0, %chk_ws.lr.ph.lr.ph.i ], [ %j.lcssa.i, %store_elem.i ]
   br label %chk_ws.i
 
 chk_ws.i:                                         ; preds = %ws_adv.i, %chk_ws.lr.ph.i
   %i11.i = phi i64 [ %i.ph32.i, %chk_ws.lr.ph.i ], [ %i_ws.i, %ws_adv.i ]
-  %cp.i = getelementptr inbounds i8, ptr %lp.i, i64 %i11.i
+  %cp.i = getelementptr inbounds i8, ptr %data54.i, i64 %i11.i
   %c.i = load i8, ptr %cp.i, align 1
-  switch i8 %c.i, label %tok_chk.i.preheader [
+  switch i8 %c.i, label %tok_loop.preheader.i [
     i8 32, label %ws_adv.i
     i8 13, label %ws_adv.i
     i8 12, label %ws_adv.i
@@ -706,18 +821,19 @@ chk_ws.i:                                         ; preds = %ws_adv.i, %chk_ws.l
     i8 9, label %ws_adv.i
   ]
 
-tok_chk.i.preheader:                              ; preds = %chk_ws.i
-  %cp.i.le = getelementptr inbounds i8, ptr %lp.i, i64 %i11.i
-  br label %tok_chk.i
+tok_loop.preheader.i:                             ; preds = %chk_ws.i
+  %cp.i.le = getelementptr inbounds i8, ptr %data54.i, i64 %i11.i
+  %jmore17.i = icmp ult i64 %i11.i, %slen.i
+  br i1 %jmore17.i, label %tok_chk.i, label %emit_tok.i
 
 ws_adv.i:                                         ; preds = %chk_ws.i, %chk_ws.i, %chk_ws.i, %chk_ws.i, %chk_ws.i, %chk_ws.i
   %i_ws.i = add nuw nsw i64 %i11.i, 1
-  %more.i = icmp ult i64 %i11.i, 25
+  %more.i = icmp ult i64 %i_ws.i, %slen.i
   br i1 %more.i, label %chk_ws.i, label %archx_str_split_ws.exit
 
-tok_chk.i:                                        ; preds = %tok_chk.i.preheader, %tok_adv.i
-  %j18.i = phi i64 [ %jnext.i, %tok_adv.i ], [ %i11.i, %tok_chk.i.preheader ]
-  %jp.i = getelementptr inbounds i8, ptr %lp.i, i64 %j18.i
+tok_chk.i:                                        ; preds = %tok_loop.preheader.i, %tok_adv.i
+  %j18.i = phi i64 [ %jnext.i, %tok_adv.i ], [ %i11.i, %tok_loop.preheader.i ]
+  %jp.i = getelementptr inbounds i8, ptr %data54.i, i64 %j18.i
   %jc.i = load i8, ptr %jp.i, align 1
   switch i8 %jc.i, label %tok_adv.i [
     i8 32, label %emit_tok.i
@@ -730,21 +846,25 @@ tok_chk.i:                                        ; preds = %tok_chk.i.preheader
 
 tok_adv.i:                                        ; preds = %tok_chk.i
   %jnext.i = add nuw nsw i64 %j18.i, 1
-  %jmore.i = icmp ult i64 %j18.i, 25
+  %jmore.i = icmp ult i64 %jnext.i, %slen.i
   br i1 %jmore.i, label %tok_chk.i, label %emit_tok.i
 
-emit_tok.i:                                       ; preds = %tok_adv.i, %tok_chk.i, %tok_chk.i, %tok_chk.i, %tok_chk.i, %tok_chk.i, %tok_chk.i
-  %j.lcssa.i.ph = phi i64 [ %j18.i, %tok_chk.i ], [ %j18.i, %tok_chk.i ], [ %j18.i, %tok_chk.i ], [ %j18.i, %tok_chk.i ], [ %j18.i, %tok_chk.i ], [ %j18.i, %tok_chk.i ], [ 26, %tok_adv.i ]
-  %tlen.i = sub nuw nsw i64 %j.lcssa.i.ph, %i11.i
+emit_tok.i:                                       ; preds = %tok_adv.i, %tok_chk.i, %tok_chk.i, %tok_chk.i, %tok_chk.i, %tok_chk.i, %tok_chk.i, %tok_loop.preheader.i
+  %j.lcssa.i = phi i64 [ %i11.i, %tok_loop.preheader.i ], [ %slen.i, %tok_adv.i ], [ %j18.i, %tok_chk.i ], [ %j18.i, %tok_chk.i ], [ %j18.i, %tok_chk.i ], [ %j18.i, %tok_chk.i ], [ %j18.i, %tok_chk.i ], [ %j18.i, %tok_chk.i ]
+  %tlen.i = sub nuw nsw i64 %j.lcssa.i, %i11.i
   call void @llvm.lifetime.start.p0(i64 16, ptr nonnull %sso.i.i)
-  %z.i.i = icmp eq i64 %j.lcssa.i.ph, %i11.i
-  br i1 %z.i.i, label %archx_str_from_slice.exit.i, label %chk_sso.i.i
+  %z.i.i = icmp slt i64 %tlen.i, 1
+  br i1 %z.i.i, label %archx_str_from_slice.exit.i, label %chk_big.i.i
 
-oom.i.i:                                          ; preds = %build_long.i.i
+chk_big.i.i:                                      ; preds = %emit_tok.i
+  %big.i.i = icmp ugt i64 %tlen.i, 2147483647
+  br i1 %big.i.i, label %oom.i.i, label %chk_sso.i.i
+
+oom.i.i:                                          ; preds = %build_long.i.i, %chk_big.i.i
   call fastcc void @archx_oom_fail()
   unreachable
 
-chk_sso.i.i:                                      ; preds = %emit_tok.i
+chk_sso.i.i:                                      ; preds = %chk_big.i.i
   %short.i.i = icmp ult i64 %tlen.i, 13
   br i1 %short.i.i, label %pack_sso.i.i, label %build_long.i.i
 
@@ -814,29 +934,30 @@ store_elem.i:                                     ; preds = %grealloc.i, %gmallo
   %elem.elt2.i = extractvalue %ArchxStr %common.ret.op.i.i678, 1
   store i64 %elem.elt2.i, ptr %ep.repack1.i, align 8
   %vlen_next.i = add nuw nsw i64 %vlen.ph34.i, 1
-  %more10.i = icmp ult i64 %j.lcssa.i.ph, 26
+  %more10.i = icmp ult i64 %j.lcssa.i, %slen.i
   br i1 %more10.i, label %chk_ws.lr.ph.i, label %archx_str_split_ws.exit
 
 archx_str_split_ws.exit:                          ; preds = %store_elem.i, %ws_adv.i
   %vptr.ph.lcssa9.i = phi ptr [ %vptr.ph33.i, %ws_adv.i ], [ %vptr_next.i, %store_elem.i ]
   %vlen.ph.lcssa7.i = phi i64 [ %vlen.ph34.i, %ws_adv.i ], [ %vlen_next.i, %store_elem.i ]
   %vcap.ph.lcssa5.i = phi i64 [ %vcap.ph35.i, %ws_adv.i ], [ %vcap_next.i, %store_elem.i ]
-  %tag.i76 = and i64 %rp_i.pre-phi.i, 1
+  call void @llvm.lifetime.end.p0(i64 12, ptr nonnull %tmp.i673)
+  %tag.i76 = and i64 %w1.i675, 1
   %owned.not.i77 = icmp eq i64 %tag.i76, 0
-  br i1 %owned.not.i77, label %archx_str_drop.exit81, label %do_free.i78
+  %or.cond1194 = select i1 %short.i676, i1 true, i1 %owned.not.i77
+  br i1 %or.cond1194, label %archx_str_drop.exit81, label %do_free.i78
 
 do_free.i78:                                      ; preds = %archx_str_split_ws.exit
-  %rtagged.i1009 = and i64 %rp_i.pre-phi.i, -4
-  %raw.i79 = or disjoint i64 %rtagged.i1009, 2
+  %raw.i79 = and i64 %w1.i675, -2
   %ptr.i80 = inttoptr i64 %raw.i79 to ptr
-  call void @free(ptr nonnull %ptr.i80)
+  call void @free(ptr %ptr.i80)
   br label %archx_str_drop.exit81
 
 archx_str_drop.exit81:                            ; preds = %archx_str_split_ws.exit, %do_free.i78
   %t90 = icmp eq i64 %vlen.ph.lcssa7.i, 0
   br i1 %t90, label %idx.oob.28, label %idx.ok.27
 
-idx.oob.28:                                       ; preds = %archx_str_drop.exit81
+idx.oob.28:                                       ; preds = %archx_str_drop.exit81.thread, %archx_str_drop.exit81
   call fastcc void @archx_bounds_fail()
   unreachable
 
@@ -885,8 +1006,8 @@ iter.check:                                       ; preds = %use_heap.i, %alloc_
   br i1 %min.iters.check, label %loop.i.preheader, label %vector.main.loop.iter.check
 
 vector.main.loop.iter.check:                      ; preds = %iter.check
-  %min.iters.check1361 = icmp ult i64 %len.i684, 32
-  br i1 %min.iters.check1361, label %vec.epilog.ph, label %vector.ph
+  %min.iters.check1363 = icmp ult i64 %len.i684, 32
+  br i1 %min.iters.check1363, label %vec.epilog.ph, label %vector.ph
 
 vector.ph:                                        ; preds = %vector.main.loop.iter.check
   %n.mod.vf = and i64 %t93.unpack, 31
@@ -898,22 +1019,22 @@ vector.body:                                      ; preds = %vector.body, %vecto
   %2 = getelementptr inbounds i8, ptr %src3.i, i64 %index
   %3 = getelementptr inbounds i8, ptr %2, i64 16
   %wide.load = load <16 x i8>, ptr %2, align 1
-  %wide.load1362 = load <16 x i8>, ptr %3, align 1
+  %wide.load1364 = load <16 x i8>, ptr %3, align 1
   %4 = add <16 x i8> %wide.load, <i8 -97, i8 -97, i8 -97, i8 -97, i8 -97, i8 -97, i8 -97, i8 -97, i8 -97, i8 -97, i8 -97, i8 -97, i8 -97, i8 -97, i8 -97, i8 -97>
-  %5 = add <16 x i8> %wide.load1362, <i8 -97, i8 -97, i8 -97, i8 -97, i8 -97, i8 -97, i8 -97, i8 -97, i8 -97, i8 -97, i8 -97, i8 -97, i8 -97, i8 -97, i8 -97, i8 -97>
+  %5 = add <16 x i8> %wide.load1364, <i8 -97, i8 -97, i8 -97, i8 -97, i8 -97, i8 -97, i8 -97, i8 -97, i8 -97, i8 -97, i8 -97, i8 -97, i8 -97, i8 -97, i8 -97, i8 -97>
   %6 = icmp ult <16 x i8> %4, <i8 26, i8 26, i8 26, i8 26, i8 26, i8 26, i8 26, i8 26, i8 26, i8 26, i8 26, i8 26, i8 26, i8 26, i8 26, i8 26>
   %7 = icmp ult <16 x i8> %5, <i8 26, i8 26, i8 26, i8 26, i8 26, i8 26, i8 26, i8 26, i8 26, i8 26, i8 26, i8 26, i8 26, i8 26, i8 26, i8 26>
   %8 = add <16 x i8> %wide.load, <i8 -32, i8 -32, i8 -32, i8 -32, i8 -32, i8 -32, i8 -32, i8 -32, i8 -32, i8 -32, i8 -32, i8 -32, i8 -32, i8 -32, i8 -32, i8 -32>
-  %9 = add <16 x i8> %wide.load1362, <i8 -32, i8 -32, i8 -32, i8 -32, i8 -32, i8 -32, i8 -32, i8 -32, i8 -32, i8 -32, i8 -32, i8 -32, i8 -32, i8 -32, i8 -32, i8 -32>
+  %9 = add <16 x i8> %wide.load1364, <i8 -32, i8 -32, i8 -32, i8 -32, i8 -32, i8 -32, i8 -32, i8 -32, i8 -32, i8 -32, i8 -32, i8 -32, i8 -32, i8 -32, i8 -32, i8 -32>
   %10 = select <16 x i1> %6, <16 x i8> %8, <16 x i8> %wide.load
-  %11 = select <16 x i1> %7, <16 x i8> %9, <16 x i8> %wide.load1362
+  %11 = select <16 x i1> %7, <16 x i8> %9, <16 x i8> %wide.load1364
   %12 = getelementptr inbounds i8, ptr %dst.i688, i64 %index
   %13 = getelementptr inbounds i8, ptr %12, i64 16
   store <16 x i8> %10, ptr %12, align 1
   store <16 x i8> %11, ptr %13, align 1
   %index.next = add nuw i64 %index, 32
   %14 = icmp eq i64 %index.next, %n.vec
-  br i1 %14, label %middle.block, label %vector.body, !llvm.loop !44
+  br i1 %14, label %middle.block, label %vector.body, !llvm.loop !41
 
 middle.block:                                     ; preds = %vector.body
   %cmp.n = icmp eq i64 %n.mod.vf, 0
@@ -925,30 +1046,30 @@ vec.epilog.iter.check:                            ; preds = %middle.block
 
 vec.epilog.ph:                                    ; preds = %vector.main.loop.iter.check, %vec.epilog.iter.check
   %vec.epilog.resume.val = phi i64 [ %n.vec, %vec.epilog.iter.check ], [ 0, %vector.main.loop.iter.check ]
-  %n.mod.vf1363 = and i64 %t93.unpack, 7
-  %n.vec1364 = sub nsw i64 %len.i684, %n.mod.vf1363
+  %n.mod.vf1365 = and i64 %t93.unpack, 7
+  %n.vec1366 = sub nsw i64 %len.i684, %n.mod.vf1365
   br label %vec.epilog.vector.body
 
 vec.epilog.vector.body:                           ; preds = %vec.epilog.vector.body, %vec.epilog.ph
-  %index1366 = phi i64 [ %vec.epilog.resume.val, %vec.epilog.ph ], [ %index.next1368, %vec.epilog.vector.body ]
-  %15 = getelementptr inbounds i8, ptr %src3.i, i64 %index1366
-  %wide.load1367 = load <8 x i8>, ptr %15, align 1
-  %16 = add <8 x i8> %wide.load1367, <i8 -97, i8 -97, i8 -97, i8 -97, i8 -97, i8 -97, i8 -97, i8 -97>
+  %index1368 = phi i64 [ %vec.epilog.resume.val, %vec.epilog.ph ], [ %index.next1370, %vec.epilog.vector.body ]
+  %15 = getelementptr inbounds i8, ptr %src3.i, i64 %index1368
+  %wide.load1369 = load <8 x i8>, ptr %15, align 1
+  %16 = add <8 x i8> %wide.load1369, <i8 -97, i8 -97, i8 -97, i8 -97, i8 -97, i8 -97, i8 -97, i8 -97>
   %17 = icmp ult <8 x i8> %16, <i8 26, i8 26, i8 26, i8 26, i8 26, i8 26, i8 26, i8 26>
-  %18 = add <8 x i8> %wide.load1367, <i8 -32, i8 -32, i8 -32, i8 -32, i8 -32, i8 -32, i8 -32, i8 -32>
-  %19 = select <8 x i1> %17, <8 x i8> %18, <8 x i8> %wide.load1367
-  %20 = getelementptr inbounds i8, ptr %dst.i688, i64 %index1366
+  %18 = add <8 x i8> %wide.load1369, <i8 -32, i8 -32, i8 -32, i8 -32, i8 -32, i8 -32, i8 -32, i8 -32>
+  %19 = select <8 x i1> %17, <8 x i8> %18, <8 x i8> %wide.load1369
+  %20 = getelementptr inbounds i8, ptr %dst.i688, i64 %index1368
   store <8 x i8> %19, ptr %20, align 1
-  %index.next1368 = add nuw i64 %index1366, 8
-  %21 = icmp eq i64 %index.next1368, %n.vec1364
-  br i1 %21, label %vec.epilog.middle.block, label %vec.epilog.vector.body, !llvm.loop !47
+  %index.next1370 = add nuw i64 %index1368, 8
+  %21 = icmp eq i64 %index.next1370, %n.vec1366
+  br i1 %21, label %vec.epilog.middle.block, label %vec.epilog.vector.body, !llvm.loop !44
 
 vec.epilog.middle.block:                          ; preds = %vec.epilog.vector.body
-  %cmp.n1365 = icmp eq i64 %n.mod.vf1363, 0
-  br i1 %cmp.n1365, label %finish.i, label %loop.i.preheader
+  %cmp.n1367 = icmp eq i64 %n.mod.vf1365, 0
+  br i1 %cmp.n1367, label %finish.i, label %loop.i.preheader
 
 loop.i.preheader:                                 ; preds = %iter.check, %vec.epilog.iter.check, %vec.epilog.middle.block
-  %i.i.ph = phi i64 [ 0, %iter.check ], [ %n.vec, %vec.epilog.iter.check ], [ %n.vec1364, %vec.epilog.middle.block ]
+  %i.i.ph = phi i64 [ 0, %iter.check ], [ %n.vec, %vec.epilog.iter.check ], [ %n.vec1366, %vec.epilog.middle.block ]
   br label %loop.i
 
 loop.i:                                           ; preds = %loop.i.preheader, %loop.i
@@ -963,7 +1084,7 @@ loop.i:                                           ; preds = %loop.i.preheader, %
   store i8 %c1.i, ptr %dp.i, align 1
   %inext.i = add nuw nsw i64 %i.i, 1
   %exitcond.not.i690 = icmp eq i64 %inext.i, %len.i684
-  br i1 %exitcond.not.i690, label %finish.i, label %loop.i, !llvm.loop !48
+  br i1 %exitcond.not.i690, label %finish.i, label %loop.i, !llvm.loop !45
 
 finish.i:                                         ; preds = %loop.i, %vec.epilog.middle.block, %middle.block
   call void @llvm.lifetime.start.p0(i64 16, ptr nonnull %sso.i.i682)
@@ -2525,7 +2646,7 @@ vector.body:                                      ; preds = %vector.body, %vecto
   %10 = or <16 x i1> %vec.phi111, %8
   %index.next = add nuw i64 %index, 32
   %11 = icmp eq i64 %index.next, %n.vec
-  br i1 %11, label %middle.block, label %vector.body, !llvm.loop !49
+  br i1 %11, label %middle.block, label %vector.body, !llvm.loop !46
 
 middle.block:                                     ; preds = %vector.body
   %bin.rdx = or <16 x i1> %10, %9
@@ -2555,7 +2676,7 @@ vec.epilog.vector.body:                           ; preds = %vec.epilog.vector.b
   %17 = or <8 x i1> %vec.phi117, %16
   %index.next119 = add nuw i64 %index116, 8
   %18 = icmp eq i64 %index.next119, %n.vec114
-  br i1 %18, label %vec.epilog.middle.block, label %vec.epilog.vector.body, !llvm.loop !50
+  br i1 %18, label %vec.epilog.middle.block, label %vec.epilog.vector.body, !llvm.loop !47
 
 vec.epilog.middle.block:                          ; preds = %vec.epilog.vector.body
   %19 = bitcast <8 x i1> %17 to i8
@@ -2577,7 +2698,7 @@ scan_dot_body:                                    ; preds = %scan_dot_body.prehe
   %dnew = or i1 %dnew3032, %isdot
   %dv1 = add nuw nsw i64 %dv12833, 1
   %exitcond91.not = icmp eq i64 %dv1, %n
-  br i1 %exitcond91.not, label %dot_done, label %scan_dot_body, !llvm.loop !51
+  br i1 %exitcond91.not, label %dot_done, label %scan_dot_body, !llvm.loop !48
 
 dot_done:                                         ; preds = %scan_dot_body, %vec.epilog.middle.block, %middle.block
   %dnew.lcssa = phi i1 [ %13, %middle.block ], [ %20, %vec.epilog.middle.block ], [ %dnew, %scan_dot_body ]
@@ -2972,7 +3093,7 @@ attributes #11 = { nocallback nofree nosync nounwind speculatable willreturn mem
 attributes #12 = { nocallback nofree nosync nounwind willreturn memory(argmem: readwrite) }
 
 !llvm.module.flags = !{!0, !1, !2, !3}
-!archx.proofs = !{!4, !5, !6, !7, !8, !9, !10, !11, !12, !13, !14, !15, !16, !17, !18, !19, !20, !21, !22, !23, !24, !25, !26, !27, !28, !29, !30, !31, !32, !33, !34, !35, !36, !37, !38, !39, !40, !41, !42, !43}
+!archx.proofs = !{!4, !5, !6, !7, !8, !9, !10, !11, !12, !13, !14, !15, !16, !17, !18, !19, !20, !21, !22, !23, !24, !25, !26, !27, !28, !29, !30, !31, !32, !33, !34, !35, !36, !37, !38, !39, !40}
 
 !0 = !{i32 1, !"archx.dialect", !"native"}
 !1 = !{i32 1, !"archx.directive_version", !"1"}
@@ -3010,19 +3131,16 @@ attributes #12 = { nocallback nofree nosync nounwind willreturn memory(argmem: r
 !33 = !{!"function", !"archx_fmt_float_buf", !"value", !"%kv1", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"float-format scratch counters are bounded by the fixed 80-byte buffer and digit counts; increments fit i64"}
 !34 = !{!"function", !"archx_fmt_float_buf", !"value", !"%adn1", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"float-format scratch counters are bounded by the fixed 80-byte buffer and digit counts; increments fit i64"}
 !35 = !{!"function", !"archx_fmt_float_buf", !"value", !"%adn2", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"float-format scratch counters are bounded by the fixed 80-byte buffer and digit counts; increments fit i64"}
-!36 = !{!"function", !"archx_str_strip", !"value", !"%lo_next", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"trim loop bounds keep 0 <= lo <= hi <= string length <= 2^32-1; +/-1 and hi-lo fit i64"}
-!37 = !{!"function", !"archx_str_strip", !"value", !"%hi_prev", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"trim loop bounds keep 0 <= lo <= hi <= string length <= 2^32-1; +/-1 and hi-lo fit i64"}
-!38 = !{!"function", !"archx_str_strip", !"value", !"%nlen", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"trim loop bounds keep 0 <= lo <= hi <= string length <= 2^32-1; +/-1 and hi-lo fit i64"}
-!39 = !{!"function", !"archx_str_case", !"value", !"%inext", !"kind", !"loop-bound", !"site", !"runtime", !"line", !"", !"detail", !"case-conversion loop index i < string length <= 2^32-1; i + 1 fits i64"}
-!40 = !{!"function", !"archx_str_split_ws", !"value", !"%i_ws", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"split bounds keep 0 <= i <= j <= string length <= 2^32-1 and result count <= slen+1; increments fit i64"}
-!41 = !{!"function", !"archx_str_split_ws", !"value", !"%jnext", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"split bounds keep 0 <= i <= j <= string length <= 2^32-1 and result count <= slen+1; increments fit i64"}
-!42 = !{!"function", !"archx_str_split_ws", !"value", !"%tlen", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"split bounds keep 0 <= i <= j <= string length <= 2^32-1 and result count <= slen+1; increments fit i64"}
-!43 = !{!"function", !"archx_str_split_ws", !"value", !"%vlen_next", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"split bounds keep 0 <= i <= j <= string length <= 2^32-1 and result count <= slen+1; increments fit i64"}
-!44 = distinct !{!44, !45, !46}
-!45 = !{!"llvm.loop.isvectorized", i32 1}
-!46 = !{!"llvm.loop.unroll.runtime.disable"}
-!47 = distinct !{!47, !45, !46}
-!48 = distinct !{!48, !46, !45}
-!49 = distinct !{!49, !45, !46}
-!50 = distinct !{!50, !45, !46}
-!51 = distinct !{!51, !46, !45}
+!36 = !{!"function", !"archx_str_case", !"value", !"%inext", !"kind", !"loop-bound", !"site", !"runtime", !"line", !"", !"detail", !"case-conversion loop index i < string length <= 2^32-1; i + 1 fits i64"}
+!37 = !{!"function", !"archx_str_split_ws", !"value", !"%i_ws", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"split bounds keep 0 <= i <= j <= string length <= 2^32-1 and result count <= slen+1; increments fit i64"}
+!38 = !{!"function", !"archx_str_split_ws", !"value", !"%jnext", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"split bounds keep 0 <= i <= j <= string length <= 2^32-1 and result count <= slen+1; increments fit i64"}
+!39 = !{!"function", !"archx_str_split_ws", !"value", !"%tlen", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"split bounds keep 0 <= i <= j <= string length <= 2^32-1 and result count <= slen+1; increments fit i64"}
+!40 = !{!"function", !"archx_str_split_ws", !"value", !"%vlen_next", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"split bounds keep 0 <= i <= j <= string length <= 2^32-1 and result count <= slen+1; increments fit i64"}
+!41 = distinct !{!41, !42, !43}
+!42 = !{!"llvm.loop.isvectorized", i32 1}
+!43 = !{!"llvm.loop.unroll.runtime.disable"}
+!44 = distinct !{!44, !42, !43}
+!45 = distinct !{!45, !43, !42}
+!46 = distinct !{!46, !42, !43}
+!47 = distinct !{!47, !42, !43}
+!48 = distinct !{!48, !43, !42}
