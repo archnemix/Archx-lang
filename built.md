@@ -1,11 +1,11 @@
 # Built — completely built, no known error
 
-_Last updated: 2027-01-01. Method: searched `src/`, `tests/`, probes and the committed CI
-logs in `ci/logs/` + `ci/test-history/`, and ran every gate that runs in this sandbox
-(`check_test_count`, `check_binaries`, `sync_readme_benchmarks --check`,
-`test_conformance_matrix` — all pass). This sandbox has no `rustc`/`clang`, so Rust-level
-evidence is the last full CI runs recorded below; the run for the current head
-(`53086750380`) was still in progress at the time of writing._
+_Last updated: 2027-01-01 from ACTUAL CI runs. Method: triggered run `53087797541`
+via `ci/trigger`, read its freshly committed logs (save commit `91a7885`, md5s
+changed), fixed what they proved, then re-ran run `53088388322` (save commit
+`ef3df8a`) and read those logs the same way. Details in `errors.md`. Local sandbox
+gates (`check_test_count`, `check_binaries`, `sync_readme_benchmarks --check`,
+`test_conformance_matrix`) also pass._
 
 An item is on this list only if it is implemented **and** covered by passing tests.
 467 tests total: 157 unit + 304 CLI + 2 conformance + 4 diagnostics
@@ -16,8 +16,8 @@ TODO/FIXME markers exist anywhere in `src/` or `tests/`.
 
 | Area | What is built | Evidence |
 |---|---|---|
-| Front end | Lexer, parser, checker/type inference, resolver (`src/lexer.rs`, `ast.rs`, `check.rs`, `resolve.rs`) | 157 unit tests pass (Linux run `53018766338`, committed `ci/logs/test.log`) |
-| Code generation | 78 modules in `src/codegen/` emit LLVM IR; checked i64 arithmetic, bounds checks, escape analysis + region/stack promotion, deterministic RAII, no GC, no external Rust crates | Full Linux suite passes; macOS leg passes (`53020211869`) |
+| Front end | Lexer, parser, checker/type inference, resolver (`src/lexer.rs`, `ast.rs`, `check.rs`, `resolve.rs`) | 157 unit tests pass (fresh run `53088388322`, `ci/logs/test.log`) |
+| Code generation | 78 modules in `src/codegen/` emit LLVM IR; checked i64 arithmetic, bounds checks, escape analysis + region/stack promotion, deterministic RAII, no GC, no external Rust crates | Fresh run `53088388322`: Linux 24 suites/467 tests pass, macOS leg passes — with the Suite-2 benchmark exception in `errors.md` |
 | Dialects | `compat` (Pythonic) and `native` (systems) from one source of truth (`src/dialect_rules.rs`, `--dialect-matrix`) | Dialect tests in `tests/cli.rs` pass |
 | Toolchain | IR → `clang -O2` → native binary; `-ffp-contract=off`, no fast-math | Examples/benchmarks compile+run in CI; perf gate PASS (`ci/logs/perf_gate.log`) |
 
@@ -50,16 +50,18 @@ TODO/FIXME markers exist anywhere in `src/` or `tests/`.
 
 ## Performance & hardening — built and CI-verified
 
-- 7 benchmark suites (`benchmarks/`): Archx matches `-O2` C on suites 3–7, 4.4×–65.9×
-  faster than Python 3 on suites 2–7 (`ci/out/benchmarks.txt`; README gate passes).
+- 7 benchmark suites (`benchmarks/`): all compile under Archx in CI. **Suite 2 output
+  currently mismatches** (see `errors.md` #2) — historical timings in
+  `ci/out/benchmarks.txt` predate that; README gate still passes locally.
 - PGO single-file roundtrip (B1), LTO (B2), stack-overflow fix (B3): integrated and
   CI-verified per `PROBLEM.txt`.
-- Sanitizers: HWASan 11/11 clean, ShadowCallStack 11/11 clean, UBSan clean
-  (`ci/logs/hwasan.log`, `shadow_call_stack.log`, `ubsan.log` — all `STATUS: CLEAN`);
-  ASan+LSan leak checks pass in CI. AX-097 hardened perf gate PASSED (`53021753322`).
-- Conformance matrix on CPython 3.11/3.12/3.13: jobs succeeded in run `53086750380`
-  (in progress at time of writing); ratchet floor 86.3309% in
-  `tests/conformance/baseline.json`.
+- Sanitizers (fresh run `53088388322`): HWASan, ShadowCallStack, UBSan, MSan, TSan,
+  CFI, SafeStack all `STATUS: CLEAN` in their `ci/logs/*.log`; ASan+LSan leak checks
+  pass; perf gate PASS; `hardened_check: OK` (worst +1.63%).
+- Conformance matrix on CPython 3.11/3.12/3.13: **really run** in runs `53087797541`
+  and `53088388322` — 120 matched / 19 xfail / 0 diverged on every version, all
+  integrity checks true; ratchet floor 86.3309% in `tests/conformance/baseline.json`
+  (below the 95% target, by design of the ratchet).
 
 ## Test & CI infrastructure — built
 
@@ -67,8 +69,8 @@ TODO/FIXME markers exist anywhere in `src/` or `tests/`.
   (`tests/conformance.rs`) compiles 139 probes with `archx`, runs them under CPython,
   compares stdout byte-for-byte.
 - Python gates in `tools/` all pass locally today (see header).
-- `ci/verify_ir.sh` reparses/verifies emitted and committed IR (failure counter fixed
-  2027-01-01; see `errors.md` #2 for the pending verification run).
+- `ci/verify_ir.sh` reparses/verifies emitted and committed IR: **0 failures,
+  58 modules** in fresh run `53088388322` (AX-009 closed; see `errors.md`).
 
 _Nothing on this list needs work. Items that are started-but-incomplete are in
 `partial.md`; absent features in `not-built.md`; known failures in `errors.md`._

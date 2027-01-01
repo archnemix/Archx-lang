@@ -2,8 +2,9 @@
 
 _Last updated: 2027-01-01. Evidence: conformance probe xfails + the exact diagnostics
 the compiler emits today (each missing feature currently fails with a coded error,
-reproduced in the probe markers). "Build next" priority for 1.0.0 is sequenced in
-`ROADMAP.md`._
+reproduced in the probe markers), re-confirmed by fresh matrix runs `53087797541`
+and `53088388322` (120 matched / 19 xfail / 0 diverged on CPython 3.11/3.12/3.13).
+"Build next" priority for 1.0.0 is sequenced in `ROADMAP.md`._
 
 ## Language/stdlib features with no implementation
 

@@ -1,67 +1,113 @@
-# Errors — known failures, wrong behaviour, and unverified items
+# Errors — from actual CI test runs, not guesses
 
-_Last updated: 2027-01-01. Ordered by fix priority (ROADMAP Phase 0). Evidence is the
-committed CI logs (`ci/logs/`, `ci/test-history/v0.9.1/`), `PROBLEM.txt`, and probe
-markers. Local Python gates all pass today; this sandbox has no `rustc`/`clang`/Windows
-runner, so items 1–2 cannot be reproduced or fixed here — their next steps are single
-CI runs, stated below instead of guessed._
+_Rewritten 2027-01-01 from fresh GitHub Actions evidence. Two real runs were executed
+for this file (triggered via a fresh timestamp in `ci/trigger`, per branch rules):_
 
-## 1. Windows: two graft tests die at LINK with exit 1227 (undiagnosed)
+- **Run `53087797541`** (push `bd8e76f`, trigger-only): save commit `91a7885`.
+  Result: Linux tests green; AX-009 verify **9 failures**; Windows **2 failed**;
+  macOS **1 failed**.
+- **Run `53088388322`** (push `8d88a9e` = fixes below): save commit `ef3df8a`.
+  Result: Linux tests green; AX-009 verify **0 failures**; macOS **green**;
+  Windows **2 failed**; benchmark step **failed (newly unmasked)**.
 
-- Failing tests: `a_signature_type_is_grafted_without_being_imported_by_name`,
-  `imported_defaults_fill_at_the_call_site`
-  (`ci/test-history/v0.9.1/windows-test.log` lines 214, 294; 160 sibling tests pass).
-- Symptom: `clang: error: linker command failed with exit code 1227`, and the linker
-  itself prints nothing. Both object files exist before the link.
-- Cause: **unknown — not determined in this pass.** Per `PROBLEM.txt` Problem 2, the
-  next step is one diagnostic run: re-run the exact link argv capturing stdout/stderr
-  separately (plus object sizes), then drop `-Wl,/Brepro`, then
-  `-llegacy_stdio_definitions`, one flag at a time, to find which flag the runner's
-  linker rejects.
-- Corroboration: the Windows leg of current run `53086750380` also concluded
-  `failure` while macOS/Linux-side legs succeeded (run still in progress at writing).
+_Freshness check: `ci/logs/test.log`, `verify_ir.log`, `conformance.log`,
+`benchmarks.log` and all three `ci/test-history/v0.9.1/*-test.log` md5s changed
+between the pre-run tree and each save commit, and each save commit message names
+the exact pushed sha it records (`for bd8e76f`, `for 8d88a9e`). Step-level failed
+steps were read from the GitHub API (`gh run view --json jobs`)._
 
-## 2. AX-009: committed `.opt.ll` IR used clang-19+ syntax, CI pins clang 18
+## Open errors (fix first — ROADMAP Phase 0)
 
-- Evidence (pre-fix committed log `ci/logs/verify_ir.log`): 14 committed
-  `ci/out/*.opt.ll` files failed to parse under clang 18 (`inbounds nuw`,
-  `zext/uitofp nneg`, `icmp samesign`; originally also `captures(...)`/`trunc nuw` —
-  see `PROBLEM.txt` Problem 1). The log's own summary also wrongly said "1 failures"
-  (counter bug in `ci/verify_ir.sh`, now fixed to count properly).
-- Status: **fix applied** (commit `65cea1e` — committed artifacts downgraded to the
-  plain forms clang 18 parses; semantics unchanged) but **not yet verified**:
-  verification is the AX-009 step of run `53086750380`, still in progress at writing
-  (its Linux `build-and-test` job had not concluded; conformance/cross-targets/macOS/
-  sanitizers-arm64 legs already succeeded). If it still fails, the exact offending
-  lines will be in the newly committed `ci/logs/verify_ir.log` — remove that one
-  construct the same way; do not redesign anything around it.
+### 1. Windows: two graft tests die at LINK with exit 1227 — undiagnosed
 
-## 3. `list.index` / `list.count` internal error E0901 (probe 066)
+- Fresh in both runs (`ci/test-history/v0.9.1/windows-test.log`):
+  `a_signature_type_is_grafted_without_being_imported_by_name` FAILED and
+  `imported_defaults_fill_at_the_call_site` FAILED; the cli suite otherwise passes
+  (160 passed, 2 failed). Same two tests as before the cleanup — not a regression
+  from it; the code path is untouched by the cleanup commits.
+- Symptom: `clang: error: linker command failed with exit code 1227`, linker prints
+  nothing, both object files exist. Link argv includes `-Wl,/Brepro` and
+  `-llegacy_stdio_definitions`.
+- Cause: **unknown — I cannot determine it from this sandbox** (no Windows runner).
+  Next step is one diagnostic run (per `PROBLEM.txt`): re-run the exact link capturing
+  stdout/stderr separately plus object sizes, then drop `-Wl,/Brepro`, then
+  `-llegacy_stdio_definitions`, one flag at a time. Do not guess-fix before that run.
 
-- `error[E0901]: internal error: scan slot missing` when the list has no storage slot.
-  An internal error is never an acceptable user-facing result: either make it work
-  (give the scan a slot) or reject with a coded user diagnostic (E04xx/E05xx).
-- Probe: `tests/conformance/066-list_index_count.py` [E0901].
+### 2. Benchmark Suite 2 (`arrays`): Archx prints `0`, everyone else `57243166`
 
-## 4. Call-argument evaluation order diverges (probe 060, C0001)
+- Fresh in run `53088388322`, step "Benchmark against Python 3, C, and Rust"
+  (`ci/logs/benchmarks.log`): suites 1–7 all compile, Suite 1 outputs match, then
+  Suite 2 mismatches on the **first** line only (`vec_kernel(1000000, 60)` → `0`
+  vs `57243166`); the second line (`sieve_count(5000000)` → `348513`) matches.
+- Why it surfaced now: the AX-009 verify step runs before the benchmark step and
+  fail-fast skipped it while verify was red. It is **not** caused by the cleanup
+  branch changes: `benchmarks/arrays.archx.lang` has no imports (so the
+  `resolve.rs` materialisation fix cannot affect it), `src/codegen/` is untouched
+  on this branch, and the committed-IR downgrades only touch recorded artifacts.
+- Cause: **not diagnosed in this pass** (no `archx`/`clang` in the sandbox to
+  reproduce). Next diagnostic step: compile `arrays.archx.lang` at `-O0`/`-O1` vs
+  `-O2` in a CI job and compare; inspect the emitted IR for `vec_step`'s
+  `0..len(dst)` loop. A loop that writes nothing (dst stays `[0; n]`) produces
+  exactly this `0`.
 
-- `print(xs, xs.pop())` prints the post-pop list first; CPython prints the pre-pop
-  list. Wrong stdout, no crash. Arguments must be formatted in source order
-  (evaluate/format earlier args before later side effects run).
-- Probe: `tests/conformance/060-list_append_pop.py` [C0001].
+### 3. `list.index` / `list.count` internal error E0901 (probe 066)
 
-## 5. Stale records (not code errors — do not chase)
+- `error[E0901]: internal error: scan slot missing` when the list has no storage
+  slot. Internal errors are never an acceptable user result: make it work or reject
+  with a coded user diagnostic. Probe: `tests/conformance/066-list_index_count.py`.
+  (Conformance gate passes because the gap is documented — behaviour is still wrong.)
 
-- Committed `ci/logs/verify_ir.log` and `ci/test-history/` describe pre-fix runs;
-  they are overwritten by `save-ci-records` after each CI run. Cite run IDs, not
-  file age.
-- MSan/TSan/CFI/SafeStack logs say `UNAVAILABLE` on the Windows host — host-gated,
-  not failures (see `partial.md`).
+### 4. Call-argument evaluation order diverges (probe 060, C0001)
 
-## Explicitly checked and NOT errors
+- `print(xs, xs.pop())` prints the post-pop list first; CPython prints pre-pop.
+  Wrong stdout, no crash. Probe: `tests/conformance/060-list_append_pop.py`.
 
-- No `todo!`/`unimplemented!`/`#[ignore]`/TODO-FIXME in `src/` or `tests/`.
-- Local gates pass today: `check_test_count` (467), `check_binaries` (496 files,
-  no binaries), `sync_readme_benchmarks --check`, `test_conformance_matrix` (16 tests).
-- The removed doc-drift gates (`gen_* --check` in `Makefile`/`ci.yml`) fail by
-  design while `docs/` is deleted — intentional, restored in ROADMAP Phase 4.
+## Fixed and verified by run `53088388322`
+
+### AX-009 verify — CLOSED
+
+- Run `53087797541`: 9 committed `ci/out/*.opt.ll` files rejected by pinned clang 18,
+  every error on the `range(i64 …)` parameter attribute (139 occurrences; the
+  earlier `inbounds nuw`/`nneg`/`samesign` constructs from the pre-cleanup log were
+  already gone). Freshly emitted IR verified clean even then.
+- Fix (commit `8d88a9e`): removed the `range(…)` attributes from the committed
+  artifacts (optimizer hints only; CI regenerates them each run).
+- Run `53088388322`: `verified 58 modules … 0 failures`. The `ci/verify_ir.sh`
+  counter fix is also proven: it reported the true count (9, then 0), not "1".
+
+### macOS E0100 flake — FIXED (root cause found in code)
+
+- Run `53087797541` macOS leg failed only
+  `bare_stdlib_aliases_resolve_collections_string_and_json`, panicking with
+  `E0100: this module does not declare its dialect` at an empty line 1
+  (`ci/test-history/v0.9.1/macos-test.log`). The same code had passed macOS in run
+  `53086750380` — intermittent.
+- Cause: `bundled_stdlib_file` (`src/resolve.rs`) materialises the embedded stdlib
+  into a shared temp cache with a non-atomic truncate-and-write. Parallel `archx`
+  processes from other tests can read the file mid-write and get an empty first
+  line. Fix: write to a per-process temp file + atomic rename (`8d88a9e`).
+- Run `53088388322`: macOS leg **success** (all suites). One green run plus a
+  mechanism that explains the intermittency; keep an eye on it, don't re-open
+  without a failing log.
+
+## Checked fresh in run `53088388322` and green
+
+- Linux `cargo test`: 24 suites, **467 passed, 0 failed** (`ci/logs/test.log`).
+- macOS `cargo test`: all suites pass (job success).
+- Conformance matrix (real run, 3.11/3.12/3.13): **120 matched / 19 xfail /
+  0 diverged / 0 xpass / 0 invalid / 0 skipped** on every version; all integrity
+  checks true; `target_met=false` only because 86.33% < 95%
+  (`ci/out/conformance-matrix/report.json`, freshly regenerated).
+- cross-targets, sanitizers-arm64: success. HWASan, ShadowCallStack, UBSan, and
+  (newly collected on Linux) MSan/TSan/CFI/SafeStack: `STATUS: CLEAN`.
+  Perf gate PASS; `hardened_check: OK` (worst +1.63%); leakcheck clean.
+- Failed steps in the run, exactly: Windows test step, benchmark step. Nothing else.
+
+## Not errors (do not chase)
+
+- `gen_* --check` doc gates in `Makefile`/`ci.yml` are removed while `docs/` is
+  deleted — by design, restored in ROADMAP Phase 4.
+- `ci/logs/zz-*.log` and `fmt-check.log` reappear every run: `ci.yml` writes them.
+  Deleting the committed copies (previous cleanup) was cosmetic only.
+- Committed logs always describe the *previous* run until `save-ci-records` lands;
+  trust the save commit message (it names the pushed sha) and md5 changes.

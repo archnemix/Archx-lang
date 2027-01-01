@@ -29,8 +29,8 @@ version exists but a case/form is missing; **not built at all** = no version exi
 | AX-027 compat bigint | `%ArchxBig` type exists; growth stops at the i64 boundary for `+ - * // %`, unary `-`, `abs` | Grow everywhere CPython does, or spec the boundary as contract; bigint bitwise ops, `abs(i64::MIN)` | `src/codegen/runtime_hash_any.rs:923` (AX-027) |
 | AX-090 PGO | Generate/use roundtrip built and CI-verified (B1) | Acceptance measurement: ≥5% `full_tour` gain not yet confirmed on a quiet host | `src/main.rs:1173`, `PROBLEM.txt` |
 | AX-094 escape promotion | Region/stack promotion implemented and tested | Full CI-evidence completion (local ASan link unavailable on some hosts) | `src/codegen/state.rs:333` |
-| AX-098 sanitizers | HWASan/ShadowCallStack/UBSan clean 11/11 | MSan/TSan/CFI/SafeStack are host-gated (`UNAVAILABLE` on Windows logs) — Linux CI evidence still to be collected/confirmed | `ci/logs/msan.log`, `tsan.log`, `cfi.log`, `safe_stack.log`; `src/sanitizer.rs:170` |
-| AX-115 conformance | Harness, 3-version matrix, ratchet floor 86.3309% | 95% target: needs ≥133/139 matched, i.e. close at least 13 of the 19 gaps | `tests/conformance/baseline.json` |
+| AX-098 sanitizers | All profiles now run: HWASan/ShadowCallStack/UBSan/MSan/TSan/CFI/SafeStack `STATUS: CLEAN` in fresh run `53088388322` | Keep green; evidence collected 2027-01-01 — this item is effectively done, re-check per release | `ci/logs/msan.log`, `tsan.log`, `cfi.log`, `safe_stack.log`; `src/sanitizer.rs:170` |
+| AX-115 conformance | Harness + real 3-version matrix runs (`53087797541`, `53088388322`): 120/139, 0 diverged everywhere | 95% target: needs ≥133/139 matched, i.e. close at least 13 of the 19 gaps | `tests/conformance/baseline.json`, `ci/out/conformance-matrix/report.json` |
 | Docs system | Generators in `tools/` kept | `docs/` deleted 2027-01-01 by choice; regenerate from tools and restore doc-drift gates when docs return | `Makefile` check + `ci.yml` notes |
 
 ## Not partial-by-accident

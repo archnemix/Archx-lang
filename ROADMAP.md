@@ -8,10 +8,9 @@ release.** One item at a time; an item closes only when its probe/test passes in
 
 ## Phase 0 — Fix errors (`errors.md`)
 
-- [ ] **0.1 Confirm AX-009 closed.** Read the AX-009 step + `ci/logs/verify_ir.log`
-      from run `53086750380` (or the next run): must end `0 failures`. If clang 18
-      rejects another construct, remove exactly that construct from the committed
-      `ci/out/*.opt.ll` and re-run. _Exit: verify step green._
+- [x] **0.1 AX-009 closed (done 2027-01-01, CI run `53088388322`).** Run `53087797541`
+      showed 9 failures, all `range(…)` param attributes; downgraded the committed
+      `ci/out/*.opt.ll` accordingly; re-run verifies **58 modules, 0 failures**.
 - [ ] **0.2 Windows graft link 1227.** One diagnostic run (capture link stdout/stderr
       separately; then drop `-Wl,/Brepro`, then `-llegacy_stdio_definitions`, one at a
       time). Fix the identified flag/argv issue; do not guess before this run.
@@ -21,6 +20,16 @@ release.** One item at a time; an item closes only when its probe/test passes in
       work or fail with a coded user diagnostic — never E0901. Un-xfail the probe.
 - [ ] **0.4 Probe 060 eval order.** Format call arguments in source order so
       `print(xs, xs.pop())` matches CPython. Un-xfail the probe.
+- [ ] **0.5 Suite 2 `arrays` benchmark mismatch (found 2027-01-01, run `53088388322`).**
+      Archx prints `0` for `vec_kernel(1000000, 60)`, expected `57243166`
+      (`ci/logs/benchmarks.log`). Unmasked by 0.1 (fail-fast previously skipped the
+      benchmark step); not caused by cleanup changes (benchmark has no imports,
+      codegen untouched). First diagnostic: `-O0` vs `-O2` compile of
+      `benchmarks/arrays.archx.lang` in CI + inspect `vec_step` IR.
+      _Exit: benchmark step green, all 7 suites match._
+- [x] **macOS E0100 flake fixed (2027-01-01, run `53088388322`).** Shared stdlib
+      cache was written non-atomically (`src/resolve.rs`); now temp-file + rename.
+      macOS leg green in the verification run.
 
 ## Phase 1 — Complete the partials (`partial.md`, cheapest honest wins first)
 
@@ -41,8 +50,9 @@ release.** One item at a time; an item closes only when its probe/test passes in
       deferral (blocker + interim contract) in code/tests.
 - [ ] **1.10 AX-090 PGO measurement** — confirm or refute ≥5% `full_tour` gain on a
       quiet host; record the number either way.
-- [ ] **1.11 AX-094/AX-098 evidence** — collect the Linux sanitizer legs
-      (MSan/TSan/CFI/SafeStack) in CI; close on logs, not assumptions.
+- [x] **1.11 AX-098 evidence collected (2027-01-01, run `53088388322`)** —
+      MSan/TSan/CFI/SafeStack legs ran on Linux: all `STATUS: CLEAN`. AX-094 escape
+      evidence remains tied to keeping those legs green.
 
 _Exit: every probe above either passes or carries a recorded decision; conformance
 floor raised to the new measured value._
