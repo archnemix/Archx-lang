@@ -1,15 +1,15 @@
 LTO A/B (AX-035) — archx 0.9.1
 host: Linux 7.0.0-1018-aws x86_64
-date: 2027-01-01T05:32:28Z
+date: 2027-01-01T05:39:48Z
 runs per data point: 5 (median wall-clock ms, smaller is better)
 
 benchmark           lto=off   lto=thin   lto=full  thin vs off
 primes                  111        111        111        1.00x
-arrays                   70         65         64        1.08x
-composite                24         25         24        0.96x
-nbody_float              38         38         36        1.00x
-dict_bench               36         36         35        1.00x
-dict_dynamic             53         53         53        1.00x
+arrays                   69         64         64        1.08x
+composite                24         24         24        1.00x
+nbody_float              37         37         36        1.00x
+dict_bench               35         36         36        0.97x
+dict_dynamic             53         52         53        1.02x
 pipelines                 7          7          7        1.00x
 crossmod                 66         34         36        1.94x
 

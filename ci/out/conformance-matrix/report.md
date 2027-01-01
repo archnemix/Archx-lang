@@ -2,17 +2,17 @@
 
 Target: **>= 95.0%** strict pass rate per Python version (matched / all probes; documented xfail gaps count as not passing).
 
-Status: **FAILED**
+Status: **BELOW_TARGET**
 
-**Gate failed.** See the issues below; no failure is silently tolerated.
+**Target not met.** The honest strict pass rate is below 95.0% on at least one required CPython version. The documented ratchet floor in `tests/conformance/baseline.json` is 92.0863%; CI fails on any regression or integrity violation and fails the target once that floor reaches the acceptance threshold. xfail gaps are never counted as passes.
 
 ## Per-version results
 
 | Python | Interpreter | Probes | Matched | Xfail | Diverged | Xpass | Invalid | Skipped | Strict pass | Reproducible |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 3.11 | CPython 3.11.18 | 139 | 127 | 11 | 1 | 0 | 0 | 0 | 91.4% | 99.2% |
-| 3.12 | CPython 3.12.16 | 139 | 127 | 11 | 1 | 0 | 0 | 0 | 91.4% | 99.2% |
-| 3.13 | CPython 3.13.18 | 139 | 127 | 11 | 1 | 0 | 0 | 0 | 91.4% | 99.2% |
+| 3.11 | CPython 3.11.18 | 139 | 128 | 11 | 0 | 0 | 0 | 0 | 92.1% | 100.0% |
+| 3.12 | CPython 3.12.16 | 139 | 128 | 11 | 0 | 0 | 0 | 0 | 92.1% | 100.0% |
+| 3.13 | CPython 3.13.18 | 139 | 128 | 11 | 0 | 0 | 0 | 0 | 92.1% | 100.0% |
 
 Documented ratchet floor: **92.0863%** per version.
 
@@ -25,9 +25,9 @@ Documented ratchet floor: **92.0863%** per version.
 | CPython reference stdout identical across versions | PASS |
 | Archx stdout identical across versions/toolchain legs | PASS |
 | probe status and failure code identical across versions | PASS |
-| no diverged/xpass/invalid/skipped probes | FAIL |
+| no diverged/xpass/invalid/skipped probes | PASS |
 | strict pass rate >= 95.0% on every version | FAIL |
-| no regression below documented ratchet floor | FAIL |
+| no regression below documented ratchet floor | PASS |
 
 ## Documented failures by code
 
@@ -64,10 +64,3 @@ Documented ratchet floor: **92.0863%** per version.
 | 3.11 | 3.11.18 | 0.9.1 | Ubuntu clang version 18.1.3 (1ubuntu1) (`clang-18`) |
 | 3.12 | 3.12.16 | 0.9.1 | Ubuntu clang version 18.1.3 (1ubuntu1) (`clang-18`) |
 | 3.13 | 3.13.18 | 0.9.1 | Ubuntu clang version 18.1.3 (1ubuntu1) (`clang-18`) |
-
-## Issues (fail closed)
-
-- CPython 3.11: 1 diverged probe(s): 055-str_strip_chars[E0504]
-- CPython 3.12: 1 diverged probe(s): 055-str_strip_chars[E0504]
-- CPython 3.13: 1 diverged probe(s): 055-str_strip_chars[E0504]
-- strict pass rate regressed below documented baseline floor 92.0863%: 3.11=91.37%, 3.12=91.37%, 3.13=91.37%
