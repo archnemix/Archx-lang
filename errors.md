@@ -22,8 +22,9 @@ committed `ci/logs/*`, `ci/test-history/v0.9.1/*-test.log`,
 - Windows graft tests: **both ok**, LNK1227 count **0** (runs `53107879968`,
   `53108784057`).
 - Windows-local conformance: **134/139, 1 diverged** — probe 121 only (open E1).
-- TSan self-test: **FAIL in latest run `53108784057`, PASS in `53107879968`**
-  on the same code tree (open E2, runner/infrastructure).
+- TSan self-test: PASS/CLEAN in run `53112842987` (full `build-and-test`
+  success), FAIL in `53108784057` — intermittent (open E2,
+  runner/infrastructure).
 
 ## Open now
 
@@ -78,8 +79,8 @@ committed `ci/logs/*`, `ci/test-history/v0.9.1/*-test.log`,
 
 - **AX-097 hardened variance:** `composite +5.19%` FAIL once vs `OK`/lower on
   identical code — runner variance while functional equality holds.
-- **Doc-drift gates absent:** by design while `docs/` is deleted; restored by
-  `partial.md` B7 / `ROADMAP.md` Phase 4.
+- **Doc-drift gates restored** by `partial.md` B7 (run `53112842987`, all
+  gate steps green); they were absent by design while `docs/` was deleted.
 - **Stale-log trap:** committed logs describe the previous run until
   `save-ci-records` lands. Always check the save-commit sha + md5 changes +
   that the job step actually ran before trusting a log.

@@ -50,8 +50,9 @@ TODO/FIXME markers exist anywhere in `src/` or `tests/`.
   coded and explainable; `tests/error_codes.rs`), `archx explain-perf`, `archx test`,
   `archx clean`, `--emit-ir`, `--run`, `--dialect-matrix`, `--grammar`.
 - Doc generators in `tools/` (`gen_limitations`, `gen_dialect_matrix`, `gen_error_codes`,
-  `grammar_gen`, `gen_tracker`) — kept so docs can be regenerated; their outputs were
-  deleted with `docs/` on purpose (2027-01-01 cleanup).
+  `grammar_gen`, `gen_tracker`): `docs/` regenerated/restored and the drift
+  `--check` gates restored in `make check` + CI (B7, integrator-verified run
+  `53112842987`).
 
 ## Performance & hardening — built and CI-verified
 

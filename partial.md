@@ -7,8 +7,8 @@ evidence (run id + date): probe passes in the 3-version conformance matrix with
 Rule: **partial** = working version exists, a case/form is missing (this file);
 **not built at all** = no version exists (`not-built.md`); **broken** = `errors.md`
 (a builder AI is working those now — probes 060/066 live there, not here).
-Today: **A1-A10 and B1-B6 are ticked/integrated; only B7 (docs restore,
-Phase 4) remains unticked.** Phase 1 was verified in runs `53099999436` +
+Today: **A1-A10 and B1-B7 are all ticked/integrated — the partial queue
+is complete.** (B7 docs restore verified by integrator run `53112842987`.) Phase 1 was verified in runs `53099999436` +
 `53100508563` (128/139); the B6 round then closed 035/044/046/056/095 and —
 with the errors builder's 060/066 — reached **135/139 = 97.1223% strict**
 (integrator runs `53107879968` + `53108784057`, `TARGET_MET`, floor capped
@@ -102,12 +102,18 @@ decisions, not full redesigns; Windows-local conformance is 134/139 until
     (090/091/093/102). Caveat: Windows-local conformance is 134/139 (probe 121
     subnormal float diverged — see errors.md).
   - Done when: fresh matrix shows ≥95% strict on 3.11/3.12/3.13, 0 diverged/xpass.
-- [ ] **B7. Docs system restore (Phase 4)** — `Makefile`, `.github/workflows/ci.yml`
+- [x] **B7. Docs system restore (Phase 4)** — `Makefile`, `.github/workflows/ci.yml`
   - Exists: generators in `tools/` (`gen_limitations`, `gen_error_codes`,
     `gen_dialect_matrix`, `grammar_gen`, `gen_tracker`).
-  - Remains: regenerate `docs/` from the tools and restore the doc-drift gates.
-    Deliberately last — docs follow the finished language, not the other way round.
-  - Done when: `make check` runs the generator `--check` gates green again.
+  - DONE 2027-01-01 (builder `9eb6b57`, integrator-verified run
+    `53112842987`): `docs/` regenerated/restored (`LIMITATIONS.md` +
+    `V1_Tracker.md` regenerated; `ERROR_CODES.md`/`DIALECTS.md`/`GRAMMAR.md`
+    restored and gate-verified; backlog inputs restored) and the doc-drift
+    `--check` gates are back in `make check` + CI — all gate steps green in a
+    fully successful `build-and-test`. Known leftovers (not generator
+    outputs): some narrative docs referenced by generators/sources
+    (`SPEC.md`, `USAGE.md`, …) were not authored; AX-115 tracker entry
+    flipped to done by the integrator during integration.
 
 ## Recently completed — do not redo
 
@@ -133,5 +139,6 @@ decisions, not full redesigns; Windows-local conformance is 134/139 until
   re-verified in runs `53107879968` + `53108784057`): probes
   035/044/046/056/095 closed, 060/066 closed, 091/093 decided as
   `std.fs`/`std.sys` contracts — **135/139 TARGET_MET**, floor 95.0%.
-  B4/B6 ticked above; **B7 (docs restore) is now the only unticked item in
+  B4/B6 ticked above; B7 (docs restore) was then completed and
+  integrator-verified in run `53112842987` — **no unticked items remain in
   this file.** Windows probe 121 is tracked in `errors.md` E1.

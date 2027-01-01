@@ -98,9 +98,10 @@ the 3.11/3.12/3.13 legs; floor capped at 95.0%._
 
 ## Phase 4 — Publish 1.0.0
 
-- [ ] Regenerate `docs/` from `tools/` (`gen_limitations`, `gen_error_codes`,
+- [x] Regenerate `docs/` from `tools/` (`gen_limitations`, `gen_error_codes`,
       `gen_dialect_matrix`, `grammar_gen`, `gen_tracker`) and restore the doc-drift
-      gates in `Makefile` + `ci.yml`.
+      gates in `Makefile` + `ci.yml` (done 2027-01-01, integrator run
+      `53112842987`, all gate steps green).
 - [ ] Bump `Cargo.toml` `0.9.1` → `1.0.0`; update README status block to match.
 - [ ] Tag `v1.0.0`; write release notes from `built.md` (what 1.0.0 contains) +
       the Phase 1–2 closures.

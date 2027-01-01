@@ -30,11 +30,12 @@ built and is stdlib-manager backlog, not a conformance probe.)
 
 ## Removed by choice (not a gap, do not rebuild blindly)
 
-- `docs/` (54 files incl. the old roadmap), `integrator/` (31 files), `internals/`
-  (3 files), `NEXT_AI.md` — deleted 2027-01-01 to focus on the compiler. The doc
-  generators remain in `tools/`; docs are regenerated from them when wanted
-  (see `ROADMAP.md` Phase 4). This file set (`built.md`, `partial.md`,
-  `not-built.md`, `errors.md`, `ROADMAP.md`) replaces the old roadmap.
+- `integrator/` (31 files), `internals/` (3 files), `NEXT_AI.md` — deleted
+  2027-01-01 to focus on the compiler and remain deleted. `docs/` was also
+  deleted then, but regenerated/restored under B7 (2027-01-01, run
+  `53112842987`) with its generator `--check` gates back in `make check` +
+  CI. This file set (`built.md`, `partial.md`, `not-built.md`, `errors.md`,
+  `ROADMAP.md`) replaces the old roadmap.
 
 ## Release item not yet built
 
