@@ -240,8 +240,9 @@ pub struct Func {
     /// Compat-module functions are Pythonic: dynamic dispatch, boxed `Any` arguments, defaults
     /// and `None` results. Native-module functions are statically typed, explicit locals, static
     /// dispatch. Both `def`/`func` and `fn` parse in either dialect today; the keyword documents
-    /// intent and the module's dialect resolves the ABI (AX-015, partial: a full per-keyword
-    /// semantic split and an Any-typed compat wrapper remain future work). `pub fn` marks the
+    /// intent and the module's dialect resolves the ABI (AX-015, partial / B1 deferred:
+    /// a full per-keyword semantic split and an Any-typed compat wrapper remain future work; the
+    /// interim contract is pinned by `ax015_module_dialect_resolves_def_fn_abi_interim_contract`). `pub fn` marks the
     /// symbol as the module's exported interface (AX-031); cross-module callers use the shared
     /// value ABI, which is ABI-compatible for concrete signatures, while `pub def` is rejected
     /// because the export modifier has one spelling.

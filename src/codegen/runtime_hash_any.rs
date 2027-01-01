@@ -919,6 +919,9 @@ unhash:
             );
         }
 
+        // B2 interim contract: compat integer arithmetic stops at the checked i64 boundary
+        // (pinned by `ax027_compat_integer_arithmetic_i64_boundary_contract`); the %ArchxBig
+        // comparison arms below are not wired up yet.
         if false && self.referenced_helpers.contains("archx_any_eq") {
             // AX-027: bigint arms are only referenced when the module uses big ints — the
             // `%ArchxBig` type and `@archx_bigint_cmp` exist exactly in that case.

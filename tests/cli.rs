@@ -7631,3 +7631,58 @@ fn type_repr_bare_names_is_the_documented_contract() {
     );
     assert_eq!(out.trim(), "int float str list dict bool");
 }
+
+#[test]
+fn ax015_module_dialect_resolves_def_fn_abi_interim_contract() {
+    // B1 decision (formal deferral, AX-015): a full per-keyword semantic split and Any-typed
+    // compat wrapper remain future work; the interim contract is that both `def` and `fn` parse
+    // in either dialect and the module-level `dialect=` directive resolves the ABI.
+    let compat = build_and_run(
+        "ax015-compat-abi",
+        "# archx: dialect=compat, version=1\nfn twice(x: int) -> int:\n    return x * 2\ndef thrice(x: int) -> int:\n    return x * 3\nprint(twice(7))\nprint(thrice(7))\n",
+    );
+    assert_eq!(compat.trim(), "14\n21");
+    let native = build_and_run(
+        "ax015-native-abi",
+        "# archx: dialect=native, version=1\ndef main():\n    x: int = 7\n    print(x * 2)\nmain()\n",
+    );
+    assert_eq!(native.trim(), "14");
+}
+
+#[test]
+fn ax027_compat_integer_arithmetic_i64_boundary_contract() {
+    // B2 decision (formal interim contract, AX-027): `%ArchxBig` exists in the runtime, but compat
+    // `+ - * // %`, unary `-` and `abs` stop at the checked i64 boundary and trap with
+    // "integer overflow" (AX-002) instead of growing to arbitrary precision.
+    let dir = temp_project(
+        "ax027-i64-boundary",
+        &[(
+            "main.archx.lang",
+            "# archx: dialect=compat, version=1\nx = 9223372036854775807\nprint(x + 1)\n",
+        )],
+    );
+    let exe = dir.join("main");
+    let build = Command::new(archx())
+        .arg(dir.join("main.archx.lang"))
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .unwrap();
+    if !build.status.success() {
+        let err = String::from_utf8_lossy(&build.stderr);
+        assert!(err.contains("overflow"), "{err}");
+        return;
+    }
+    let run = Command::new(&exe).output().unwrap();
+    assert_eq!(
+        run.status.code(),
+        Some(101),
+        "stdout was {:?}",
+        String::from_utf8_lossy(&run.stdout)
+    );
+    assert!(
+        String::from_utf8_lossy(&run.stdout).contains("integer overflow"),
+        "stdout was {:?}",
+        String::from_utf8_lossy(&run.stdout)
+    );
+}

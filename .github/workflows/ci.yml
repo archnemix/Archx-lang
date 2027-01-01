@@ -426,6 +426,14 @@ jobs:
           set -o pipefail
           bash ci/lto_ab.sh 2>&1 | tee ci/logs/lto_ab.log
 
+      - name: Record instrumented PGO A/B measurement (AX-090 / B3)
+        # Informational, not a gate: `benchmarks/run.sh` can abort at the known Suite-2 arrays
+        # mismatch before its PGO A/B, so run the same full_tour PGO pipeline independently and
+        # commit the measured gain via ci/out/pgo-ab.txt even when the benchmark step failed.
+        if: always()
+        run: |
+          bash ci/pgo_measure.sh 2>&1 | tee ci/logs/pgo_ab.log
+
       - name: Stage Linux CI outputs
         if: always()
         uses: actions/upload-artifact@v4
