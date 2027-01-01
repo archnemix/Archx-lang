@@ -1,4 +1,58 @@
-[1m[92m   Compiling[0m archx v0.9.1 (/home/runner/work/Archx-lang/Archx-lang)
-[1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 12.09s
-[1m[92m    Checking[0m archx v0.9.1 (/home/runner/work/Archx-lang/Archx-lang)
-[1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 5.62s
+[1m[92m   Compiling[0m archx v0.9.1 (/home/runner/work/Subagents/Subagents)
+[1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 12.16s
+[1m[92m    Checking[0m archx v0.9.1 (/home/runner/work/Subagents/Subagents)
+[1m[91merror[0m[1m: this `if let` can be collapsed into the outer `match`[0m
+   [1m[94m--> [0msrc/codegen/adaptive_hints.rs:778:21
+    [1m[94m|[0m
+[1m[94m778[0m [1m[94m|[0m [1m[91m/[0m                     if let AssignTarget::Var(name) = target {
+[1m[94m779[0m [1m[94m|[0m [1m[91m|[0m                         if in_loop && op.is_some() && rhs_is_float(value, env) {
+[1m[94m780[0m [1m[94m|[0m [1m[91m|[0m                             promoted.insert(name.clone());
+[1m[94m...[0m   [1m[91m|[0m
+[1m[94m790[0m [1m[94m|[0m [1m[91m|[0m                     }
+    [1m[94m|[0m [1m[91m|_____________________^[0m
+    [1m[94m|[0m
+[1m[96mhelp[0m: the outer pattern can be modified to include the inner pattern
+   [1m[94m--> [0msrc/codegen/adaptive_hints.rs:777:36
+    [1m[94m|[0m
+[1m[94m777[0m [1m[94m|[0m                 StmtKind::Assign { target, op, value } => {
+    [1m[94m|[0m                                    [1m[96m^^^^^^[0m [1m[96mreplace this binding[0m
+[1m[94m778[0m [1m[94m|[0m                     if let AssignTarget::Var(name) = target {
+    [1m[94m|[0m                            [1m[96m^^^^^^^^^^^^^^^^^^^^^^^[0m [1m[96mwith this pattern, prefixed by `target: `[0m
+    [1m[94m= [0m[1mhelp[0m: for further information visit https://clippy.rust-lang.org/rust-1.101.0/index.html#collapsible_match
+    [1m[94m= [0m[1mnote[0m: `-D clippy::collapsible-match` implied by `-D warnings`
+    [1m[94m= [0m[1mhelp[0m: to override `-D warnings` add `#[allow(clippy::collapsible_match)]`
+
+[1m[91merror[0m[1m: this `map_or` can be simplified[0m
+   [1m[94m--> [0msrc/codegen/adaptive_hints.rs:769:28
+    [1m[94m|[0m
+[1m[94m769[0m [1m[94m|[0m                         && ty.as_ref().map_or(true, |t| *t == Type::Int)
+    [1m[94m|[0m                            [1m[91m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+    [1m[94m|[0m
+    [1m[94m= [0m[1mhelp[0m: for further information visit https://clippy.rust-lang.org/rust-1.101.0/index.html#unnecessary_map_or
+    [1m[94m= [0m[1mnote[0m: `-D clippy::unnecessary-map-or` implied by `-D warnings`
+    [1m[94m= [0m[1mhelp[0m: to override `-D warnings` add `#[allow(clippy::unnecessary_map_or)]`
+[1m[96mhelp[0m: use `is_none_or` instead
+    [1m[94m|[0m
+[1m[94m769[0m [91m- [0m                        && ty.as_ref().[91mmap_or[0m([91mtrue, [0m|t| *t == Type::Int)
+[1m[94m769[0m [92m+ [0m                        && ty.as_ref().[92mis_none_or[0m(|t| *t == Type::Int)
+    [1m[94m|[0m
+
+[1m[91merror[0m[1m: this function has too many arguments (8/7)[0m
+   [1m[94m--> [0msrc/codegen/slicing.rs:469:5
+    [1m[94m|[0m
+[1m[94m469[0m [1m[94m|[0m [1m[91m/[0m     fn eval_tuple_slice(
+[1m[94m470[0m [1m[94m|[0m [1m[91m|[0m         &mut self,
+[1m[94m471[0m [1m[94m|[0m [1m[91m|[0m         items: &[Type],
+[1m[94m472[0m [1m[94m|[0m [1m[91m|[0m         tval: &str,
+[1m[94m...[0m   [1m[91m|[0m
+[1m[94m477[0m [1m[94m|[0m [1m[91m|[0m         out: &mut String,
+[1m[94m478[0m [1m[94m|[0m [1m[91m|[0m     ) -> Result<(Type, String)> {
+    [1m[94m|[0m [1m[91m|_______________________________^[0m
+    [1m[94m|[0m
+    [1m[94m= [0m[1mhelp[0m: for further information visit https://clippy.rust-lang.org/rust-1.101.0/index.html#too_many_arguments
+    [1m[94m= [0m[1mnote[0m: `-D clippy::too-many-arguments` implied by `-D warnings`
+    [1m[94m= [0m[1mhelp[0m: to override `-D warnings` add `#[allow(clippy::too_many_arguments)]`
+
+[1m[91merror[0m: could not compile `archx` (bin "archx") due to 3 previous errors
+[1m[33mwarning[0m: build failed, waiting for other jobs to finish...
+[1m[91merror[0m: could not compile `archx` (bin "archx" test) due to 3 previous errors
