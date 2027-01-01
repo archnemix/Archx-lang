@@ -592,8 +592,20 @@ impl Codegen {
                 span,
             ));
         }
-        let VarStorage::Slot(slot_ptr) = entry.storage.clone() else {
-            return Err(Diagnostic::new("internal error: scan slot missing", span));
+        // The scan is read-only, so it never needs to write back through a slot. A list kept as an
+        // SSA value (`VarStorage::Imm` — a read-only binding the let-binding optimiser kept out of an
+        // alloca, e.g. `xs = [1, 2, 2, 3]`) is scanned straight from that `%ArchxVec` value; a
+        // slotted list is loaded from its alloca. Only the SoA layout is a different representation.
+        let vec = match &entry.storage {
+            VarStorage::Slot(slot_ptr) => {
+                let v = self.next_tmp();
+                let _ = writeln!(out, "  {v} = load %ArchxVec, ptr {slot_ptr}, align 8");
+                v
+            }
+            VarStorage::Imm(val) => val.clone(),
+            VarStorage::Soa { .. } => {
+                return Err(Diagnostic::new("internal error: scan slot missing", span));
+            }
         };
         let (vty, vval) = self.eval_expr_typed(value, Some(elem_ty), out)?;
         if vty != *elem_ty {
@@ -602,8 +614,6 @@ impl Codegen {
                 span,
             ));
         }
-        let vec = self.next_tmp();
-        let _ = writeln!(out, "  {vec} = load %ArchxVec, ptr {slot_ptr}, align 8");
         let len = self.next_tmp();
         let _ = writeln!(out, "  {len} = extractvalue %ArchxVec {vec}, 0");
         let data = self.next_tmp();

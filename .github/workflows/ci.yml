@@ -392,6 +392,34 @@ jobs:
           clang -O2 -Wno-override-module -S -emit-llvm /tmp/bench_full_tour.ll -o ci/out/bench_full_tour.opt.ll
           ARCHX_PGO_REQUIRE=1 bash benchmarks/run.sh 7 3 2>&1 | tee ci/logs/benchmarks.log
 
+      - name: Diagnose arrays benchmark opt-level (temporary, errors.md Task 2)
+        # The arrays suite prints 0 for vec_kernel(1000000, 60) at -O2 (expected 57243166). This
+        # step bisects optimizer vs emitter: it compiles benchmarks/arrays.archx.lang at -O0/-O1/-O2,
+        # runs each, and dumps the emitted IR so vec_step's `0..len(dst)` loop can be inspected.
+        # `if: always()` so it runs even though the benchmark step above currently fails.
+        if: always()
+        run: |
+          set +e
+          mkdir -p ci/logs
+          LOG=ci/logs/benchmarks-diag.log
+          : > "$LOG"
+          for opt in 0 1 2; do
+            echo "=== compile -O$opt ===" >> "$LOG"
+            ./target/release/archx benchmarks/arrays.archx.lang -O "$opt" -o "/tmp/arrays_O$opt" >> "$LOG" 2>&1
+            echo "compile exit=$? (-O$opt)" >> "$LOG"
+            if [ -x "/tmp/arrays_O$opt" ]; then
+              "/tmp/arrays_O$opt" > "/tmp/arrays_O$opt.out" 2>&1
+              echo "run exit=$? (-O$opt)" >> "$LOG"
+              echo "--- stdout (-O$opt) ---" >> "$LOG"
+              cat "/tmp/arrays_O$opt.out" >> "$LOG"
+            else
+              echo "binary missing (-O$opt)" >> "$LOG"
+            fi
+          done
+          echo "=== emitted IR (archx --emit-ir, pre-clang-opt) ===" >> "$LOG"
+          ./target/release/archx benchmarks/arrays.archx.lang --emit-ir >> "$LOG" 2>&1
+          echo "IR lines: $(wc -l < "$LOG")" >> "$LOG"
+
       - name: Verify instrumented PGO profile recorded (AX-090)
         # AX-090: the full_tour PGO pipeline (generate -> train -> llvm-profdata merge -> use)
         # must have produced and recorded one merged profile + freshness manifest per benchmark;

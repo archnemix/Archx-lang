@@ -176,9 +176,25 @@ impl Codegen {
         }
 
         // General Python `print(*args, sep=..., end=...)`:
-        let mut evaluated = Vec::with_capacity(args.len());
+        // Evaluate every argument in source order. A container argument that is a plain variable
+        // living in an alloca slot is recorded with that slot instead of being eagerly copied here:
+        // CPython evaluates all argument expressions first and only then stringifies them, so a later
+        // in-place mutation (`xs.pop()`) must be visible when an earlier container argument (`xs`) is
+        // rendered. Rendering reads the live slot at print time (see the render loops below).
+        let mut evaluated: Vec<(Span, Type, String, Option<String>)> = Vec::with_capacity(args.len());
         for a in args {
-            evaluated.push((a.span, self.eval_expr(a, out)?));
+            if let ExprKind::Var(name) = &a.kind {
+                if let Some(entry) = self.lookup_var(name) {
+                    if matches!(entry.ty, Type::Array(_) | Type::Dict(_, _) | Type::Set(_)) {
+                        if let VarStorage::Slot(slot) = &entry.storage {
+                            evaluated.push((a.span, entry.ty.clone(), String::new(), Some(slot.clone())));
+                            continue;
+                        }
+                    }
+                }
+            }
+            let (ty, val) = self.eval_expr(a, out)?;
+            evaluated.push((a.span, ty, val, None));
         }
 
         let sep_val = if let Some(se) = sep_expr {
@@ -230,14 +246,15 @@ impl Codegen {
             let end_op = end_val
                 .clone()
                 .unwrap_or_else(|| format!("{{ i64 {nl0}, i64 {nl1} }}"));
-            for (i, (aspan, (ty, val))) in evaluated.iter().enumerate() {
+            for (i, (aspan, ty, val, slot)) in evaluated.iter().enumerate() {
                 if i > 0 {
                     let _ = writeln!(
                         out,
                         "  call fastcc i64 @__archx_print_to_stream(i64 {fval}, %ArchxStr {sep_op})"
                     );
                 }
-                let rendered = self.emit_value_to_str(ty, val, *aspan, out)?;
+                let render_val = self.render_arg_value(val, slot, out);
+                let rendered = self.emit_value_to_str(ty, &render_val, *aspan, out)?;
                 let _ = writeln!(
                     out,
                     "  call fastcc i64 @__archx_print_to_stream(i64 {fval}, %ArchxStr {rendered})"
@@ -250,7 +267,7 @@ impl Codegen {
             return Ok((Type::Void, String::new()));
         }
 
-        for (i, (aspan, (ty, val))) in evaluated.iter().enumerate() {
+        for (i, (aspan, ty, val, slot)) in evaluated.iter().enumerate() {
             if i > 0 {
                 if let Some(sv) = &sep_val {
                     self.used_str_print = true;
@@ -264,7 +281,8 @@ impl Codegen {
                     let _ = writeln!(out, "  {pc} = call i32 @putchar(i32 32)");
                 }
             }
-            self.emit_print_inline_val(ty, val, false, *aspan, out)?;
+            let render_val = self.render_arg_value(val, slot, out);
+            self.emit_print_inline_val(ty, &render_val, false, *aspan, out)?;
         }
 
         if let Some(ev) = &end_val {
@@ -280,6 +298,23 @@ impl Codegen {
         }
 
         Ok((Type::Void, String::new()))
+    }
+
+    /// Resolves the SSA value to render for one already-evaluated `print` argument.
+    ///
+    /// For a container argument that was deferred to its alloca slot (see `gen_builtin_print`),
+    /// this loads the live `%ArchxVec` from the slot so the rendered value reflects any in-place
+    /// mutation a later argument performed. Every other argument renders the value produced at
+    /// evaluation time.
+    fn render_arg_value(&mut self, val: &str, slot: &Option<String>, out: &mut String) -> String {
+        match slot {
+            Some(slot) => {
+                let v = self.next_tmp();
+                let _ = writeln!(out, "  {v} = load %ArchxVec, ptr {slot}, align 8");
+                v
+            }
+            None => val.to_string(),
+        }
     }
 
     /// Prints one value with no separators.

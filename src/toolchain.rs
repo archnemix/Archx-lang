@@ -601,7 +601,16 @@ pub(super) fn link_objects(objects: &[PathBuf], output: &Path, options: &Compile
     for lib in &options.link_libs {
         cmd.arg(format!("-l{lib}"));
     }
-    run_clang_command(&mut cmd, options, "clang failed to link the module objects")?;
+    if let Err(detail) = run_clang_command(&mut cmd, options, "clang failed to link the module objects") {
+        // TEMPORARY DIAGNOSTIC (errors.md Task 1): the Windows graft links die with exit 1227 and a
+        // silent linker. Re-run the link dropping the MSVC-specific flags one at a time to identify
+        // which argv element this runner's linker rejects, and report object sizes plus separate
+        // stdout/stderr for each variant. Removed once the cause is fixed.
+        if options.target.is_windows() {
+            diagnose_link_failure(&cmd, objects, &detail);
+        }
+        return Err(detail);
+    }
     if options.target.is_windows() {
         normalize_windows_pe(output).map_err(|error| {
             format!(
@@ -611,6 +620,56 @@ pub(super) fn link_objects(objects: &[PathBuf], output: &Path, options: &Compile
         })?;
     }
     Ok(())
+}
+
+/// TEMPORARY DIAGNOSTIC (errors.md Task 1): on a Windows link failure, re-runs the link with the
+/// MSVC-specific flags (`-Wl,/Brepro`, `-llegacy_stdio_definitions`) dropped one at a time and
+/// prints, for each variant, the exit code and stdout/stderr captured separately, plus the size of
+/// every object file. This identifies which argv element the runner's linker rejects. The output
+/// goes to stderr so the test that triggered the failure reports it in its own failure message.
+fn diagnose_link_failure(cmd: &Command, objects: &[PathBuf], detail: &str) {
+    let program = cmd.get_program().to_string_lossy().to_string();
+    let args: Vec<String> = cmd
+        .get_args()
+        .map(|a| a.to_string_lossy().to_string())
+        .collect();
+    eprintln!("=== archx Windows link diagnostic ===");
+    eprintln!("base message: {detail}");
+    eprintln!("argv: {program} {}", args.join(" "));
+    for object in objects {
+        match fs::metadata(object) {
+            Ok(meta) => eprintln!("object {} size={} bytes", object.display(), meta.len()),
+            Err(error) => eprintln!("object {} metadata error: {error}", object.display()),
+        }
+    }
+    let drops: [(&str, &[&str]); 4] = [
+        ("original", &[]),
+        ("without -Wl,/Brepro", &["-Wl,/Brepro"]),
+        ("without -llegacy_stdio_definitions", &["-llegacy_stdio_definitions"]),
+        ("without both", &["-Wl,/Brepro", "-llegacy_stdio_definitions"]),
+    ];
+    for (label, drop) in drops {
+        let filtered: Vec<&String> = args
+            .iter()
+            .filter(|a| !drop.iter().any(|d| a.as_str() == *d))
+            .collect();
+        let mut variant = Command::new(&program);
+        for arg in &filtered {
+            variant.arg(arg);
+        }
+        match variant.output() {
+            Ok(out) => {
+                eprintln!(
+                    "[{label}] exit={:?}\n  stdout={}\n  stderr={}",
+                    out.status.code(),
+                    String::from_utf8_lossy(&out.stdout).trim(),
+                    String::from_utf8_lossy(&out.stderr).trim()
+                );
+            }
+            Err(error) => eprintln!("[{label}] failed to run: {error}"),
+        }
+    }
+    eprintln!("=== end archx Windows link diagnostic ===");
 }
 
 /// AX-045: compiles textual IR to a temporary finished object (used by single-file library builds).
