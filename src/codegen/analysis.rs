@@ -236,7 +236,8 @@ fn collect_content_mutations(
     params: &HashSet<String>,
     out: &mut HashSet<String>,
     // `Some((iv, bound_arr))` while walking the body of `for iv in 0..len(bound_arr): ...`.
-    loop_fill: Option<(String, String)>,
+    // Borrowed (and thus `Copy`) so it can be threaded through every recursive arm without moves.
+    loop_fill: Option<(&str, &str)>,
 ) {
     for stmt in stmts {
         match &stmt.kind {
@@ -249,9 +250,9 @@ fn collect_content_mutations(
                             // Fill loop: `arr[iv] = ...` where `iv` is the current loop's
                             // induction variable and the loop is bounded by `len(arr)`.
                             if let AssignTarget::Index { index, .. } = target {
-                                if let Some((iv, bound_arr)) = &loop_fill {
-                                    if bound_arr.as_str() == root
-                                        && matches!(&index.kind, ExprKind::Var(n) if n.as_str() == iv.as_str())
+                                if let Some((iv, bound_arr)) = loop_fill {
+                                    if bound_arr == root
+                                        && matches!(&index.kind, ExprKind::Var(n) if n.as_str() == iv)
                                     {
                                         continue;
                                     }
@@ -300,8 +301,8 @@ fn collect_content_mutations(
             } => {
                 // A `for iv in 0..len(arr)` loop whose body fills `arr[iv]` is a self-bounded
                 // fill; thread the (iv, arr) pair down so those writes are treated as reference.
-                let fill = len_of_array(end).map(|arr| (var.clone(), arr.to_string()));
-                collect_content_mutations(body, params, out, fill.clone());
+                let fill = len_of_array(end).map(|arr| (var.as_str(), arr));
+                collect_content_mutations(body, params, out, fill);
                 if let Some(eb) = else_body {
                     collect_content_mutations(eb, params, out, fill);
                 }
