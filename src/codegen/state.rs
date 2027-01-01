@@ -448,6 +448,7 @@ pub(super) struct Codegen {
     pub(super) used_str_find: bool,
     pub(super) used_str_starts_ends: bool,
     pub(super) used_str_strip: bool,
+    pub(super) used_str_strip_chars: bool,
     pub(super) used_str_case: bool,
     pub(super) used_str_split_ws: bool,
     pub(super) used_str_split_sep: bool,

@@ -143,16 +143,34 @@ impl Codegen {
         match method {
 
             "strip" => {
-                if !args.is_empty() {
-                    return Err(Diagnostic::new("`str.strip()` takes 0 arguments", span));
+                if args.len() > 1 {
+                    return Err(Diagnostic::new(
+                        "`str.strip()` takes at most 1 `str` argument",
+                        span,
+                    ));
                 }
-                self.used_str_strip = true;
                 let reg_arg = self.alloc_region_arg();
                 let res = self.next_tmp();
-                let _ = writeln!(
-                    out,
-                    "  {res} = call fastcc %ArchxStr @archx_str_strip(%ArchxStr {s_val}, ptr {reg_arg})"
-                );
+                if let Some(chars_arg) = args.first() {
+                    let (cty, cval) = self.eval_expr(chars_arg, out)?;
+                    if cty != Type::Str {
+                        return Err(Diagnostic::new(
+                            format!("`str.strip()` expects `str`, found `{}`", cty.name()),
+                            chars_arg.span,
+                        ));
+                    }
+                    self.used_str_strip_chars = true;
+                    let _ = writeln!(
+                        out,
+                        "  {res} = call fastcc %ArchxStr @archx_str_strip_chars(%ArchxStr {s_val}, %ArchxStr {cval}, ptr {reg_arg})"
+                    );
+                } else {
+                    self.used_str_strip = true;
+                    let _ = writeln!(
+                        out,
+                        "  {res} = call fastcc %ArchxStr @archx_str_strip(%ArchxStr {s_val}, ptr {reg_arg})"
+                    );
+                }
                 self.stmt_temps.push(TempDrop {
                     val: res.clone(),
                     ty: Type::Str,

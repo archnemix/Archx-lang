@@ -540,7 +540,7 @@ impl Codegen {
     /// span and the source may differ in length. Extended slices (step != 1) are rejected at
     /// compile time rather than silently misbehaving.
     #[allow(clippy::too_many_arguments)]
-    fn emit_extract_dict_plane(
+    pub(super) fn emit_extract_dict_plane(
         &mut self,
         elem_ty: &Type,
         d_val: &str,

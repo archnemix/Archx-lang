@@ -1,4 +1,4 @@
 # archx: dialect=compat, version=1
-# conformance: xfail [E0402] Python's `sys.argv` list attribute is not the Archx API (`std.sys.argv()` is a function); attribute access resolves to that function value
+# conformance: xfail [E0402] deliberate contract: `std.sys.argv()` is the Archx API; Python's `sys.argv` list attribute is intentionally unsupported
 import sys
 print(len(sys.argv) > 0)

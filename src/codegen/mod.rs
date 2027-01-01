@@ -1426,6 +1426,7 @@ fn lower_module(
         used_str_find: false,
         used_str_starts_ends: false,
         used_str_strip: false,
+        used_str_strip_chars: false,
         used_str_case: false,
         used_str_split_ws: false,
         used_str_split_sep: false,
@@ -1527,6 +1528,19 @@ fn lower_module(
         }
     }
 
+    let loop_promote_vars: std::collections::HashSet<String> =
+        if program.dialect.dialect == crate::dialect::Dialect::Compat {
+            let mut found = std::collections::HashSet::new();
+            for func in &program.funcs {
+                for name in adaptive_hints::loop_float_promote_vars(&func.body) {
+                    found.insert(name);
+                }
+            }
+            found
+        } else {
+            std::collections::HashSet::new()
+        };
+
     let mut bodies = String::new();
     for sdef in &program.structs {
         for m in &sdef.methods {
@@ -1550,6 +1564,13 @@ fn lower_module(
             })
             .map(|ty| if ty == Type::Void { Type::Any } else { ty })
             .unwrap_or(Type::Int);
+        // A8: a module-level `int` promoted inside a loop needs a dynamic slot so each
+        // iteration can widen independently instead of failing at compile time.
+        let ty = if loop_promote_vars.contains(name) {
+            Type::Any
+        } else {
+            ty
+        };
         let sym = format!("@g.{}", sanitize_symbol(name));
         cg.global_slots.insert(name.clone(), (ty, sym));
         if let Some((_, value)) = const_map.get(name) {
@@ -1617,6 +1638,7 @@ fn lower_module(
         || cg.used_str_find
         || cg.used_str_starts_ends
         || cg.used_str_strip
+        || cg.used_str_strip_chars
         || cg.used_str_case
         || cg.used_str_split_ws
         || cg.used_str_split_sep

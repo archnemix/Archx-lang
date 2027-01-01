@@ -734,3 +734,133 @@ fn infer_container_type(
     }
 }
 
+/// A8: variables bound as `int` before a loop and augmented with a `float` right-hand side
+/// inside the loop cannot use a fixed `i64` slot — the binding must widen per iteration.
+/// Returning these names lets adaptive typing give them a `%ArchxAny` slot from the start, so
+/// `s = 0; for x in [1.5, 2.5]: s += x` accumulates in `float` exactly like CPython.
+pub(super) fn loop_float_promote_vars(stmts: &[Stmt]) -> HashSet<String> {
+    fn simple_ty(e: &Expr) -> Option<Type> {
+        match &e.kind {
+            ExprKind::Int(_) => Some(Type::Int),
+            ExprKind::Float(_) => Some(Type::Float),
+            ExprKind::Bool(_) => Some(Type::Bool),
+            ExprKind::Str(_) => Some(Type::Str),
+            _ => None,
+        }
+    }
+    fn rhs_is_float(e: &Expr, env: &HashMap<String, Type>) -> bool {
+        match &e.kind {
+            ExprKind::Float(_) => true,
+            ExprKind::Var(n) => env.get(n) == Some(&Type::Float),
+            _ => false,
+        }
+    }
+    fn walk(
+        stmts: &[Stmt],
+        env: &mut HashMap<String, Type>,
+        in_loop: bool,
+        int_bound: &mut HashSet<String>,
+        promoted: &mut HashSet<String>,
+    ) {
+        for s in stmts {
+            match &s.kind {
+                StmtKind::Let { name, ty, value } => {
+                    if !in_loop
+                        && ty.as_ref().map_or(true, |t| *t == Type::Int)
+                        && matches!(value.kind, ExprKind::Int(_))
+                    {
+                        int_bound.insert(name.clone());
+                    }
+                    let t = ty.clone().or_else(|| simple_ty(value)).unwrap_or(Type::Any);
+                    env.insert(name.clone(), t);
+                }
+                StmtKind::Assign { target, op, value } => {
+                    if let AssignTarget::Var(name) = target {
+                        if in_loop && op.is_some() && rhs_is_float(value, env) {
+                            promoted.insert(name.clone());
+                        }
+                        if !in_loop && op.is_none() {
+                            if let Some(t) = simple_ty(value) {
+                                if t == Type::Int {
+                                    int_bound.insert(name.clone());
+                                }
+                                env.insert(name.clone(), t);
+                            }
+                        }
+                    }
+                }
+                StmtKind::If { then_body, else_body, .. } => {
+                    walk(then_body, env, in_loop, int_bound, promoted);
+                    if let Some(eb) = else_body {
+                        walk(eb, env, in_loop, int_bound, promoted);
+                    }
+                }
+                StmtKind::While { body, else_body, .. } => {
+                    walk(body, env, true, int_bound, promoted);
+                    if let Some(eb) = else_body {
+                        walk(eb, env, in_loop, int_bound, promoted);
+                    }
+                }
+                StmtKind::For { var, body, else_body, .. } => {
+                    let mut inner = env.clone();
+                    inner.insert(var.clone(), Type::Int);
+                    walk(body, &mut inner, true, int_bound, promoted);
+                    if let Some(eb) = else_body {
+                        walk(eb, env, in_loop, int_bound, promoted);
+                    }
+                }
+                StmtKind::ForEach { var, iter, body, else_body } => {
+                    let ety = match &iter.kind {
+                        ExprKind::ArrayLit(es) => es.first().and_then(simple_ty),
+                        _ => None,
+                    };
+                    let mut inner = env.clone();
+                    inner.insert(var.clone(), ety.unwrap_or(Type::Any));
+                    walk(body, &mut inner, true, int_bound, promoted);
+                    if let Some(eb) = else_body {
+                        walk(eb, env, in_loop, int_bound, promoted);
+                    }
+                }
+                StmtKind::ForEnumerate { idx_var, elem_var, iter, body, else_body, .. } => {
+                    let ety = match &iter.kind {
+                        ExprKind::ArrayLit(es) => es.first().and_then(simple_ty),
+                        _ => None,
+                    };
+                    let mut inner = env.clone();
+                    inner.insert(idx_var.clone(), Type::Int);
+                    inner.insert(elem_var.clone(), ety.unwrap_or(Type::Any));
+                    walk(body, &mut inner, true, int_bound, promoted);
+                    if let Some(eb) = else_body {
+                        walk(eb, env, in_loop, int_bound, promoted);
+                    }
+                }
+                StmtKind::ForDictItems { key_var, val_var, body, else_body, .. } => {
+                    let mut inner = env.clone();
+                    inner.insert(key_var.clone(), Type::Any);
+                    inner.insert(val_var.clone(), Type::Any);
+                    walk(body, &mut inner, true, int_bound, promoted);
+                    if let Some(eb) = else_body {
+                        walk(eb, env, in_loop, int_bound, promoted);
+                    }
+                }
+                StmtKind::ForZip { vars, body, else_body, .. }
+                | StmtKind::ForTupleUnpack { vars, body, else_body, .. } => {
+                    let mut inner = env.clone();
+                    for v in vars {
+                        inner.insert(v.clone(), Type::Any);
+                    }
+                    walk(body, &mut inner, true, int_bound, promoted);
+                    if let Some(eb) = else_body {
+                        walk(eb, env, in_loop, int_bound, promoted);
+                    }
+                }
+                StmtKind::Region { body } => walk(body, env, in_loop, int_bound, promoted),
+                _ => {}
+            }
+        }
+    }
+    let mut int_bound = HashSet::new();
+    let mut promoted = HashSet::new();
+    walk(stmts, &mut HashMap::new(), false, &mut int_bound, &mut promoted);
+    int_bound.intersection(&promoted).cloned().collect()
+}

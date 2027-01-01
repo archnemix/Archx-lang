@@ -977,6 +977,8 @@ impl Codegen {
                 let _ = writeln!(out, "  {b} = call fastcc i1 @archx_any_truthy(%ArchxAny {cval})");
                 Ok(b)
             }
+            // Compat adopts CPython truthiness for every value type; native stays strict.
+            _ if self.is_compat() => self.emit_truthy_value(&cty, &cval, cond.span, out),
             _ => Err(Diagnostic::new(
                 format!("`{ctx_name}` condition must be `bool`, found `{}`", cty.name()),
                 cond.span,
@@ -1684,6 +1686,7 @@ impl Codegen {
                 return Ok((Type::Bool, inv));
             }
             let inner_match = match (inner.as_ref(), target_tname) {
+                (Type::Bool, "int") if self.is_compat() => true,
                 (Type::Bool, "bool")
                 | (Type::Int, "int")
                 | (Type::Float, "float")
@@ -1709,6 +1712,7 @@ impl Codegen {
         let static_match = match (&ty, target_tname) {
             (Type::Void, "NoneType") => true,
             (Type::Bool, "bool") => true,
+            (Type::Bool, "int") if self.is_compat() => true,
             (Type::Int, "int") => true,
             (Type::BigInt, "int") => true,
             (Type::Float, "float") => true,

@@ -7620,3 +7620,26 @@ fn pgo_single_file_roundtrip() {
     assert!(used.status.success());
     assert_eq!(used.stdout, trained.stdout);
 }
+
+#[test]
+fn sys_argv_function_api_is_the_documented_contract() {
+    // A9 decision: `std.sys.argv()` is the permanent Archx command-line API; Python's
+    // `sys.argv` list attribute is deliberately not provided. Probe 090-mod_sys_argv
+    // remains xfail [E0402] by design, not by accident.
+    let out = build_and_run(
+        "sys-argv-fn-contract",
+        "# archx: dialect=compat, version=1\nfrom std.sys import argv\nprint(len(argv()) > 0)\n",
+    );
+    assert_eq!(out.trim(), "True");
+}
+
+#[test]
+fn type_repr_bare_names_is_the_documented_contract() {
+    // A10 decision: `type(x)` deliberately prints Archx's bare type name (AX-060), not
+    // CPython's `<class 'int'>`. Probe 102-misc_type remains xfail [C0001] by design.
+    let out = build_and_run(
+        "type-repr-contract",
+        "# archx: dialect=compat, version=1\nprint(type(1), type(1.0), type('s'), type([]), type({}), type(True))\n",
+    );
+    assert_eq!(out.trim(), "int float str list dict bool");
+}

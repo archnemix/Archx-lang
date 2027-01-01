@@ -128,8 +128,25 @@ impl Codegen {
             return self.eval_any_binary(op, lhs, rhs, span, out);
         }
 
-        let (lhs_ty, lhs_val) = self.eval_expr(lhs, out)?;
-        let (rhs_ty, rhs_val) = self.eval_expr(rhs, out)?;
+        let (mut lhs_ty, mut lhs_val) = self.eval_expr(lhs, out)?;
+        let (mut rhs_ty, mut rhs_val) = self.eval_expr(rhs, out)?;
+
+        // AX-041 / CPython: `bool` is a subtype of `int` in compat, so `True + 1` is `2`
+        // (`i1` zero-extended to `i64`), while native keeps the strict `bool`/`int` split.
+        if self.is_compat() {
+            if lhs_ty == Type::Bool {
+                let v = self.next_tmp();
+                let _ = writeln!(out, "  {v} = zext i1 {lhs_val} to i64");
+                lhs_ty = Type::Int;
+                lhs_val = v;
+            }
+            if rhs_ty == Type::Bool {
+                let v = self.next_tmp();
+                let _ = writeln!(out, "  {v} = zext i1 {rhs_val} to i64");
+                rhs_ty = Type::Int;
+                rhs_val = v;
+            }
+        }
 
         if lhs_ty == Type::Any || rhs_ty == Type::Any {
             let la = if lhs_ty == Type::Any {

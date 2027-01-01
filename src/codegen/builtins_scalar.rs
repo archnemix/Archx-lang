@@ -338,18 +338,30 @@ impl Codegen {
             return Err(Diagnostic::new("`bool()` takes at most 1 argument", span));
         }
         let (ty, val) = self.eval_expr(&args[0], out)?;
-        match ty {
-            Type::Bool => Ok((Type::Bool, val)),
-            Type::Void => Ok((Type::Bool, "false".to_string())),
+        Ok((Type::Bool, self.emit_truthy_value(&ty, &val, args[0].span, out)?))
+    }
+
+    /// CPython truthiness for a static value, shared by `bool(x)` and (in compat) `if`/`while`
+    /// and short-circuit conditions. Native dialect keeps conditions strictly `bool`.
+    pub(super) fn emit_truthy_value(
+        &mut self,
+        ty: &Type,
+        val: &str,
+        span: Span,
+        out: &mut String,
+    ) -> Result<String> {
+        Ok(match ty {
+            Type::Bool => val.to_string(),
+            Type::Void => "false".to_string(),
             Type::Int => {
                 let r = self.next_tmp();
                 let _ = writeln!(out, "  {r} = icmp ne i64 {val}, 0");
-                Ok((Type::Bool, r))
+                r
             }
             Type::Float => {
                 let r = self.next_tmp();
                 let _ = writeln!(out, "  {r} = fcmp une double {val}, 0x0000000000000000");
-                Ok((Type::Bool, r))
+                r
             }
             Type::Str => {
                 let w0 = self.next_tmp();
@@ -358,34 +370,36 @@ impl Codegen {
                 let _ = writeln!(out, "  {l} = and i64 {w0}, 4294967295");
                 let r = self.next_tmp();
                 let _ = writeln!(out, "  {r} = icmp ne i64 {l}, 0");
-                Ok((Type::Bool, r))
+                r
             }
             Type::Array(_) => {
                 let l = self.next_tmp();
                 let _ = writeln!(out, "  {l} = extractvalue %ArchxVec {val}, 0");
                 let r = self.next_tmp();
                 let _ = writeln!(out, "  {r} = icmp sgt i64 {l}, 0");
-                Ok((Type::Bool, r))
+                r
             }
-            Type::Tuple(items) => Ok((Type::Bool, (!items.is_empty()).to_string())),
+            Type::Tuple(items) => (!items.is_empty()).to_string(),
             Type::Dict(_, _) | Type::Set(_) => {
-                let l = self.emit_dict_len(&val, out);
+                let l = self.emit_dict_len(val, out);
                 let r = self.next_tmp();
                 let _ = writeln!(out, "  {r} = icmp sgt i64 {l}, 0");
-                Ok((Type::Bool, r))
+                r
             }
             Type::Any => {
                 self.mark_runtime_type(&Type::Any);
                 self.used_any_rt = true;
                 let r = self.next_tmp();
                 let _ = writeln!(out, "  {r} = call fastcc i1 @archx_any_truthy(%ArchxAny {val})");
-                Ok((Type::Bool, r))
+                r
             }
-            other => Err(Diagnostic::new(
-                format!("`bool()` cannot convert `{}`", other.name()),
-                args[0].span,
-            )),
-        }
+            other => {
+                return Err(Diagnostic::new(
+                    format!("`bool()` cannot convert `{}`", other.name()),
+                    span,
+                ))
+            }
+        })
     }
 
     /// AX-069: checked float -> i64 conversion shared by `int(x)` and `round(x)`.
@@ -856,10 +870,35 @@ impl Codegen {
         }
         if args.len() == 1 {
             let (ty, vec_val) = self.eval_expr(&args[0], out)?;
+            // General iterables (tuple, range, generator, or dynamically typed sequences) are
+            // materialised into a `list[Any]` with the shared dynamic iteration machinery and
+            // folded through `@archx_any_cmp`, which gives CPython's cross-numeric ordering.
+            let dyn_vec = match &ty {
+                Type::Array(elem) if **elem == Type::Any => Some((vec_val.clone(), false)),
+                Type::Any => Some((
+                    self.emit_dyn_iter_to_any_list(&vec_val, args[0].span, out)?,
+                    true,
+                )),
+                Type::Tuple(_) | Type::Set(_) | Type::Dict(_, _) | Type::Str => {
+                    let boxed = self.emit_box_any_owned(&ty, &vec_val, args[0].span, out)?;
+                    self.stmt_temps.push(TempDrop {
+                        val: boxed.clone(),
+                        ty: Type::Any,
+                    });
+                    Some((
+                        self.emit_dyn_iter_to_any_list(&boxed, args[0].span, out)?,
+                        true,
+                    ))
+                }
+                _ => None,
+            };
+            if let Some((vec, owns_vec)) = dyn_vec {
+                return self.emit_minmax_any(&vec, owns_vec, is_min, fn_name, args[0].span, out);
+            }
             let Type::Array(elem_ty) = ty else {
                 return Err(Diagnostic::new(
                     format!(
-                        "single-argument `{fn_name}(seq)` requires `list[int]` or `list[float]`"
+                        "single-argument `{fn_name}(seq)` requires `list[int]`, `list[float]` or an iterable"
                     ),
                     args[0].span,
                 ));
@@ -883,7 +922,8 @@ impl Codegen {
             self.emit_cond_br(&empty, &bad_lbl, &ok_lbl, out);
             self.start_block(&bad_lbl, out);
             if self.is_compat() {
-                self.emit_raise_builtin(crate::exceptions::VALUE_ERROR, "min()/max() arg is an empty sequence", out);
+                let msg = format!("{fn_name}() arg is an empty sequence");
+                self.emit_raise_builtin(crate::exceptions::VALUE_ERROR, &msg, out);
             } else {
                 let _ = writeln!(out, "  call void @archx_pop_empty_fail()");
                 let _ = writeln!(out, "  unreachable");
@@ -992,6 +1032,116 @@ impl Codegen {
             acc = next_acc;
         }
         Ok((first_ty, acc))
+    }
+
+    /// Fold a materialised `list[Any]` with `@archx_any_cmp`, raising CPython's exact
+    /// `ValueError: min()/max() arg is an empty sequence` on an empty iterable.
+    fn emit_minmax_any(
+        &mut self,
+        vec_val: &str,
+        owns_vec: bool,
+        is_min: bool,
+        fn_name: &str,
+        span: Span,
+        out: &mut String,
+    ) -> Result<(Type, String)> {
+        self.mark_runtime_type(&Type::Any);
+        self.mark_runtime_type(&Type::Array(Box::new(Type::Any)));
+        self.used_any_rt = true;
+        if owns_vec {
+            self.stmt_temps.push(TempDrop {
+                val: vec_val.to_string(),
+                ty: Type::Array(Box::new(Type::Any)),
+            });
+        }
+        let len_v = self.next_tmp();
+        let _ = writeln!(out, "  {len_v} = extractvalue %ArchxVec {vec_val}, 0");
+        let empty = self.next_tmp();
+        let _ = writeln!(out, "  {empty} = icmp sle i64 {len_v}, 0");
+        let bad_lbl = self.fresh_label("mmany.empty");
+        let ok_lbl = self.fresh_label("mmany.ok");
+        self.emit_cond_br(&empty, &bad_lbl, &ok_lbl, out);
+        self.start_block(&bad_lbl, out);
+        if self.is_compat() {
+            let msg = format!("{fn_name}() arg is an empty sequence");
+            self.emit_raise_builtin(crate::exceptions::VALUE_ERROR, &msg, out);
+        } else {
+            self.used_pop_empty_fail = true;
+            let _ = writeln!(out, "  call void @archx_pop_empty_fail()");
+            let _ = writeln!(out, "  unreachable");
+            self.terminated = true;
+        }
+        self.start_block(&ok_lbl, out);
+        let data_p = self.next_tmp();
+        let _ = writeln!(out, "  {data_p} = extractvalue %ArchxVec {vec_val}, 2");
+        let aslot = self.next_slot("mmany.acc");
+        let islot = self.next_slot("mmany.idx");
+        let _ = writeln!(self.allocas, "  {aslot} = alloca %ArchxAny, align 8");
+        let _ = writeln!(self.allocas, "  {islot} = alloca i64, align 8");
+        let first = self.next_tmp();
+        let _ = writeln!(out, "  {first} = load %ArchxAny, ptr {data_p}, align 8");
+        let first_c = self.next_tmp();
+        let _ = writeln!(
+            out,
+            "  {first_c} = call fastcc %ArchxAny @archx_any_clone(%ArchxAny {first})"
+        );
+        let _ = writeln!(out, "  store %ArchxAny {first_c}, ptr {aslot}, align 8");
+        let _ = writeln!(out, "  store i64 1, ptr {islot}, align 8");
+
+        let cl = self.fresh_label("mmany.cond");
+        let bl = self.fresh_label("mmany.body");
+        let el = self.fresh_label("mmany.end");
+        self.emit_br(&cl, out);
+        self.start_block(&cl, out);
+        let ci = self.next_tmp();
+        let _ = writeln!(out, "  {ci} = load i64, ptr {islot}, align 8");
+        let mc = self.next_tmp();
+        let _ = writeln!(out, "  {mc} = icmp slt i64 {ci}, {len_v}");
+        self.emit_cond_br(&mc, &bl, &el, out);
+
+        self.start_block(&bl, out);
+        let ep = self.next_tmp();
+        let _ = writeln!(
+            out,
+            "  {ep} = getelementptr inbounds %ArchxAny, ptr {data_p}, i64 {ci}"
+        );
+        let cur = self.next_tmp();
+        let _ = writeln!(out, "  {cur} = load %ArchxAny, ptr {ep}, align 8");
+        let prev = self.next_tmp();
+        let _ = writeln!(out, "  {prev} = load %ArchxAny, ptr {aslot}, align 8");
+        let code = if is_min { 0 } else { 1 };
+        let take = self.next_tmp();
+        let _ = writeln!(
+            out,
+            "  {take} = call fastcc i1 @archx_any_cmp(%ArchxAny {cur}, %ArchxAny {prev}, i64 {code})"
+        );
+        self.emit_exc_check(span.line, out);
+        let sel = self.next_tmp();
+        let _ = writeln!(
+            out,
+            "  {sel} = select i1 {take}, %ArchxAny {cur}, %ArchxAny {prev}"
+        );
+        let sel_c = self.next_tmp();
+        let _ = writeln!(
+            out,
+            "  {sel_c} = call fastcc %ArchxAny @archx_any_clone(%ArchxAny {sel})"
+        );
+        let _ = writeln!(out, "  store %ArchxAny {sel_c}, ptr {aslot}, align 8");
+        let _ = writeln!(out, "  call fastcc void @archx_any_drop(%ArchxAny {prev})");
+        let ni = self.next_tmp();
+        let _ = writeln!(out, "  {ni} = add i64 {ci}, 1");
+        let _ = writeln!(out, "  store i64 {ni}, ptr {islot}, align 8");
+        self.emit_br(&cl, out);
+
+        self.start_block(&el, out);
+        let res = self.next_tmp();
+        let _ = writeln!(out, "  {res} = load %ArchxAny, ptr {aslot}, align 8");
+        let _ = writeln!(out, "  store %ArchxAny zeroinitializer, ptr {aslot}, align 8");
+        self.stmt_temps.push(TempDrop {
+            val: res.clone(),
+            ty: Type::Any,
+        });
+        Ok((Type::Any, res))
     }
 
     pub(super) fn gen_builtin_sum(

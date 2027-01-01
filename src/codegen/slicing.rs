@@ -280,6 +280,10 @@ impl Codegen {
         self.used_slice_rt = true;
         let (tty, tval) = self.eval_expr(target, out)?;
 
+        if let Type::Tuple(items) = &tty {
+            return self.eval_tuple_slice(items, &tval, start, stop, step, span, out);
+        }
+
         let (start_val, has_start) = if let Some(se) = start {
             let v = self.eval_slice_bound_int(se, out)?;
             (v, "true")
@@ -457,6 +461,105 @@ impl Codegen {
                 span,
             )),
         }
+    }
+
+    /// Tuple slicing: bounds must be compile-time integer constants so the resulting tuple's
+    /// static element types are known. CPython's negative-index and stepped-slice normalisation
+    /// is applied to the constant bounds, then elements are extracted/repacked as an LLVM struct.
+    fn eval_tuple_slice(
+        &mut self,
+        items: &[Type],
+        tval: &str,
+        start: Option<&Expr>,
+        stop: Option<&Expr>,
+        step: Option<&Expr>,
+        span: Span,
+        out: &mut String,
+    ) -> Result<(Type, String)> {
+        let const_bound = |e: &Expr| -> Result<i64> {
+            eval_const_int(e).ok_or_else(|| {
+                Diagnostic::new(
+                    "tuple slice bounds must be compile-time integer constants",
+                    e.span,
+                )
+            })
+        };
+        let n = items.len() as i64;
+        let step = match step {
+            None => 1,
+            Some(e) => const_bound(e)?,
+        };
+        if step == 0 {
+            return Err(Diagnostic::new("slice step cannot be zero", span));
+        }
+        let clamp = |raw: i64, lo: i64, hi: i64| -> i64 {
+            let mut v = if raw < 0 { raw + n } else { raw };
+            if v < lo {
+                v = lo;
+            } else if v > hi {
+                v = hi;
+            }
+            v
+        };
+        let (s, e) = if step > 0 {
+            let start = match start {
+                None => 0,
+                Some(b) => clamp(const_bound(b)?, 0, n),
+            };
+            let stop = match stop {
+                None => n,
+                Some(b) => clamp(const_bound(b)?, 0, n),
+            };
+            (start, stop)
+        } else {
+            let start = match start {
+                None => n - 1,
+                Some(b) => clamp(const_bound(b)?, -1, n - 1),
+            };
+            let stop = match stop {
+                None => -1,
+                Some(b) => clamp(const_bound(b)?, -1, n - 1),
+            };
+            (start, stop)
+        };
+        let mut indices: Vec<usize> = Vec::new();
+        let mut i = s;
+        while (if step > 0 { i < e } else { i > e }) && indices.len() <= items.len() {
+            indices.push(i as usize);
+            i += step;
+        }
+        let res_items: Vec<Type> = indices.iter().map(|&idx| items[idx].clone()).collect();
+        let res_ty = Type::Tuple(res_items);
+        if indices.is_empty() {
+            return Ok((res_ty, "zeroinitializer".to_string()));
+        }
+        let tup_ir = ir_type(&Type::Tuple(items.to_vec()));
+        let res_ir = ir_type(&res_ty);
+        let mut agg = "undef".to_string();
+        let owned_source = self.stmt_temps.iter().any(|t| t.val == tval);
+        for (out_i, &idx) in indices.iter().enumerate() {
+            let v = self.next_tmp();
+            let _ = writeln!(out, "  {v} = extractvalue {tup_ir} {tval}, {idx}");
+            let v = if self.type_needs_drop(&items[idx]) && owned_source {
+                self.emit_clone_value(&items[idx], &v, out)
+            } else {
+                v
+            };
+            let na = self.next_tmp();
+            let _ = writeln!(
+                out,
+                "  {na} = insertvalue {res_ir} {agg}, {} {v}, {out_i}",
+                ir_type(&items[idx])
+            );
+            agg = na;
+        }
+        if self.type_needs_drop(&res_ty) {
+            self.stmt_temps.push(TempDrop {
+                val: agg.clone(),
+                ty: res_ty.clone(),
+            });
+        }
+        Ok((res_ty, agg))
     }
 
     fn eval_slice_bound_int(&mut self, expr: &Expr, out: &mut String) -> Result<String> {

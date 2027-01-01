@@ -148,7 +148,11 @@ impl Codegen {
                     }
                     "dict" => Some(Type::Dict(Box::new(Type::Any), Box::new(Type::Any))),
                     "set" => Some(Type::Set(Box::new(Type::Any))),
-                    "sorted" | "reversed" if args.len() == 1 => self.infer_ty(&args[0]),
+                    "sorted" if args.len() == 1 => match self.infer_ty(&args[0]) {
+                        Some(Type::Dict(k, _)) | Some(Type::Set(k)) => Some(Type::Array(k)),
+                        other => other,
+                    },
+                    "reversed" if args.len() == 1 => self.infer_ty(&args[0]),
                     "zip" => Some(Type::Array(Box::new(Type::Any))),
                     "map" if args.len() == 2 => self
                         .infer_ty(&args[1])

@@ -16,6 +16,7 @@ impl Codegen {
             || self.used_input
             || self.used_str_repeat
             || self.used_str_strip
+            || self.used_str_strip_chars
             || self.used_str_case
             || self.used_str_split_ws
             || self.used_str_split_sep
