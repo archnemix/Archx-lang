@@ -1,17 +1,17 @@
 LTO A/B (AX-035) — archx 0.9.1
 host: Linux 7.0.0-1020-azure x86_64
-date: 2027-01-01T06:04:15Z
+date: 2027-01-01T06:25:45Z
 runs per data point: 5 (median wall-clock ms, smaller is better)
 
 benchmark           lto=off   lto=thin   lto=full  thin vs off
-primes                  113        114        114        0.99x
-arrays                   60         61         60        0.98x
-composite                19         19         19        1.00x
-nbody_float              52         52         51        1.00x
-dict_bench               40         40         40        1.00x
-dict_dynamic             63         63         62        1.00x
-pipelines                 8          8          8        1.00x
-crossmod                 84         39         44        2.15x
+primes                   94         93         93        1.01x
+arrays                   54         54         54        1.00x
+composite                13         13         13        1.00x
+nbody_float              37         37         37        1.00x
+dict_bench               31         32         32        0.97x
+dict_dynamic             47         44         45        1.07x
+pipelines                 6          6          6        1.00x
+crossmod                 61         25         27        2.44x
 
 crossmod: 50M calls of `util.score` defined in a separate module (benchmarks/crossmod/).
 Single-module suites are expected to be ~1.00x: one module is already whole-program to clang.
