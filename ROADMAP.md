@@ -1,0 +1,92 @@
+# Archx roadmap to 1.0.0 — fix errors, complete partials, build the rest
+
+_Built 2027-01-01 from `built.md`, `partial.md`, `not-built.md`, `errors.md`.
+Order is deliberate: **errors first, then partials, then missing features, then
+release.** One item at a time; an item closes only when its probe/test passes in CI
+(never by reclassifying an xfail as a pass). Conformance ratchet may only rise
+(current floor 86.3309% = 120/139; 95% target needs ≥133/139, i.e. close ≥13 gaps)._
+
+## Phase 0 — Fix errors (`errors.md`)
+
+- [ ] **0.1 Confirm AX-009 closed.** Read the AX-009 step + `ci/logs/verify_ir.log`
+      from run `53086750380` (or the next run): must end `0 failures`. If clang 18
+      rejects another construct, remove exactly that construct from the committed
+      `ci/out/*.opt.ll` and re-run. _Exit: verify step green._
+- [ ] **0.2 Windows graft link 1227.** One diagnostic run (capture link stdout/stderr
+      separately; then drop `-Wl,/Brepro`, then `-llegacy_stdio_definitions`, one at a
+      time). Fix the identified flag/argv issue; do not guess before this run.
+      _Exit: `a_signature_type_is_grafted_without_being_imported_by_name` and
+      `imported_defaults_fill_at_the_call_site` pass on windows-2022._
+- [ ] **0.3 Probe 066 E0901.** `list.index`/`list.count` without a storage slot must
+      work or fail with a coded user diagnostic — never E0901. Un-xfail the probe.
+- [ ] **0.4 Probe 060 eval order.** Format call arguments in source order so
+      `print(xs, xs.pop())` matches CPython. Un-xfail the probe.
+
+## Phase 1 — Complete the partials (`partial.md`, cheapest honest wins first)
+
+- [ ] **1.1 `str.strip(chars)`** (055) — argument form of an existing method.
+- [ ] **1.2 `sorted()` over dict keys** (105), then **over sets** (076) — deterministic
+      order documented; reuse list sort machinery.
+- [ ] **1.3 `min`/`max` over general iterables** (016) — tuple/range/generator;
+      CPython-exact empty-iterable error.
+- [ ] **1.4 Tuple slicing** (077).
+- [ ] **1.5 Truthiness** (009) — `if 0:`, `bool([])` etc. in compat.
+- [ ] **1.6 `bool` <: `int`** (040) — `True + 1`, `isinstance(True, int)`.
+- [ ] **1.7 `+=` float promotion in loops** (113) — per-iteration promotion or a
+      clearly coded rejection that matches the probe decision.
+- [ ] **1.8 Decide deliberate divergences**: `type(x)` repr (102) and `sys.argv`
+      attribute form (090) — implement CPython behaviour or record as permanent
+      contract with tests pinning it. Either way the probe stops being an accident.
+- [ ] **1.9 AX-015 / AX-027 scope decisions** — implement fully or record formal
+      deferral (blocker + interim contract) in code/tests.
+- [ ] **1.10 AX-090 PGO measurement** — confirm or refute ≥5% `full_tour` gain on a
+      quiet host; record the number either way.
+- [ ] **1.11 AX-094/AX-098 evidence** — collect the Linux sanitizer legs
+      (MSan/TSan/CFI/SafeStack) in CI; close on logs, not assumptions.
+
+_Exit: every probe above either passes or carries a recorded decision; conformance
+floor raised to the new measured value._
+
+## Phase 2 — Build what does not exist (`not-built.md`)
+
+- [ ] **2.1 `int(x, base)`** (035).
+- [ ] **2.2 `str.title`, `str.count`, `str.zfill`, `str.ljust`, `str.rjust`**
+      (044, 046, 056) — unicode = codepoints; CPython edge cases (empty, not-found,
+      wide padding).
+- [ ] **2.3 `open()` / `os` / `datetime`** (091, 093, 095) — first decide: bundle
+      CPython-identical modules over `std.fs`/`std.time`/`std.sys`, or declare the
+      Archx stdlib the contract. Then implement to that decision.
+- [ ] **2.4** (optional, post-1.0 candidates) `\N{...}` unicode escapes; LSP server
+      basics. Not blockers for 1.0.0 unless explicitly pulled in.
+
+_Exit: `cargo test --test conformance` + 3-version matrix show the new matched
+count with 0 diverged/xpass; ≥133/139 (95%) reached — close at least 13 of the
+original 19 gaps across Phases 1–2._
+
+## Phase 3 — Freeze & verify
+
+- [ ] Full CI green on Linux, macOS, Windows (all jobs, including AX-009 verify,
+      Windows graft tests, sanitizer legs).
+- [ ] Conformance: CPython 3.11/3.12/3.13 matrix at ≥95% strict; raise
+      `tests/conformance/baseline.json` floor to the measured value.
+- [ ] Benchmarks re-run and README table synced (`sync_readme_benchmarks --check`);
+      test count rechecked (`check_test_count`, currently 467).
+
+## Phase 4 — Publish 1.0.0
+
+- [ ] Regenerate `docs/` from `tools/` (`gen_limitations`, `gen_error_codes`,
+      `gen_dialect_matrix`, `grammar_gen`, `gen_tracker`) and restore the doc-drift
+      gates in `Makefile` + `ci.yml`.
+- [ ] Bump `Cargo.toml` `0.9.1` → `1.0.0`; update README status block to match.
+- [ ] Tag `v1.0.0`; write release notes from `built.md` (what 1.0.0 contains) +
+      the Phase 1–2 closures.
+- [ ] Refresh `built.md` / `partial.md` / `not-built.md` / `errors.md` so the four
+      lists describe 1.0.0 truthfully.
+
+## How to use these files
+
+- `built.md` — done and green; do not redo.
+- `errors.md` — broken; Phase 0 works only here.
+- `partial.md` — started; Phase 1 finishes these.
+- `not-built.md` — absent; Phase 2 builds these.
+- This file — the order. Tick boxes only with CI evidence (run ID + date).
