@@ -1,72 +1,47 @@
 == verifying emitted IR for every example, benchmark and runtime corpus ==
-FAIL (verify committed) ci/out/arrays.opt.ll
-    ci/out/arrays.opt.ll:35:33: error: expected type
-       35 |   %t78 = getelementptr inbounds nuw i8, ptr %malloc, i64 8
-          |                                 ^
-    1 error generated.
 FAIL (verify committed) ci/out/bench_arrays.opt.ll
-    ci/out/bench_arrays.opt.ll:41:35: error: expected type
-       41 |   %t33.i = getelementptr inbounds nuw i64, ptr %t3.i, i64 %for.i.27.018.i
-          |                                   ^
-    1 error generated.
-FAIL (verify committed) ci/out/bench_arrays_c_raw.opt.ll
-    ci/out/bench_arrays_c_raw.opt.ll:22:32: error: expected type
-       22 |   %11 = getelementptr inbounds nuw i64, ptr %1, i64 %5
-          |                                ^
+    ci/out/bench_arrays.opt.ll:90:83: error: expected value token
+       90 |   %t27.i.i = tail call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t25.i.i, i64 range(i64 -9223372036854775808, 60) %for.r.80.020.i)
+          |                                                                                   ^
     1 error generated.
 FAIL (verify committed) ci/out/bench_composite.opt.ll
-    ci/out/bench_composite.opt.ll:53:31: error: expected type
-       53 |   %0 = getelementptr inbounds nuw i64, ptr %t16.i, i64 %index
-          |                               ^
-    1 error generated.
-FAIL (verify committed) ci/out/bench_composite_c.opt.ll
-    ci/out/bench_composite_c.opt.ll:32:31: error: expected type
-       32 |   %7 = getelementptr inbounds nuw %struct.Body, ptr %1, i64 %5
-          |                               ^
+    ci/out/bench_composite.opt.ll:650:99: error: expected ')' at end of argument list
+      650 | define private fastcc noalias nonnull align 16 ptr @archx_region_alloc_slow(ptr nonnull %reg, i64 range(i64 16, 2147483663) %aligned) unnamed_addr #1 {
+          |                                                                                                   ^
     1 error generated.
 FAIL (verify committed) ci/out/bench_dict.opt.ll
-    ci/out/bench_dict.opt.ll:28:39: error: expected type
-       28 |   %btmp4.i74 = getelementptr inbounds nuw i8, ptr %btmp.i30, i64 4
-          |                                       ^
+    ci/out/bench_dict.opt.ll:46:132: error: expected value token
+       46 |   %n32.i = call i32 (ptr, ptr, ...) @sprintf(ptr nonnull dereferenceable(1) %buf.i, ptr nonnull dereferenceable(1) @.fmt.i64s, i64 range(i64 -9223372036854775808, 1024) %for.i.5.0206)
+          |                                                                                                                                    ^
     1 error generated.
 FAIL (verify committed) ci/out/bench_dict_c.opt.ll
-    ci/out/bench_dict_c.opt.ll:25:31: error: expected type
-       25 |   %5 = getelementptr inbounds nuw i8, ptr %2, i64 8
-          |                               ^
+    ci/out/bench_dict_c.opt.ll:624:77: error: expected ')' at end of argument list
+      624 | define internal fastcc void @intmap_put(ptr noundef nonnull %0, i64 noundef range(i64 -9223372036854775805, 1106484) %1, i64 noundef range(i64 -9223372036854775807, 100000) %2) unnamed_addr #0 {
+          |                                                                             ^
     1 error generated.
 FAIL (verify committed) ci/out/bench_full_tour.opt.ll
-    ci/out/bench_full_tour.opt.ll:140:15: error: expected type
-      140 |   %1 = uitofp nneg <2 x i64> %0 to <2 x double>
-          |               ^
-    1 error generated.
-FAIL (verify committed) ci/out/bench_nbody_float.opt.ll
-    ci/out/bench_nbody_float.opt.ll:74:15: error: expected type
-       74 |   %1 = uitofp nneg <2 x i64> %0 to <2 x double>
-          |               ^
-    1 error generated.
-FAIL (verify committed) ci/out/bench_nbody_float_c.opt.ll
-    ci/out/bench_nbody_float_c.opt.ll:20:15: error: expected type
-       20 |   %7 = uitofp nneg <2 x i64> %6 to <2 x double>
-          |               ^
+    ci/out/bench_full_tour.opt.ll:1363:19: error: expected type
+     1363 |   %tz.i6.i = call range(i32 0, 33) i32 @llvm.cttz.i32(i32 %mmask.i21.i, i1 true)
+          |                   ^
     1 error generated.
 FAIL (verify committed) ci/out/collections_dynamic.opt.ll
-    ci/out/collections_dynamic.opt.ll:122:21: error: expected icmp predicate (e.g. 'eq')
-      122 |   %too_big.i = icmp samesign ugt i64 %blen.i, 2147483643
-          |                     ^
+    ci/out/collections_dynamic.opt.ll:472:118: error: expected value token
+      472 |   call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 4 %sso.i.i.4.sroa_idx, ptr nonnull readonly align 8 %buf.i, i64 range(i64 -2147483648, -9223372036854775808) %len.i318, i1 false)
+          |                                                                                                                      ^
     1 error generated.
 FAIL (verify committed) ci/out/enums_matching.opt.ll
-    ci/out/enums_matching.opt.ll:117:32: error: expected type
-      117 |   %t3 = getelementptr inbounds nuw i8, ptr %t0, i64 8
-          |                                ^
+    ci/out/enums_matching.opt.ll:144:118: error: expected value token
+      144 |   call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 4 %sso.i.i.4.sroa_idx, ptr nonnull readonly align 8 %buf.i, i64 range(i64 -2147483648, 2147483650) %len.i1326, i1 false)
+          |                                                                                                                      ^
     1 error generated.
 FAIL (verify committed) ci/out/pythonic.opt.ll
-    ci/out/pythonic.opt.ll:57:40: error: expected type
-       57 |   %.fca.1.gep = getelementptr inbounds nuw i8, ptr %func.region, i64 8
-          |                                        ^
+    ci/out/pythonic.opt.ll:2097:99: error: expected ')' at end of argument list
+     2097 | define private fastcc noalias nonnull align 16 ptr @archx_region_alloc_slow(ptr nonnull %reg, i64 range(i64 16, 2147483663) %aligned) unnamed_addr #1 {
+          |                                                                                                   ^
     1 error generated.
 FAIL (verify committed) ci/out/structs_regions.opt.ll
-    ci/out/structs_regions.opt.ll:43:37: error: expected type
-       43 |   %t17.4.i = getelementptr inbounds nuw i8, ptr %t12.i, i64 32
-          |                                     ^
+    ci/out/structs_regions.opt.ll:496:99: error: expected ')' at end of argument list
+      496 | define private fastcc noalias nonnull align 16 ptr @archx_region_alloc_slow(ptr nonnull %reg, i64 range(i64 16, 2147483663) %aligned) unnamed_addr #1 {
+          |                                                                                                   ^
     1 error generated.
-verified 44 modules (runtime corpus: 9, committed ci/out .ll: 27), 1 failures
+verified 49 modules (runtime corpus: 9, committed ci/out .ll: 27), 9 failures
