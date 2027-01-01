@@ -1,10 +1,10 @@
 == AX-098 sanitizer profile: tsan ==
 host: x86_64-linux
-archx: /home/runner/work/Subagents/Subagents/target/release/archx
+archx: /home/runner/work/Archx-lang/Archx-lang/target/release/archx
 description: ThreadSanitizer: data races and synchronization misuse (PIE)
 flags: opt=-O1 compile=[-fsanitize=thread -fno-omit-frame-pointer -fPIE -g] link=[-fsanitize=thread -pie] env=TSAN_OPTIONS=halt_on_error=1:exitcode=66
 cc: clang-18
-targets: 11; work: /tmp/archx-sanitizers-3mb91ygf/tsan
+targets: 11; work: /tmp/archx-sanitizers-z5ponp1c/tsan
 SELFTEST: FAIL - planted tsan probe was not reported (exit 0): 
 STATUS: FAIL - instrumentation self-test failed; refusing to report clean
 TARGETS RUN: 0 of 11
