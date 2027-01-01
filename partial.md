@@ -88,11 +88,12 @@ close probes is how AX-115 reaches ≥133/139 = 95%._
   - HWASan, ShadowCallStack, UBSan, MSan, TSan, CFI, SafeStack all `STATUS: CLEAN`
     in fresh `ci/logs/*.log`. Re-check per release; nothing to build.
 - [ ] **B6. AX-115 conformance target ≥95%** — `tests/conformance/baseline.json`
-  - Exists: harness + real 3-version matrix (120/139, 0 diverged, runs
-    `53087797541` / `53088388322`); ratchet floor 86.3309%.
-  - Remains: close ≥13 of the 19 gaps (Group A here + `errors.md` probes 060/066 +
-    Phase 2 items in `not-built.md`) to reach ≥133/139; raise the floor only to
-    measured values.
+  - Exists: harness + real 3-version matrix (128/139, 0 diverged, runs
+    `53099999436` / `53100508563`); ratchet floor 92.0863%.
+  - Remains: close ≥5 of the 9 still-closable gaps (probes 035/044/046/056 in
+    `not-built.md` Group A2, probes 060/066 in `errors.md`, probes 091/093/095
+    in `not-built.md`) to reach ≥133/139 = 95%; probes 090/102 are decided
+    contracts and stay xfail. Raise the floor only to measured values.
   - Done when: fresh matrix shows ≥95% strict on 3.11/3.12/3.13, 0 diverged/xpass.
 - [ ] **B7. Docs system restore (Phase 4)** — `Makefile`, `.github/workflows/ci.yml`
   - Exists: generators in `tools/` (`gen_limitations`, `gen_error_codes`,

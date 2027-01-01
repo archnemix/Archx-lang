@@ -4,7 +4,7 @@ _Built 2027-01-01 from `built.md`, `partial.md`, `not-built.md`, `errors.md`.
 Order is deliberate: **errors first, then partials, then missing features, then
 release.** One item at a time; an item closes only when its probe/test passes in CI
 (never by reclassifying an xfail as a pass). Conformance ratchet may only rise
-(current floor 86.3309% = 120/139; 95% target needs ≥133/139, i.e. close ≥13 gaps)._
+(current floor 92.0863% = 128/139; 95% target needs ≥133/139, i.e. close ≥5 of the 9 still-closable gaps)._
 
 ## Phase 0 — Fix errors (`errors.md`)
 
