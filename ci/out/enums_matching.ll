@@ -7,14 +7,7 @@ source_filename = "enums_matching.archx.lang"
 %ArchxRegion = type { ptr, ptr, ptr, ptr }
 %ArchxEnum_Shape = type { i64, [4 x i64] }
 
-@.fmt.str = private unnamed_addr constant [4 x i8] c"%s\0A\00", align 1
-@.fmt.int = private unnamed_addr constant [6 x i8] c"%lld\0A\00", align 1
-@.str.true = private unnamed_addr constant [5 x i8] c"true\00", align 1
-@.str.false = private unnamed_addr constant [6 x i8] c"false\00", align 1
-@.fmt.str.repr = private unnamed_addr constant [3 x i8] c"%s\00", align 1
-@.fmt.g15 = private unnamed_addr constant [6 x i8] c"%.15g\00", align 1
-@.fmt.g16 = private unnamed_addr constant [6 x i8] c"%.16g\00", align 1
-@.fmt.g17 = private unnamed_addr constant [6 x i8] c"%.17g\00", align 1
+@.fmt.gprec = private unnamed_addr constant [5 x i8] c"%.*g\00", align 1
 @.str.0 = private unnamed_addr constant [14 x i8] c"large-circle:\00", align 4
 @.str.1 = private unnamed_addr constant [39 x i8] c"long_region_allocated_shape_identifier\00", align 4
 
@@ -96,7 +89,7 @@ overflow.ok.15:
   br label %foreach.step.6
 foreach.step.6:
   %t34 = load i64, ptr %foreach.idx.15, align 8
-  %t35 = add nsw i64 %t34, 1
+  %t35 = add nsw i64 %t34, 1 ; archx.proof kind=loop-bound value=%t35 site=loop-step line=19 detail=foreach index is guarded by `index < len(iterable)` with length <= MAX_ARRAY_LEN (2^47); index + 1 fits i64
   store i64 %t35, ptr %foreach.idx.15, align 8
   br label %foreach.cond.4
 foreach.end.7:
@@ -138,7 +131,7 @@ if.merge.6:
   br label %enum.step.2
 enum.step.2:
   %t12 = load i64, ptr %enum.pos.2, align 8
-  %t13 = add nsw i64 %t12, 1
+  %t13 = add nsw i64 %t12, 1 ; archx.proof kind=loop-bound value=%t13 site=loop-step line=29 detail=foreach index is guarded by `index < len(iterable)` with length <= MAX_ARRAY_LEN (2^47); index + 1 fits i64
   store i64 %t13, ptr %enum.pos.2, align 8
   br label %enum.cond.0
 enum.end.3:
@@ -312,23 +305,25 @@ entry:
   %var.a.23 = alloca i64, align 8
   %var.b.24 = alloca i64, align 8
   %var.pair.34 = alloca { %ArchxStr, i64, i1 }, align 8
-  %stropt.res.71 = alloca %ArchxStr, align 8
-  %enum.Shape.79 = alloca %ArchxEnum_Shape, align 8
+  %stropt.res.74 = alloca %ArchxStr, align 8
   %enum.Shape.82 = alloca %ArchxEnum_Shape, align 8
   %enum.Shape.85 = alloca %ArchxEnum_Shape, align 8
-  %enum.Shape.89 = alloca %ArchxEnum_Shape, align 8
-  %enum.Shape.96 = alloca %ArchxEnum_Shape, align 8
-  %var.shapes.120 = alloca %ArchxVec, align 8
-  %foreach.idx.124 = alloca i64, align 8
-  %var.sh.125 = alloca %ArchxEnum_Shape, align 8
+  %enum.Shape.88 = alloca %ArchxEnum_Shape, align 8
+  %enum.Shape.92 = alloca %ArchxEnum_Shape, align 8
+  %enum.Shape.99 = alloca %ArchxEnum_Shape, align 8
+  %var.shapes.123 = alloca %ArchxVec, align 8
+  %foreach.idx.127 = alloca i64, align 8
+  %var.sh.128 = alloca %ArchxEnum_Shape, align 8
   store %ArchxRegion zeroinitializer, ptr %func.region, align 8
-  %t0 = call noalias align 16 ptr @malloc(i64 40)
+  %t0 = call noalias align 16 ptr @malloc(i64 40) ; archx.proof kind=aligned value=%t0 site=allocation line=52 detail=malloc allocations are 16-byte aligned at the Archx ABI boundary (declared align 16)
   %t1 = icmp eq ptr %t0, null
   br i1 %t1, label %alloc.oom.1, label %alloc.ok.0
 alloc.oom.1:
   call void @archx_oom_fail()
   unreachable
 alloc.ok.0:
+  ; archx.proof kind=noalias value=%t0 site=allocation line=52 detail=the malloc declaration carries noalias: a fresh allocation does not alias any other live object
+  ; archx.proof kind=nonnull value=%t0 site=allocation line=52 detail=the null-check branch (`ptr != null`) dominates this block; ptr is nonnull
   %t2 = getelementptr inbounds i64, ptr %t0, i64 0
   store i64 12, ptr %t2, align 8
   %t3 = getelementptr inbounds i64, ptr %t0, i64 1
@@ -418,159 +413,164 @@ alloc.ok.0:
 if.then.2:
   %t58 = extractvalue { i1, i64 } %t55, 1
   %t59 = extractvalue %ArchxVec %t9, 0
-  %t60 = icmp uge i64 %t58, %t59
-  br i1 %t60, label %idx.oob.6, label %idx.ok.5
-idx.oob.6:
+  %t60 = icmp slt i64 %t58, 0
+  %t61 = add i64 %t58, %t59
+  %t62 = select i1 %t60, i64 %t61, i64 %t58
+  %t63 = icmp uge i64 %t62, %t59
+  br i1 %t63, label %nidx.oob.5, label %nidx.ok.6
+nidx.oob.5:
   call void @archx_bounds_fail(i64 %t58, i64 %t59)
   unreachable
-idx.ok.5:
-  %t61 = extractvalue %ArchxVec %t9, 2
-  %t62 = getelementptr inbounds i64, ptr %t61, i64 %t58
-  %t63 = load i64, ptr %t62, align 8
-  %t64 = call fastcc %ArchxStr @archx_str_from_int(i64 %t63, ptr null)
-  %t65 = call fastcc %ArchxStr @archx_str_concat(%ArchxStr { i64 7959390400324567046, i64 15716 }, %ArchxStr %t64, ptr null)
-  %t66 = call fastcc %ArchxStr @archx_str_concat(%ArchxStr %t65, %ArchxStr { i64 2338600896578977796, i64 0 }, ptr null)
-  %t67 = extractvalue { i1, i64 } %t55, 1
-  %t68 = call fastcc %ArchxStr @archx_str_from_int(i64 %t67, ptr null)
-  %t69 = call fastcc %ArchxStr @archx_str_concat(%ArchxStr %t66, %ArchxStr %t68, ptr null)
-  call fastcc void @archx_str_print(%ArchxStr %t69, i1 true)
+nidx.ok.6:
+  %t64 = extractvalue %ArchxVec %t9, 2
+  %t65 = getelementptr inbounds i64, ptr %t64, i64 %t62
+  %t66 = load i64, ptr %t65, align 8
+  %t67 = call fastcc %ArchxStr @archx_str_from_int(i64 %t66, ptr null)
+  %t68 = call fastcc %ArchxStr @archx_str_concat(%ArchxStr { i64 7959390400324567046, i64 15716 }, %ArchxStr %t67, ptr null)
+  %t69 = call fastcc %ArchxStr @archx_str_concat(%ArchxStr %t68, %ArchxStr { i64 2338600896578977796, i64 0 }, ptr null)
+  %t70 = extractvalue { i1, i64 } %t55, 1
+  %t71 = call fastcc %ArchxStr @archx_str_from_int(i64 %t70, ptr null)
+  %t72 = call fastcc %ArchxStr @archx_str_concat(%ArchxStr %t69, %ArchxStr %t71, ptr null)
+  call fastcc void @archx_str_print(%ArchxStr %t72, i1 true)
+  call fastcc void @archx_str_drop(%ArchxStr %t72)
+  call fastcc void @archx_str_drop(%ArchxStr %t71)
   call fastcc void @archx_str_drop(%ArchxStr %t69)
   call fastcc void @archx_str_drop(%ArchxStr %t68)
-  call fastcc void @archx_str_drop(%ArchxStr %t66)
-  call fastcc void @archx_str_drop(%ArchxStr %t65)
-  call fastcc void @archx_str_drop(%ArchxStr %t64)
+  call fastcc void @archx_str_drop(%ArchxStr %t67)
   br label %if.merge.4
 if.else.3:
   br label %if.merge.4
 if.merge.4:
-  %t70 = extractvalue { i1, i64 } %t56, 0
-  store %ArchxStr { i64 7308901626067025924, i64 0 }, ptr %stropt.res.71, align 8
-  br i1 %t70, label %stropt.some.7, label %stropt.done.8
+  %t73 = extractvalue { i1, i64 } %t56, 0
+  store %ArchxStr { i64 7308901626067025924, i64 0 }, ptr %stropt.res.74, align 8
+  br i1 %t73, label %stropt.some.7, label %stropt.done.8
 stropt.some.7:
-  %t72 = extractvalue { i1, i64 } %t56, 1
-  %t73 = call fastcc %ArchxStr @archx_str_from_int(i64 %t72, ptr null)
-  store %ArchxStr %t73, ptr %stropt.res.71, align 8
+  %t75 = extractvalue { i1, i64 } %t56, 1
+  %t76 = call fastcc %ArchxStr @archx_str_from_int(i64 %t75, ptr null)
+  store %ArchxStr %t76, ptr %stropt.res.74, align 8
   br label %stropt.done.8
 stropt.done.8:
-  %t74 = load %ArchxStr, ptr %stropt.res.71, align 8
-  %t75 = call fastcc %ArchxStr @archx_str_concat(%ArchxStr { i64 8319108853555789832, i64 1030188649 }, %ArchxStr %t74, ptr null)
-  call fastcc void @archx_str_print(%ArchxStr %t75, i1 true)
-  call fastcc void @archx_str_drop(%ArchxStr %t75)
-  call fastcc void @archx_str_drop(%ArchxStr %t74)
-  %t76 = ptrtoint ptr @.str.1 to i64
-  %t77 = insertvalue %ArchxStr poison, i64 7453016942991900710, 0
-  %t78 = insertvalue %ArchxStr %t77, i64 %t76, 1
-  store %ArchxEnum_Shape zeroinitializer, ptr %enum.Shape.79, align 8
-  store i64 0, ptr %enum.Shape.79, align 8
-  %t80 = getelementptr inbounds %ArchxEnum_Shape, ptr %enum.Shape.79, i32 0, i32 1, i64 0
-  store double 0x400C000000000000, ptr %t80, align 8
-  %t81 = load %ArchxEnum_Shape, ptr %enum.Shape.79, align 8
+  %t77 = load %ArchxStr, ptr %stropt.res.74, align 8
+  %t78 = call fastcc %ArchxStr @archx_str_concat(%ArchxStr { i64 8319108853555789832, i64 1030188649 }, %ArchxStr %t77, ptr null)
+  call fastcc void @archx_str_print(%ArchxStr %t78, i1 true)
+  call fastcc void @archx_str_drop(%ArchxStr %t78)
+  call fastcc void @archx_str_drop(%ArchxStr %t77)
+  %t79 = ptrtoint ptr @.str.1 to i64
+  %t80 = insertvalue %ArchxStr poison, i64 7453016942991900710, 0
+  %t81 = insertvalue %ArchxStr %t80, i64 %t79, 1
   store %ArchxEnum_Shape zeroinitializer, ptr %enum.Shape.82, align 8
   store i64 0, ptr %enum.Shape.82, align 8
   %t83 = getelementptr inbounds %ArchxEnum_Shape, ptr %enum.Shape.82, i32 0, i32 1, i64 0
-  store double 0x4028000000000000, ptr %t83, align 8
+  store double 0x400C000000000000, ptr %t83, align 8
   %t84 = load %ArchxEnum_Shape, ptr %enum.Shape.82, align 8
   store %ArchxEnum_Shape zeroinitializer, ptr %enum.Shape.85, align 8
-  store i64 1, ptr %enum.Shape.85, align 8
+  store i64 0, ptr %enum.Shape.85, align 8
   %t86 = getelementptr inbounds %ArchxEnum_Shape, ptr %enum.Shape.85, i32 0, i32 1, i64 0
-  store double 0x4010000000000000, ptr %t86, align 8
-  %t87 = getelementptr inbounds %ArchxEnum_Shape, ptr %enum.Shape.85, i32 0, i32 1, i64 1
-  store double 0x4010000000000000, ptr %t87, align 8
-  %t88 = load %ArchxEnum_Shape, ptr %enum.Shape.85, align 8
-  store %ArchxEnum_Shape zeroinitializer, ptr %enum.Shape.89, align 8
-  store i64 1, ptr %enum.Shape.89, align 8
-  %t90 = getelementptr inbounds %ArchxEnum_Shape, ptr %enum.Shape.89, i32 0, i32 1, i64 0
-  store double 0x4008000000000000, ptr %t90, align 8
-  %t91 = getelementptr inbounds %ArchxEnum_Shape, ptr %enum.Shape.89, i32 0, i32 1, i64 1
-  store double 0x4014000000000000, ptr %t91, align 8
-  %t92 = load %ArchxEnum_Shape, ptr %enum.Shape.89, align 8
-  %t93 = call fastcc %ArchxStr @archx_str_clone(%ArchxStr %t78)
-  %t94 = insertvalue { i64, i64 } undef, i64 7, 0
-  %t95 = insertvalue { i64, i64 } %t94, i64 9, 1
-  store %ArchxEnum_Shape zeroinitializer, ptr %enum.Shape.96, align 8
-  store i64 2, ptr %enum.Shape.96, align 8
-  %t97 = getelementptr inbounds %ArchxEnum_Shape, ptr %enum.Shape.96, i32 0, i32 1, i64 0
-  store %ArchxStr %t93, ptr %t97, align 8
-  %t98 = getelementptr inbounds %ArchxEnum_Shape, ptr %enum.Shape.96, i32 0, i32 1, i64 2
-  store { i64, i64 } %t95, ptr %t98, align 8
-  %t99 = load %ArchxEnum_Shape, ptr %enum.Shape.96, align 8
-  %t100 = insertvalue %ArchxEnum_Shape zeroinitializer, i64 3, 0
-  %t101 = call fastcc %ArchxEnum_Shape @archx_enum_clone_Shape(%ArchxEnum_Shape %t100)
-  %t102 = getelementptr %ArchxEnum_Shape, ptr null, i64 1
-  %t103 = ptrtoint ptr %t102 to i64
-  %t104 = call { i64, i1 } @llvm.smul.with.overflow.i64(i64 6, i64 %t103)
-  %t105 = extractvalue { i64, i1 } %t104, 0
-  %t106 = extractvalue { i64, i1 } %t104, 1
-  br i1 %t106, label %mul.oom.9, label %mul.ok.10
+  store double 0x4028000000000000, ptr %t86, align 8
+  %t87 = load %ArchxEnum_Shape, ptr %enum.Shape.85, align 8
+  store %ArchxEnum_Shape zeroinitializer, ptr %enum.Shape.88, align 8
+  store i64 1, ptr %enum.Shape.88, align 8
+  %t89 = getelementptr inbounds %ArchxEnum_Shape, ptr %enum.Shape.88, i32 0, i32 1, i64 0
+  store double 0x4010000000000000, ptr %t89, align 8
+  %t90 = getelementptr inbounds %ArchxEnum_Shape, ptr %enum.Shape.88, i32 0, i32 1, i64 1
+  store double 0x4010000000000000, ptr %t90, align 8
+  %t91 = load %ArchxEnum_Shape, ptr %enum.Shape.88, align 8
+  store %ArchxEnum_Shape zeroinitializer, ptr %enum.Shape.92, align 8
+  store i64 1, ptr %enum.Shape.92, align 8
+  %t93 = getelementptr inbounds %ArchxEnum_Shape, ptr %enum.Shape.92, i32 0, i32 1, i64 0
+  store double 0x4008000000000000, ptr %t93, align 8
+  %t94 = getelementptr inbounds %ArchxEnum_Shape, ptr %enum.Shape.92, i32 0, i32 1, i64 1
+  store double 0x4014000000000000, ptr %t94, align 8
+  %t95 = load %ArchxEnum_Shape, ptr %enum.Shape.92, align 8
+  %t96 = call fastcc %ArchxStr @archx_str_clone(%ArchxStr %t81)
+  %t97 = insertvalue { i64, i64 } undef, i64 7, 0
+  %t98 = insertvalue { i64, i64 } %t97, i64 9, 1
+  store %ArchxEnum_Shape zeroinitializer, ptr %enum.Shape.99, align 8
+  store i64 2, ptr %enum.Shape.99, align 8
+  %t100 = getelementptr inbounds %ArchxEnum_Shape, ptr %enum.Shape.99, i32 0, i32 1, i64 0
+  store %ArchxStr %t96, ptr %t100, align 8
+  %t101 = getelementptr inbounds %ArchxEnum_Shape, ptr %enum.Shape.99, i32 0, i32 1, i64 2
+  store { i64, i64 } %t98, ptr %t101, align 8
+  %t102 = load %ArchxEnum_Shape, ptr %enum.Shape.99, align 8
+  %t103 = insertvalue %ArchxEnum_Shape zeroinitializer, i64 3, 0
+  %t104 = call fastcc %ArchxEnum_Shape @archx_enum_clone_Shape(%ArchxEnum_Shape %t103)
+  %t105 = getelementptr %ArchxEnum_Shape, ptr null, i64 1
+  %t106 = ptrtoint ptr %t105 to i64
+  %t107 = call { i64, i1 } @llvm.smul.with.overflow.i64(i64 6, i64 %t106)
+  %t108 = extractvalue { i64, i1 } %t107, 0
+  %t109 = extractvalue { i64, i1 } %t107, 1
+  br i1 %t109, label %mul.oom.9, label %mul.ok.10
 mul.oom.9:
   call void @archx_oom_fail()
   unreachable
 mul.ok.10:
-  %t107 = icmp eq i64 %t105, 0
-  %t108 = select i1 %t107, i64 1, i64 %t105
-  %t109 = call noalias align 16 ptr @malloc(i64 %t108)
-  %t110 = icmp eq ptr %t109, null
-  br i1 %t110, label %alloc.oom.12, label %alloc.ok.11
+  %t110 = icmp eq i64 %t108, 0
+  %t111 = select i1 %t110, i64 1, i64 %t108
+  %t112 = call noalias align 16 ptr @malloc(i64 %t111) ; archx.proof kind=aligned value=%t112 site=allocation line=70 detail=malloc allocations are 16-byte aligned at the Archx ABI boundary (declared align 16)
+  %t113 = icmp eq ptr %t112, null
+  br i1 %t113, label %alloc.oom.12, label %alloc.ok.11
 alloc.oom.12:
   call void @archx_oom_fail()
   unreachable
 alloc.ok.11:
-  %t111 = getelementptr inbounds %ArchxEnum_Shape, ptr %t109, i64 0
-  store %ArchxEnum_Shape %t81, ptr %t111, align 8
-  %t112 = getelementptr inbounds %ArchxEnum_Shape, ptr %t109, i64 1
-  store %ArchxEnum_Shape %t84, ptr %t112, align 8
-  %t113 = getelementptr inbounds %ArchxEnum_Shape, ptr %t109, i64 2
-  store %ArchxEnum_Shape %t88, ptr %t113, align 8
-  %t114 = getelementptr inbounds %ArchxEnum_Shape, ptr %t109, i64 3
-  store %ArchxEnum_Shape %t92, ptr %t114, align 8
-  %t115 = getelementptr inbounds %ArchxEnum_Shape, ptr %t109, i64 4
-  store %ArchxEnum_Shape %t99, ptr %t115, align 8
-  %t116 = getelementptr inbounds %ArchxEnum_Shape, ptr %t109, i64 5
-  store %ArchxEnum_Shape %t101, ptr %t116, align 8
-  %t117 = insertvalue %ArchxVec poison, i64 6, 0
-  %t118 = insertvalue %ArchxVec %t117, i64 6, 1
-  %t119 = insertvalue %ArchxVec %t118, ptr %t109, 2
-  store %ArchxVec %t119, ptr %var.shapes.120, align 8
-  %t121 = load %ArchxVec, ptr %var.shapes.120, align 8
-  %t122 = extractvalue %ArchxVec %t121, 0
-  %t123 = extractvalue %ArchxVec %t121, 2
-  store i64 0, ptr %foreach.idx.124, align 8
-  store %ArchxEnum_Shape zeroinitializer, ptr %var.sh.125, align 8
+  ; archx.proof kind=noalias value=%t112 site=allocation line=70 detail=the malloc declaration carries noalias: a fresh allocation does not alias any other live object
+  ; archx.proof kind=nonnull value=%t112 site=allocation line=70 detail=the null-check branch (`ptr != null`) dominates this block; ptr is nonnull
+  %t114 = getelementptr inbounds %ArchxEnum_Shape, ptr %t112, i64 0
+  store %ArchxEnum_Shape %t84, ptr %t114, align 8
+  %t115 = getelementptr inbounds %ArchxEnum_Shape, ptr %t112, i64 1
+  store %ArchxEnum_Shape %t87, ptr %t115, align 8
+  %t116 = getelementptr inbounds %ArchxEnum_Shape, ptr %t112, i64 2
+  store %ArchxEnum_Shape %t91, ptr %t116, align 8
+  %t117 = getelementptr inbounds %ArchxEnum_Shape, ptr %t112, i64 3
+  store %ArchxEnum_Shape %t95, ptr %t117, align 8
+  %t118 = getelementptr inbounds %ArchxEnum_Shape, ptr %t112, i64 4
+  store %ArchxEnum_Shape %t102, ptr %t118, align 8
+  %t119 = getelementptr inbounds %ArchxEnum_Shape, ptr %t112, i64 5
+  store %ArchxEnum_Shape %t104, ptr %t119, align 8
+  %t120 = insertvalue %ArchxVec poison, i64 6, 0
+  %t121 = insertvalue %ArchxVec %t120, i64 6, 1
+  %t122 = insertvalue %ArchxVec %t121, ptr %t112, 2
+  store %ArchxVec %t122, ptr %var.shapes.123, align 8
+  %t124 = load %ArchxVec, ptr %var.shapes.123, align 8
+  %t125 = extractvalue %ArchxVec %t124, 0
+  %t126 = extractvalue %ArchxVec %t124, 2
+  store i64 0, ptr %foreach.idx.127, align 8
+  store %ArchxEnum_Shape zeroinitializer, ptr %var.sh.128, align 8
   br label %foreach.cond.13
 foreach.cond.13:
-  %t126 = load i64, ptr %foreach.idx.124, align 8
-  %t127 = icmp slt i64 %t126, %t122
-  br i1 %t127, label %foreach.body.14, label %foreach.end.16
+  %t129 = load i64, ptr %foreach.idx.127, align 8
+  %t130 = icmp slt i64 %t129, %t125
+  br i1 %t130, label %foreach.body.14, label %foreach.end.16
 foreach.body.14:
-  %t128 = getelementptr inbounds %ArchxEnum_Shape, ptr %t123, i64 %t126
-  %t129 = load %ArchxEnum_Shape, ptr %t128, align 8
-  %t130 = load %ArchxEnum_Shape, ptr %var.sh.125, align 8
-  call fastcc void @archx_enum_drop_Shape(%ArchxEnum_Shape %t130)
-  %t131 = call fastcc %ArchxEnum_Shape @archx_enum_clone_Shape(%ArchxEnum_Shape %t129)
-  store %ArchxEnum_Shape %t131, ptr %var.sh.125, align 8
-  %t132 = load %ArchxEnum_Shape, ptr %var.sh.125, align 8
-  %t133 = call fastcc %ArchxStr @archx_fn_14_enums_matching_14_describe_shape(%ArchxEnum_Shape %t132)
-  call fastcc void @archx_str_print(%ArchxStr %t133, i1 true)
-  call fastcc void @archx_str_drop(%ArchxStr %t133)
+  %t131 = getelementptr inbounds %ArchxEnum_Shape, ptr %t126, i64 %t129
+  %t132 = load %ArchxEnum_Shape, ptr %t131, align 8
+  %t133 = load %ArchxEnum_Shape, ptr %var.sh.128, align 8
+  call fastcc void @archx_enum_drop_Shape(%ArchxEnum_Shape %t133)
+  %t134 = call fastcc %ArchxEnum_Shape @archx_enum_clone_Shape(%ArchxEnum_Shape %t132)
+  store %ArchxEnum_Shape %t134, ptr %var.sh.128, align 8
+  %t135 = load %ArchxEnum_Shape, ptr %var.sh.128, align 8
+  %t136 = call fastcc %ArchxStr @archx_fn_14_enums_matching_14_describe_shape(%ArchxEnum_Shape %t135)
+  call fastcc void @archx_str_print(%ArchxStr %t136, i1 true)
+  call fastcc void @archx_str_drop(%ArchxStr %t136)
   br label %foreach.step.15
 foreach.step.15:
-  %t134 = load i64, ptr %foreach.idx.124, align 8
-  %t135 = add nsw i64 %t134, 1
-  store i64 %t135, ptr %foreach.idx.124, align 8
+  %t137 = load i64, ptr %foreach.idx.127, align 8
+  %t138 = add nsw i64 %t137, 1 ; archx.proof kind=loop-bound value=%t138 site=loop-step line=78 detail=foreach index is guarded by `index < len(iterable)` with length <= MAX_ARRAY_LEN (2^47); index + 1 fits i64
+  store i64 %t138, ptr %foreach.idx.127, align 8
   br label %foreach.cond.13
 foreach.end.16:
-  %t136 = load %ArchxVec, ptr %var.shapes.120, align 8
-  call fastcc void @archx_vec_drop_U5_Shape(%ArchxVec %t136)
-  %t137 = load %ArchxEnum_Shape, ptr %var.sh.125, align 8
-  call fastcc void @archx_enum_drop_Shape(%ArchxEnum_Shape %t137)
+  %t139 = load %ArchxVec, ptr %var.shapes.123, align 8
+  call fastcc void @archx_vec_drop_U5_Shape(%ArchxVec %t139)
+  %t140 = load %ArchxEnum_Shape, ptr %var.sh.128, align 8
+  call fastcc void @archx_enum_drop_Shape(%ArchxEnum_Shape %t140)
   call fastcc void @archx_region_rewind_root(ptr %func.region)
-  %t138 = load { %ArchxStr, i64, i1 }, ptr %var.pair.34, align 8
-  %t139 = extractvalue { %ArchxStr, i64, i1 } %t138, 0
-  call fastcc void @archx_str_drop(%ArchxStr %t139)
   call void @free(ptr %t10)
-  %t140 = getelementptr inbounds %ArchxRegion, ptr %func.region, i32 0, i32 2
-  %t141 = load ptr, ptr %t140, align 8
-  call fastcc void @archx_region_release_from(ptr %t141)
+  %t141 = load { %ArchxStr, i64, i1 }, ptr %var.pair.34, align 8
+  %t142 = extractvalue { %ArchxStr, i64, i1 } %t141, 0
+  call fastcc void @archx_str_drop(%ArchxStr %t142)
+  %t143 = getelementptr inbounds %ArchxRegion, ptr %func.region, i32 0, i32 2
+  %t144 = load ptr, ptr %t143, align 8
+  call fastcc void @archx_region_release_from(ptr %t144)
   ret i32 0
 }
 
@@ -625,7 +625,7 @@ loop:
   call fastcc void @archx_enum_drop_Shape(%ArchxEnum_Shape %t0)
   br label %loop.latch
 loop.latch:
-  %inext = add nuw nsw i64 %i, 1
+  %inext = add nuw nsw i64 %i, 1 ; archx.proof kind=loop-bound value=%inext site=loop-step detail=ownership helper loop index is guarded by i < len <= MAX_ARRAY_LEN (2^47); i + 1 fits i64
   %more = icmp slt i64 %inext, %len
   br i1 %more, label %loop, label %check.free
 check.free:
@@ -652,14 +652,14 @@ done:
   ret void
 }
 
-define private fastcc noalias nonnull align 16 ptr @archx_region_alloc_slow(ptr %reg, i64 %aligned) noinline {
+define private fastcc nonnull align 16 ptr @archx_region_alloc_slow(ptr %reg, i64 %aligned) noinline {
 entry:
   %min_body = icmp slt i64 %aligned, 65536
   %body_sz = select i1 %min_body, i64 65536, i64 %aligned
   %ovf_chk = icmp sgt i64 %body_sz, 9223372036854775791
   br i1 %ovf_chk, label %oom, label %do_malloc
 do_malloc:
-  %tot = add nuw nsw i64 %body_sz, 16
+  %tot = add nuw nsw i64 %body_sz, 16 ; archx.proof kind=range value=%tot site=runtime detail=region allocator overflow guard (body_sz <= i64::MAX - 16) dominates body_sz + 16
   %blk = call noalias align 16 ptr @malloc(i64 %tot)
   %isnull = icmp eq ptr %blk, null
   br i1 %isnull, label %oom, label %ok
@@ -714,7 +714,7 @@ done:
   ret void
 }
 
-define private fastcc noalias nonnull align 16 ptr @archx_region_alloc_fallback(ptr %reg, i64 %aligned) noinline {
+define private fastcc nonnull align 16 ptr @archx_region_alloc_fallback(ptr %reg, i64 %aligned) noinline {
 entry:
   %cur_slot = getelementptr inbounds %ArchxRegion, ptr %reg, i32 0, i32 0
   %end_slot = getelementptr inbounds %ArchxRegion, ptr %reg, i32 0, i32 1
@@ -763,7 +763,7 @@ slow:
   ret ptr %res
 }
 
-define private fastcc noalias nonnull align 16 ptr @archx_region_alloc(ptr %reg, i64 %size) alwaysinline {
+define private fastcc nonnull align 16 ptr @archx_region_alloc(ptr %reg, i64 %size) alwaysinline {
 entry:
   %z = icmp sle i64 %size, 0
   %sz = select i1 %z, i64 16, i64 %size
@@ -773,7 +773,7 @@ oom:
   call void @archx_oom_fail()
   unreachable
 align_ok:
-  %a1 = add nuw nsw i64 %sz, 15
+  %a1 = add nuw nsw i64 %sz, 15 ; archx.proof kind=range value=%a1 site=runtime detail=region allocator overflow guard (sz <= i64::MAX - 15) dominates sz + 15
   %aligned = and i64 %a1, -16
   %cur_slot = getelementptr inbounds %ArchxRegion, ptr %reg, i32 0, i32 0
   %end_slot = getelementptr inbounds %ArchxRegion, ptr %reg, i32 0, i32 1
@@ -886,7 +886,7 @@ byte_loop:
   %ch8 = load i8, ptr %bp, align 1
   %ch32 = zext i8 %ch8 to i32
   %pc = call i32 @putchar(i32 %ch32)
-  %bnext = add nuw nsw i64 %bi, 1
+  %bnext = add nuw nsw i64 %bi, 1 ; archx.proof kind=loop-bound value=%bnext site=runtime detail=string print loop index bi < 32-bit string length len <= 2^32-1; bi + 1 fits i64
   %bmore = icmp ult i64 %bnext, %len
   br i1 %bmore, label %byte_loop, label %chk_nl
 chk_nl:
@@ -939,7 +939,7 @@ ret_a_clone:
   %ac = call fastcc %ArchxStr @archx_str_clone(%ArchxStr %a)
   ret %ArchxStr %ac
 calc_tot:
-  %tot = add nuw nsw i64 %alen, %blen
+  %tot = add nuw nsw i64 %alen, %blen ; archx.proof kind=no-overflow value=%tot site=runtime detail=32-bit masked string lengths <= 2^32-1; alen + blen <= 2^33-2 fits signed i64
   %too_big = icmp sgt i64 %tot, 2147483647
   br i1 %too_big, label %oom, label %mat_a
 oom:
@@ -1018,7 +1018,7 @@ copy_long:
   call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 1 %dst_b, ptr nonnull align 1 %bptr, i64 %blen, i1 false)
   %pref32 = load i32, ptr %dst, align 16
   %pref64 = zext i32 %pref32 to i64
-  %pref_sh = shl nuw i64 %pref64, 32
+  %pref_sh = shl nuw i64 %pref64, 32 ; archx.proof kind=range value=%pref_sh site=runtime detail=archx_str_concat: zero-extended small prefix/byte shifted left 32 fits u64/i64
   %w0_out = or i64 %tot, %pref_sh
   %ls0 = insertvalue %ArchxStr poison, i64 %w0_out, 0
   %ls1 = insertvalue %ArchxStr %ls0, i64 %w1_out, 1
@@ -1115,7 +1115,7 @@ copy_long:
   call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 16 %dst, ptr nonnull align 1 %src, i64 %len, i1 false)
   %pref32 = load i32, ptr %dst, align 16
   %pref64 = zext i32 %pref32 to i64
-  %pref_sh = shl nuw i64 %pref64, 32
+  %pref_sh = shl nuw i64 %pref64, 32 ; archx.proof kind=range value=%pref_sh site=runtime detail=archx_str_from_slice: zero-extended small prefix/byte shifted left 32 fits u64/i64
   %w0_out = or i64 %len, %pref_sh
   %ls0 = insertvalue %ArchxStr poison, i64 %w0_out, 0
   %ls1 = insertvalue %ArchxStr %ls0, i64 %w1_out, 1
@@ -1125,57 +1125,444 @@ copy_long:
 
 define private fastcc i64 @archx_fmt_float_buf(double %x, ptr %buf) nounwind {
 entry:
-  ; Python prints the shortest decimal that round-trips back to the same double. Start at 15
-  ; significant digits and widen to 16 then 17 until `strtod` agrees again.
-  %n15 = call i32 (ptr, ptr, ...) @sprintf(ptr nonnull %buf, ptr @.fmt.g15, double %x)
-  %back15 = call double @strtod(ptr nonnull %buf, ptr null)
-  %eq15 = fcmp oeq double %back15, %x
-  br i1 %eq15, label %done, label %try16
-try16:
-  %n16 = call i32 (ptr, ptr, ...) @sprintf(ptr nonnull %buf, ptr @.fmt.g16, double %x)
-  %back16 = call double @strtod(ptr nonnull %buf, ptr null)
-  %eq16 = fcmp oeq double %back16, %x
-  br i1 %eq16, label %done, label %try17
-try17:
-  %n17 = call i32 (ptr, ptr, ...) @sprintf(ptr nonnull %buf, ptr @.fmt.g17, double %x)
-  br label %done
-done:
-  %n32 = phi i32 [ %n15, %entry ], [ %n16, %try16 ], [ %n17, %try17 ]
-  %n = sext i32 %n32 to i64
-  %pos = icmp sgt i64 %n, 0
-  br i1 %pos, label %scan, label %ret_orig
-scan:
-  %i = phi i64 [ 0, %done ], [ %inext, %scan_step ]
-  %cp = getelementptr inbounds i8, ptr %buf, i64 %i
+  ; AX-069: CPython `repr(float)` contract. Special values are spelled exactly as Python does
+  ; (`nan`, `inf`, `-inf`; never the CRT's `-nan(ind)`), finite values use the shortest of
+  ; %.1g .. %.17g that round-trips through strtod (minimal significant digits, so 5e-324 is
+  ; not printed as 4.94065645841247e-324), and notation is normalized to Python's rule:
+  ; scientific when the decimal exponent is < -4 or >= 16, fixed otherwise, with `.0` appended
+  ; to integral fixed values. No fast-math flags are involved anywhere.
+  %bits = bitcast double %x to i64
+  %ab = and i64 %bits, 9223372036854775807
+  %isnan = icmp ugt i64 %ab, 9218868437227405312
+  br i1 %isnan, label %isnan_case, label %chk_inf
+isnan_case:
+  %fn0 = getelementptr inbounds i8, ptr %buf, i64 0
+  store i8 110, ptr %fn0, align 1
+  %fn1 = getelementptr inbounds i8, ptr %buf, i64 1
+  store i8 97, ptr %fn1, align 1
+  %fn2 = getelementptr inbounds i8, ptr %buf, i64 2
+  store i8 110, ptr %fn2, align 1
+  %fn3 = getelementptr inbounds i8, ptr %buf, i64 3
+  store i8 0, ptr %fn3, align 1
+  ret i64 3
+chk_inf:
+  %isinf = icmp eq i64 %ab, 9218868437227405312
+  br i1 %isinf, label %inf_case, label %fmt
+inf_case:
+  %neg = icmp slt i64 %bits, 0
+  br i1 %neg, label %neg_inf, label %pos_inf
+pos_inf:
+  %fp0 = getelementptr inbounds i8, ptr %buf, i64 0
+  store i8 105, ptr %fp0, align 1
+  %fp1 = getelementptr inbounds i8, ptr %buf, i64 1
+  store i8 110, ptr %fp1, align 1
+  %fp2 = getelementptr inbounds i8, ptr %buf, i64 2
+  store i8 102, ptr %fp2, align 1
+  %fp3 = getelementptr inbounds i8, ptr %buf, i64 3
+  store i8 0, ptr %fp3, align 1
+  ret i64 3
+neg_inf:
+  %fi0 = getelementptr inbounds i8, ptr %buf, i64 0
+  store i8 45, ptr %fi0, align 1
+  %fi1 = getelementptr inbounds i8, ptr %buf, i64 1
+  store i8 105, ptr %fi1, align 1
+  %fi2 = getelementptr inbounds i8, ptr %buf, i64 2
+  store i8 110, ptr %fi2, align 1
+  %fi3 = getelementptr inbounds i8, ptr %buf, i64 3
+  store i8 102, ptr %fi3, align 1
+  %fi4 = getelementptr inbounds i8, ptr %buf, i64 4
+  store i8 0, ptr %fi4, align 1
+  ret i64 4
+fmt:
+  %tmp = alloca [64 x i8], align 8
+  %digs = alloca [32 x i8], align 8
+  %i = alloca i64, align 8
+  %fe = alloca i1, align 1
+  %eidx = alloca i64, align 8
+  %expv = alloca i64, align 8
+  %dcount = alloca i64, align 8
+  %outi = alloca i64, align 8
+  %j = alloca i64, align 8
+  %ghigh = alloca i64, align 8
+  ; AX-069: binary-search the minimal significant-digit precision in 1..17 whose
+  ; printf("%.*g") output parses back to the same double. Round-trip success is monotone in
+  ; precision, so this needs ~5 conversions instead of up to 17, while still finding short
+  ; spellings such as `5e-324` (which %.15g would render with 15 digits).
+  store i64 1, ptr %i, align 8
+  store i64 17, ptr %ghigh, align 8
+  br label %gloop
+gloop:
+  %glo = load i64, ptr %i, align 8
+  %ghi = load i64, ptr %ghigh, align 8
+  %gless = icmp slt i64 %glo, %ghi
+  br i1 %gless, label %gbody, label %gdone
+gbody:
+  %gsum = add i64 %glo, %ghi
+  %gmid = lshr i64 %gsum, 1
+  %gp32 = trunc i64 %gmid to i32
+  %gn = call i32 (ptr, ptr, ...) @sprintf(ptr nonnull %buf, ptr @.fmt.gprec, i32 %gp32, double %x)
+  %gb = call double @strtod(ptr nonnull %buf, ptr null)
+  %geq = fcmp oeq double %gb, %x
+  br i1 %geq, label %gok, label %gbad
+gok:
+  store i64 %gmid, ptr %ghigh, align 8
+  br label %gloop
+gbad:
+  %gmid1 = add i64 %gmid, 1
+  store i64 %gmid1, ptr %i, align 8
+  br label %gloop
+gdone:
+  %gp = load i64, ptr %i, align 8
+  %gp32f = trunc i64 %gp to i32
+  %gnf = call i32 (ptr, ptr, ...) @sprintf(ptr nonnull %buf, ptr @.fmt.gprec, i32 %gp32f, double %x)
+  %n = sext i32 %gnf to i64
+  ; Scan for an exponent marker (e/E), remembering its position.
+  store i64 0, ptr %i, align 8
+  store i1 false, ptr %fe, align 1
+  store i64 0, ptr %eidx, align 8
+  br label %scan_e
+scan_e:
+  %iv = load i64, ptr %i, align 8
+  %more = icmp slt i64 %iv, %n
+  br i1 %more, label %scan_e_body, label %chk_dot
+scan_e_body:
+  %cp = getelementptr inbounds i8, ptr %buf, i64 %iv
   %ch = load i8, ptr %cp, align 1
-  %is_dot = icmp eq i8 %ch, 46
   %is_e = icmp eq i8 %ch, 101
   %is_E = icmp eq i8 %ch, 69
-  %is_n = icmp eq i8 %ch, 110
-  %is_N = icmp eq i8 %ch, 78
-  %is_i = icmp eq i8 %ch, 105
-  %is_I = icmp eq i8 %ch, 73
-  %o1 = or i1 %is_dot, %is_e
-  %o2 = or i1 %o1, %is_E
-  %o3 = or i1 %o2, %is_n
-  %o4 = or i1 %o3, %is_N
-  %o5 = or i1 %o4, %is_i
-  %special = or i1 %o5, %is_I
-  br i1 %special, label %ret_orig, label %scan_step
-scan_step:
-  %inext = add nuw nsw i64 %i, 1
-  %more = icmp slt i64 %inext, %n
-  br i1 %more, label %scan, label %append_dot0
+  %is_either = or i1 %is_e, %is_E
+  %old = load i1, ptr %fe, align 1
+  %oldnot = xor i1 %old, true
+  %first = and i1 %oldnot, %is_either
+  %oldidx = load i64, ptr %eidx, align 8
+  %newidx = select i1 %first, i64 %iv, i64 %oldidx
+  store i64 %newidx, ptr %eidx, align 8
+  %new = or i1 %old, %is_either
+  store i1 %new, ptr %fe, align 1
+  %iv1 = add nuw nsw i64 %iv, 1 ; archx.proof kind=range value=%iv1 site=runtime detail=float-format scratch counters are bounded by the fixed 80-byte buffer and digit counts; increments fit i64
+  store i64 %iv1, ptr %i, align 8
+  br label %scan_e
+chk_dot:
+  %has_e = load i1, ptr %fe, align 1
+  br i1 %has_e, label %sci_parse, label %dot_scan_init
+dot_scan_init:
+  store i64 0, ptr %i, align 8
+  store i1 false, ptr %fe, align 1
+  br label %scan_dot
+scan_dot:
+  %dv = load i64, ptr %i, align 8
+  %dmore = icmp slt i64 %dv, %n
+  br i1 %dmore, label %scan_dot_body, label %dot_done
+scan_dot_body:
+  %dcp = getelementptr inbounds i8, ptr %buf, i64 %dv
+  %dch = load i8, ptr %dcp, align 1
+  %isdot = icmp eq i8 %dch, 46
+  %dold = load i1, ptr %fe, align 1
+  %dnew = or i1 %dold, %isdot
+  store i1 %dnew, ptr %fe, align 1
+  %dv1 = add nuw nsw i64 %dv, 1 ; archx.proof kind=range value=%dv1 site=runtime detail=float-format scratch counters are bounded by the fixed 80-byte buffer and digit counts; increments fit i64
+  store i64 %dv1, ptr %i, align 8
+  br label %scan_dot
+dot_done:
+  %has_dot = load i1, ptr %fe, align 1
+  br i1 %has_dot, label %ret_orig, label %maybe_sci
+maybe_sci:
+  ; Fixed notation from %g; Python only differs when the decimal exponent is >= 16, which
+  ; with <=17 significant digits means a pure 17+ digit integer string.
+  %ch0 = load i8, ptr %buf, align 1
+  %is_neg_char = icmp eq i8 %ch0, 45
+  %sign_len = select i1 %is_neg_char, i64 1, i64 0
+  %digits = sub i64 %n, %sign_len
+  %sci_needed = icmp sge i64 %digits, 17
+  br i1 %sci_needed, label %sci, label %append_dot0
+sci:
+  %hassign = icmp ne i64 %sign_len, 0
+  br i1 %hassign, label %sci_sign, label %sci_first
+sci_sign:
+  store i8 45, ptr %tmp, align 1
+  br label %sci_first
+sci_first:
+  %fsrc = getelementptr inbounds i8, ptr %buf, i64 %sign_len
+  %fch = load i8, ptr %fsrc, align 1
+  %fdst = getelementptr inbounds i8, ptr %tmp, i64 %sign_len
+  store i8 %fch, ptr %fdst, align 1
+  %dot_idx = add i64 %sign_len, 1
+  %dot_p = getelementptr inbounds i8, ptr %tmp, i64 %dot_idx
+  store i8 46, ptr %dot_p, align 1
+  store i64 0, ptr %i, align 8
+  br label %sci_loop
+sci_loop:
+  %kv = load i64, ptr %i, align 8
+  %rem_digits = sub i64 %digits, 1
+  %kmore = icmp slt i64 %kv, %rem_digits
+  br i1 %kmore, label %sci_body, label %sci_tail
+sci_body:
+  %src_idx0 = add i64 %sign_len, %kv
+  %src_idx = add i64 %src_idx0, 1
+  %sp = getelementptr inbounds i8, ptr %buf, i64 %src_idx
+  %sd = load i8, ptr %sp, align 1
+  %dst_idx0 = add i64 %sign_len, %kv
+  %dst_idx = add i64 %dst_idx0, 2
+  %dp = getelementptr inbounds i8, ptr %tmp, i64 %dst_idx
+  store i8 %sd, ptr %dp, align 1
+  %kv1 = add nuw nsw i64 %kv, 1 ; archx.proof kind=range value=%kv1 site=runtime detail=float-format scratch counters are bounded by the fixed 80-byte buffer and digit counts; increments fit i64
+  store i64 %kv1, ptr %i, align 8
+  br label %sci_loop
+sci_tail:
+  %exp = sub i64 %digits, 1
+  %tens = udiv i64 %exp, 10
+  %ones = urem i64 %exp, 10
+  %tens8 = add i64 %tens, 48
+  %tens_t = trunc i64 %tens8 to i8
+  %ones8 = add i64 %ones, 48
+  %ones_t = trunc i64 %ones8 to i8
+  %ebase0 = add i64 %sign_len, %digits
+  %ebase = add i64 %ebase0, 1
+  %ep = getelementptr inbounds i8, ptr %tmp, i64 %ebase
+  store i8 101, ptr %ep, align 1
+  %pp = getelementptr inbounds i8, ptr %tmp, i64 %ebase
+  %pp2 = getelementptr inbounds i8, ptr %pp, i64 1
+  store i8 43, ptr %pp2, align 1
+  %tp = getelementptr inbounds i8, ptr %tmp, i64 %ebase
+  %tp2 = getelementptr inbounds i8, ptr %tp, i64 2
+  store i8 %tens_t, ptr %tp2, align 1
+  %op = getelementptr inbounds i8, ptr %tmp, i64 %ebase
+  %op2 = getelementptr inbounds i8, ptr %op, i64 3
+  store i8 %ones_t, ptr %op2, align 1
+  %np = getelementptr inbounds i8, ptr %tmp, i64 %ebase
+  %np2 = getelementptr inbounds i8, ptr %np, i64 4
+  store i8 0, ptr %np2, align 1
+  %out_len0 = add i64 %sign_len, %digits
+  %out_len = add i64 %out_len0, 5
+  %copy_len = add i64 %out_len, 1
+  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 1 %buf, ptr nonnull align 1 %tmp, i64 %copy_len, i1 false)
+  ret i64 %out_len
+sci_parse:
+  ; Scientific notation from %g. Python keeps scientific for exponent < -4 or >= 16; for the
+  ; -4..15 gap (e.g. `%.1g` of 1e15 -> `1e+15`) convert back to fixed digits.
+  %ei = load i64, ptr %eidx, align 8
+  %ei1 = add i64 %ei, 1
+  store i64 %ei1, ptr %i, align 8
+  store i64 0, ptr %expv, align 8
+  ; exponent sign is at buf[ei1]
+  %pchp = getelementptr inbounds i8, ptr %buf, i64 %ei1
+  %epch = load i8, ptr %pchp, align 1
+  %expnegch = icmp eq i8 %epch, 45
+  %expposch = icmp eq i8 %epch, 43
+  %anysign = or i1 %expnegch, %expposch
+  br i1 %anysign, label %expsign, label %exploop
+expsign:
+  %ei2 = add i64 %ei1, 1
+  store i64 %ei2, ptr %i, align 8
+  br label %exploop
+exploop:
+  %jv = load i64, ptr %i, align 8
+  %jmore = icmp slt i64 %jv, %n
+  br i1 %jmore, label %expbody, label %expdone
+expbody:
+  %jchp = getelementptr inbounds i8, ptr %buf, i64 %jv
+  %jch = load i8, ptr %jchp, align 1
+  %ge48 = icmp uge i8 %jch, 48
+  %le57 = icmp ule i8 %jch, 57
+  %isdig = and i1 %ge48, %le57
+  br i1 %isdig, label %expdig, label %expdone
+expdig:
+  %dv64 = zext i8 %jch to i64
+  %dval = sub i64 %dv64, 48
+  %ev = load i64, ptr %expv, align 8
+  %ev10 = mul i64 %ev, 10
+  %evn = add i64 %ev10, %dval
+  store i64 %evn, ptr %expv, align 8
+  %jv1 = add i64 %jv, 1
+  store i64 %jv1, ptr %i, align 8
+  br label %exploop
+expdone:
+  %evf = load i64, ptr %expv, align 8
+  %evnegnum = sub i64 0, %evf
+  ; %expnegch dominates this block from sci_parse's entry block
+  %evres = select i1 %expnegch, i64 %evnegnum, i64 %evf
+  %lt_min = icmp slt i64 %evres, -4
+  br i1 %lt_min, label %ret_orig, label %chk_emax
+chk_emax:
+  %gt_max = icmp sgt i64 %evres, 15
+  br i1 %gt_max, label %ret_orig, label %sci_to_fixed
+sci_to_fixed:
+  %sneg = icmp slt i64 %bits, 0
+  %slen = select i1 %sneg, i64 1, i64 0
+  store i64 %slen, ptr %i, align 8
+  store i64 0, ptr %dcount, align 8
+  br label %digloop
+digloop:
+  %di = load i64, ptr %i, align 8
+  %dei = load i64, ptr %eidx, align 8
+  %dloopmore = icmp slt i64 %di, %dei
+  br i1 %dloopmore, label %digbody, label %digdone
+digbody:
+  %dchp = getelementptr inbounds i8, ptr %buf, i64 %di
+  %ddch = load i8, ptr %dchp, align 1
+  %dchdot = icmp eq i8 %ddch, 46
+  br i1 %dchdot, label %digskip, label %digstore
+digstore:
+  %dc = load i64, ptr %dcount, align 8
+  %dptr = getelementptr inbounds i8, ptr %digs, i64 %dc
+  store i8 %ddch, ptr %dptr, align 1
+  %dc1 = add i64 %dc, 1
+  store i64 %dc1, ptr %dcount, align 8
+  br label %digskip
+digskip:
+  %di1 = add i64 %di, 1
+  store i64 %di1, ptr %i, align 8
+  br label %digloop
+digdone:
+  store i64 0, ptr %outi, align 8
+  br i1 %sneg, label %cf_sign, label %cf_after_sign
+cf_sign:
+  store i8 45, ptr %tmp, align 1
+  store i64 1, ptr %outi, align 8
+  br label %cf_after_sign
+cf_after_sign:
+  %expneg = icmp slt i64 %evres, 0
+  br i1 %expneg, label %cf_neg, label %cf_pos
+cf_pos:
+  %intdigits = add i64 %evres, 1
+  %dcval = load i64, ptr %dcount, align 8
+  %dcle = icmp sle i64 %dcval, %intdigits
+  br i1 %dcle, label %cf_pos_short, label %cf_pos_split
+cf_pos_short:
+  store i64 0, ptr %j, align 8
+  br label %cf_copy_all_loop
+cf_copy_all_loop:
+  %cj = load i64, ptr %j, align 8
+  %cmore = icmp slt i64 %cj, %dcval
+  br i1 %cmore, label %cf_copy_all_body, label %cf_append_zeros
+cf_copy_all_body:
+  %cdp = getelementptr inbounds i8, ptr %digs, i64 %cj
+  %cch = load i8, ptr %cdp, align 1
+  %coi = load i64, ptr %outi, align 8
+  %cop = getelementptr inbounds i8, ptr %tmp, i64 %coi
+  store i8 %cch, ptr %cop, align 1
+  %coi1 = add i64 %coi, 1
+  store i64 %coi1, ptr %outi, align 8
+  %cj1 = add i64 %cj, 1
+  store i64 %cj1, ptr %j, align 8
+  br label %cf_copy_all_loop
+cf_append_zeros:
+  %zeros = sub i64 %intdigits, %dcval
+  store i64 0, ptr %j, align 8
+  br label %cf_zloop
+cf_zloop:
+  %zj = load i64, ptr %j, align 8
+  %zmore = icmp slt i64 %zj, %zeros
+  br i1 %zmore, label %cf_zbody, label %cf_dot0
+cf_zbody:
+  %zoi = load i64, ptr %outi, align 8
+  %zop = getelementptr inbounds i8, ptr %tmp, i64 %zoi
+  store i8 48, ptr %zop, align 1
+  %zoi1 = add i64 %zoi, 1
+  store i64 %zoi1, ptr %outi, align 8
+  %zj1 = add i64 %zj, 1
+  store i64 %zj1, ptr %j, align 8
+  br label %cf_zloop
+cf_dot0:
+  %doi = load i64, ptr %outi, align 8
+  %dop = getelementptr inbounds i8, ptr %tmp, i64 %doi
+  store i8 46, ptr %dop, align 1
+  %doi1 = add i64 %doi, 1
+  %dop2 = getelementptr inbounds i8, ptr %tmp, i64 %doi1
+  store i8 48, ptr %dop2, align 1
+  %doi2 = add i64 %doi, 2
+  store i64 %doi2, ptr %outi, align 8
+  br label %cf_finish
+cf_pos_split:
+  store i64 0, ptr %j, align 8
+  br label %cf_split_loop
+cf_split_loop:
+  %sj = load i64, ptr %j, align 8
+  %smore = icmp slt i64 %sj, %dcval
+  br i1 %smore, label %cf_split_body, label %cf_finish
+cf_split_body:
+  %is_split = icmp eq i64 %sj, %intdigits
+  br i1 %is_split, label %cf_split_dot, label %cf_split_copy
+cf_split_dot:
+  %soi = load i64, ptr %outi, align 8
+  %sop = getelementptr inbounds i8, ptr %tmp, i64 %soi
+  store i8 46, ptr %sop, align 1
+  %soi1 = add i64 %soi, 1
+  store i64 %soi1, ptr %outi, align 8
+  br label %cf_split_copy
+cf_split_copy:
+  %scp = getelementptr inbounds i8, ptr %digs, i64 %sj
+  %sch = load i8, ptr %scp, align 1
+  %soi2 = load i64, ptr %outi, align 8
+  %sop2 = getelementptr inbounds i8, ptr %tmp, i64 %soi2
+  store i8 %sch, ptr %sop2, align 1
+  %soi3 = add i64 %soi2, 1
+  store i64 %soi3, ptr %outi, align 8
+  %sj1 = add i64 %sj, 1
+  store i64 %sj1, ptr %j, align 8
+  br label %cf_split_loop
+cf_neg:
+  %dcneg = load i64, ptr %dcount, align 8
+  %noi = load i64, ptr %outi, align 8
+  %nop = getelementptr inbounds i8, ptr %tmp, i64 %noi
+  store i8 48, ptr %nop, align 1
+  %noi1 = add i64 %noi, 1
+  %nopp = getelementptr inbounds i8, ptr %tmp, i64 %noi1
+  store i8 46, ptr %nopp, align 1
+  %noi2 = add i64 %noi, 2
+  store i64 %noi2, ptr %outi, align 8
+  %nneg = sub i64 0, %evres
+  %nzeros = sub i64 %nneg, 1
+  store i64 0, ptr %j, align 8
+  br label %cf_nzloop
+cf_nzloop:
+  %nzj = load i64, ptr %j, align 8
+  %nzmore = icmp slt i64 %nzj, %nzeros
+  br i1 %nzmore, label %cf_nzbody, label %cf_ncopy_init
+cf_nzbody:
+  %nzoi = load i64, ptr %outi, align 8
+  %nzop = getelementptr inbounds i8, ptr %tmp, i64 %nzoi
+  store i8 48, ptr %nzop, align 1
+  %nzoi1 = add i64 %nzoi, 1
+  store i64 %nzoi1, ptr %outi, align 8
+  %nzj1 = add i64 %nzj, 1
+  store i64 %nzj1, ptr %j, align 8
+  br label %cf_nzloop
+cf_ncopy_init:
+  store i64 0, ptr %j, align 8
+  br label %cf_ncopy_loop
+cf_ncopy_loop:
+  %ncj = load i64, ptr %j, align 8
+  %ncmore = icmp slt i64 %ncj, %dcneg
+  br i1 %ncmore, label %cf_ncopy_body, label %cf_finish
+cf_ncopy_body:
+  %ncp = getelementptr inbounds i8, ptr %digs, i64 %ncj
+  %nch = load i8, ptr %ncp, align 1
+  %ncoi = load i64, ptr %outi, align 8
+  %ncop = getelementptr inbounds i8, ptr %tmp, i64 %ncoi
+  store i8 %nch, ptr %ncop, align 1
+  %ncoi1 = add i64 %ncoi, 1
+  store i64 %ncoi1, ptr %outi, align 8
+  %ncj1 = add i64 %ncj, 1
+  store i64 %ncj1, ptr %j, align 8
+  br label %cf_ncopy_loop
+cf_finish:
+  %foi = load i64, ptr %outi, align 8
+  %fnul = getelementptr inbounds i8, ptr %tmp, i64 %foi
+  store i8 0, ptr %fnul, align 1
+  %fcopy = add i64 %foi, 1
+  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 1 %buf, ptr nonnull align 1 %tmp, i64 %fcopy, i1 false)
+  ret i64 %foi
 append_dot0:
-  %p0 = getelementptr inbounds i8, ptr %buf, i64 %n
-  store i8 46, ptr %p0, align 1
-  %n1 = add nuw nsw i64 %n, 1
-  %p1 = getelementptr inbounds i8, ptr %buf, i64 %n1
-  store i8 48, ptr %p1, align 1
-  %n2 = add nuw nsw i64 %n, 2
-  %p2 = getelementptr inbounds i8, ptr %buf, i64 %n2
-  store i8 0, ptr %p2, align 1
-  ret i64 %n2
+  %ap0 = getelementptr inbounds i8, ptr %buf, i64 %n
+  store i8 46, ptr %ap0, align 1
+  %adn1 = add nuw nsw i64 %n, 1 ; archx.proof kind=range value=%adn1 site=runtime detail=float-format scratch counters are bounded by the fixed 80-byte buffer and digit counts; increments fit i64
+  %ap1 = getelementptr inbounds i8, ptr %buf, i64 %adn1
+  store i8 48, ptr %ap1, align 1
+  %adn2 = add nuw nsw i64 %n, 2 ; archx.proof kind=range value=%adn2 site=runtime detail=float-format scratch counters are bounded by the fixed 80-byte buffer and digit counts; increments fit i64
+  %ap2 = getelementptr inbounds i8, ptr %buf, i64 %adn2
+  store i8 0, ptr %ap2, align 1
+  ret i64 %adn2
 ret_orig:
   ret i64 %n
 }
@@ -1201,6 +1588,7 @@ entry:
 }
 
 declare i32 @sprintf(ptr nocapture writeonly, ptr nocapture readonly, ...) nounwind
+declare i32 @snprintf(ptr, i64, ptr, ...) nounwind
 declare double @strtod(ptr nocapture readonly, ptr nocapture writeonly) nounwind
 
 !llvm.module.flags = !{!0, !1, !2, !3}
@@ -1208,3 +1596,26 @@ declare double @strtod(ptr nocapture readonly, ptr nocapture writeonly) nounwind
 !1 = !{i32 1, !"archx.directive_version", !"1"}
 !2 = !{i32 1, !"archx.wrapping", !"false"}
 !3 = !{i32 1, !"archx.safety_optouts", !"none"}
+
+!archx.proofs = !{!4, !5, !6, !7, !8, !9, !10, !11, !12, !13, !14, !15, !16, !17, !18, !19, !20, !21, !22, !23, !24}
+!4 = !{!"function", !"archx_fn_14_enums_matching_11_min_max_sum", !"value", !"%t35", !"kind", !"loop-bound", !"site", !"loop-step", !"line", !"19", !"detail", !"foreach index is guarded by `index < len(iterable)` with length <= MAX_ARRAY_LEN (2^47); index + 1 fits i64"}
+!5 = !{!"function", !"archx_fn_14_enums_matching_7_find_gt", !"value", !"%t13", !"kind", !"loop-bound", !"site", !"loop-step", !"line", !"29", !"detail", !"foreach index is guarded by `index < len(iterable)` with length <= MAX_ARRAY_LEN (2^47); index + 1 fits i64"}
+!6 = !{!"function", !"main", !"value", !"%t0", !"kind", !"aligned", !"site", !"allocation", !"line", !"52", !"detail", !"malloc allocations are 16-byte aligned at the Archx ABI boundary (declared align 16)"}
+!7 = !{!"function", !"main", !"value", !"%t0", !"kind", !"noalias", !"site", !"allocation", !"line", !"52", !"detail", !"the malloc declaration carries noalias: a fresh allocation does not alias any other live object"}
+!8 = !{!"function", !"main", !"value", !"%t0", !"kind", !"nonnull", !"site", !"allocation", !"line", !"52", !"detail", !"the null-check branch (`ptr != null`) dominates this block; ptr is nonnull"}
+!9 = !{!"function", !"main", !"value", !"%t112", !"kind", !"aligned", !"site", !"allocation", !"line", !"70", !"detail", !"malloc allocations are 16-byte aligned at the Archx ABI boundary (declared align 16)"}
+!10 = !{!"function", !"main", !"value", !"%t112", !"kind", !"noalias", !"site", !"allocation", !"line", !"70", !"detail", !"the malloc declaration carries noalias: a fresh allocation does not alias any other live object"}
+!11 = !{!"function", !"main", !"value", !"%t112", !"kind", !"nonnull", !"site", !"allocation", !"line", !"70", !"detail", !"the null-check branch (`ptr != null`) dominates this block; ptr is nonnull"}
+!12 = !{!"function", !"main", !"value", !"%t138", !"kind", !"loop-bound", !"site", !"loop-step", !"line", !"78", !"detail", !"foreach index is guarded by `index < len(iterable)` with length <= MAX_ARRAY_LEN (2^47); index + 1 fits i64"}
+!13 = !{!"function", !"archx_vec_drop_U5_Shape", !"value", !"%inext", !"kind", !"loop-bound", !"site", !"loop-step", !"line", !"", !"detail", !"ownership helper loop index is guarded by i < len <= MAX_ARRAY_LEN (2^47); i + 1 fits i64"}
+!14 = !{!"function", !"archx_region_alloc_slow", !"value", !"%tot", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"region allocator overflow guard (body_sz <= i64::MAX - 16) dominates body_sz + 16"}
+!15 = !{!"function", !"archx_region_alloc", !"value", !"%a1", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"region allocator overflow guard (sz <= i64::MAX - 15) dominates sz + 15"}
+!16 = !{!"function", !"archx_str_print", !"value", !"%bnext", !"kind", !"loop-bound", !"site", !"runtime", !"line", !"", !"detail", !"string print loop index bi < 32-bit string length len <= 2^32-1; bi + 1 fits i64"}
+!17 = !{!"function", !"archx_str_concat", !"value", !"%tot", !"kind", !"no-overflow", !"site", !"runtime", !"line", !"", !"detail", !"32-bit masked string lengths <= 2^32-1; alen + blen <= 2^33-2 fits signed i64"}
+!18 = !{!"function", !"archx_str_concat", !"value", !"%pref_sh", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"archx_str_concat: zero-extended small prefix/byte shifted left 32 fits u64/i64"}
+!19 = !{!"function", !"archx_str_from_slice", !"value", !"%pref_sh", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"archx_str_from_slice: zero-extended small prefix/byte shifted left 32 fits u64/i64"}
+!20 = !{!"function", !"archx_fmt_float_buf", !"value", !"%iv1", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"float-format scratch counters are bounded by the fixed 80-byte buffer and digit counts; increments fit i64"}
+!21 = !{!"function", !"archx_fmt_float_buf", !"value", !"%dv1", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"float-format scratch counters are bounded by the fixed 80-byte buffer and digit counts; increments fit i64"}
+!22 = !{!"function", !"archx_fmt_float_buf", !"value", !"%kv1", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"float-format scratch counters are bounded by the fixed 80-byte buffer and digit counts; increments fit i64"}
+!23 = !{!"function", !"archx_fmt_float_buf", !"value", !"%adn1", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"float-format scratch counters are bounded by the fixed 80-byte buffer and digit counts; increments fit i64"}
+!24 = !{!"function", !"archx_fmt_float_buf", !"value", !"%adn2", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"float-format scratch counters are bounded by the fixed 80-byte buffer and digit counts; increments fit i64"}

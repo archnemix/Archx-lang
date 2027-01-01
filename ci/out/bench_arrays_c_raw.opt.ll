@@ -18,13 +18,13 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
   %7 = mul nuw nsw i32 %6, 7
   %8 = add nuw nsw i32 %7, 3
   %9 = urem i32 %8, 1000
-  %10 = zext i32 %9 to i64
+  %10 = zext nneg i32 %9 to i64
   %11 = getelementptr inbounds i64, ptr %1, i64 %5
   store i64 %10, ptr %11, align 8, !tbaa !5
   %12 = mul nuw nsw i32 %6, 13
   %13 = add nuw nsw i32 %12, 5
   %14 = urem i32 %13, 1000
-  %15 = zext i32 %14 to i64
+  %15 = zext nneg i32 %14 to i64
   %16 = getelementptr inbounds i64, ptr %2, i64 %5
   store i64 %15, ptr %16, align 8, !tbaa !5
   %17 = add nuw nsw i64 %5, 1
@@ -41,13 +41,13 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
 24:                                               ; preds = %24, %19
   %25 = phi i64 [ 0, %19 ], [ %42, %24 ]
   %26 = getelementptr inbounds i64, ptr %1, i64 %25
-  %27 = getelementptr inbounds i8, ptr %26, i64 16
+  %27 = getelementptr inbounds i64, ptr %26, i64 2
   %28 = load <2 x i64>, ptr %26, align 8, !tbaa !5
   %29 = load <2 x i64>, ptr %27, align 8, !tbaa !5
-  %30 = mul nsw <2 x i64> %28, splat (i64 3)
-  %31 = mul nsw <2 x i64> %29, splat (i64 3)
+  %30 = mul nsw <2 x i64> %28, <i64 3, i64 3>
+  %31 = mul nsw <2 x i64> %29, <i64 3, i64 3>
   %32 = getelementptr inbounds i64, ptr %2, i64 %25
-  %33 = getelementptr inbounds i8, ptr %32, i64 16
+  %33 = getelementptr inbounds i64, ptr %32, i64 2
   %34 = load <2 x i64>, ptr %32, align 8, !tbaa !5
   %35 = load <2 x i64>, ptr %33, align 8, !tbaa !5
   %36 = add <2 x i64> %34, %23
@@ -55,7 +55,7 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
   %38 = add <2 x i64> %36, %30
   %39 = add <2 x i64> %37, %31
   %40 = getelementptr inbounds i64, ptr %3, i64 %25
-  %41 = getelementptr inbounds i8, ptr %40, i64 16
+  %41 = getelementptr inbounds i64, ptr %40, i64 2
   store <2 x i64> %38, ptr %40, align 8, !tbaa !5
   store <2 x i64> %39, ptr %41, align 8, !tbaa !5
   %42 = add nuw i64 %25, 4
@@ -75,149 +75,125 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
   %54 = icmp eq i64 %53, 60
   br i1 %54, label %55, label %19, !llvm.loop !14
 
-55:                                               ; preds = %44
-  %56 = getelementptr inbounds i8, ptr %3, i64 8
-  br label %57
+55:                                               ; preds = %44, %55
+  %56 = phi i64 [ %67, %55 ], [ 0, %44 ]
+  %57 = phi i64 [ %66, %55 ], [ %52, %44 ]
+  %58 = getelementptr inbounds i64, ptr %3, i64 %56
+  %59 = load i64, ptr %58, align 8, !tbaa !5
+  %60 = add nsw i64 %59, %57
+  %61 = srem i64 %60, 1000000007
+  %62 = or disjoint i64 %56, 1
+  %63 = getelementptr inbounds i64, ptr %3, i64 %62
+  %64 = load i64, ptr %63, align 8, !tbaa !5
+  %65 = add nsw i64 %64, %61
+  %66 = srem i64 %65, 1000000007
+  %67 = add nuw nsw i64 %56, 2
+  %68 = icmp eq i64 %67, 1000000
+  br i1 %68, label %69, label %55, !llvm.loop !15
 
-57:                                               ; preds = %57, %55
-  %58 = phi i64 [ 0, %55 ], [ %68, %57 ]
-  %59 = phi i64 [ %52, %55 ], [ %67, %57 ]
-  %60 = getelementptr inbounds i64, ptr %3, i64 %58
-  %61 = load i64, ptr %60, align 8, !tbaa !5
-  %62 = add nsw i64 %61, %59
-  %63 = srem i64 %62, 1000000007
-  %64 = getelementptr inbounds i64, ptr %56, i64 %58
-  %65 = load i64, ptr %64, align 8, !tbaa !5
-  %66 = add nsw i64 %65, %63
-  %67 = srem i64 %66, 1000000007
-  %68 = add nuw nsw i64 %58, 2
-  %69 = icmp eq i64 %68, 1000000
-  br i1 %69, label %70, label %57, !llvm.loop !15
-
-70:                                               ; preds = %57
-  tail call void @free(ptr noundef nonnull %1) #7
-  tail call void @free(ptr noundef nonnull %2) #7
+69:                                               ; preds = %55
+  tail call void @free(ptr noundef %1) #7
+  tail call void @free(ptr noundef %2) #7
   tail call void @free(ptr noundef nonnull %3) #7
-  %71 = tail call i32 (ptr, ...) @printf(ptr noundef nonnull dereferenceable(1) @.str, i64 noundef %67)
-  %72 = tail call noalias dereferenceable_or_null(5000000) ptr @malloc(i64 noundef 5000000) #8
-  %73 = getelementptr inbounds i8, ptr %72, i64 2
-  tail call void @llvm.memset.p0.i64(ptr noundef nonnull align 1 dereferenceable(4999998) %73, i8 1, i64 4999998, i1 false), !tbaa !16
-  store i8 0, ptr %72, align 1, !tbaa !16
-  %74 = getelementptr inbounds i8, ptr %72, i64 1
-  store i8 0, ptr %74, align 1, !tbaa !16
-  br label %75
+  %70 = tail call i32 (ptr, ...) @printf(ptr noundef nonnull dereferenceable(1) @.str, i64 noundef %66)
+  %71 = tail call noalias dereferenceable_or_null(5000000) ptr @malloc(i64 noundef 5000000) #8
+  %72 = getelementptr inbounds i8, ptr %71, i64 2
+  tail call void @llvm.memset.p0.i64(ptr noundef nonnull align 1 dereferenceable(5000000) %72, i8 1, i64 4999998, i1 false), !tbaa !16
+  store i8 0, ptr %71, align 1, !tbaa !16
+  %73 = getelementptr inbounds i8, ptr %71, i64 1
+  store i8 0, ptr %73, align 1, !tbaa !16
+  br label %74
 
-75:                                               ; preds = %103, %70
-  %76 = phi i64 [ 4, %70 ], [ %105, %103 ]
-  %77 = phi i64 [ 2, %70 ], [ %104, %103 ]
-  %78 = getelementptr inbounds i8, ptr %72, i64 %77
-  %79 = load i8, ptr %78, align 1, !tbaa !16, !range !18, !noundef !19
-  %80 = trunc i8 %79 to i1
-  %81 = icmp ult i64 %76, 5000000
-  %82 = select i1 %80, i1 %81, i1 false
-  br i1 %82, label %83, label %88
+74:                                               ; preds = %87, %69
+  %75 = phi i64 [ 4, %69 ], [ %89, %87 ]
+  %76 = phi i64 [ 2, %69 ], [ %88, %87 ]
+  %77 = getelementptr inbounds i8, ptr %71, i64 %76
+  %78 = load i8, ptr %77, align 1, !tbaa !16, !range !18, !noundef !19
+  %79 = icmp ne i8 %78, 0
+  %80 = icmp ult i64 %75, 5000000
+  %81 = and i1 %80, %79
+  br i1 %81, label %82, label %87
 
-83:                                               ; preds = %75, %83
-  %84 = phi i64 [ %86, %83 ], [ %76, %75 ]
-  %85 = getelementptr inbounds i8, ptr %72, i64 %84
-  store i8 0, ptr %85, align 1, !tbaa !16
-  %86 = add nuw nsw i64 %84, %77
-  %87 = icmp ult i64 %86, 5000000
-  br i1 %87, label %83, label %88, !llvm.loop !20
+82:                                               ; preds = %74, %82
+  %83 = phi i64 [ %85, %82 ], [ %75, %74 ]
+  %84 = getelementptr inbounds i8, ptr %71, i64 %83
+  store i8 0, ptr %84, align 1, !tbaa !16
+  %85 = add nuw nsw i64 %83, %76
+  %86 = icmp ult i64 %85, 5000000
+  br i1 %86, label %82, label %87, !llvm.loop !20
 
-88:                                               ; preds = %83, %75
-  %89 = or disjoint i64 %77, 1
-  %90 = mul nuw nsw i64 %89, %89
-  %91 = icmp eq i64 %77, 2236
-  br i1 %91, label %106, label %92, !llvm.loop !21
+87:                                               ; preds = %82, %74
+  %88 = add nuw nsw i64 %76, 1
+  %89 = mul nsw i64 %88, %88
+  %90 = icmp eq i64 %88, 2237
+  br i1 %90, label %91, label %74, !llvm.loop !21
 
-92:                                               ; preds = %88
-  %93 = getelementptr inbounds i8, ptr %72, i64 %89
-  %94 = load i8, ptr %93, align 1, !tbaa !16, !range !18, !noundef !19
-  %95 = trunc i8 %94 to i1
-  %96 = icmp ult i64 %90, 5000000
-  %97 = select i1 %95, i1 %96, i1 false
-  br i1 %97, label %98, label %103
+91:                                               ; preds = %87
+  %92 = getelementptr i8, ptr %71, i64 2
+  %93 = getelementptr i8, ptr %71, i64 3
+  %94 = getelementptr i8, ptr %71, i64 4
+  %95 = getelementptr i8, ptr %71, i64 5
+  br label %96
 
-98:                                               ; preds = %92, %98
-  %99 = phi i64 [ %101, %98 ], [ %90, %92 ]
-  %100 = getelementptr inbounds i8, ptr %72, i64 %99
-  store i8 0, ptr %100, align 1, !tbaa !16
-  %101 = add nuw nsw i64 %99, %89
-  %102 = icmp ult i64 %101, 5000000
-  br i1 %102, label %98, label %103, !llvm.loop !20
+96:                                               ; preds = %96, %91
+  %97 = phi i64 [ 2, %91 ], [ %124, %96 ]
+  %98 = phi i64 [ 0, %91 ], [ %123, %96 ]
+  %99 = getelementptr inbounds i8, ptr %71, i64 %97
+  %100 = load i8, ptr %99, align 1, !tbaa !16, !range !18, !noundef !19
+  %101 = zext nneg i8 %100 to i64
+  %102 = add nuw nsw i64 %98, %101
+  %103 = or disjoint i64 %97, 1
+  %104 = getelementptr inbounds i8, ptr %71, i64 %103
+  %105 = load i8, ptr %104, align 1, !tbaa !16, !range !18, !noundef !19
+  %106 = zext nneg i8 %105 to i64
+  %107 = add nuw nsw i64 %102, %106
+  %108 = getelementptr i8, ptr %92, i64 %97
+  %109 = load i8, ptr %108, align 1, !tbaa !16, !range !18, !noundef !19
+  %110 = zext nneg i8 %109 to i64
+  %111 = add nuw nsw i64 %107, %110
+  %112 = getelementptr i8, ptr %93, i64 %97
+  %113 = load i8, ptr %112, align 1, !tbaa !16, !range !18, !noundef !19
+  %114 = zext nneg i8 %113 to i64
+  %115 = add nuw nsw i64 %111, %114
+  %116 = getelementptr i8, ptr %94, i64 %97
+  %117 = load i8, ptr %116, align 1, !tbaa !16, !range !18, !noundef !19
+  %118 = zext nneg i8 %117 to i64
+  %119 = add nuw nsw i64 %115, %118
+  %120 = getelementptr i8, ptr %95, i64 %97
+  %121 = load i8, ptr %120, align 1, !tbaa !16, !range !18, !noundef !19
+  %122 = zext nneg i8 %121 to i64
+  %123 = add nuw nsw i64 %119, %122
+  %124 = add nuw nsw i64 %97, 6
+  %125 = icmp eq i64 %124, 5000000
+  br i1 %125, label %126, label %96, !llvm.loop !22
 
-103:                                              ; preds = %98, %92
-  %104 = add nuw nsw i64 %77, 2
-  %105 = mul nuw nsw i64 %104, %104
-  br label %75
-
-106:                                              ; preds = %88
-  %107 = getelementptr inbounds i8, ptr %72, i64 1
-  %108 = getelementptr inbounds i8, ptr %72, i64 2
-  %109 = getelementptr inbounds i8, ptr %72, i64 3
-  %110 = getelementptr inbounds i8, ptr %72, i64 4
-  %111 = getelementptr inbounds i8, ptr %72, i64 5
-  br label %112
-
-112:                                              ; preds = %112, %106
-  %113 = phi i64 [ 2, %106 ], [ %139, %112 ]
-  %114 = phi i64 [ 0, %106 ], [ %138, %112 ]
-  %115 = getelementptr inbounds i8, ptr %72, i64 %113
-  %116 = load i8, ptr %115, align 1, !tbaa !16, !range !18, !noundef !19
-  %117 = zext i8 %116 to i64
-  %118 = add nuw nsw i64 %114, %117
-  %119 = getelementptr inbounds i8, ptr %107, i64 %113
-  %120 = load i8, ptr %119, align 1, !tbaa !16, !range !18, !noundef !19
-  %121 = zext i8 %120 to i64
-  %122 = add nuw nsw i64 %118, %121
-  %123 = getelementptr inbounds i8, ptr %108, i64 %113
-  %124 = load i8, ptr %123, align 1, !tbaa !16, !range !18, !noundef !19
-  %125 = zext i8 %124 to i64
-  %126 = add nuw nsw i64 %122, %125
-  %127 = getelementptr inbounds i8, ptr %109, i64 %113
-  %128 = load i8, ptr %127, align 1, !tbaa !16, !range !18, !noundef !19
-  %129 = zext i8 %128 to i64
-  %130 = add nuw nsw i64 %126, %129
-  %131 = getelementptr inbounds i8, ptr %110, i64 %113
-  %132 = load i8, ptr %131, align 1, !tbaa !16, !range !18, !noundef !19
-  %133 = zext i8 %132 to i64
-  %134 = add nuw nsw i64 %130, %133
-  %135 = getelementptr inbounds i8, ptr %111, i64 %113
-  %136 = load i8, ptr %135, align 1, !tbaa !16, !range !18, !noundef !19
-  %137 = zext i8 %136 to i64
-  %138 = add nuw nsw i64 %134, %137
-  %139 = add nuw nsw i64 %113, 6
-  %140 = icmp eq i64 %139, 5000000
-  br i1 %140, label %141, label %112, !llvm.loop !22
-
-141:                                              ; preds = %112
-  tail call void @free(ptr noundef nonnull %72) #7
-  %142 = tail call i32 (ptr, ...) @printf(ptr noundef nonnull dereferenceable(1) @.str, i64 noundef %138)
+126:                                              ; preds = %96
+  tail call void @free(ptr noundef nonnull %71) #7
+  %127 = tail call i32 (ptr, ...) @printf(ptr noundef nonnull dereferenceable(1) @.str, i64 noundef %123)
   ret i32 0
 }
 
 ; Function Attrs: nofree nounwind
-declare noundef i32 @printf(ptr noundef readonly, ...) local_unnamed_addr #1
+declare noundef i32 @printf(ptr nocapture noundef readonly, ...) local_unnamed_addr #1
 
-; Function Attrs: mustprogress nofree nounwind willreturn allocsize(0,1)
+; Function Attrs: mustprogress nofree nounwind willreturn allockind("alloc,zeroed") allocsize(0,1) memory(inaccessiblemem: readwrite)
 declare noalias noundef ptr @calloc(i64 noundef, i64 noundef) local_unnamed_addr #2
 
-; Function Attrs: mustprogress nounwind willreturn
-declare void @free(ptr allocptr noundef) local_unnamed_addr #3
+; Function Attrs: mustprogress nounwind willreturn allockind("free") memory(argmem: readwrite, inaccessiblemem: readwrite)
+declare void @free(ptr allocptr nocapture noundef) local_unnamed_addr #3
 
-; Function Attrs: mustprogress nofree nounwind willreturn allocsize(0)
+; Function Attrs: mustprogress nofree nounwind willreturn allockind("alloc,uninitialized") allocsize(0) memory(inaccessiblemem: readwrite)
 declare noalias noundef ptr @malloc(i64 noundef) local_unnamed_addr #4
 
-; Function Attrs: nocallback nofree nounwind willreturn
-declare void @llvm.memset.p0.i64(ptr writeonly, i8, i64, i1 immarg) #5
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #5
 
 attributes #0 = { nounwind uwtable "min-legal-vector-width"="0" "no-trapping-math"="true" "stack-protector-buffer-size"="8" "target-cpu"="x86-64" "target-features"="+cmov,+cx8,+fxsr,+mmx,+sse,+sse2,+x87" "tune-cpu"="generic" }
 attributes #1 = { nofree nounwind "no-trapping-math"="true" "stack-protector-buffer-size"="8" "target-cpu"="x86-64" "target-features"="+cmov,+cx8,+fxsr,+mmx,+sse,+sse2,+x87" "tune-cpu"="generic" }
-attributes #2 = { mustprogress nofree nounwind willreturn allocsize(0,1) "alloc-family"="malloc" "no-trapping-math"="true" "stack-protector-buffer-size"="8" "target-cpu"="x86-64" "target-features"="+cmov,+cx8,+fxsr,+mmx,+sse,+sse2,+x87" "tune-cpu"="generic" }
-attributes #3 = { mustprogress nounwind willreturn "alloc-family"="malloc" "no-trapping-math"="true" "stack-protector-buffer-size"="8" "target-cpu"="x86-64" "target-features"="+cmov,+cx8,+fxsr,+mmx,+sse,+sse2,+x87" "tune-cpu"="generic" }
-attributes #4 = { mustprogress nofree nounwind willreturn allocsize(0) "alloc-family"="malloc" "no-trapping-math"="true" "stack-protector-buffer-size"="8" "target-cpu"="x86-64" "target-features"="+cmov,+cx8,+fxsr,+mmx,+sse,+sse2,+x87" "tune-cpu"="generic" }
-attributes #5 = { nocallback nofree nounwind willreturn }
+attributes #2 = { mustprogress nofree nounwind willreturn allockind("alloc,zeroed") allocsize(0,1) memory(inaccessiblemem: readwrite) "alloc-family"="malloc" "no-trapping-math"="true" "stack-protector-buffer-size"="8" "target-cpu"="x86-64" "target-features"="+cmov,+cx8,+fxsr,+mmx,+sse,+sse2,+x87" "tune-cpu"="generic" }
+attributes #3 = { mustprogress nounwind willreturn allockind("free") memory(argmem: readwrite, inaccessiblemem: readwrite) "alloc-family"="malloc" "no-trapping-math"="true" "stack-protector-buffer-size"="8" "target-cpu"="x86-64" "target-features"="+cmov,+cx8,+fxsr,+mmx,+sse,+sse2,+x87" "tune-cpu"="generic" }
+attributes #4 = { mustprogress nofree nounwind willreturn allockind("alloc,uninitialized") allocsize(0) memory(inaccessiblemem: readwrite) "alloc-family"="malloc" "no-trapping-math"="true" "stack-protector-buffer-size"="8" "target-cpu"="x86-64" "target-features"="+cmov,+cx8,+fxsr,+mmx,+sse,+sse2,+x87" "tune-cpu"="generic" }
+attributes #5 = { nocallback nofree nounwind willreturn memory(argmem: write) }
 attributes #6 = { nounwind allocsize(0,1) }
 attributes #7 = { nounwind }
 attributes #8 = { nounwind allocsize(0) }
@@ -229,7 +205,7 @@ attributes #8 = { nounwind allocsize(0) }
 !1 = !{i32 8, !"PIC Level", i32 2}
 !2 = !{i32 7, !"PIE Level", i32 2}
 !3 = !{i32 7, !"uwtable", i32 2}
-!4 = !{!"Ubuntu clang version 21.1.8 (6ubuntu1)"}
+!4 = !{!"Ubuntu clang version 18.1.3 (1ubuntu1)"}
 !5 = !{!6, !6, i64 0}
 !6 = !{!"long", !7, i64 0}
 !7 = !{!"omnipotent char", !8, i64 0}

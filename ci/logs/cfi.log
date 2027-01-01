@@ -1,7 +1,54 @@
 == AX-098 sanitizer profile: cfi ==
-host: x86_64-windows
-archx: C:\Users\Dua\AppData\Local\Temp\archx-wt-ax098-sanitizers\target\release\archx.exe
+host: x86_64-linux
+archx: /home/runner/work/Archx-lang/Archx-lang/target/release/archx
 description: Control-flow integrity for Archx function values: LLVM !type metadata + llvm.type.test at every indirect call, lowered by LTO with hidden visibility (traps on signature mismatch)
 flags: opt=-O1 compile=[-fsanitize=cfi-icall -fvisibility=hidden -fno-omit-frame-pointer -g] link=[-fsanitize=cfi-icall] env=(none)
-STATUS: UNAVAILABLE - profile `cfi` requires `linux`; this host is `x86_64-windows` (CI-gated on the matching Linux runner)
-TARGETS RUN: 0 of 11 (not run on this host)
+cc: clang-18
+targets: 11; work: /tmp/archx-sanitizers-ahfv03dy/cfi
+SELFTEST: PASS - CFI positive probe ran clean and mismatched-type probe trapped
+== cfi: examples/arrays.archx.lang ==
+   IR: 0 llvm.type.test calls, 0 !type attachments
+   binary CFI marker absent (folded/no indirect call; self-test verifies)
+CLEAN: examples/arrays.archx.lang (exit 0, 0 findings (type_metadata=0 type_tests=0))
+== cfi: examples/structs_regions.archx.lang ==
+   IR: 0 llvm.type.test calls, 0 !type attachments
+   binary CFI marker absent (folded/no indirect call; self-test verifies)
+CLEAN: examples/structs_regions.archx.lang (exit 0, 0 findings (type_metadata=0 type_tests=0))
+== cfi: examples/pythonic.archx.lang ==
+   IR: 0 llvm.type.test calls, 0 !type attachments
+   binary CFI marker absent (folded/no indirect call; self-test verifies)
+CLEAN: examples/pythonic.archx.lang (exit 0, 0 findings (type_metadata=0 type_tests=0))
+== cfi: examples/collections_dynamic.archx.lang ==
+   IR: 1 llvm.type.test calls, 0 !type attachments
+   binary CFI marker absent (folded/no indirect call; self-test verifies)
+CLEAN: examples/collections_dynamic.archx.lang (exit 0, 0 findings (type_metadata=0 type_tests=1))
+== cfi: examples/enums_matching.archx.lang ==
+   IR: 0 llvm.type.test calls, 0 !type attachments
+   binary CFI marker absent (folded/no indirect call; self-test verifies)
+CLEAN: examples/enums_matching.archx.lang (exit 0, 0 findings (type_metadata=0 type_tests=0))
+== cfi: examples/comparison/full_tour_pythonic.archx.lang ==
+   IR: 1 llvm.type.test calls, 0 !type attachments
+   binary CFI marker absent (folded/no indirect call; self-test verifies)
+CLEAN: examples/comparison/full_tour_pythonic.archx.lang (exit 0, 0 findings (type_metadata=0 type_tests=1))
+== cfi: examples/comparison/full_tour_speed.archx.lang ==
+   IR: 1 llvm.type.test calls, 0 !type attachments
+   binary CFI marker absent (folded/no indirect call; self-test verifies)
+CLEAN: examples/comparison/full_tour_speed.archx.lang (exit 0, 0 findings (type_metadata=0 type_tests=1))
+== cfi: benchmarks/composite.archx.lang ==
+   IR: 0 llvm.type.test calls, 0 !type attachments
+   binary CFI marker absent (folded/no indirect call; self-test verifies)
+CLEAN: benchmarks/composite.archx.lang (exit 0, 0 findings (type_metadata=0 type_tests=0))
+== cfi: benchmarks/nbody_float.archx.lang ==
+   IR: 0 llvm.type.test calls, 0 !type attachments
+   binary CFI marker absent (folded/no indirect call; self-test verifies)
+CLEAN: benchmarks/nbody_float.archx.lang (exit 0, 0 findings (type_metadata=0 type_tests=0))
+== cfi: benchmarks/dict_bench.archx.lang ==
+   IR: 0 llvm.type.test calls, 0 !type attachments
+   binary CFI marker absent (folded/no indirect call; self-test verifies)
+CLEAN: benchmarks/dict_bench.archx.lang (exit 0, 0 findings (type_metadata=0 type_tests=0))
+== cfi: benchmarks/dict_dynamic.archx.lang ==
+   IR: 1 llvm.type.test calls, 0 !type attachments
+   binary CFI marker absent (folded/no indirect call; self-test verifies)
+CLEAN: benchmarks/dict_dynamic.archx.lang (exit 0, 0 findings (type_metadata=0 type_tests=1))
+SUMMARY: cfi: 11/11 targets clean, 0 findings (3.1s)
+STATUS: CLEAN

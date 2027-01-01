@@ -1,7 +1,43 @@
 == AX-098 sanitizer profile: msan ==
-host: x86_64-windows
-archx: C:\Users\Dua\AppData\Local\Temp\archx-wt-ax098-sanitizers\target\release\archx.exe
+host: x86_64-linux
+archx: /home/runner/work/Archx-lang/Archx-lang/target/release/archx
 description: MemorySanitizer: uninitialized-memory reads, with origin tracking and PIE
 flags: opt=-O1 compile=[-fsanitize=memory -fsanitize-memory-track-origins=2 -fno-omit-frame-pointer -fno-optimize-sibling-calls -fPIE -g] link=[-fsanitize=memory -pie] env=MSAN_OPTIONS=halt_on_error=1:exitcode=1
-STATUS: UNAVAILABLE - profile `msan` requires `x86_64-linux`; this host is `x86_64-windows` (CI-gated on the matching Linux runner)
-TARGETS RUN: 0 of 11 (not run on this host)
+cc: clang-18
+targets: 11; work: /tmp/archx-sanitizers-ahfv03dy/msan
+SELFTEST: PASS - planted msan finding caught (exit 1)
+== msan: examples/arrays.archx.lang ==
+   binary marker present (125 matches)
+CLEAN: examples/arrays.archx.lang (exit 0, 0 findings)
+== msan: examples/structs_regions.archx.lang ==
+   binary marker present (125 matches)
+CLEAN: examples/structs_regions.archx.lang (exit 0, 0 findings)
+== msan: examples/pythonic.archx.lang ==
+   binary marker present (125 matches)
+CLEAN: examples/pythonic.archx.lang (exit 0, 0 findings)
+== msan: examples/collections_dynamic.archx.lang ==
+   binary marker present (125 matches)
+CLEAN: examples/collections_dynamic.archx.lang (exit 0, 0 findings)
+== msan: examples/enums_matching.archx.lang ==
+   binary marker present (125 matches)
+CLEAN: examples/enums_matching.archx.lang (exit 0, 0 findings)
+== msan: examples/comparison/full_tour_pythonic.archx.lang ==
+   binary marker present (125 matches)
+CLEAN: examples/comparison/full_tour_pythonic.archx.lang (exit 0, 0 findings)
+== msan: examples/comparison/full_tour_speed.archx.lang ==
+   binary marker present (125 matches)
+CLEAN: examples/comparison/full_tour_speed.archx.lang (exit 0, 0 findings)
+== msan: benchmarks/composite.archx.lang ==
+   binary marker present (125 matches)
+CLEAN: benchmarks/composite.archx.lang (exit 0, 0 findings)
+== msan: benchmarks/nbody_float.archx.lang ==
+   binary marker present (125 matches)
+CLEAN: benchmarks/nbody_float.archx.lang (exit 0, 0 findings)
+== msan: benchmarks/dict_bench.archx.lang ==
+   binary marker present (125 matches)
+CLEAN: benchmarks/dict_bench.archx.lang (exit 0, 0 findings)
+== msan: benchmarks/dict_dynamic.archx.lang ==
+   binary marker present (125 matches)
+CLEAN: benchmarks/dict_dynamic.archx.lang (exit 0, 0 findings)
+SUMMARY: msan: 11/11 targets clean, 0 findings (4.3s)
+STATUS: CLEAN
