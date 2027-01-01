@@ -1,16 +1,16 @@
 {
   "schema": 1,
   "target_pass_rate_percent": 95.0,
-  "minimum_pass_rate_percent": 87.7697,
+  "minimum_pass_rate_percent": 95.0,
   "recorded": {
     "probes": 139,
-    "matched": 122,
-    "xfail": 17,
+    "matched": 135,
+    "xfail": 4,
     "python_versions": [
       "3.11",
       "3.12",
       "3.13"
     ]
   },
-  "note": "AX-115 acceptance target is >=95% strict pass rate (matched / all probes; documented xfail gaps count as not passing) on every CPython 3.11/3.12/3.13 leg. The measured honest baseline is 122/139 = 87.77% strict (probes 060-list_append_pop, 064-list_reverse, 065-list_concat_repeat, 066-list_index_count and 080-sum_any_all now match CPython), so the target is NOT met. This ratchet floor (87.7697%) may only rise: CI fails on any structural/integrity failure, any regression below this floor, or a strict pass rate below 95% once the floor reaches the target. Close documented gaps with codes; never reclassify xfail as a pass."
+  "note": "AX-115 acceptance target is >=95% strict pass rate (matched / all probes; documented xfail gaps count as not passing) on every CPython 3.11/3.12/3.13 leg. The measured strict baseline is 135/139 = 97.1223% after Phase 1 partials (128/139), the B6 closable probes 035/044/046/056/095 (133/139), and Phase 0 error fixes for probes 060/066 (135/139); the ratchet floor is capped at the 95.0% target because tools/conformance_matrix.py rejects a minimum above the target. The 4 remaining xfails are deliberate contracts (090 sys.argv API, 091 std.fs-owned open(), 093 std.fs/std.sys-owned os, 102 bare type() names). This ratchet floor may only rise to the target cap: CI fails on any structural/integrity failure or any regression below this floor. Close documented gaps with codes; never reclassify xfail as a pass."
 }
