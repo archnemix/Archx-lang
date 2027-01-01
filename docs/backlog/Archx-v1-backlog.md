@@ -161,7 +161,7 @@ Replace string-concatenated LLVM IR with a typed builder; run `llvm-as` + `opt -
 #### AX-003 — Reconcile versions, docs, and numbers
 - **Phase:** P0 · **Area:** Docs · **Priority:** P0
 - **Build:** Single source of truth `VERSION` consumed by `Cargo.toml`, CLI `--version`, README, all docs; regenerate the README benchmark table from `ci/out/benchmarks.txt`; correct test count (69 = 37 unit + 32 CLI); remove "(Current)" from v0.8.0 changelog.
-- **Files:** `Cargo.toml`, `README.md`, `docs/*.md`, `docs/Files_Info.json`, `src/main.rs`
+- **Files:** `Cargo.toml`, `README.md`, `docs/*.md`, `src/main.rs`
 - **Acceptance:** a CI script diffs README numbers against `ci/out/benchmarks.txt` and fails on drift.
 - **Depends:** — · **Effort:** S · **Risk:** low
 

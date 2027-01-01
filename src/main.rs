@@ -130,8 +130,9 @@ struct Options {
     profile: Option<String>,
     /// `--lto=thin|full|off` (AX-035). `off` unless the flag says otherwise.
     lto: LtoMode,
-    /// `--emit-opt-ir` (AX-035): after an LTO build, also write the post-LTO optimized module as
-    /// textual IR to `<output>.opt.ll`.
+    /// `--emit-opt-ir` (AX-035): after a `--lto=full` build, also write the post-LTO optimized
+    /// module as textual IR to `<output>.opt.ll`. Requires full LTO — ThinLTO has no single
+    /// post-LTO module (see the `--emit-opt-ir` validation in `run`).
     emit_opt_ir: bool,
     /// AX-045: `--crate-type=bin|lib|staticlib|cdylib` (default `bin`).
     crate_type: library::CrateType,
@@ -245,7 +246,42 @@ fn json_escape(text: &str) -> String {
     out
 }
 
+/// Stack reserved for the driver worker thread (see `main`).
+///
+/// Measured basis: the AX-060 10k fuzz program (a 22-branch `elif` chain inside
+/// `try:` inside `for:`) overflowed the ~1MiB Windows main-thread stack in
+/// debug builds (CI runs 52912017083/52912563279, `thread 'main' has overflowed
+/// its stack`), i.e. the recursive AST walks cost tens of KiB of unoptimised
+/// frame per Python nesting level there. The parser bounds nesting at 128
+/// levels (`MAX_NESTING` in `src/parser/mod.rs`), so even at a pathological
+/// 100KiB per level the deepest legal program needs ~13MiB; 64MiB covers that
+/// with >4x margin while costing only virtual address space (committed pages
+/// grow with actual use). This is a safety net for the remaining recursive
+/// walks (escape analysis, codegen, AST drop): the proven hot spots — parser
+/// `elif` chains and the generics/lambda rewrite — are iterative by design and
+/// do not rely on it.
+const DRIVER_STACK_BYTES: usize = 64 * 1024 * 1024;
+
 fn main() {
+    // Run the driver on a deliberately large-stack worker thread, named `main`
+    // so panic and stack-overflow messages keep their traditional wording.
+    // If the platform refuses the thread, run inline rather than failing the
+    // build outright.
+    match std::thread::Builder::new()
+        .name("main".to_string())
+        .stack_size(DRIVER_STACK_BYTES)
+        .spawn(real_main)
+    {
+        Ok(handle) => {
+            if let Err(payload) = handle.join() {
+                std::panic::resume_unwind(payload);
+            }
+        }
+        Err(_) => real_main(),
+    }
+}
+
+fn real_main() {
     let args: Vec<String> = env::args().skip(1).collect();
 
     // `--message-format=json` is parsed before anything else, because it decides *how* every later
@@ -929,7 +965,19 @@ fn run(args: &[String], json: bool) -> DriverResult<i32> {
     if options.emit_opt_ir && !options.lto.enabled() {
         return Err(DriverError::new(
             error_codes::Code::UnknownOption,
-            "--emit-opt-ir requires --lto=thin or --lto=full: the artifact it writes is the post-LTO module",
+            "--emit-opt-ir requires --lto=full: the artifact it writes is the post-LTO module, \
+             and without `--lto` there is no LTO pipeline to produce one",
+        ));
+    }
+    if options.emit_opt_ir && options.lto == LtoMode::Thin {
+        // ThinLTO splits the program into one module per partition, so there is no single
+        // post-LTO module to write; on lld 19+ `--lto-emit-llvm` would additionally have every
+        // backend partition racing to write the same bitcode path. `--lto=full` keeps the
+        // artifact's documented meaning (`<output>.opt.ll` is the whole program).
+        return Err(DriverError::new(
+            error_codes::Code::UnknownOption,
+            "--emit-opt-ir requires --lto=full, not --lto=thin: ThinLTO optimizes one module per \
+             partition, so it has no single post-LTO module to write",
         ));
     }
     if options.emit_opt_ir && options.emit_ir {
@@ -1381,7 +1429,6 @@ fn compile_module(input: &Path, options: &CompileOptions, json: bool) -> DriverR
         entry_name,
         is_program_entry,
     )?;
-
     if options.emit_interface {
         print!("{}", interface::render_interface(&parsed.program, &module));
         return Ok(0);

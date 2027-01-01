@@ -606,7 +606,7 @@ fn infer_container_type(
                     walk_expr_hints(v, env, list_elems, dict_keys, dict_vals, set_elems, structs, sigs);
                 }
             }
-            ExprKind::ArrayRepeat { value, count } => {
+            ExprKind::ArrayRepeat { value, count, .. } => {
                 walk_expr_hints(value, env, list_elems, dict_keys, dict_vals, set_elems, structs, sigs);
                 walk_expr_hints(count, env, list_elems, dict_keys, dict_vals, set_elems, structs, sigs);
             }

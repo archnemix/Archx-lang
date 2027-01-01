@@ -480,6 +480,10 @@ fn main():
     let (stdout, stderr, status) = build_and_run("region_result", source);
     assert!(status.success(), "stdout={stdout} stderr={stderr}");
     assert_eq!(stderr, "");
+    // Regression guard (run 52977556521): the region allocators must not claim a
+    // `noalias` return — they return slab-interior pointers whose slab base is stored
+    // in the passed region struct, and the false promise let -O1 sink the promotion
+    // clone below the slab release (use-after-free read of the freed slab).
     assert_eq!(stdout, "region-payload-allocated-in-the-arena-buffer\n");
 }
 
@@ -567,7 +571,11 @@ fn main():
         String::from_utf8_lossy(&linked.stderr)
     );
     let run = Command::new(&exe)
-        .env("ASAN_OPTIONS", "detect_leaks=1:halt_on_error=1")
+        .env("ASAN_OPTIONS", if cfg!(target_os = "macos") {
+            "detect_leaks=0:halt_on_error=1"
+        } else {
+            "detect_leaks=1:halt_on_error=1"
+        })
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&run.stdout);

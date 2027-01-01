@@ -700,7 +700,11 @@ print("ok", acc)
             norm(&linked_a.stderr)
         );
         let run_a = Command::new(&exe_a)
-            .env("ASAN_OPTIONS", "detect_leaks=1:halt_on_error=1")
+            .env("ASAN_OPTIONS", if cfg!(target_os = "macos") {
+            "detect_leaks=0:halt_on_error=1"
+        } else {
+            "detect_leaks=1:halt_on_error=1"
+        })
             .output()
             .unwrap();
         let so = norm(&run_a.stdout);

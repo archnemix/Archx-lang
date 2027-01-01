@@ -1,0 +1,4 @@
+# archx: dialect=native, version=1
+def main():
+    print(9223372036854775808)
+main()

@@ -700,7 +700,11 @@ impl Codegen {
 
             ExprKind::ArrayLit(elems) => self.eval_array_lit(elems, expected, expr.span, out),
 
-            ExprKind::ArrayRepeat { value, count } => {
+            ExprKind::ArrayRepeat {
+                value,
+                count,
+                python_repetition,
+            } => {
                 // AX-094: consume a stack request for this repeat expression.
                 let stack_req = if std::mem::replace(&mut self.stack_list_request, false) {
                     Some(expr.span)
@@ -730,7 +734,8 @@ impl Codegen {
                     ));
                 }
 
-                self.emit_repeat_count_check(count, &count_val, out)?;
+                let count_val =
+                    self.emit_repeat_count_check(count, &count_val, out, *python_repetition)?;
 
                 let elem_drops = self.type_needs_drop(&elem_ty);
                 let const_count = analysis::eval_const_int(count).filter(|c| *c >= 0);

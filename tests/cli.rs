@@ -2608,6 +2608,66 @@ fn dialect_matrix_is_the_table_the_compiler_obeys() {
         assert!(section.contains("native: available"), "{row} native cell:\n{text}");
         assert!(section.contains("status: enforced"), "{row} must be enforced:\n{text}");
     }
+
+    // Mixed numeric arithmetic (integrator audit #2, 2026-12-31): compat widens,
+    // native requires matching operands. The row has been enforced since the audit —
+    // `coerce_numeric_pair` and int-`+=`-float promotion read it — and stays honest
+    // because the sibling rejection test below pins the behaviour it claims.
+    let mixed = text
+        .split("mixed numeric arithmetic")
+        .nth(1)
+        .unwrap_or_else(|| panic!("missing row mixed numeric arithmetic:\n{text}"));
+    let mixed = mixed.split("\n\n").next().unwrap();
+    assert!(mixed.contains("compat: widens to `float`"), "mixed compat cell:\n{text}");
+    assert!(mixed.contains("native: rejected: both operands must match (`E0401`)"), "mixed native cell:\n{text}");
+    assert!(mixed.contains("status: enforced"), "mixed must be enforced:\n{text}");
+}
+
+/// Mixed `int`/`float` arithmetic is matrix row `MixedNumericArithmetic` (integrator
+/// audit #2, 2026-12-31): compat follows Python and widens; native rejects with the
+/// matching-operands diagnostic, because `sitofp` widening is silently lossy above
+/// 2^53 (Rust/Go/Swift all refuse the implicit conversion). Mixed *comparisons*
+/// stay exact in both dialects (AX-069) and are behaviour-pinned alongside.
+#[test]
+fn mixed_numeric_arithmetic_obeys_the_matrix_row() {
+    if !has_clang() {
+        eprintln!("skipping: clang not found");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("archx-mixed-num-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let compile = |name: &str, source: &str| {
+        let path = dir.join(format!("{name}.archx.lang"));
+        fs::write(&path, source).unwrap();
+        Command::new(archx()).arg(&path).arg("--emit-ir").output().unwrap()
+    };
+
+    // Native rejects binary mixes, true division, and int+=float promotion.
+    for (name, body) in [
+        ("n_add", "def main():\n    print(1 + 1.5)\nmain()\n"),
+        ("n_sub", "def main():\n    print(2.5 - 1)\nmain()\n"),
+        ("n_mul", "def main():\n    print(3 * 1.5)\nmain()\n"),
+        ("n_div", "def main():\n    print(3 / 2.0)\nmain()\n"),
+        ("n_aug", "def main():\n    x: int = 1\n    x += 1.5\n    print(x)\nmain()\n"),
+    ] {
+        let out = compile(name, &format!("# archx: dialect=native, version=1\n{body}"));
+        assert!(!out.status.success(), "native {name} must reject the mix");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("E0401") || err.contains("requires matching"), "native {name} must name the matching-operands rule, got: {err}");
+    }
+    // Native comparisons of mixed operands stay legal and exact (AX-069).
+    let cmp = compile("n_cmp", "# archx: dialect=native, version=1\ndef main():\n    print(2 < 2.5)\nmain()\n");
+    assert!(cmp.status.success(), "native mixed comparison must compile, got: {}", String::from_utf8_lossy(&cmp.stderr));
+
+    // Compat widens (Python promotion), including augmented promotion.
+    for (name, body) in [
+        ("c_add", "def main():\n    print(1 + 1.5)\nmain()\n"),
+        ("c_div", "def main():\n    print(3 / 2.0)\nmain()\n"),
+        ("c_aug", "def main():\n    x = 1\n    x += 1.5\n    print(x)\nmain()\n"),
+    ] {
+        let out = compile(name, &format!("# archx: dialect=compat, version=1\n{body}"));
+        assert!(out.status.success(), "compat {name} must widen, got: {}", String::from_utf8_lossy(&out.stderr));
+    }
 }
 
 /// Writes `source` into a fresh temp directory under `name` and returns the directory.
@@ -4549,6 +4609,29 @@ fn an_aliased_import_calls_the_defining_module_symbol() {
     );
 }
 
+
+/// Diagnostic for the Windows graft link failures (exit 1227, no linker
+/// detail): recursive file listing of the project dir, bounded.
+fn list_tree(dir: &Path) -> String {
+    fn walk(dir: &Path, depth: u32, out: &mut String) {
+        if depth > 5 || out.len() > 3000 {
+            return;
+        }
+        if let Ok(rd) = fs::read_dir(dir) {
+            for e in rd.flatten() {
+                let pth = e.path();
+                out.push_str(&format!("{} ({})\n", pth.display(), pth.is_dir()));
+                if pth.is_dir() {
+                    walk(&pth, depth + 1, out);
+                }
+            }
+        }
+    }
+    let mut s = String::new();
+    walk(dir, 0, &mut s);
+    s
+}
+
 #[test]
 fn imported_defaults_fill_at_the_call_site() {
     // `def f(a, b=3)` imported from another module: the default evaluates in the importer.
@@ -4573,12 +4656,14 @@ fn imported_defaults_fill_at_the_call_site() {
         .arg(dir.join("main.ax.lang"))
         .arg("-o")
         .arg(&bin)
+        .env("ARCHX_TRACE", "1")
         .output()
         .unwrap();
     assert!(
         out.status.success(),
-        "compile failed: {}",
-        String::from_utf8_lossy(&out.stderr)
+        "compile failed: {}\nfiles:\n{}",
+        String::from_utf8_lossy(&out.stderr),
+        list_tree(&dir)
     );
     let run = Command::new(&bin).output().unwrap();
     assert_eq!(
@@ -4792,12 +4877,14 @@ fn a_signature_type_is_grafted_without_being_imported_by_name() {
         .arg(dir.join("main.ax.lang"))
         .arg("-o")
         .arg(&bin)
+        .env("ARCHX_TRACE", "1")
         .output()
         .unwrap();
     assert!(
         out.status.success(),
-        "compile failed: {}",
-        String::from_utf8_lossy(&out.stderr)
+        "compile failed: {}\nfiles:\n{}",
+        String::from_utf8_lossy(&out.stderr),
+        list_tree(&dir)
     );
     let run = Command::new(&bin).output().unwrap();
     assert_eq!(
@@ -5822,6 +5909,30 @@ fn emit_opt_ir_requires_lto() {
 }
 
 #[test]
+fn emit_opt_ir_requires_full_lto() {
+    // ThinLTO has no single post-LTO module (one per partition), so the flag's artifact would be
+    // an arbitrary slice of the program — or, on lld 19+, every backend partition racing to write
+    // the same bitcode path. Rejected at flag parsing on every platform, before the toolchain runs.
+    let dir = lto_fixture("ax035-optir-needs-full");
+    let bin = exe_path(&dir, "main-thin");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("--lto=thin")
+        .arg("--emit-opt-ir")
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "--lto=thin --emit-opt-ir must be rejected");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("E0001"), "{stderr}");
+    assert!(stderr.contains("--lto=full"), "{stderr}");
+    let mut opt_ll = bin;
+    opt_ll.set_extension("opt.ll");
+    assert!(!opt_ll.exists(), "a rejected flag must not write an artifact");
+}
+
+#[test]
 fn lto_off_thin_and_full_binaries_agree() {
     if !has_clang() {
         return;
@@ -5869,35 +5980,66 @@ fn lto_off_thin_and_full_binaries_agree() {
 
 #[test]
 fn lto_opt_ll_proves_cross_module_inlining() {
-    // The post-LTO artifact comes from ld.lld's `--lto-emit-llvm`, which only the ELF driver
-    // implements: Apple's ld64 has no equivalent and lld-link ignores the switch (verified in CI —
-    // it warns and links a normal PE). The driver fails both with an explicit error, so the
-    // inlining *evidence* is asserted on Linux — the same platform-capability honesty the leak
-    // harness applies to GNU `--wrap`.
+    // The post-LTO artifact comes out of ld.lld, which only the ELF driver can be asked for:
+    // Apple's ld64 has no equivalent and lld-link ignores the switch (verified in CI — it warns
+    // and links a normal PE). The driver fails both with an explicit error, so the inlining
+    // *evidence* is asserted on Linux — the same platform-capability honesty the leak harness
+    // applies to GNU `--wrap`.
     if !cfg!(target_os = "linux") || !has_clang() {
         return;
     }
     let dir = lto_fixture("ax035-optll");
     let bin = exe_path(&dir, "main-opt");
-    let out = Command::new(archx())
+    // `ARCHX_TRACE=1` makes the driver print every clang command line, so the test can report
+    // *which* linker emit mechanism this toolchain accepted instead of assuming one: lld 19+ takes
+    // `--lto-emit-llvm`, the CI-pinned lld 18.1.3 falls through to `--save-temps=precodegen`.
+    let child = Command::new(archx())
         .arg(dir.join("main.ax.lang"))
         .arg("--lto=full")
         .arg("--emit-opt-ir")
         .arg("-o")
         .arg(&bin)
-        .output()
+        .env("ARCHX_TRACE", "1")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .unwrap();
+    let driver_pid = child.id();
+    let out = child.wait_with_output().unwrap();
     assert!(
         out.status.success(),
         "compile failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
+    let trace = String::from_utf8_lossy(&out.stderr);
+    // Same order the driver tries them in, so the label names the mechanism that actually won: a
+    // `--save-temps` line in the trace means the documented switch was refused first.
+    let emitted_via = [
+        (
+            "--save-temps=precodegen",
+            "lld `--save-temps=precodegen` (the lld 15..18 path)",
+        ),
+        ("--lto-emit-llvm", "lld `--lto-emit-llvm` (lld 19+)"),
+    ];
+    let mut mechanism = None;
+    for (switch, label) in emitted_via {
+        if trace.contains(switch) {
+            mechanism = Some(label);
+            break;
+        }
+    }
+    let Some(mechanism) = mechanism else {
+        panic!("no post-LTO emit switch reached the linker:\n{trace}");
+    };
+    eprintln!("lto_opt_ll_proves_cross_module_inlining: emitted via {mechanism}");
+
     let mut opt_ll = bin.clone();
     opt_ll.set_extension("opt.ll");
     let ir = fs::read_to_string(&opt_ll).unwrap_or_else(|e| panic!("missing {}: {e}", opt_ll.display()));
     // The acceptance: cross-module inlining is *visible* — the imported callee's symbol is gone
     // from the post-LTO module (internalized, inlined into `main`, dead-stripped), while the
-    // entry point survives.
+    // entry point survives. This is also what rules out lld's older `--plugin-opt=emit-llvm` on
+    // lld 18: that hook fires *before* import/inlining, so the callee would still be defined.
     assert!(
         !ir.contains("archx_fn_4_util_6_double"),
         "the imported callee must be inlined away in the post-LTO module: {ir}"
@@ -5906,6 +6048,98 @@ fn lto_opt_ll_proves_cross_module_inlining() {
         ir.contains("@main"),
         "the post-LTO module must keep the entry point: {ir}"
     );
+    // Textual IR, not the bitcode the linker produced: bitcode containers are full of NUL bytes,
+    // and a module with no `define` would mean the artifact is a header or a stub.
+    assert!(
+        !ir.contains('\0'),
+        "--emit-opt-ir must write textual IR, not raw bitcode: {}",
+        opt_ll.display()
+    );
+    assert!(ir.contains("define"), "the module has no definitions: {ir}");
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "42\n"
+    );
+    // The emit step is a temp-file user: its private directory and bitcode must not survive it,
+    // and no bitcode may leak next to the binary.
+    let leaked = driver_temp_leaks(driver_pid);
+    assert!(leaked.is_empty(), "--emit-opt-ir leaked driver temps: {leaked:?}");
+    let stray = fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.to_string_lossy().ends_with(".bc"))
+        .collect::<Vec<_>>();
+    assert!(stray.is_empty(), "--emit-opt-ir left bitcode beside the binary: {stray:?}");
+}
+
+/// Driver temporary files (`archx-<pid>-*`) belonging to one finished compiler process that still
+/// exist in the system temp directory. Only the kinds the post-LTO emit step creates are reported,
+/// so an unrelated `archx` process cannot make the assertion flaky.
+fn driver_temp_leaks(pid: u32) -> Vec<String> {
+    let prefix = format!("archx-{pid}-");
+    let Ok(entries) = fs::read_dir(std::env::temp_dir()) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().to_string())
+        .filter(|name| {
+            name.starts_with(&prefix) && (name.ends_with("-ltoemit") || name.ends_with(".bc"))
+        })
+        .collect()
+}
+
+#[test]
+#[cfg(unix)]
+fn emit_opt_ir_reports_both_lld_emit_paths_when_the_linker_refuses() {
+    // The degrade leg, tested rather than assumed: with a clang wrapper that rejects *both*
+    // post-LTO emit switches the way lld 18 rejects `--lto-emit-llvm`, the build must still
+    // produce the binary (the emit step is not allowed to hide the real compile path) and must
+    // fail loudly, naming both mechanisms it tried and writing no artifact.
+    if !cfg!(target_os = "linux") || !has_clang() {
+        return;
+    }
+    let dir = lto_fixture("ax035-optir-noldd");
+    let wrapper = dir.join("stub-clang.sh");
+    fs::write(
+        &wrapper,
+        "#!/bin/sh\nfor arg in \"$@\"; do\n  case \"$arg\" in\n    -Wl,--lto-emit-llvm|-Wl,--save-temps=precodegen)\n      echo \"ld.lld: error: unknown argument '$arg'\" >&2\n      exit 1;;\n  esac\ndone\nexec clang \"$@\"\n",
+    )
+    .unwrap();
+    let permissions = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    fs::set_permissions(&wrapper, permissions).unwrap();
+    let bin = exe_path(&dir, "main-stub");
+    let out = Command::new(archx())
+        .arg(dir.join("main.ax.lang"))
+        .arg("--lto=full")
+        .arg("--emit-opt-ir")
+        .arg("-o")
+        .arg(&bin)
+        .env("ARCHX_CC", &wrapper)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    if known_zig_lto_link_limitation(&stderr) {
+        eprintln!("skipping emit-opt-ir linker-leg test: zig-clang LTO runtime lacks math symbols");
+        return;
+    }
+    // A refused emit step is an error, never a silent skip — and it says so with both mechanisms it
+    // tried, so the user can tell "no lld" from "an lld too old for either switch".
+    assert!(!out.status.success(), "a refused emit step must fail loudly: {stderr}");
+    assert!(stderr.contains("E0007"), "{stderr}");
+    assert!(stderr.contains("--lto-emit-llvm"), "{stderr}");
+    assert!(stderr.contains("--save-temps=precodegen"), "{stderr}");
+    let mut opt_ll = bin.clone();
+    opt_ll.set_extension("opt.ll");
+    assert!(
+        !opt_ll.exists(),
+        "a refused emit step must not leave an artifact behind"
+    );
+    // The real compile path stays visible: the `--lto=full` link succeeded before the artifact
+    // step failed, so the binary exists and still runs.
+    assert!(bin.is_file(), "--lto=full must still have linked: {stderr}");
     let run = Command::new(&bin).output().unwrap();
     assert_eq!(
         String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
@@ -5915,9 +6149,10 @@ fn lto_opt_ll_proves_cross_module_inlining() {
 
 #[test]
 fn emit_opt_ir_fails_explicitly_without_lld() {
-    // Only ld.lld (ELF) implements `--lto-emit-llvm`; on ld64 and lld-link the driver must fail
-    // with a clear error rather than silently skipping the artifact. This test pins that honesty
-    // on the platforms where the artifact is unsupported.
+    // Only ld.lld's ELF driver implements either post-LTO emit switch (`--lto-emit-llvm` on 19+,
+    // `--save-temps=precodegen` on 15..18); on ld64 and lld-link the driver must fail with a clear
+    // error rather than silently skipping the artifact. This test pins that honesty on the
+    // platforms where the artifact is unsupported.
     if cfg!(target_os = "linux") || !has_clang() {
         return;
     }
@@ -5925,7 +6160,7 @@ fn emit_opt_ir_fails_explicitly_without_lld() {
     let bin = exe_path(&dir, "main-opt");
     let out = Command::new(archx())
         .arg(dir.join("main.ax.lang"))
-        .arg("--lto=thin")
+        .arg("--lto=full")
         .arg("--emit-opt-ir")
         .arg("-o")
         .arg(&bin)
@@ -7277,6 +7512,33 @@ fn pgo_generate_train_merge_use_is_byte_identical_and_rejects_stale_profiles() {
     assert!(stderr.contains("--pgo=generate"), "{stderr}");
 }
 
+/// Collects a sorted, depth-limited recursive listing for PGO failure diagnostics.
+fn pgo_recursive_listing(root: &Path, max_depth: usize) -> String {
+    fn walk(dir: &Path, depth: usize, out: &mut Vec<String>) {
+        if depth == 0 {
+            return;
+        }
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        let mut paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+        paths.sort();
+        for path in paths {
+            out.push(path.display().to_string());
+            if path.is_dir() {
+                walk(&path, depth - 1, out);
+            }
+        }
+    }
+    let mut lines = Vec::new();
+    walk(root, max_depth, &mut lines);
+    if lines.is_empty() {
+        "<empty or missing>".to_string()
+    } else {
+        lines.join("\n")
+    }
+}
+
 #[test]
 fn pgo_single_file_roundtrip() {
     if !has_clang() {
@@ -7291,12 +7553,16 @@ fn pgo_single_file_roundtrip() {
     );
     // With no ARCHX_PGO_PROFILE override the single-file default is cwd/pgo/<stem>/.
     let profile_dir = dir.join("pgo").join("main");
+    // Pass the exact exe_path as `-o`: archx writes the literal output path, so a hardcoded
+    // `main_gen.exe` suffix would leave the binary at a path `exe_path` never looks for on
+    // Unix (and the training run would fail to spawn before any profile could be written).
+    let gen_bin = exe_path(&dir, "main_gen");
     let gen = Command::new(archx())
         .current_dir(&dir)
         .arg("main.ax.lang")
         .arg("--pgo=generate")
         .arg("-o")
-        .arg("main_gen.exe")
+        .arg(&gen_bin)
         .output()
         .unwrap();
     if !gen.status.success() {
@@ -7307,8 +7573,15 @@ fn pgo_single_file_roundtrip() {
         }
         panic!("single-file --pgo=generate failed: {stderr}");
     }
-    let gen_bin = exe_path(&dir, "main_gen");
-    let trained = Command::new(&gen_bin).output().unwrap();
+    let trained = match Command::new(&gen_bin).output() {
+        Ok(output) => output,
+        Err(error) => panic!(
+            "single-file --pgo=generate exited 0 but the instrumented binary {gen_bin:?} cannot be run: {error}\narchx stdout: {}\narchx stderr: {}\ntemp tree:\n{}",
+            String::from_utf8_lossy(&gen.stdout),
+            String::from_utf8_lossy(&gen.stderr),
+            pgo_recursive_listing(&dir, 4)
+        ),
+    };
     assert!(trained.status.success());
     let raws: Vec<PathBuf> = fs::read_dir(&profile_dir)
         .unwrap()
@@ -7329,12 +7602,13 @@ fn pgo_single_file_roundtrip() {
         .output()
         .unwrap();
     assert!(merge.status.success(), "{}", String::from_utf8_lossy(&merge.stderr));
+    let use_bin = exe_path(&dir, "main_use");
     let use_build = Command::new(archx())
         .current_dir(&dir)
         .arg("main.ax.lang")
         .arg("--pgo=use")
         .arg("-o")
-        .arg("main_use.exe")
+        .arg(&use_bin)
         .output()
         .unwrap();
     assert!(
@@ -7342,7 +7616,7 @@ fn pgo_single_file_roundtrip() {
         "single-file --pgo=use failed: {}",
         String::from_utf8_lossy(&use_build.stderr)
     );
-    let used = Command::new(exe_path(&dir, "main_use")).output().unwrap();
+    let used = Command::new(&use_bin).output().unwrap();
     assert!(used.status.success());
     assert_eq!(used.stdout, trained.stdout);
 }

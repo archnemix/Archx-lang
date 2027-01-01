@@ -268,6 +268,40 @@ fn any_10k_fuzz_matches_cpython() {
     assert!(err > 1_000, "fuzz must exercise TypeError/arithmetic errors (got {err})");
 }
 
+/// Regression: compiling a deep `elif` chain used to overflow the compiler's own
+/// stack on Windows (`thread 'main' has overflowed its stack` while building
+/// `ax060-fuzz` above: the parser's per-branch frames and the generics/lambda
+/// rewrite's per-branch `rewrite_stmt` frames accumulated past the ~1MiB
+/// Windows main-thread stack in debug builds). The parser and the rewrite now
+/// walk `elif` chains iteratively, and the driver runs on a large-stack worker
+/// thread as a safety net for the remaining recursive walks. A 60-branch chain
+/// (nearly 3x the fuzz shape) plus 40-deep statement nesting must compile and
+/// match CPython exactly.
+#[test]
+fn deep_elif_chain_and_nesting_compile_without_stack_overflow() {
+    if !has_clang() || python_cmd().is_none() {
+        eprintln!("skipping deep_elif_chain_and_nesting: clang or python not found");
+        return;
+    }
+    let mut chain = String::from(
+        "# archx: dialect=compat, version=1\ntotal = 0\nfor i in range(70):\n    try:\n        if i == 0:\n            total += 1\n",
+    );
+    for k in 1..60 {
+        chain.push_str(&format!("        elif i == {k}:\n            total += {k}\n"));
+    }
+    chain.push_str(
+        "        else:\n            total += 1000\n    except Exception:\n        total += 7\nprint(total)\n",
+    );
+    assert_matches_cpython("ax-deep-elif", &chain);
+
+    let mut nested = String::from("# archx: dialect=compat, version=1\nx = 1\n");
+    for depth in 0..40 {
+        nested.push_str(&format!("{}if x > 0:\n", "    ".repeat(depth)));
+    }
+    nested.push_str(&format!("{}print(x)\n", "    ".repeat(40)));
+    assert_matches_cpython("ax-deep-nesting", &nested);
+}
+
 #[test]
 fn any_dynamic_errors_are_catchable_with_traceback_and_native_spans() {
     if !has_clang() {

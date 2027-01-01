@@ -17,7 +17,7 @@ target triple = "x86_64-pc-linux-gnu"
 @str.1 = private unnamed_addr constant [35 x i8] c"archx runtime panic: out of memory\00", align 1
 
 ; Function Attrs: nounwind
-define noundef i32 @main(i32 %argc, ptr readnone captures(none) %argv) local_unnamed_addr #0 {
+define noundef i32 @main(i32 %argc, ptr readnone %argv) local_unnamed_addr #0 {
 entry:
   %tmp.i1913 = alloca [12 x i8], align 4
   %sso.i.i620.i = alloca [16 x i8], align 8
@@ -197,7 +197,7 @@ build.i.thread:                                   ; preds = %mat_a.i
 
 build.i:                                          ; preds = %mat_a.i
   %bp4.i = lshr i64 %bw0.i, 32
-  %bp4_32.i = trunc nuw i64 %bp4.i to i32
+  %bp4_32.i = trunc i64 %bp4.i to i32
   store i32 %bp4_32.i, ptr %btmp.i, align 4
   %btmp4.i = getelementptr inbounds nuw i8, ptr %btmp.i, i64 4
   store i64 %bw1.i, ptr %btmp4.i, align 4
@@ -266,7 +266,7 @@ mat_b.i.thread:                                   ; preds = %mat_a.i370
 
 mat_b.i:                                          ; preds = %mat_a.i370
   %ap4.i = lshr i64 %aw0.i, 32
-  %ap4_32.i = trunc nuw i64 %ap4.i to i32
+  %ap4_32.i = trunc i64 %ap4.i to i32
   store i32 %ap4_32.i, ptr %atmp.i364, align 4
   %atmp4.i400 = getelementptr inbounds nuw i8, ptr %atmp.i364, i64 4
   store i64 %aw1.i, ptr %atmp4.i400, align 4
@@ -275,7 +275,7 @@ mat_b.i:                                          ; preds = %mat_a.i370
 
 build_sso.i391:                                   ; preds = %mat_b.i
   %out_sso8.i392 = getelementptr inbounds nuw i8, ptr %out_sso.i366, i64 8
-  %tot32.i393 = trunc nuw nsw i64 %tot.i368 to i32
+  %tot32.i393 = trunc i64 %tot.i368 to i32
   call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(16) %out_sso.i366, i8 0, i64 16, i1 false)
   store i32 %tot32.i393, ptr %out_sso.i366, align 8
   %sso_dst_a.i394 = getelementptr inbounds nuw i8, ptr %out_sso.i366, i64 4
@@ -441,7 +441,7 @@ mat_a.i417:                                       ; preds = %calc_tot.i414
 
 mat_a_short.i459:                                 ; preds = %mat_a.i417
   %ap4.i460 = lshr i64 %aw0.i405, 32
-  %ap4_32.i461 = trunc nuw i64 %ap4.i460 to i32
+  %ap4_32.i461 = trunc i64 %ap4.i460 to i32
   store i32 %ap4_32.i461, ptr %atmp.i402, align 4
   %atmp4.i462 = getelementptr inbounds nuw i8, ptr %atmp.i402, i64 4
   store i64 %aw1.i406, ptr %atmp4.i462, align 4
@@ -459,7 +459,7 @@ mat_b.i422:                                       ; preds = %mat_a_long.i419, %m
 
 mat_b_short.i455:                                 ; preds = %mat_b.i422
   %bp4.i456 = lshr i64 %bw0.i407, 32
-  %bp4_32.i457 = trunc nuw i64 %bp4.i456 to i32
+  %bp4_32.i457 = trunc i64 %bp4.i456 to i32
   store i32 %bp4_32.i457, ptr %btmp.i403, align 4
   %btmp4.i458 = getelementptr inbounds nuw i8, ptr %btmp.i403, i64 4
   store i64 %bw1.i408, ptr %btmp4.i458, align 4
@@ -477,7 +477,7 @@ build.i428:                                       ; preds = %mat_b_long.i425, %m
 
 build_sso.i446:                                   ; preds = %build.i428
   %out_sso8.i447 = getelementptr inbounds nuw i8, ptr %out_sso.i404, i64 8
-  %tot32.i448 = trunc nuw nsw i64 %tot.i415 to i32
+  %tot32.i448 = trunc i64 %tot.i415 to i32
   call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(16) %out_sso.i404, i8 0, i64 16, i1 false)
   store i32 %tot32.i448, ptr %out_sso.i404, align 8
   %sso_dst_a.i449 = getelementptr inbounds nuw i8, ptr %out_sso.i404, i64 4
@@ -542,7 +542,7 @@ mat_b.i484.thread:                                ; preds = %mat_a.i479
 
 mat_b.i484:                                       ; preds = %mat_a.i479
   %ap4.i516 = lshr i64 %aw0.i471, 32
-  %ap4_32.i517 = trunc nuw i64 %ap4.i516 to i32
+  %ap4_32.i517 = trunc i64 %ap4.i516 to i32
   store i32 %ap4_32.i517, ptr %atmp.i468, align 4
   %atmp4.i518 = getelementptr inbounds nuw i8, ptr %atmp.i468, i64 4
   store i64 %aw1.i472, ptr %atmp4.i518, align 4
@@ -551,7 +551,7 @@ mat_b.i484:                                       ; preds = %mat_a.i479
 
 build_sso.i506:                                   ; preds = %mat_b.i484
   %out_sso8.i507 = getelementptr inbounds nuw i8, ptr %out_sso.i470, i64 8
-  %tot32.i508 = trunc nuw nsw i64 %tot.i477 to i32
+  %tot32.i508 = trunc i64 %tot.i477 to i32
   call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(16) %out_sso.i470, i8 0, i64 16, i1 false)
   store i32 %tot32.i508, ptr %out_sso.i470, align 8
   %sso_dst_a.i509 = getelementptr inbounds nuw i8, ptr %out_sso.i470, i64 4
@@ -717,7 +717,7 @@ mat_a.i537:                                       ; preds = %calc_tot.i534
 
 mat_a_short.i579:                                 ; preds = %mat_a.i537
   %ap4.i580 = lshr i64 %aw0.i525, 32
-  %ap4_32.i581 = trunc nuw i64 %ap4.i580 to i32
+  %ap4_32.i581 = trunc i64 %ap4.i580 to i32
   store i32 %ap4_32.i581, ptr %atmp.i522, align 4
   %atmp4.i582 = getelementptr inbounds nuw i8, ptr %atmp.i522, i64 4
   store i64 %aw1.i526, ptr %atmp4.i582, align 4
@@ -735,7 +735,7 @@ mat_b.i542:                                       ; preds = %mat_a_long.i539, %m
 
 mat_b_short.i575:                                 ; preds = %mat_b.i542
   %bp4.i576 = lshr i64 %bw0.i527, 32
-  %bp4_32.i577 = trunc nuw i64 %bp4.i576 to i32
+  %bp4_32.i577 = trunc i64 %bp4.i576 to i32
   store i32 %bp4_32.i577, ptr %btmp.i523, align 4
   %btmp4.i578 = getelementptr inbounds nuw i8, ptr %btmp.i523, i64 4
   store i64 %bw1.i528, ptr %btmp4.i578, align 4
@@ -753,7 +753,7 @@ build.i548:                                       ; preds = %mat_b_long.i545, %m
 
 build_sso.i566:                                   ; preds = %build.i548
   %out_sso8.i567 = getelementptr inbounds nuw i8, ptr %out_sso.i524, i64 8
-  %tot32.i568 = trunc nuw nsw i64 %tot.i535 to i32
+  %tot32.i568 = trunc i64 %tot.i535 to i32
   call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(16) %out_sso.i524, i8 0, i64 16, i1 false)
   store i32 %tot32.i568, ptr %out_sso.i524, align 8
   %sso_dst_a.i569 = getelementptr inbounds nuw i8, ptr %out_sso.i524, i64 4
@@ -804,7 +804,7 @@ emit.thread.i:                                    ; preds = %archx_str_concat.ex
 
 emit.i:                                           ; preds = %archx_str_concat.exit587
   %p4.i = lshr i64 %w0.i1454, 32
-  %p4_32.i = trunc nuw i64 %p4.i to i32
+  %p4_32.i = trunc i64 %p4.i to i32
   store i32 %p4_32.i, ptr %tmp.i, align 4
   %tmp4.i = getelementptr inbounds nuw i8, ptr %tmp.i, i64 4
   store i64 %w1.i1455, ptr %tmp4.i, align 4
@@ -1016,7 +1016,7 @@ build.i608.thread:                                ; preds = %mat_a.i599
 
 build.i608:                                       ; preds = %mat_a.i599
   %bp4.i636 = lshr i64 %bw0.i591, 32
-  %bp4_32.i637 = trunc nuw i64 %bp4.i636 to i32
+  %bp4_32.i637 = trunc i64 %bp4.i636 to i32
   store i32 %bp4_32.i637, ptr %btmp.i589, align 4
   %btmp4.i638 = getelementptr inbounds nuw i8, ptr %btmp.i589, i64 4
   store i64 %bw1.i592, ptr %btmp4.i638, align 4
@@ -1085,7 +1085,7 @@ mat_b.i658.thread:                                ; preds = %mat_a.i653
 
 mat_b.i658:                                       ; preds = %mat_a.i653
   %ap4.i690 = lshr i64 %aw0.i645, 32
-  %ap4_32.i691 = trunc nuw i64 %ap4.i690 to i32
+  %ap4_32.i691 = trunc i64 %ap4.i690 to i32
   store i32 %ap4_32.i691, ptr %atmp.i642, align 4
   %atmp4.i692 = getelementptr inbounds nuw i8, ptr %atmp.i642, i64 4
   store i64 %aw1.i646, ptr %atmp4.i692, align 4
@@ -1094,7 +1094,7 @@ mat_b.i658:                                       ; preds = %mat_a.i653
 
 build_sso.i680:                                   ; preds = %mat_b.i658
   %out_sso8.i681 = getelementptr inbounds nuw i8, ptr %out_sso.i644, i64 8
-  %tot32.i682 = trunc nuw nsw i64 %tot.i651 to i32
+  %tot32.i682 = trunc i64 %tot.i651 to i32
   call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(16) %out_sso.i644, i8 0, i64 16, i1 false)
   store i32 %tot32.i682, ptr %out_sso.i644, align 8
   %sso_dst_a.i683 = getelementptr inbounds nuw i8, ptr %out_sso.i644, i64 4
@@ -1260,7 +1260,7 @@ mat_a.i711:                                       ; preds = %calc_tot.i708
 
 mat_a_short.i753:                                 ; preds = %mat_a.i711
   %ap4.i754 = lshr i64 %aw0.i699, 32
-  %ap4_32.i755 = trunc nuw i64 %ap4.i754 to i32
+  %ap4_32.i755 = trunc i64 %ap4.i754 to i32
   store i32 %ap4_32.i755, ptr %atmp.i696, align 4
   %atmp4.i756 = getelementptr inbounds nuw i8, ptr %atmp.i696, i64 4
   store i64 %aw1.i700, ptr %atmp4.i756, align 4
@@ -1278,7 +1278,7 @@ mat_b.i716:                                       ; preds = %mat_a_long.i713, %m
 
 mat_b_short.i749:                                 ; preds = %mat_b.i716
   %bp4.i750 = lshr i64 %bw0.i701, 32
-  %bp4_32.i751 = trunc nuw i64 %bp4.i750 to i32
+  %bp4_32.i751 = trunc i64 %bp4.i750 to i32
   store i32 %bp4_32.i751, ptr %btmp.i697, align 4
   %btmp4.i752 = getelementptr inbounds nuw i8, ptr %btmp.i697, i64 4
   store i64 %bw1.i702, ptr %btmp4.i752, align 4
@@ -1296,7 +1296,7 @@ build.i722:                                       ; preds = %mat_b_long.i719, %m
 
 build_sso.i740:                                   ; preds = %build.i722
   %out_sso8.i741 = getelementptr inbounds nuw i8, ptr %out_sso.i698, i64 8
-  %tot32.i742 = trunc nuw nsw i64 %tot.i709 to i32
+  %tot32.i742 = trunc i64 %tot.i709 to i32
   call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(16) %out_sso.i698, i8 0, i64 16, i1 false)
   store i32 %tot32.i742, ptr %out_sso.i698, align 8
   %sso_dst_a.i743 = getelementptr inbounds nuw i8, ptr %out_sso.i698, i64 4
@@ -1361,7 +1361,7 @@ mat_b.i778.thread:                                ; preds = %mat_a.i773
 
 mat_b.i778:                                       ; preds = %mat_a.i773
   %ap4.i810 = lshr i64 %aw0.i765, 32
-  %ap4_32.i811 = trunc nuw i64 %ap4.i810 to i32
+  %ap4_32.i811 = trunc i64 %ap4.i810 to i32
   store i32 %ap4_32.i811, ptr %atmp.i762, align 4
   %atmp4.i812 = getelementptr inbounds nuw i8, ptr %atmp.i762, i64 4
   store i64 %aw1.i766, ptr %atmp4.i812, align 4
@@ -1370,7 +1370,7 @@ mat_b.i778:                                       ; preds = %mat_a.i773
 
 build_sso.i800:                                   ; preds = %mat_b.i778
   %out_sso8.i801 = getelementptr inbounds nuw i8, ptr %out_sso.i764, i64 8
-  %tot32.i802 = trunc nuw nsw i64 %tot.i771 to i32
+  %tot32.i802 = trunc i64 %tot.i771 to i32
   call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(16) %out_sso.i764, i8 0, i64 16, i1 false)
   store i32 %tot32.i802, ptr %out_sso.i764, align 8
   %sso_dst_a.i803 = getelementptr inbounds nuw i8, ptr %out_sso.i764, i64 4
@@ -1439,7 +1439,7 @@ mat_b.i832.thread:                                ; preds = %mat_a.i827
 
 mat_b.i832:                                       ; preds = %mat_a.i827
   %ap4.i864 = lshr i64 %aw0.i819, 32
-  %ap4_32.i865 = trunc nuw i64 %ap4.i864 to i32
+  %ap4_32.i865 = trunc i64 %ap4.i864 to i32
   store i32 %ap4_32.i865, ptr %atmp.i816, align 4
   %atmp4.i866 = getelementptr inbounds nuw i8, ptr %atmp.i816, i64 4
   store i64 %aw1.i820, ptr %atmp4.i866, align 4
@@ -1448,7 +1448,7 @@ mat_b.i832:                                       ; preds = %mat_a.i827
 
 build_sso.i854:                                   ; preds = %mat_b.i832
   %out_sso8.i855 = getelementptr inbounds nuw i8, ptr %out_sso.i818, i64 8
-  %tot32.i856 = trunc nuw nsw i64 %tot.i825 to i32
+  %tot32.i856 = trunc i64 %tot.i825 to i32
   call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(16) %out_sso.i818, i8 0, i64 16, i1 false)
   store i32 %tot32.i856, ptr %out_sso.i818, align 8
   %sso_dst_a.i857 = getelementptr inbounds nuw i8, ptr %out_sso.i818, i64 4
@@ -1517,7 +1517,7 @@ mat_b.i886.thread:                                ; preds = %mat_a.i881
 
 mat_b.i886:                                       ; preds = %mat_a.i881
   %ap4.i918 = lshr i64 %aw0.i873, 32
-  %ap4_32.i919 = trunc nuw i64 %ap4.i918 to i32
+  %ap4_32.i919 = trunc i64 %ap4.i918 to i32
   store i32 %ap4_32.i919, ptr %atmp.i870, align 4
   %atmp4.i920 = getelementptr inbounds nuw i8, ptr %atmp.i870, i64 4
   store i64 %aw1.i874, ptr %atmp4.i920, align 4
@@ -1526,7 +1526,7 @@ mat_b.i886:                                       ; preds = %mat_a.i881
 
 build_sso.i908:                                   ; preds = %mat_b.i886
   %out_sso8.i909 = getelementptr inbounds nuw i8, ptr %out_sso.i872, i64 8
-  %tot32.i910 = trunc nuw nsw i64 %tot.i879 to i32
+  %tot32.i910 = trunc i64 %tot.i879 to i32
   call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(16) %out_sso.i872, i8 0, i64 16, i1 false)
   store i32 %tot32.i910, ptr %out_sso.i872, align 8
   %sso_dst_a.i911 = getelementptr inbounds nuw i8, ptr %out_sso.i872, i64 4
@@ -1591,7 +1591,7 @@ mat_b.i940.thread:                                ; preds = %mat_a.i935
 
 mat_b.i940:                                       ; preds = %mat_a.i935
   %ap4.i972 = lshr i64 %aw0.i927, 32
-  %ap4_32.i973 = trunc nuw i64 %ap4.i972 to i32
+  %ap4_32.i973 = trunc i64 %ap4.i972 to i32
   store i32 %ap4_32.i973, ptr %atmp.i924, align 4
   %atmp4.i974 = getelementptr inbounds nuw i8, ptr %atmp.i924, i64 4
   store i64 %aw1.i928, ptr %atmp4.i974, align 4
@@ -1600,7 +1600,7 @@ mat_b.i940:                                       ; preds = %mat_a.i935
 
 build_sso.i962:                                   ; preds = %mat_b.i940
   %out_sso8.i963 = getelementptr inbounds nuw i8, ptr %out_sso.i926, i64 8
-  %tot32.i964 = trunc nuw nsw i64 %tot.i933 to i32
+  %tot32.i964 = trunc i64 %tot.i933 to i32
   call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(16) %out_sso.i926, i8 0, i64 16, i1 false)
   store i32 %tot32.i964, ptr %out_sso.i926, align 8
   %sso_dst_a.i965 = getelementptr inbounds nuw i8, ptr %out_sso.i926, i64 4
@@ -1665,7 +1665,7 @@ mat_b.i994.thread:                                ; preds = %mat_a.i989
 
 mat_b.i994:                                       ; preds = %mat_a.i989
   %ap4.i1026 = lshr i64 %aw0.i981, 32
-  %ap4_32.i1027 = trunc nuw i64 %ap4.i1026 to i32
+  %ap4_32.i1027 = trunc i64 %ap4.i1026 to i32
   store i32 %ap4_32.i1027, ptr %atmp.i978, align 4
   %atmp4.i1028 = getelementptr inbounds nuw i8, ptr %atmp.i978, i64 4
   store i64 %aw1.i982, ptr %atmp4.i1028, align 4
@@ -1674,7 +1674,7 @@ mat_b.i994:                                       ; preds = %mat_a.i989
 
 build_sso.i1016:                                  ; preds = %mat_b.i994
   %out_sso8.i1017 = getelementptr inbounds nuw i8, ptr %out_sso.i980, i64 8
-  %tot32.i1018 = trunc nuw nsw i64 %tot.i987 to i32
+  %tot32.i1018 = trunc i64 %tot.i987 to i32
   call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(16) %out_sso.i980, i8 0, i64 16, i1 false)
   store i32 %tot32.i1018, ptr %out_sso.i980, align 8
   %sso_dst_a.i1019 = getelementptr inbounds nuw i8, ptr %out_sso.i980, i64 4
@@ -1844,7 +1844,7 @@ mat_a.i1047:                                      ; preds = %calc_tot.i1044
 
 mat_a_short.i1089:                                ; preds = %mat_a.i1047
   %ap4.i1090 = lshr i64 %aw0.i1035, 32
-  %ap4_32.i1091 = trunc nuw i64 %ap4.i1090 to i32
+  %ap4_32.i1091 = trunc i64 %ap4.i1090 to i32
   store i32 %ap4_32.i1091, ptr %atmp.i1032, align 4
   %atmp4.i1092 = getelementptr inbounds nuw i8, ptr %atmp.i1032, i64 4
   store i64 %aw1.i1036, ptr %atmp4.i1092, align 4
@@ -1862,7 +1862,7 @@ mat_b.i1052:                                      ; preds = %mat_a_long.i1049, %
 
 mat_b_short.i1085:                                ; preds = %mat_b.i1052
   %bp4.i1086 = lshr i64 %bw0.i1037, 32
-  %bp4_32.i1087 = trunc nuw i64 %bp4.i1086 to i32
+  %bp4_32.i1087 = trunc i64 %bp4.i1086 to i32
   store i32 %bp4_32.i1087, ptr %btmp.i1033, align 4
   %btmp4.i1088 = getelementptr inbounds nuw i8, ptr %btmp.i1033, i64 4
   store i64 %bw1.i1038, ptr %btmp4.i1088, align 4
@@ -1880,7 +1880,7 @@ build.i1058:                                      ; preds = %mat_b_long.i1055, %
 
 build_sso.i1076:                                  ; preds = %build.i1058
   %out_sso8.i1077 = getelementptr inbounds nuw i8, ptr %out_sso.i1034, i64 8
-  %tot32.i1078 = trunc nuw nsw i64 %tot.i1045 to i32
+  %tot32.i1078 = trunc i64 %tot.i1045 to i32
   call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(16) %out_sso.i1034, i8 0, i64 16, i1 false)
   store i32 %tot32.i1078, ptr %out_sso.i1034, align 8
   %sso_dst_a.i1079 = getelementptr inbounds nuw i8, ptr %out_sso.i1034, i64 4
@@ -1931,7 +1931,7 @@ emit.thread.i1633:                                ; preds = %archx_str_concat.ex
 
 emit.i1653:                                       ; preds = %archx_str_concat.exit1097
   %p4.i1654 = lshr i64 %w0.i1629, 32
-  %p4_32.i1655 = trunc nuw i64 %p4.i1654 to i32
+  %p4_32.i1655 = trunc i64 %p4.i1654 to i32
   store i32 %p4_32.i1655, ptr %tmp.i1628, align 4
   %tmp4.i1656 = getelementptr inbounds nuw i8, ptr %tmp.i1628, i64 4
   store i64 %w1.i1630, ptr %tmp4.i1656, align 4
@@ -2273,7 +2273,7 @@ build.i1118.thread:                               ; preds = %mat_a.i1109
 
 build.i1118:                                      ; preds = %mat_a.i1109
   %bp4.i1146 = lshr i64 %bw0.i1101, 32
-  %bp4_32.i1147 = trunc nuw i64 %bp4.i1146 to i32
+  %bp4_32.i1147 = trunc i64 %bp4.i1146 to i32
   store i32 %bp4_32.i1147, ptr %btmp.i1099, align 4
   %btmp4.i1148 = getelementptr inbounds nuw i8, ptr %btmp.i1099, i64 4
   store i64 %bw1.i1102, ptr %btmp4.i1148, align 4
@@ -2342,7 +2342,7 @@ mat_b.i1168.thread:                               ; preds = %mat_a.i1163
 
 mat_b.i1168:                                      ; preds = %mat_a.i1163
   %ap4.i1200 = lshr i64 %aw0.i1155, 32
-  %ap4_32.i1201 = trunc nuw i64 %ap4.i1200 to i32
+  %ap4_32.i1201 = trunc i64 %ap4.i1200 to i32
   store i32 %ap4_32.i1201, ptr %atmp.i1152, align 4
   %atmp4.i1202 = getelementptr inbounds nuw i8, ptr %atmp.i1152, i64 4
   store i64 %aw1.i1156, ptr %atmp4.i1202, align 4
@@ -2351,7 +2351,7 @@ mat_b.i1168:                                      ; preds = %mat_a.i1163
 
 build_sso.i1190:                                  ; preds = %mat_b.i1168
   %out_sso8.i1191 = getelementptr inbounds nuw i8, ptr %out_sso.i1154, i64 8
-  %tot32.i1192 = trunc nuw nsw i64 %tot.i1161 to i32
+  %tot32.i1192 = trunc i64 %tot.i1161 to i32
   call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(16) %out_sso.i1154, i8 0, i64 16, i1 false)
   store i32 %tot32.i1192, ptr %out_sso.i1154, align 8
   %sso_dst_a.i1193 = getelementptr inbounds nuw i8, ptr %out_sso.i1154, i64 4
@@ -2517,7 +2517,7 @@ mat_a.i1221:                                      ; preds = %calc_tot.i1218
 
 mat_a_short.i1263:                                ; preds = %mat_a.i1221
   %ap4.i1264 = lshr i64 %aw0.i1209, 32
-  %ap4_32.i1265 = trunc nuw i64 %ap4.i1264 to i32
+  %ap4_32.i1265 = trunc i64 %ap4.i1264 to i32
   store i32 %ap4_32.i1265, ptr %atmp.i1206, align 4
   %atmp4.i1266 = getelementptr inbounds nuw i8, ptr %atmp.i1206, i64 4
   store i64 %aw1.i1210, ptr %atmp4.i1266, align 4
@@ -2535,7 +2535,7 @@ mat_b.i1226:                                      ; preds = %mat_a_long.i1223, %
 
 mat_b_short.i1259:                                ; preds = %mat_b.i1226
   %bp4.i1260 = lshr i64 %bw0.i1211, 32
-  %bp4_32.i1261 = trunc nuw i64 %bp4.i1260 to i32
+  %bp4_32.i1261 = trunc i64 %bp4.i1260 to i32
   store i32 %bp4_32.i1261, ptr %btmp.i1207, align 4
   %btmp4.i1262 = getelementptr inbounds nuw i8, ptr %btmp.i1207, i64 4
   store i64 %bw1.i1212, ptr %btmp4.i1262, align 4
@@ -2553,7 +2553,7 @@ build.i1232:                                      ; preds = %mat_b_long.i1229, %
 
 build_sso.i1250:                                  ; preds = %build.i1232
   %out_sso8.i1251 = getelementptr inbounds nuw i8, ptr %out_sso.i1208, i64 8
-  %tot32.i1252 = trunc nuw nsw i64 %tot.i1219 to i32
+  %tot32.i1252 = trunc i64 %tot.i1219 to i32
   call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(16) %out_sso.i1208, i8 0, i64 16, i1 false)
   store i32 %tot32.i1252, ptr %out_sso.i1208, align 8
   %sso_dst_a.i1253 = getelementptr inbounds nuw i8, ptr %out_sso.i1208, i64 4
@@ -2604,7 +2604,7 @@ emit.thread.i1786:                                ; preds = %archx_str_concat.ex
 
 emit.i1806:                                       ; preds = %archx_str_concat.exit1271
   %p4.i1807 = lshr i64 %w0.i1782, 32
-  %p4_32.i1808 = trunc nuw i64 %p4.i1807 to i32
+  %p4_32.i1808 = trunc i64 %p4.i1807 to i32
   store i32 %p4_32.i1808, ptr %tmp.i1781, align 4
   %tmp4.i1809 = getelementptr inbounds nuw i8, ptr %tmp.i1781, i64 4
   store i64 %w1.i1783, ptr %tmp4.i1809, align 4
@@ -2791,7 +2791,7 @@ build.i1292.thread:                               ; preds = %mat_a.i1283
 
 build.i1292:                                      ; preds = %mat_a.i1283
   %bp4.i1320 = lshr i64 %t73.fca.0.extract, 32
-  %bp4_32.i1321 = trunc nuw i64 %bp4.i1320 to i32
+  %bp4_32.i1321 = trunc i64 %bp4.i1320 to i32
   store i32 %bp4_32.i1321, ptr %btmp.i1273, align 4
   %btmp4.i1322 = getelementptr inbounds nuw i8, ptr %btmp.i1273, i64 4
   store i64 %t73.fca.1.extract, ptr %btmp4.i1322, align 4
@@ -2853,7 +2853,7 @@ emit.thread.i1847:                                ; preds = %archx_str_concat.ex
 
 emit.i1867:                                       ; preds = %archx_str_concat.exit1325
   %p4.i1868 = lshr i64 %w0.i1843, 32
-  %p4_32.i1869 = trunc nuw i64 %p4.i1868 to i32
+  %p4_32.i1869 = trunc i64 %p4.i1868 to i32
   store i32 %p4_32.i1869, ptr %tmp.i1842, align 4
   %tmp4.i1870 = getelementptr inbounds nuw i8, ptr %tmp.i1842, i64 4
   store i64 %w1.i1844, ptr %tmp4.i1870, align 4
@@ -3125,7 +3125,7 @@ mat_a.i.i:                                        ; preds = %calc_tot.i.i
 
 mat_b_short.i.i:                                  ; preds = %mat_a.i.i
   %bp4.i.i = lshr i64 %newret, 32
-  %bp4_32.i.i = trunc nuw i64 %bp4.i.i to i32
+  %bp4_32.i.i = trunc i64 %bp4.i.i to i32
   store i32 %bp4_32.i.i, ptr %btmp.i.i, align 4
   store i64 %newret2250, ptr %btmp4.i.i, align 4
   br label %build.i.i
@@ -3190,7 +3190,7 @@ build.i172.thread.i:                              ; preds = %mat_a.i167.i
 
 build.i172.i:                                     ; preds = %mat_a.i167.i
   %bp4.i189.i = lshr i64 %newret, 32
-  %bp4_32.i190.i = trunc nuw i64 %bp4.i189.i to i32
+  %bp4_32.i190.i = trunc i64 %bp4.i189.i to i32
   store i32 %bp4_32.i190.i, ptr %btmp.i159.i, align 4
   store i64 %newret2250, ptr %btmp4.i191.i, align 4
   %fits_sso.i.i = icmp samesign ult i64 %blen.i162.i, 6
@@ -3278,7 +3278,7 @@ build.i211.thread.i:                              ; preds = %mat_a.i205.i
 
 build.i211.i:                                     ; preds = %mat_a.i205.i
   %bp4.i239.i = lshr i64 %newret2252, 32
-  %bp4_32.i240.i = trunc nuw i64 %bp4.i239.i to i32
+  %bp4_32.i240.i = trunc i64 %bp4.i239.i to i32
   store i32 %bp4_32.i240.i, ptr %btmp.i196.i, align 4
   store i64 %newret2254, ptr %btmp4.i241.i, align 4
   %fits_sso.i213.i = icmp samesign ult i64 %blen.i200.i, 6
@@ -3354,7 +3354,7 @@ build.i261.thread.i:                              ; preds = %mat_a.i255.i
 
 build.i261.i:                                     ; preds = %mat_a.i255.i
   %bp4.i289.i = lshr i64 %newret2252, 32
-  %bp4_32.i290.i = trunc nuw i64 %bp4.i289.i to i32
+  %bp4_32.i290.i = trunc i64 %bp4.i289.i to i32
   store i32 %bp4_32.i290.i, ptr %btmp.i246.i, align 4
   store i64 %newret2254, ptr %btmp4.i291.i, align 4
   %fits_sso.i263.i = icmp samesign ult i64 %blen.i200.i, 8
@@ -3450,14 +3450,14 @@ mat_b.i.thread.i:                                 ; preds = %mat_a.i301.i
 
 mat_b.i.i:                                        ; preds = %mat_a.i301.i
   %ap4.i.i = lshr i64 %aw0.i.i.pre-phi, 32
-  %ap4_32.i.i = trunc nuw i64 %ap4.i.i to i32
+  %ap4_32.i.i = trunc i64 %ap4.i.i to i32
   store i32 %ap4_32.i.i, ptr %atmp.i295.i, align 4
   store i64 %aw1.i.i.pre-phi, ptr %atmp4.i331.i, align 4
   %fits_sso.i306.not.i = icmp eq i64 %alen.i.i.pre-phi, 12
   br i1 %fits_sso.i306.not.i, label %alloc_heap.i307.i, label %build_sso.i322.i
 
 build_sso.i322.i:                                 ; preds = %mat_b.i.i
-  %tot32.i324.i = trunc nuw nsw i64 %tot.i299.i to i32
+  %tot32.i324.i = trunc i64 %tot.i299.i to i32
   call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(16) %out_sso.i297.i, i8 0, i64 16, i1 false)
   store i32 %tot32.i324.i, ptr %out_sso.i297.i, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 4 %sso_dst_a.i325.i, ptr nonnull align 4 %atmp.i295.i, i64 %alen.i.i.pre-phi, i1 false)
@@ -3620,7 +3620,7 @@ mat_a.i348.i:                                     ; preds = %calc_tot.i345.i
 
 mat_a_short.i390.i:                               ; preds = %mat_a.i348.i
   %ap4.i391.i = lshr i64 %aw0.i336.i, 32
-  %ap4_32.i392.i = trunc nuw i64 %ap4.i391.i to i32
+  %ap4_32.i392.i = trunc i64 %ap4.i391.i to i32
   store i32 %ap4_32.i392.i, ptr %atmp.i333.i, align 4
   store i64 %aw1.i337.i, ptr %atmp4.i393.i, align 4
   br label %mat_b.i353.i
@@ -3637,7 +3637,7 @@ mat_b.i353.i:                                     ; preds = %mat_a_long.i350.i, 
 
 mat_b_short.i386.i:                               ; preds = %mat_b.i353.i
   %bp4.i387.i = lshr i64 %bw0.i338.i, 32
-  %bp4_32.i388.i = trunc nuw i64 %bp4.i387.i to i32
+  %bp4_32.i388.i = trunc i64 %bp4.i387.i to i32
   store i32 %bp4_32.i388.i, ptr %btmp.i334.i, align 4
   store i64 %bw1.i339.i, ptr %btmp4.i389.i, align 4
   br label %build.i359.i
@@ -3653,7 +3653,7 @@ build.i359.i:                                     ; preds = %mat_b_long.i356.i, 
   br i1 %fits_sso.i361.i, label %build_sso.i377.i, label %alloc_heap.i362.i
 
 build_sso.i377.i:                                 ; preds = %build.i359.i
-  %tot32.i379.i = trunc nuw nsw i64 %tot.i346.i to i32
+  %tot32.i379.i = trunc i64 %tot.i346.i to i32
   call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(16) %out_sso.i335.i, i8 0, i64 16, i1 false)
   store i32 %tot32.i379.i, ptr %out_sso.i335.i, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 4 %sso_dst_a.i380.i, ptr nonnull align 1 %aptr.i354.i, i64 %alen.i340.i, i1 false)
@@ -3717,14 +3717,14 @@ mat_b.i415.thread.i:                              ; preds = %mat_a.i410.i
 
 mat_b.i415.i:                                     ; preds = %mat_a.i410.i
   %ap4.i447.i = lshr i64 %aw0.i402.i, 32
-  %ap4_32.i448.i = trunc nuw i64 %ap4.i447.i to i32
+  %ap4_32.i448.i = trunc i64 %ap4.i447.i to i32
   store i32 %ap4_32.i448.i, ptr %atmp.i399.i, align 4
   store i64 %aw1.i403.i, ptr %atmp4.i449.i, align 4
   %fits_sso.i421.not.i = icmp eq i64 %alen.i404.i, 12
   br i1 %fits_sso.i421.not.i, label %alloc_heap.i422.i, label %build_sso.i437.i
 
 build_sso.i437.i:                                 ; preds = %mat_b.i415.i
-  %tot32.i439.i = trunc nuw nsw i64 %tot.i408.i to i32
+  %tot32.i439.i = trunc i64 %tot.i408.i to i32
   call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(16) %out_sso.i401.i, i8 0, i64 16, i1 false)
   store i32 %tot32.i439.i, ptr %out_sso.i401.i, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 4 %sso_dst_a.i440.i, ptr nonnull align 4 %atmp.i399.i, i64 %alen.i404.i, i1 false)
@@ -3889,7 +3889,7 @@ mat_a.i468.i:                                     ; preds = %calc_tot.i465.i
 
 mat_a_short.i510.i:                               ; preds = %mat_a.i468.i
   %ap4.i511.i = lshr i64 %aw0.i456.i, 32
-  %ap4_32.i512.i = trunc nuw i64 %ap4.i511.i to i32
+  %ap4_32.i512.i = trunc i64 %ap4.i511.i to i32
   store i32 %ap4_32.i512.i, ptr %atmp.i453.i, align 4
   store i64 %aw1.i457.i, ptr %atmp4.i513.i, align 4
   br label %mat_b.i473.i
@@ -3906,7 +3906,7 @@ mat_b.i473.i:                                     ; preds = %mat_a_long.i470.i, 
 
 mat_b_short.i506.i:                               ; preds = %mat_b.i473.i
   %bp4.i507.i = lshr i64 %bw0.i458.i, 32
-  %bp4_32.i508.i = trunc nuw i64 %bp4.i507.i to i32
+  %bp4_32.i508.i = trunc i64 %bp4.i507.i to i32
   store i32 %bp4_32.i508.i, ptr %btmp.i454.i, align 4
   store i64 %bw1.i459.i, ptr %btmp4.i509.i, align 4
   br label %build.i479.i
@@ -3922,7 +3922,7 @@ build.i479.i:                                     ; preds = %mat_b_long.i476.i, 
   br i1 %fits_sso.i481.i, label %build_sso.i497.i, label %alloc_heap.i482.i
 
 build_sso.i497.i:                                 ; preds = %build.i479.i
-  %tot32.i499.i = trunc nuw nsw i64 %tot.i466.i to i32
+  %tot32.i499.i = trunc i64 %tot.i466.i to i32
   call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(16) %out_sso.i455.i, i8 0, i64 16, i1 false)
   store i32 %tot32.i499.i, ptr %out_sso.i455.i, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 4 %sso_dst_a.i500.i, ptr nonnull align 1 %aptr.i474.i, i64 %alen.i460.i, i1 false)
@@ -4090,7 +4090,7 @@ emit.thread.i1918:                                ; preds = %archx_fn_14_enums_m
 
 emit.i1938:                                       ; preds = %archx_fn_14_enums_matching_14_describe_shape.exit
   %p4.i1939 = lshr i64 %w0.i1914, 32
-  %p4_32.i1940 = trunc nuw i64 %p4.i1939 to i32
+  %p4_32.i1940 = trunc i64 %p4.i1939 to i32
   store i32 %p4_32.i1940, ptr %tmp.i1913, align 4
   store i64 %w1.i1915, ptr %tmp4.i1941, align 4
   %pos.not.i1942 = icmp eq i64 %len.i1916, 0
@@ -4179,19 +4179,19 @@ entry:
 }
 
 ; Function Attrs: nofree nounwind
-declare noundef i32 @printf(ptr noundef readonly captures(none), ...) local_unnamed_addr #2
+declare noundef i32 @printf(ptr noundef readonly, ...) local_unnamed_addr #2
 
-; Function Attrs: mustprogress nofree nounwind willreturn allockind("alloc,uninitialized") allocsize(0) memory(inaccessiblemem: readwrite)
+; Function Attrs: mustprogress nofree nounwind willreturn allocsize(0)
 declare noalias noundef ptr @malloc(i64 noundef) local_unnamed_addr #3
 
-; Function Attrs: mustprogress nounwind willreturn allockind("free") memory(argmem: readwrite, inaccessiblemem: readwrite)
-declare void @free(ptr allocptr noundef captures(none)) local_unnamed_addr #4
+; Function Attrs: mustprogress nounwind willreturn
+declare void @free(ptr allocptr noundef) local_unnamed_addr #4
 
-; Function Attrs: mustprogress nocallback nofree nounwind willreturn memory(argmem: readwrite)
-declare void @llvm.memcpy.p0.p0.i64(ptr noalias writeonly captures(none), ptr noalias readonly captures(none), i64, i1 immarg) #5
+; Function Attrs: mustprogress nocallback nofree nounwind willreturn
+declare void @llvm.memcpy.p0.p0.i64(ptr noalias writeonly, ptr noalias readonly, i64, i1 immarg) #5
 
-; Function Attrs: mustprogress nocallback nofree nounwind willreturn memory(argmem: read)
-declare ptr @memchr(ptr captures(none), i32, i64) local_unnamed_addr #6
+; Function Attrs: mustprogress nocallback nofree nounwind willreturn
+declare ptr @memchr(ptr, i32, i64) local_unnamed_addr #6
 
 ; Function Attrs: nofree nounwind
 declare noundef i32 @putchar(i32 noundef) local_unnamed_addr #2
@@ -4205,13 +4205,13 @@ entry:
   %sso.i = alloca [16 x i8], align 8
   %buf = alloca [64 x i8], align 8
   %n15.i = call i32 (ptr, ptr, ...) @sprintf(ptr nonnull dereferenceable(1) %buf, ptr nonnull dereferenceable(1) @.fmt.g15, double %x)
-  %back15.i = call double @strtod(ptr nonnull captures(none) %buf, ptr null)
+  %back15.i = call double @strtod(ptr nonnull %buf, ptr null)
   %eq15.i = fcmp oeq double %back15.i, %x
   br i1 %eq15.i, label %done.i, label %try16.i
 
 try16.i:                                          ; preds = %entry
   %n16.i = call i32 (ptr, ptr, ...) @sprintf(ptr nonnull dereferenceable(1) %buf, ptr nonnull dereferenceable(1) @.fmt.g16, double %x)
-  %back16.i = call double @strtod(ptr nonnull captures(none) %buf, ptr null)
+  %back16.i = call double @strtod(ptr nonnull %buf, ptr null)
   %eq16.i = fcmp oeq double %back16.i, %x
   br i1 %eq16.i, label %done.i, label %try17.i
 
@@ -4273,7 +4273,7 @@ chk_sso.i:                                        ; preds = %chk_big.i
   br i1 %short.i, label %pack_sso.i, label %alloc_heap.i
 
 pack_sso.i:                                       ; preds = %chk_sso.i
-  %len32.i = trunc nuw nsw i64 %common.ret.op.i to i32
+  %len32.i = trunc i64 %common.ret.op.i to i32
   call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(16) %sso.i, i8 0, i64 16, i1 false)
   store i32 %len32.i, ptr %sso.i, align 8
   %sso.i.4.sroa_idx = getelementptr inbounds nuw i8, ptr %sso.i, i64 4
@@ -4313,37 +4313,37 @@ archx_str_from_slice.exit:                        ; preds = %archx_fmt_float_buf
 }
 
 ; Function Attrs: nofree nounwind
-declare noundef i32 @sprintf(ptr noalias noundef writeonly captures(none), ptr noundef readonly captures(none), ...) local_unnamed_addr #2
+declare noundef i32 @sprintf(ptr noalias noundef writeonly, ptr noundef readonly, ...) local_unnamed_addr #2
 
 ; Function Attrs: mustprogress nocallback nofree nounwind willreturn
-declare double @strtod(ptr readonly captures(none), ptr writeonly captures(none)) local_unnamed_addr #7
+declare double @strtod(ptr readonly, ptr writeonly) local_unnamed_addr #7
 
-; Function Attrs: nocallback nofree nosync nounwind willreturn memory(inaccessiblemem: write)
+; Function Attrs: nocallback nofree nosync nounwind willreturn
 declare void @llvm.assume(i1 noundef) #8
 
 ; Function Attrs: nofree nounwind
-declare noundef i32 @puts(ptr noundef readonly captures(none)) local_unnamed_addr #2
+declare noundef i32 @puts(ptr noundef readonly) local_unnamed_addr #2
 
-; Function Attrs: nocallback nofree nosync nounwind willreturn memory(argmem: readwrite)
-declare void @llvm.lifetime.start.p0(i64 immarg, ptr captures(none)) #9
+; Function Attrs: nocallback nofree nosync nounwind willreturn
+declare void @llvm.lifetime.start.p0(i64 immarg, ptr) #9
 
-; Function Attrs: nocallback nofree nosync nounwind willreturn memory(argmem: readwrite)
-declare void @llvm.lifetime.end.p0(i64 immarg, ptr captures(none)) #9
+; Function Attrs: nocallback nofree nosync nounwind willreturn
+declare void @llvm.lifetime.end.p0(i64 immarg, ptr) #9
 
-; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
-declare void @llvm.memset.p0.i64(ptr writeonly captures(none), i8, i64, i1 immarg) #10
+; Function Attrs: nocallback nofree nounwind willreturn
+declare void @llvm.memset.p0.i64(ptr writeonly, i8, i64, i1 immarg) #10
 
 attributes #0 = { nounwind }
 attributes #1 = { cold nofree noreturn nounwind }
 attributes #2 = { nofree nounwind }
-attributes #3 = { mustprogress nofree nounwind willreturn allockind("alloc,uninitialized") allocsize(0) memory(inaccessiblemem: readwrite) "alloc-family"="malloc" }
-attributes #4 = { mustprogress nounwind willreturn allockind("free") memory(argmem: readwrite, inaccessiblemem: readwrite) "alloc-family"="malloc" }
-attributes #5 = { mustprogress nocallback nofree nounwind willreturn memory(argmem: readwrite) }
-attributes #6 = { mustprogress nocallback nofree nounwind willreturn memory(argmem: read) }
+attributes #3 = { mustprogress nofree nounwind willreturn allocsize(0) "alloc-family"="malloc" }
+attributes #4 = { mustprogress nounwind willreturn "alloc-family"="malloc" }
+attributes #5 = { mustprogress nocallback nofree nounwind willreturn }
+attributes #6 = { mustprogress nocallback nofree nounwind willreturn }
 attributes #7 = { mustprogress nocallback nofree nounwind willreturn }
-attributes #8 = { nocallback nofree nosync nounwind willreturn memory(inaccessiblemem: write) }
-attributes #9 = { nocallback nofree nosync nounwind willreturn memory(argmem: readwrite) }
-attributes #10 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #8 = { nocallback nofree nosync nounwind willreturn }
+attributes #9 = { nocallback nofree nosync nounwind willreturn }
+attributes #10 = { nocallback nofree nounwind willreturn }
 
 !llvm.module.flags = !{!0, !1, !2, !3}
 

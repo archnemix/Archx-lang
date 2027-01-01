@@ -203,3 +203,23 @@ threshold under its own toolchain.
   `ARCHX_PGO_PROFILE` paths when profiling different target triples.
 * CSIR (`-fcs-profile-generate`), sample PGO/AutoFDO/CSSPGO (AX-091), and BOLT (AX-092) are not
   part of this pipeline.
+
+## 6. Single-file roundtrip CI failure: root cause (2026-12-31)
+
+`pgo_single_file_roundtrip` failed on Linux and macOS CI while the project-graph
+roundtrip passed: `--pgo=generate` exited 0, but the profile directory never
+appeared. Investigation with a temporary raw-clang shape probe (CI run
+52912044278) exonerated the driver invocation: one-step, two-step, and
+cc1-flagged one-step clang builds of the exact `.ll` Archx emits all wrote
+`<dir>/default_%m.profraw` on Apple clang 17. The failing assertion was the
+training-run spawn, not the profile read: the test built with a literal
+`-o main_gen.exe` but executed `exe_path(dir, "main_gen")`, which has no
+suffix on Unix, so the instrumented binary (written at the literal `-o` path)
+was never run and no profile could exist. Windows passed only because
+`exe_path` appends `.exe` there. The test now passes the `exe_path` value
+itself as `-o` in both legs, and panics with the captured archx output plus a
+temp-tree listing if the binary or profile directory is missing. The
+one-step single-file clang shape is retained unchanged (see
+`pgo_single_file_one_step_ax090` in `docs/Research.json`); stale-profile
+rejection and the project-graph pipeline are untouched. Verified green on
+Linux and macOS in CI run 52912931713 (all AX-090 CLI tests `ok`).

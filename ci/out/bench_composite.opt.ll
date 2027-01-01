@@ -13,7 +13,7 @@ target triple = "x86_64-pc-linux-gnu"
 @str.1 = private unnamed_addr constant [35 x i8] c"archx runtime panic: out of memory\00", align 1
 
 ; Function Attrs: nounwind
-define noundef i32 @main(i32 %argc, ptr readnone captures(none) %argv) local_unnamed_addr #0 {
+define noundef i32 @main(i32 %argc, ptr readnone %argv) local_unnamed_addr #0 {
 entry:
   %btmp.i.i = alloca [12 x i8], align 4
   %func.region.i = alloca %ArchxRegion, align 8
@@ -172,7 +172,7 @@ overflow.ok.28.i:                                 ; preds = %vector.body54, %ove
   %t60.i = getelementptr inbounds nuw i64, ptr %t11.i, i64 %for.i.43.031.i
   store i64 %t62.i, ptr %t60.i, align 8
   %t66.i = getelementptr inbounds nuw i64, ptr %t16.i, i64 %for.i.43.031.i
-  %t73.lhs.trunc.i = trunc nuw nsw i64 %for.i.43.031.i to i32
+  %t73.lhs.trunc.i = trunc i64 %for.i.43.031.i to i32
   %t7322.i = urem i32 %t73.lhs.trunc.i, 7
   %narrow.i = add nuw nsw i32 %t7322.i, 1
   %t81.i = zext nneg i32 %narrow.i to i64
@@ -193,7 +193,7 @@ overflow.ok.28.i:                                 ; preds = %vector.body54, %ove
 
 mod.ok.50.i:                                      ; preds = %overflow.ok.28.i, %for.step.47.i
   %for.t.124.034.i = phi i64 [ %t188.i, %for.step.47.i ], [ 0, %overflow.ok.28.i ]
-  %t134.lhs.trunc.i = trunc nuw i64 %for.t.124.034.i to i8
+  %t134.lhs.trunc.i = trunc i64 %for.t.124.034.i to i8
   %t13425.i = urem i8 %t134.lhs.trunc.i, 3
   %t134.zext.i = zext nneg i8 %t13425.i to i64
   %t142.i = add nsw i64 %t134.zext.i, -1
@@ -647,7 +647,7 @@ archx_fn_9_composite_17_arena_and_strings.exit:   ; preds = %archx_region_rewind
 }
 
 ; Function Attrs: nofree noinline nounwind
-define private fastcc noalias nonnull align 16 ptr @archx_region_alloc_slow(ptr nonnull captures(none) %reg, i64 range(i64 16, 2147483663) %aligned) unnamed_addr #1 {
+define private fastcc noalias nonnull align 16 ptr @archx_region_alloc_slow(ptr nonnull %reg, i64 range(i64 16, 2147483663) %aligned) unnamed_addr #1 {
 entry:
   %body_sz = tail call i64 @llvm.umax.i64(i64 %aligned, i64 65536)
   %tot = add nuw nsw i64 %body_sz, 16
@@ -689,7 +689,7 @@ finish:                                           ; preds = %link_head, %link_ta
 }
 
 ; Function Attrs: noinline nounwind
-define private fastcc noalias nonnull align 16 ptr @archx_region_alloc_fallback(ptr nonnull captures(none) %reg, i64 range(i64 16, 2147483663) %aligned) unnamed_addr #2 {
+define private fastcc noalias nonnull align 16 ptr @archx_region_alloc_fallback(ptr nonnull %reg, i64 range(i64 16, 2147483663) %aligned) unnamed_addr #2 {
 entry:
   %end_slot = getelementptr inbounds nuw i8, ptr %reg, i64 8
   %tail_slot = getelementptr inbounds nuw i8, ptr %reg, i64 24
@@ -763,61 +763,61 @@ entry:
 }
 
 ; Function Attrs: nofree nounwind
-declare noundef i32 @printf(ptr noundef readonly captures(none), ...) local_unnamed_addr #4
+declare noundef i32 @printf(ptr noundef readonly, ...) local_unnamed_addr #4
 
-; Function Attrs: mustprogress nofree nounwind willreturn allockind("alloc,uninitialized") allocsize(0) memory(inaccessiblemem: readwrite)
+; Function Attrs: mustprogress nofree nounwind willreturn allocsize(0)
 declare noalias noundef ptr @malloc(i64 noundef) local_unnamed_addr #5
 
-; Function Attrs: mustprogress nofree nounwind willreturn allockind("alloc,zeroed") allocsize(0,1) memory(inaccessiblemem: readwrite)
+; Function Attrs: mustprogress nofree nounwind willreturn allocsize(0,1)
 declare noalias noundef ptr @calloc(i64 noundef, i64 noundef) local_unnamed_addr #6
 
-; Function Attrs: mustprogress nounwind willreturn allockind("free") memory(argmem: readwrite, inaccessiblemem: readwrite)
-declare void @free(ptr allocptr noundef captures(none)) local_unnamed_addr #7
+; Function Attrs: mustprogress nounwind willreturn
+declare void @free(ptr allocptr noundef) local_unnamed_addr #7
 
-; Function Attrs: mustprogress nocallback nofree nounwind willreturn memory(argmem: write)
-declare void @llvm.memset.p0.i64(ptr writeonly captures(none), i8, i64, i1 immarg) #8
+; Function Attrs: mustprogress nocallback nofree nounwind willreturn
+declare void @llvm.memset.p0.i64(ptr writeonly, i8, i64, i1 immarg) #8
 
-; Function Attrs: mustprogress nocallback nofree nounwind willreturn memory(argmem: readwrite)
-declare void @llvm.memcpy.p0.p0.i64(ptr noalias writeonly captures(none), ptr noalias readonly captures(none), i64, i1 immarg) #9
+; Function Attrs: mustprogress nocallback nofree nounwind willreturn
+declare void @llvm.memcpy.p0.p0.i64(ptr noalias writeonly, ptr noalias readonly, i64, i1 immarg) #9
 
-; Function Attrs: mustprogress nocallback nofree nosync nounwind speculatable willreturn memory(none)
+; Function Attrs: mustprogress nocallback nofree nosync nounwind speculatable willreturn
 declare { i64, i1 } @llvm.sadd.with.overflow.i64(i64, i64) #10
 
-; Function Attrs: mustprogress nocallback nofree nosync nounwind speculatable willreturn memory(none)
+; Function Attrs: mustprogress nocallback nofree nosync nounwind speculatable willreturn
 declare { i64, i1 } @llvm.ssub.with.overflow.i64(i64, i64) #10
 
 ; Function Attrs: cold nofree noreturn nounwind
 declare void @exit(i32) local_unnamed_addr #3
 
-; Function Attrs: nocallback nofree nosync nounwind speculatable willreturn memory(none)
+; Function Attrs: nocallback nofree nosync nounwind speculatable willreturn
 declare i64 @llvm.umax.i64(i64, i64) #11
 
-; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: read)
-declare i32 @bcmp(ptr captures(none), ptr captures(none), i64) local_unnamed_addr #12
+; Function Attrs: nocallback nofree nounwind willreturn
+declare i32 @bcmp(ptr, ptr, i64) local_unnamed_addr #12
 
 ; Function Attrs: nofree nounwind
-declare noundef i32 @puts(ptr noundef readonly captures(none)) local_unnamed_addr #4
+declare noundef i32 @puts(ptr noundef readonly) local_unnamed_addr #4
 
-; Function Attrs: nocallback nofree nosync nounwind willreturn memory(argmem: readwrite)
-declare void @llvm.lifetime.start.p0(i64 immarg, ptr captures(none)) #13
+; Function Attrs: nocallback nofree nosync nounwind willreturn
+declare void @llvm.lifetime.start.p0(i64 immarg, ptr) #13
 
-; Function Attrs: nocallback nofree nosync nounwind willreturn memory(argmem: readwrite)
-declare void @llvm.lifetime.end.p0(i64 immarg, ptr captures(none)) #13
+; Function Attrs: nocallback nofree nosync nounwind willreturn
+declare void @llvm.lifetime.end.p0(i64 immarg, ptr) #13
 
 attributes #0 = { nounwind }
 attributes #1 = { nofree noinline nounwind }
 attributes #2 = { noinline nounwind }
 attributes #3 = { cold nofree noreturn nounwind }
 attributes #4 = { nofree nounwind }
-attributes #5 = { mustprogress nofree nounwind willreturn allockind("alloc,uninitialized") allocsize(0) memory(inaccessiblemem: readwrite) "alloc-family"="malloc" }
-attributes #6 = { mustprogress nofree nounwind willreturn allockind("alloc,zeroed") allocsize(0,1) memory(inaccessiblemem: readwrite) "alloc-family"="malloc" }
-attributes #7 = { mustprogress nounwind willreturn allockind("free") memory(argmem: readwrite, inaccessiblemem: readwrite) "alloc-family"="malloc" }
-attributes #8 = { mustprogress nocallback nofree nounwind willreturn memory(argmem: write) }
-attributes #9 = { mustprogress nocallback nofree nounwind willreturn memory(argmem: readwrite) }
-attributes #10 = { mustprogress nocallback nofree nosync nounwind speculatable willreturn memory(none) }
-attributes #11 = { nocallback nofree nosync nounwind speculatable willreturn memory(none) }
-attributes #12 = { nocallback nofree nounwind willreturn memory(argmem: read) }
-attributes #13 = { nocallback nofree nosync nounwind willreturn memory(argmem: readwrite) }
+attributes #5 = { mustprogress nofree nounwind willreturn allocsize(0) "alloc-family"="malloc" }
+attributes #6 = { mustprogress nofree nounwind willreturn allocsize(0,1) "alloc-family"="malloc" }
+attributes #7 = { mustprogress nounwind willreturn "alloc-family"="malloc" }
+attributes #8 = { mustprogress nocallback nofree nounwind willreturn }
+attributes #9 = { mustprogress nocallback nofree nounwind willreturn }
+attributes #10 = { mustprogress nocallback nofree nosync nounwind speculatable willreturn }
+attributes #11 = { nocallback nofree nosync nounwind speculatable willreturn }
+attributes #12 = { nocallback nofree nounwind willreturn }
+attributes #13 = { nocallback nofree nosync nounwind willreturn }
 
 !llvm.module.flags = !{!0, !1, !2, !3}
 

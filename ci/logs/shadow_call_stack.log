@@ -1,7 +1,54 @@
 == AX-098 sanitizer profile: shadow-call-stack ==
-host: x86_64-windows
-archx: C:\Users\Dua\AppData\Local\Temp\archx-wt-ax098-sanitizers\target\release\archx.exe
+host: aarch64-linux
+archx: /home/runner/work/Archx-lang/Archx-lang/target/release/archx
 description: ShadowCallStack (AArch64): return addresses on a shadow stack in x18; Archx IR marks every function `shadowcallstack`. Compiler-rt has no runtime and Linux does not reserve x18, so execution requires the ci/sanitizers.py harness runtime (x18 init + x18-preserving libc call wrappers)
 flags: opt=-O1 compile=[-fsanitize=shadow-call-stack -ffixed-x18 -fno-omit-frame-pointer -g] link=[-fsanitize=shadow-call-stack -ffixed-x18] env=(none)
-STATUS: UNAVAILABLE - profile `shadow-call-stack` requires `aarch64-linux`; this host is `x86_64-windows` (CI-gated on the matching Linux runner); AArch64 Linux also needs ci/scs_runtime.c + x18-preserving libc wrappers
-TARGETS RUN: 0 of 11 (not run on this host)
+cc: clang
+targets: 11; work: /tmp/archx-sanitizers-owl4ve2j/shadow-call-stack
+SELFTEST: PASS - ShadowCallStack instrumentation is verified per target via x18 assembly scan
+== shadow-call-stack: examples/arrays.archx.lang ==
+   IR: `shadowcallstack` attribute on 17/17 definitions
+   SCS: 10 x18 save/restore instructions; wrapped 8 external symbols
+CLEAN: examples/arrays.archx.lang (exit 0, 0 findings (defines=17 marked=17 x18_instructions=10))
+== shadow-call-stack: examples/structs_regions.archx.lang ==
+   IR: `shadowcallstack` attribute on 16/16 definitions
+   SCS: 9 x18 save/restore instructions; wrapped 7 external symbols
+CLEAN: examples/structs_regions.archx.lang (exit 0, 0 findings (defines=16 marked=16 x18_instructions=9))
+== shadow-call-stack: examples/pythonic.archx.lang ==
+   IR: `shadowcallstack` attribute on 26/26 definitions
+   SCS: 14 x18 save/restore instructions; wrapped 12 external symbols
+CLEAN: examples/pythonic.archx.lang (exit 0, 0 findings (defines=26 marked=26 x18_instructions=14))
+== shadow-call-stack: examples/collections_dynamic.archx.lang ==
+   IR: `shadowcallstack` attribute on 108/108 definitions
+   SCS: 56 x18 save/restore instructions; wrapped 14 external symbols
+CLEAN: examples/collections_dynamic.archx.lang (exit 0, 0 findings (defines=108 marked=108 x18_instructions=56))
+== shadow-call-stack: examples/enums_matching.archx.lang ==
+   IR: `shadowcallstack` attribute on 23/23 definitions
+   SCS: 7 x18 save/restore instructions; wrapped 11 external symbols
+CLEAN: examples/enums_matching.archx.lang (exit 0, 0 findings (defines=23 marked=23 x18_instructions=7))
+== shadow-call-stack: examples/comparison/full_tour_pythonic.archx.lang ==
+   IR: `shadowcallstack` attribute on 133/133 definitions
+   SCS: 44 x18 save/restore instructions; wrapped 18 external symbols
+CLEAN: examples/comparison/full_tour_pythonic.archx.lang (exit 0, 0 findings (defines=133 marked=133 x18_instructions=44))
+== shadow-call-stack: examples/comparison/full_tour_speed.archx.lang ==
+   IR: `shadowcallstack` attribute on 72/72 definitions
+   SCS: 14 x18 save/restore instructions; wrapped 13 external symbols
+CLEAN: examples/comparison/full_tour_speed.archx.lang (exit 0, 0 findings (defines=72 marked=72 x18_instructions=14))
+== shadow-call-stack: benchmarks/composite.archx.lang ==
+   IR: `shadowcallstack` attribute on 17/17 definitions
+   SCS: 9 x18 save/restore instructions; wrapped 6 external symbols
+CLEAN: benchmarks/composite.archx.lang (exit 0, 0 findings (defines=17 marked=17 x18_instructions=9))
+== shadow-call-stack: benchmarks/nbody_float.archx.lang ==
+   IR: `shadowcallstack` attribute on 11/11 definitions
+   SCS: 9 x18 save/restore instructions; wrapped 6 external symbols
+CLEAN: benchmarks/nbody_float.archx.lang (exit 0, 0 findings (defines=11 marked=11 x18_instructions=9))
+== shadow-call-stack: benchmarks/dict_bench.archx.lang ==
+   IR: `shadowcallstack` attribute on 37/37 definitions
+   SCS: 16 x18 save/restore instructions; wrapped 11 external symbols
+CLEAN: benchmarks/dict_bench.archx.lang (exit 0, 0 findings (defines=37 marked=37 x18_instructions=16))
+== shadow-call-stack: benchmarks/dict_dynamic.archx.lang ==
+   IR: `shadowcallstack` attribute on 85/85 definitions
+   SCS: 39 x18 save/restore instructions; wrapped 11 external symbols
+CLEAN: benchmarks/dict_dynamic.archx.lang (exit 0, 0 findings (defines=85 marked=85 x18_instructions=39))
+SUMMARY: shadow-call-stack: 11/11 targets clean, 0 findings (3.4s)
+STATUS: CLEAN

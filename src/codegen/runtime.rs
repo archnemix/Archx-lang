@@ -55,7 +55,7 @@ done:
   ret void
 }
 
-define private fastcc noalias nonnull align 16 ptr @archx_region_alloc_slow(ptr %reg, i64 %aligned) noinline {
+define private fastcc nonnull align 16 ptr @archx_region_alloc_slow(ptr %reg, i64 %aligned) noinline {
 entry:
   %min_body = icmp slt i64 %aligned, 65536
   %body_sz = select i1 %min_body, i64 65536, i64 %aligned
@@ -117,7 +117,7 @@ done:
   ret void
 }
 
-define private fastcc noalias nonnull align 16 ptr @archx_region_alloc_fallback(ptr %reg, i64 %aligned) noinline {
+define private fastcc nonnull align 16 ptr @archx_region_alloc_fallback(ptr %reg, i64 %aligned) noinline {
 entry:
   %cur_slot = getelementptr inbounds %ArchxRegion, ptr %reg, i32 0, i32 0
   %end_slot = getelementptr inbounds %ArchxRegion, ptr %reg, i32 0, i32 1
@@ -166,7 +166,7 @@ slow:
   ret ptr %res
 }
 
-define private fastcc noalias nonnull align 16 ptr @archx_region_alloc(ptr %reg, i64 %size) alwaysinline {
+define private fastcc nonnull align 16 ptr @archx_region_alloc(ptr %reg, i64 %size) alwaysinline {
 entry:
   %z = icmp sle i64 %size, 0
   %sz = select i1 %z, i64 16, i64 %size

@@ -155,6 +155,21 @@ impl Sanitizer {
                 opt_level: "-O1",
                 compile_flags: &[
                     "-fsanitize=hwaddress",
+                    // Pin the baseline ISA (defence in depth; see below): clang's generic
+                    // AArch64 enables FEAT_MTE, and HWASan tags global addresses with
+                    // SUBG/ADDG instructions that decode as UNDEF (SIGILL) on any CPU
+                    // without MTE — gdb-proven in CI run 52924616961 (`.inst 0xb2e77fe0`
+                    // at a printf call site in 5 of 11 targets; same signature as
+                    // google/sanitizers#1241 on Pi 4).
+                    "-march=armv8-a",
+                    // -march alone does NOT stop clang 18 emitting SUBG for tagged globals
+                    // (run 52928658039: identical SIGILL with the flag present). Disabling
+                    // globals tagging (-hwasan-globals=0) removes the emission site;
+                    // heap/stack instrumentation is unaffected — the planted-UAF self-test
+                    // still catches. Trade-off: HWASan no longer checks tagged globals.
+                    // Verified green: run 52930792719, 11/11 targets clean (AX-098).
+                    "-mllvm",
+                    "-hwasan-globals=0",
                     "-fno-omit-frame-pointer",
                     "-g",
                 ],

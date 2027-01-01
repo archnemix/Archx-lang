@@ -964,60 +964,99 @@ impl Parser {
     }
 
     pub(super) fn parse_if_tail_inner(&mut self, span: Span, keyword: &str) -> Result<Stmt> {
-        let cond = self.parse_expr()?;
-        self.expect(TokenKind::Colon, "`:`")?;
-        self.expect(
-            TokenKind::Newline,
-            &format!("a newline after the `{keyword}` condition"),
-        )?;
-        self.expect(
-            TokenKind::Indent,
-            &format!("an indented `{keyword}` body"),
-        )?;
-
-        let then_body = self.parse_block_body()?;
-        self.expect(
-            TokenKind::Dedent,
-            &format!("the end of the `{keyword}` body"),
-        )?;
-
-        if then_body.is_empty() {
-            return Err(Diagnostic::new(
-                format!("`{keyword}` body cannot be empty"),
-                span,
-            ));
-        }
-
-        let else_body = if self.check(&TokenKind::Elif) {
-            let elif_span = self.peek().span;
-            self.bump();
-            Some(vec![self.parse_if_tail(elif_span, "elif")?])
-        } else if self.check(&TokenKind::Else) {
-            let else_span = self.peek().span;
-            self.bump();
-            self.expect(TokenKind::Colon, "`:`")?;
-            self.expect(TokenKind::Newline, "a newline after `else:`")?;
-            self.expect(TokenKind::Indent, "an indented `else` body")?;
-
-            let body = self.parse_block_body()?;
-            self.expect(TokenKind::Dedent, "the end of the `else` body")?;
-
-            if body.is_empty() {
-                return Err(Diagnostic::new("`else` body cannot be empty", else_span));
+        // Iterative `elif` chain. The recursive form kept one
+        // `parse_if_tail`/`parse_if_tail_inner` frame pair alive per branch, so
+        // a 22-branch chain (the AX-060 fuzz shape) already exhausted the ~1MiB
+        // Windows main-thread stack in debug builds before later passes ran.
+        // Collect the branches on the heap, then fold them into the nested
+        // `If`/`else_body` shape every later pass expects. Each extra branch
+        // still charges one depth level against `MAX_NESTING` exactly as the
+        // recursive form did (see the `enter_depth` call in `parse_if_tail`
+        // for the outermost branch), so the documented nesting bound and its
+        // error are unchanged.
+        let mut branches: Vec<(Span, Expr, Vec<Stmt>)> = Vec::new();
+        let mut else_body: Option<Vec<Stmt>> = None;
+        let mut cur_span = span;
+        let mut cur_keyword = keyword;
+        loop {
+            if !branches.is_empty() {
+                self.depth += 1;
+                if self.depth > MAX_NESTING {
+                    self.depth -= 1;
+                    return Err(
+                        self.error(format!("maximum nesting depth ({MAX_NESTING}) exceeded"))
+                    );
+                }
             }
-            Some(body)
-        } else {
-            None
-        };
+            let cond = self.parse_expr()?;
+            self.expect(TokenKind::Colon, "`:`")?;
+            self.expect(
+                TokenKind::Newline,
+                &format!("a newline after the `{cur_keyword}` condition"),
+            )?;
+            self.expect(
+                TokenKind::Indent,
+                &format!("an indented `{cur_keyword}` body"),
+            )?;
 
-        Ok(Stmt {
-            kind: StmtKind::If {
-                cond,
-                then_body,
-                else_body,
-            },
-            origin: self.tag(span),
-        })
+            let then_body = self.parse_block_body()?;
+            self.expect(
+                TokenKind::Dedent,
+                &format!("the end of the `{cur_keyword}` body"),
+            )?;
+
+            if then_body.is_empty() {
+                return Err(Diagnostic::new(
+                    format!("`{cur_keyword}` body cannot be empty"),
+                    cur_span,
+                ));
+            }
+            branches.push((cur_span, cond, then_body));
+
+            if self.check(&TokenKind::Elif) {
+                cur_span = self.peek().span;
+                self.bump();
+                cur_keyword = "elif";
+                continue;
+            }
+            if self.check(&TokenKind::Else) {
+                let else_span = self.peek().span;
+                self.bump();
+                self.expect(TokenKind::Colon, "`:`")?;
+                self.expect(TokenKind::Newline, "a newline after `else:`")?;
+                self.expect(TokenKind::Indent, "an indented `else` body")?;
+
+                let body = self.parse_block_body()?;
+                self.expect(TokenKind::Dedent, "the end of the `else` body")?;
+
+                if body.is_empty() {
+                    return Err(Diagnostic::new("`else` body cannot be empty", else_span));
+                }
+                else_body = Some(body);
+            }
+            break;
+        }
+        // Return the depth levels charged above; `parse_if_tail` releases the
+        // outermost branch's level.
+        self.depth -= branches.len() - 1;
+
+        let mut folded = else_body;
+        for (bspan, cond, then_body) in branches.into_iter().rev() {
+            folded = Some(vec![Stmt {
+                kind: StmtKind::If {
+                    cond,
+                    then_body,
+                    else_body: folded,
+                },
+                origin: self.tag(bspan),
+            }]);
+        }
+        // `branches` is never empty (the loop parses at least one branch), so
+        // the fold always produced the outermost statement.
+        let outermost = folded
+            .and_then(|mut v| if v.len() == 1 { Some(v.pop().unwrap()) } else { None })
+            .expect("if/elif chain fold yields the outermost statement");
+        Ok(outermost)
     }
 
     /// `for ...: <body> else: <else_body>` — wraps the loop so codegen can run the `else` only

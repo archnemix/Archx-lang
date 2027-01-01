@@ -214,7 +214,8 @@ impl<'a> Monomorphizer<'a> {
         .collect();
         let builtin_names: HashSet<String> = [
             "print", "input", "len", "push", "pop", "int", "float", "str", "string", "bool",
-            "abs", "divmod", "round", "hex", "oct", "bin", "min", "max", "sum", "sqrt", "ord",
+            "abs", "divmod", "round", "hex", "oct", "bin", "min", "max", "sum", "any", "all",
+            "sqrt", "ord",
             "chr", "type", "isinstance", "dict", "set", "list", "map", "filter", "sorted",
             "zip", "range", "enumerate", "slice", "reversed", "wrapping_add", "wrapping_sub",
             "wrapping_mul",
@@ -712,14 +713,76 @@ impl<'a> Monomorphizer<'a> {
                 cond,
                 then_body,
                 else_body,
-            } => StmtKind::If {
-                cond: self.rewrite_expr(cond)?,
-                then_body: self.rewrite_block(then_body)?,
-                else_body: match else_body {
-                    Some(b) => Some(self.rewrite_block(b)?),
-                    None => None,
-                },
-            },
+            } => {
+                // Iterative `elif` rewrite. The parser nests each `elif` as a
+                // lone `If` in `else_body`; recursing one `rewrite_stmt` frame
+                // (a very large match function) per branch overflowed the
+                // ~1MiB Windows main-thread stack on a 22-branch chain in
+                // debug builds. Walk the chain by reference, rewrite each
+                // branch in source order (preserving every `env_types` side
+                // effect order), then fold the rewritten branches back into
+                // the nested shape bottom-up on the heap.
+                let mut branches: Vec<(NodeOrigin, Expr, Vec<Stmt>)> = Vec::new();
+                let mut cur_cond: &Expr = cond;
+                let mut cur_then: &[Stmt] = then_body;
+                let mut cur_else: &Option<Vec<Stmt>> = else_body;
+                // Match the wrapper below (`NodeOrigin::new(dialect, span)`)
+                // so inner branches keep exactly the origin the recursive
+                // rewrite produced for them.
+                let mut cur_span = span;
+                let rewritten_else: Option<Vec<Stmt>>;
+                loop {
+                    branches.push((
+                        NodeOrigin::new(self.dialect, cur_span),
+                        self.rewrite_expr(cur_cond)?,
+                        self.rewrite_block(cur_then)?,
+                    ));
+                    match cur_else {
+                        Some(body) if body.len() == 1 => {
+                            match &body[0].kind {
+                                StmtKind::If {
+                                    cond: next_cond,
+                                    then_body: next_then,
+                                    else_body: next_else,
+                                } => {
+                                    cur_span = body[0].span;
+                                    cur_cond = next_cond;
+                                    cur_then = next_then;
+                                    cur_else = next_else;
+                                    continue;
+                                }
+                                _ => {
+                                    rewritten_else = Some(self.rewrite_block(body)?);
+                                    break;
+                                }
+                            }
+                        }
+                        Some(body) => {
+                            rewritten_else = Some(self.rewrite_block(body)?);
+                            break;
+                        }
+                        None => {
+                            rewritten_else = None;
+                            break;
+                        }
+                    }
+                }
+                let mut folded = rewritten_else;
+                for (origin, bcond, bthen) in branches.into_iter().rev() {
+                    folded = Some(vec![Stmt {
+                        kind: StmtKind::If {
+                            cond: bcond,
+                            then_body: bthen,
+                            else_body: folded,
+                        },
+                        origin,
+                    }]);
+                }
+                folded
+                    .and_then(|mut v| v.pop())
+                    .map(|s| s.kind)
+                    .expect("elif fold yields the outermost If")
+            }
             StmtKind::While {
                 cond,
                 body,
@@ -1500,14 +1563,19 @@ impl<'a> Monomorphizer<'a> {
         ))
     }
 
-    /// Rewrites a keyword-argument list, treating `key=` specially.
+    /// Rewrites a keyword-argument list. Only a sort callee (`sorted(...)` /
+    /// `xs.sort(...)`) gets the `key=` treatment: any other call's `key` kwarg
+    /// is an ordinary argument (a user `**kw` function must accept `key=<str>`
+    /// — applying the sort rewrite there rejected `pack(key=s)` and silently
+    /// wrapped function values in synthetic lambdas).
     fn rewrite_kw_args(
         &mut self,
         kw_args: &[(String, Expr, Span)],
+        is_sort: bool,
     ) -> Result<Vec<(String, Expr, Span)>> {
         let mut out = Vec::with_capacity(kw_args.len());
         for (name, val, sp) in kw_args {
-            let v = if name == "key" {
+            let v = if is_sort && name == "key" {
                 self.rewrite_sort_key(val)?
             } else {
                 self.rewrite_expr(val)?
@@ -1616,9 +1684,14 @@ impl<'a> Monomorphizer<'a> {
             ExprKind::TupleLit(es) => ExprKind::TupleLit(
                 es.iter().map(|e| self.rewrite_expr(e)).collect::<Result<_>>()?,
             ),
-            ExprKind::ArrayRepeat { value, count } => ExprKind::ArrayRepeat {
+            ExprKind::ArrayRepeat {
+                value,
+                count,
+                python_repetition,
+            } => ExprKind::ArrayRepeat {
                 value: Box::new(self.rewrite_expr(value)?),
                 count: Box::new(self.rewrite_expr(count)?),
+                python_repetition: *python_repetition,
             },
             ExprKind::DictLit(ps) => {
                 let mut out = Vec::with_capacity(ps.len());
@@ -1696,7 +1769,7 @@ impl<'a> Monomorphizer<'a> {
                     .iter()
                     .map(|a| self.rewrite_expr(a))
                     .collect::<Result<_>>()?,
-                kw_args: self.rewrite_kw_args(kw_args)?,
+                kw_args: self.rewrite_kw_args(kw_args, method == "sort")?,
             },
             ExprKind::Call { name, args } => {
                 // `map(lambda x: ..., xs)` / `filter(lambda x: ..., xs)` are inlined by the
@@ -1775,7 +1848,7 @@ impl<'a> Monomorphizer<'a> {
                     .iter()
                     .map(|a| self.rewrite_expr(a))
                     .collect::<Result<_>>()?;
-                let kw_args = self.rewrite_kw_args(kw_args)?;
+                let kw_args = self.rewrite_kw_args(kw_args, name == "sorted")?;
                 if let Some(lifted) = self.direct_defs.get(name).cloned() {
                     let origin = crate::ast::NodeOrigin::new(self.dialect, span);
                     let mut call_args: Vec<Expr> = lifted

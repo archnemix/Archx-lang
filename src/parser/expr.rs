@@ -601,7 +601,9 @@ impl Parser {
                 }
             }
 
-            // Python list repetition `[val] * n` or `n * [val]` -> zero-overhead `ArrayRepeat`
+            // Python list repetition `[val] * n` or `n * [val]` -> zero-overhead `ArrayRepeat`.
+            // Keep the marker so codegen can give Python's negative counts empty-list semantics
+            // without changing the explicit `[val; n]` constructor.
             if op == BinOp::Mul {
                 if matches!(&lhs.kind, ExprKind::ArrayLit(es) if es.len() == 1) {
                     let elem = match lhs.kind {
@@ -612,6 +614,7 @@ impl Parser {
                         kind: ExprKind::ArrayRepeat {
                             value: Box::new(elem),
                             count: Box::new(rhs),
+                            python_repetition: true,
                         },
                         origin: self.tag(span),
                     };
@@ -626,6 +629,7 @@ impl Parser {
                         kind: ExprKind::ArrayRepeat {
                             value: Box::new(elem),
                             count: Box::new(lhs),
+                            python_repetition: true,
                         },
                         origin: self.tag(span),
                     };
@@ -1056,6 +1060,7 @@ impl Parser {
                         kind: ExprKind::ArrayRepeat {
                             value: Box::new(first),
                             count: Box::new(count),
+                            python_repetition: false,
                         },
                         origin: self.tag(span),
                     });

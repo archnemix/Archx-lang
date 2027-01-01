@@ -214,6 +214,15 @@ fn target_selects_platform_runtime_ir() {
     let io_linux = runtime_ir(&dir, "std.io", "x86_64-linux");
     assert!(io_linux.contains("@stdin = external global ptr"), "{io_linux}");
     assert!(!io_linux.contains("@__acrt_iob_func"), "{io_linux}");
+    // Darwin exports the streams as __stdinp/__stdoutp/__stderrp; plain
+    // @stderr/@__stderr are undefined symbols there (CI runs 52895109267,
+    // 52897806039 link failures).
+    let io_mac = runtime_ir(&dir, "std.io", "arm64-macos");
+    assert!(io_mac.contains("@__stdinp = external global ptr"), "{io_mac}");
+    assert!(io_mac.contains("@__stdoutp = external global ptr"), "{io_mac}");
+    assert!(io_mac.contains("@__stderrp = external global ptr"), "{io_mac}");
+    assert!(!io_mac.contains("@stdin = external global ptr"), "{io_mac}");
+    assert!(!io_mac.contains("@stderr = external global ptr"), "{io_mac}");
 
     let sys_win = runtime_ir(&dir, "std.sys", "x86_64-windows");
     assert!(sys_win.contains("declare i32 @_putenv_s"), "{sys_win}");
@@ -299,8 +308,23 @@ fn ar_objects(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
         if start + size > bytes.len() {
             break;
         }
+        // BSD-style long names (`#1/<len>`): the real name precedes the payload and is
+        // counted in `size` (Darwin-flavoured archives, e.g. arm64-macos: run 52981235876
+        // showed six `#1/12` members and zero parseable `.o` names).
+        let (name, data) = if let Some(rest) = name.strip_prefix("#1/") {
+            let nlen: usize = rest.trim().parse().unwrap_or(0);
+            let name_end = (start + nlen).min(start + size);
+            (
+                String::from_utf8_lossy(&bytes[start..name_end]).to_string(),
+                bytes[name_end..start + size].to_vec(),
+            )
+        } else {
+            (name, bytes[start..start + size].to_vec())
+        };
         if name != "/" && name != "/SYM64/" && name != "//" && !name.starts_with("__.SYMDEF") {
-            out.push((name.trim_end_matches('/').to_string(), bytes[start..start + size].to_vec()));
+            // Darwin-flavoured writers NUL-pad the BSD name area (`probe.o\0\0\0\0\0`).
+            let clean = name.trim_end_matches('\0').trim_end_matches('/');
+            out.push((clean.to_string(), data));
         }
         pos = start + size;
         if pos % 2 == 1 {
@@ -344,7 +368,8 @@ fn cross_staticlib_compiles_for_all_four_targets() {
         let members = ar_objects(&archive);
         assert!(
             members.iter().any(|(n, _)| n.ends_with(".o")),
-            "no object member in archive for {target}"
+            "no object member in archive for {target}; members: {:?}",
+            members.iter().map(|(n, d)| (n.clone(), d.len())).collect::<Vec<_>>()
         );
         let root_obj = members
             .iter()

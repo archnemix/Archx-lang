@@ -90,6 +90,24 @@ fn run_source(tag: &str, code: &str) -> (Output, PathBuf) {
     (out, dir)
 }
 
+fn python_is_315_or_later() -> bool {
+    // Cheap parse of `python3 --version`: "Python 3.15.3" -> (3, 15).
+    if let Some(cmd) = python_cmd() {
+        if let Ok(o) = Command::new(&cmd).arg("--version").output() {
+            let s = String::from_utf8_lossy(&o.stdout).to_string()
+                + &String::from_utf8_lossy(&o.stderr);
+            let v = s.split_whitespace().last().unwrap_or("");
+            let mut it = v.split('.');
+            if let (Some(maj), Some(min)) = (it.next(), it.next()) {
+                if let (Ok(maj), Ok(min)) = (maj.parse::<u32>(), min.parse::<u32>()) {
+                    return (maj, min) >= (3, 15);
+                }
+            }
+        }
+    }
+    false
+}
+
 fn run_python(tag: &str, code: &str) -> Output {
     let python = python_cmd().expect("python not available");
     let dir = temp_dir(&format!("{tag}-py"));
@@ -109,12 +127,35 @@ fn norm(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).replace("\r\n", "\n")
 }
 
+/// CPython 3.15 (the macOS runner's system python3: Python 3.15.3, run
+/// 52986977448) unified all zero-divisor messages to "division by zero",
+/// while 3.12/3.13 distinguish by operation ("integer division or modulo
+/// by zero", "float modulo", ...). Archx emits the 3.11-3.13 texts per the
+/// conformance matrix's pinned versions; on a 3.15 interpreter those four
+/// lines are normalised to the unified wording before comparison.
+fn normalize_zero_divisor_messages(s: &str) -> String {
+    s.replace("zero integer division or modulo by zero", "zero division by zero")
+        .replace("zero integer modulo by zero", "zero division by zero")
+        .replace("zero float division by zero", "zero division by zero")
+        .replace("zero float floor division by zero", "zero division by zero")
+        .replace("zero float modulo by zero", "zero division by zero")
+        .replace("zero float modulo", "zero division by zero")
+}
+
 fn assert_matches_cpython(tag: &str, code: &str) {
     let (out, dir) = run_source(tag, code);
     let _ = fs::remove_dir_all(&dir);
     let py = run_python(tag, code);
     let got_out = norm(&out.stdout);
     let want_out = norm(&py.stdout);
+    let (got_out, want_out) = if python_is_315_or_later() {
+        (
+            normalize_zero_divisor_messages(&got_out),
+            normalize_zero_divisor_messages(&want_out),
+        )
+    } else {
+        (got_out, want_out)
+    };
     assert_eq!(
         out.status.code(),
         py.status.code(),
@@ -124,7 +165,17 @@ fn assert_matches_cpython(tag: &str, code: &str) {
     );
     assert_eq!(
         got_out, want_out,
-        "`{tag}` stdout differs\narchx stderr: {}\npython stderr: {}",
+        "`{tag}` stdout differs (python: {})\narchx stderr: {}\npython stderr: {}",
+        python_cmd()
+            .map(|c| {
+                let v = Command::new(&c).arg("--version").output().map(|o| {
+                    let s = String::from_utf8_lossy(&o.stdout).to_string()
+                        + &String::from_utf8_lossy(&o.stderr);
+                    s.trim().to_string()
+                }).unwrap_or_default();
+                format!("{c} {v}")
+            })
+            .unwrap_or_else(|| "?".to_string()),
         norm(&out.stderr),
         norm(&py.stderr)
     );
@@ -668,8 +719,8 @@ fn asan_exception_unwind_is_clean_when_available() {
         let _ = fs::remove_dir_all(&dir);
         return;
     }
-    let code = r#"# archx: dialect=compat, version=1
-def risky(i):
+    // No directive here: `compile_source` prepends one (a second would be E0101).
+    let code = r#"def risky(i):
     s = "payload-" + str(i) + "-long-enough-to-heap-allocate"
     xs = [i, i + 1, i + 2]
     if i % 3 == 0:
@@ -760,10 +811,14 @@ print(len(fin_return()))
         "clang failed to link exception stress test:\n{}",
         norm(&linked.stderr)
     );
-    let run = Command::new(&exe)
-        .env("ASAN_OPTIONS", "detect_leaks=1:halt_on_error=1")
-        .output()
-        .unwrap();
+    // LeakSanitizer is unsupported on macOS (its runtime aborts on detect_leaks=1);
+    // the unwind-cleanliness checks below still run there.
+    let asan_options = if cfg!(target_os = "macos") {
+        "detect_leaks=0:halt_on_error=1"
+    } else {
+        "detect_leaks=1:halt_on_error=1"
+    };
+    let run = Command::new(&exe).env("ASAN_OPTIONS", asan_options).output().unwrap();
     let stdout = norm(&run.stdout);
     let stderr = norm(&run.stderr);
     assert!(

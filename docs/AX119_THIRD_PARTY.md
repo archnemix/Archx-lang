@@ -89,7 +89,7 @@ Run locally on Windows with zig-clang 22.1.8 (`ARCHX_CC` wrapper), current branc
   `windows_leakcheck.c`; all five self-tests and exercised CLI happy paths report
   `LEAKCHECK-WIN: clean (0 live blocks)`, including the pipeline text/JSON/CSV paths with a skipped
   malformed row.
-* `cargo clippy --all-targets -- -D warnings` passes; `cargo test --bin archx` passes (149 unit
+* `cargo clippy --all-targets -- -D warnings` passes; `cargo test --bin archx` passes (152 unit
   tests); `tools/audit_proofs.py` reports `OK`; relevant integration suites (`any_hardening`,
   `ffi`, `generators`, `inheritance`, `nested_closures`, `result`, `stdlib_collections_string_json`,
   `stdlib_io_time`) pass.

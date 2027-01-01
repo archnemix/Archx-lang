@@ -359,8 +359,14 @@ fn extern_c_under_asan_is_clean() {
         return;
     }
     let exe = build_ffi_program(&dir, "ffi_asan", FFI_PROGRAM, FFI_HELPER_C, true);
+    // LeakSanitizer is unsupported on macOS (same gate as tests/exceptions.rs).
+    let leaks: &str = if cfg!(target_os = "macos") {
+        "detect_leaks=0"
+    } else {
+        "detect_leaks=1"
+    };
     let output = Command::new(&exe)
-        .env("ASAN_OPTIONS", "detect_leaks=1")
+        .env("ASAN_OPTIONS", leaks)
         .output()
         .unwrap();
     let out = String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n");

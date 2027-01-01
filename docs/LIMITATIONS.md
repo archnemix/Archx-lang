@@ -4,7 +4,7 @@
 
 Every claim here is measured, not remembered. `tests/conformance/` holds 139 programs that are simultaneously legal Python and legal Archx; each is executed by `python3` and compiled by `archx`, and stdout is compared byte for byte (`cargo test --test conformance`).
 
-22 of those 139 programs are known **not** to reproduce CPython yet. Each one is marked `# conformance: xfail [<code>] <reason>` in its own source file, and this document is generated from those markers. The code is the compiler diagnostic the probe triggers (`E####`) or a conformance failure code (`C0001` stdout differs, `C0002` runtime failure).
+19 of those 139 programs are known **not** to reproduce CPython yet. Each one is marked `# conformance: xfail [<code>] <reason>` in its own source file, and this document is generated from those markers. The code is the compiler diagnostic the probe triggers (`E####`) or a conformance failure code (`C0001` stdout differs, `C0002` runtime failure).
 
 A gap is removed from this list only by making the probe pass, which turns it into an *unexpected pass* and fails CI until the marker is deleted. A new gap cannot be added by editing this file: it needs a probe and a reason.
 
@@ -16,8 +16,6 @@ Each probe below documents a measured gap: Archx may reject the program at compi
 |---|---|---|---|
 | `func` | `016-func_multiple_return` | `E0402` | `min(seq)`/`max(seq)` accept only `list[int]`/`list[float]`, not a general iterable |
 | `list` | `060-list_append_pop` | `C0001` | arguments to one call are formatted before later ones run, so `print(xs, xs.pop())` shows the post-pop list |
-| `list` | `064-list_reverse` | `E0502` | `reversed()` is not implemented |
-| `list` | `065-list_concat_repeat` | `E0401` | `list * int` repetition is not implemented |
 | `list` | `066-list_index_count` | `E0901` | internal error: `list.index`/`list.count` reject a list that has no storage slot |
 | `misc` | `102-misc_type` | `C0001` | `type(x)` prints the Archx type name (`int`), not CPython's `<class 'int'>` |
 | `misc` | `105-misc_idiom_wordcount` | `E0402` | `sorted()` accepts only lists, not a dict's keys |
@@ -34,7 +32,6 @@ Each probe below documents a measured gap: Archx may reject the program at compi
 | `str` | `046-str_replace_find` | `E0504` | `str.count` is not implemented |
 | `str` | `055-str_strip_chars` | `E0403` | `str.strip(chars)` with an argument is not implemented |
 | `str` | `056-str_zfill_rjust` | `E0504` | `str.zfill`/`ljust`/`rjust` are not implemented |
-| `sum` | `080-sum_any_all` | `E0502` | `any`/`all` are not implemented |
 | `tuple` | `077-tuple_basic` | `E0602` | tuple slicing is not implemented |
 
 ## Divergences that are deliberate

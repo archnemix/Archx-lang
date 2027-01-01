@@ -620,7 +620,7 @@ fn infer_expr(
                 _ => None,
             }
         }
-        ExprKind::ArrayRepeat { value, count } => {
+        ExprKind::ArrayRepeat { value, count, .. } => {
             let _ = infer_expr(count, env, ctx);
             let t = usable(&infer_expr(value, env, ctx))?;
             annotatable(&t).then(|| Type::Array(Box::new(t)))

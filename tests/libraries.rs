@@ -124,7 +124,22 @@ fn ar_members(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
         if name_field == "//" {
             longnames = Some(data.to_vec());
         } else if name_field != "/" && name_field != "/SYM64/" && !name_field.starts_with("__.SYMDEF") {
-            let name = if let Some(rest) = name_field.strip_prefix('/') {
+            // BSD-style long names (`#1/<len>`): name precedes payload, counted in size
+            // (macos-15 archives; same gap fixed in tests/targets.rs).
+            let name = if let Some(rest) = name_field.strip_prefix("#1/") {
+                let nlen: usize = rest.trim().parse().unwrap_or(0);
+                let name_end = (data_start + nlen).min(data_start + size);
+                let raw = String::from_utf8_lossy(&bytes[data_start..name_end]).to_string();
+                members.push((
+                    raw.trim_end_matches('\0').trim_end_matches('/').to_string(),
+                    bytes[name_end..data_start + size].to_vec(),
+                ));
+                pos = data_start + size;
+                if pos % 2 == 1 {
+                    pos += 1;
+                }
+                continue;
+            } else if let Some(rest) = name_field.strip_prefix('/') {
                 if let Ok(offset) = rest.parse::<usize>() {
                     let table = longnames.as_ref().expect("long-name table");
                     let tail = &table[offset..];

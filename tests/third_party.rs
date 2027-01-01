@@ -107,6 +107,7 @@ fn run(prog: &Program, args: &[&str], stdin_data: Option<&[u8]>) -> Output {
     child.wait_with_output().unwrap()
 }
 
+
 #[test]
 fn taskctl_cli_lifecycle_and_error_paths() {
     let Some(p) = compile_third_party("taskctl", "cli_tool/taskctl.archx.lang", "taskctl.archx.lang")
@@ -215,7 +216,14 @@ fn taskctl_cli_lifecycle_and_error_paths() {
     assert_eq!(out.status.code(), Some(2));
     assert_eq!(norm(&out.stderr), "taskctl: unknown command `bogus`\n");
     let out = run(&p, &["--file"], None);
-    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "status: {:?}\nstdout: {}\nstderr: {}",
+        out.status,
+        norm(&out.stdout),
+        norm(&out.stderr)
+    );
     assert_eq!(norm(&out.stderr), "taskctl: missing value after --file\n");
 
     fs::write(p.dir.join("bad.db"), "bad\n").unwrap();

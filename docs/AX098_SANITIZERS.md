@@ -284,3 +284,63 @@ pre-existing stale and untouched because README is outside AX-098's allowed file
   package matching the default clang major version; on Windows zig-clang only UBSan ran locally,
   and all non-UBSan local logs are intentionally `UNAVAILABLE` (CI-gated), not claims of zero
   findings. The AArch64 job requires the `ubuntu-24.04-arm` GitHub-hosted runner.
+
+## AArch64 HWASan status and LLVM/clang requirements (AX-098 follow-up)
+
+Requirements checked against the Clang HWASan design and user docs
+(clang.llvm.org/docs/HardwareAssistedAddressSanitizer.html and ...Design.html):
+
+* AArch64 HWASan needs Top-Byte-Ignore (address tagging), which is architectural in ARMv8; the
+  Linux tagged-address ABI needs kernel 5.4+. Errors are raised by `HLT` and handled by the
+  HWASan runtime's signal handler; an unhandled signal death (here SIGILL) therefore means the
+  runtime handler did not take the fault, not that the sanitizer is absent.
+* Heap is tagged by malloc, stack by the prologue/epilogue, globals by a static tag in the symbol
+  address plus the `hwasan_globals` section. Functions can be excluded with
+  `__attribute__((no_sanitize("hwaddress")))` or an ignorelist.
+* x86_64 HWASan is experimental (Intel LAM, or page aliasing for heap only and unsafe with fork).
+
+Current evidence (CI run 52912162725, commit 2b8be93): HWASan self-test PASS, 6/11 CLEAN, 5/11 die
+with SIGILL. The runner is aarch64 Linux 7.0 with clang 18.1.3 and `libclang_rt.hwasan-aarch64.a`,
+so the profile is not honestly UNAVAILABLE; it stays FAIL until the faulting site is known.
+Archx UBSan (x86_64) is clean on the same five targets, so the fault is HWASan-specific.
+
+Harness change: a sanitized binary that dies by signal is now re-run under `gdb -batch` and the
+faulting PC, symbol and disassembly are logged (`diagnose_signal` in `ci/sanitizers.py`). gdb is
+installed by the AArch64 job. The AArch64 sanitizer step now writes its log directly (no pipe)
+after deleting any stale copy, and appends `harness exit code`.
+
+Limitation (open): the gdb diagnosis did not reach `ci/logs` in run 52912162725 because the
+`ci-sanitizers-arm64` artifact was not copied by `save-ci-records`. Next step: capture it in-repo
+and fix the faulting codegen/runtime site, or keep the profile FAIL.
+
+## Root cause found (integrator, 2026-12-31; run 52924616961)
+
+The gdb diagnosis reached the repo once the combined log was renamed to the
+collision-proof `ci/logs/sanitizers-arm64-run.log` (the old filename was
+overwritten in save-ci-records by the stale committed copy). Faulting
+instruction: `.inst 0xb2e77fe0` — a SUBG (MTE tag-arithmetic) in HWASan's
+tagged-global addressing sequence at a printf call site. ADDG/SUBG/IRG are
+Decode_UNDEF without FEAT_MTE (ARM ARM); the runner CPU has TBI but no MTE, and
+clang's generic AArch64 enables +mte, so HWASan emits them for globals. Same
+signature as google/sanitizers#1241 (Raspberry Pi 4).
+
+Fix integrated: `-march=armv8-a` added to the HWASan profile compile flags in
+`src/sanitizer.rs` (the harness reads flags via `archx sanitizer flags hwasan`).
+Without +mte the backend uses the MOVK tagged-globals sequence; instrumentation
+coverage is unchanged. Fallback if SIGILL persists: `-mllvm -hwasan-globals=false`.
+Verification: the next `sanitizers-arm64` CI job (expect 11/11 targets to run to
+completion instead of 5 SIGILL deaths).
+
+## Resolution (integrator, 2026-12-31; run 52930792719 — job SUCCESS)
+
+`-march=armv8-a` alone did not stop the SUBG emission (run 52928658039). The
+operative fix is `-mllvm -hwasan-globals=0` in the HWASan profile
+(`src/sanitizer.rs`): no tagged globals, no SUBG, heap/stack instrumentation
+unchanged (planted-UAF self-test still PASS, 11/11 targets clean). Trade-off:
+global-variable bounds are not checked by this profile.
+
+En route, a CI transfer bug masked all of this for several runs: the
+ci-cross-targets artifact shipped stale checkout copies of the arm64 logs
+(wholesale ci/logs/** upload) and save-ci-records copied them back over the
+fresh files. Fixed with per-job allowlisted uploads/copies; zz-save-debug.log
+now proves artifact==landed by md5 on every run.

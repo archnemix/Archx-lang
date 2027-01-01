@@ -90,7 +90,7 @@ pub(super) fn scan_cell_captures(stmts: &[Stmt], out: &mut HashMap<String, Type>
                     expr(v, out);
                 }
             }
-            ExprKind::ArrayRepeat { value, count } => {
+            ExprKind::ArrayRepeat { value, count, .. } => {
                 expr(value, out);
                 expr(count, out);
             }

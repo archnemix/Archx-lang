@@ -40,7 +40,8 @@ impl Codegen {
                 out.push_str("declare ptr @__acrt_iob_func(i32) nounwind\n");
             }
         } else if self.module != "std.io" {
-            out.push_str("@stderr = external global ptr\n");
+            let global = self.std_stream_global("stderr");
+            out.push_str(&format!("@{global} = external global ptr\n"));
         }
         out.push('\n');
 
@@ -282,15 +283,10 @@ entry:
 "#,
             );
         } else {
-            helpers.push_str(
-                r#"define private fastcc ptr @archx_exc_stderr() nounwind {
-entry:
-  %f = load ptr, ptr @stderr, align 8
-  ret ptr %f
-}
-
-"#,
-            );
+            let global = self.std_stream_global("stderr");
+            helpers.push_str(&format!(
+                "define private fastcc ptr @archx_exc_stderr() nounwind {{\nentry:\n  %f = load ptr, ptr @{global}, align 8\n  ret ptr %f\n}}\n\n"
+            ));
         }
         helpers.push_str(
             r#"define private fastcc void @archx_exc_write_cstr(ptr %s, ptr %f) nounwind {

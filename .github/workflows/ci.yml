@@ -144,7 +144,21 @@ jobs:
         # repo would change; it never writes. It scans `.archx.lang`/`.ax.lang` files plus `.py`
         # probes carrying an `# archx:` directive.
         run: |
+          set -o pipefail
           cargo build --quiet
+          mkdir -p ci/logs
+          # Tee to a committed log: a bare failing step hid which files drifted for a whole
+          # cycle (run 52944352970) because the runner log is not readable from outside the UI.
+          ./target/debug/archx fmt --check 2>&1 | tee ci/logs/fmt-check.log || true
+          # Diagnostic pass (the gate above governs pass/fail): the aggregate error span carries
+          # no file name, so name every file that fails on its own. Run 52945843540's log showed
+          # only "expected `)`, found string literal" with no file, costing a blind cycle.
+          for f in $(find . -path ./target -prune -o -path ./.git -prune -o -path ./integrator -prune -o -type f \( -name '*.archx.lang' -o -name '*.ax.lang' -o -path './tests/*.py' -o -path './examples/*.py' \) -print | sort); do
+            if ! ./target/debug/archx fmt --check "$f" >/dev/null 2>&1; then
+              echo "FMT-FAIL: $f" >> ci/logs/fmt-check.log
+              ./target/debug/archx fmt --check "$f" >> ci/logs/fmt-check.log 2>&1 || true
+            fi
+          done
           ./target/debug/archx fmt --check
 
       - name: Validate conformance probes and matrix gate (AX-115)
@@ -157,10 +171,71 @@ jobs:
       - name: Reject compiler warnings and clippy lints (AX-004)
         # AX-004: a warning is a defect that has not been triaged yet. Gate rustc warnings and the
         # full clippy lint set (`-D warnings`) so the tree stays clean rather than drifting back up.
+        # The verdict is *recorded* here instead of raised in place: aborting the job at this step
+        # skips every later Linux step, so a one-line lint hides the test, LTO A/B, reproducibility
+        # and IR evidence that the rest of the job produces (run 52913344256: step 12 failed and
+        # `ci/logs/test.log` silently kept reporting an older run). `Fail on the recorded AX-004
+        # verdict` below re-raises it, so the gate stays hard; it only stops being first.
         run: |
           set -o pipefail
-          RUSTFLAGS="-D warnings" cargo build --all-targets 2>&1 | tee ci/logs/warnings.log
-          cargo clippy --all-targets -- -D warnings 2>&1 | tee -a ci/logs/warnings.log
+          mkdir -p ci/logs
+          gate_status=0
+          RUSTFLAGS="-D warnings" cargo build --all-targets 2>&1 | tee ci/logs/warnings.log || gate_status=$?
+          cargo clippy --all-targets -- -D warnings 2>&1 | tee -a ci/logs/warnings.log || gate_status=$?
+          echo "ax004_status=$gate_status" >> "$GITHUB_ENV"
+
+      - name: Report the AX-004 gate diagnostics
+        # The runner's raw log is only readable in the Actions UI (the log/artifact hosts answer
+        # with an EOF for any client outside it), while check annotations come back through the
+        # REST API. So the gate's own words are published as annotations, with the lint names first:
+        # `gh api repos/<owner>/<repo>/check-runs/<job>/annotations` is then enough to triage.
+        if: always()
+        run: |
+          # Default 1, not 0: a gate step that never recorded a verdict is a failure to report,
+          # never a pass.
+          if [ "${ax004_status:-1}" = "0" ]; then
+            exit 0
+          fi
+          python3 - ci/logs/warnings.log <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          path = Path(sys.argv[1])
+          raw = path.read_text(errors="replace") if path.is_file() else ""
+          plain = re.sub(r"\x1b\[[0-9;]*m", "", raw)
+          lines = plain.splitlines()
+          print(plain)
+
+          # Annotation messages must survive the workflow-command encoding: `%`, `#` and newlines
+          # are the characters with meaning there, and a check run only carries a handful.
+          def emit(text):
+              text = text.replace("%", "%25").replace("#", "%23").replace("\n", "%0A")
+              print(f"::error::AX-004: {text[:6000]}")
+
+          names = sorted(set(re.findall(r"(?:clippy|rustc)::[a-z0-9_-]+", plain)))
+          names += sorted(set(re.findall(r"error\[(E\d{4})\]", plain)))
+          heads = [
+              line.strip()
+              for line in lines
+              if re.match(r"^(error|warning)(:|\[)", line) or re.match(r"^\s*--> ", line)
+          ]
+          if names:
+              emit("denied lints/codes: " + ", ".join(names))
+          if heads:
+              emit("\n".join(heads[:12]))
+          if not names and not heads:
+              emit("exited non-zero without a diagnostic; tail: " + " | ".join(lines[-8:]))
+          PY
+
+      - name: Build release
+        # Moved above the Linux test step: the release binary is an input to the AX-035 LTO A/B
+        # record, which has to be producible even while an unrelated test is red (that record had
+        # been stale since 680f2bc precisely because `cargo test` failing skipped every step after it).
+        run: |
+          set -o pipefail
+          cargo build --release 2>&1 | tee ci/logs/build.log
+
 
       - name: Unit & integration tests (Linux)
         run: |
@@ -178,11 +253,6 @@ jobs:
           set -o pipefail
           cargo build 2>&1 | tee -a ci/logs/build.log
           cargo test --test conformance -- --nocapture 2>&1 | tee ci/logs/conformance.log
-
-      - name: Build release
-        run: |
-          set -o pipefail
-          cargo build --release 2>&1 | tee ci/logs/build.log
 
       - name: Hardened release profile (AX-097)
         # AX-097: verifies the opt-in hardened profile end to end — IR attributes/module flags
@@ -305,7 +375,7 @@ jobs:
             echo "CLEAN: $target (0 live blocks)"
           done 2>&1 | tee ci/logs/leakcheck.log
 
-      - name: Sanitizer matrix (AX-098): UBSan, MSan, TSan, CFI, safe-stack on x86_64 Linux
+      - name: "Sanitizer matrix (AX-098): UBSan, MSan, TSan, CFI, safe-stack on x86_64 Linux"
         # Runs all 11 ASan/LSan targets under each profile, verifies each profile actually
         # instrumented the IR/binary (clang's UBSan/CFI/safestack/shadowcallstack frontend flags
         # are silent no-ops on raw LLVM IR; Archx emits those checks itself), runs planted-finding
@@ -363,6 +433,11 @@ jobs:
       - name: LTO A/B record (AX-035)
         # Informational, not a gate: records off/thin/full wall-clock for the suites plus the
         # cross-module micro-benchmark LTO exists for. Lands in ci/out/lto-ab.txt.
+        # `if: always()` because the record's whole value is being current: it needs only the release
+        # compiler (built above the test step now), and skipping it because some other suite went red
+        # is what left ci/out/lto-ab.txt describing a seven-day-old tree. The script still fails loudly
+        # if that binary is missing, so this cannot turn into a silent skip.
+        if: always()
         run: |
           set -o pipefail
           bash ci/lto_ab.sh 2>&1 | tee ci/logs/lto_ab.log
@@ -375,6 +450,20 @@ jobs:
           path: |
             ci/logs/**
             ci/out/**
+
+      - name: Fail on the recorded AX-004 verdict
+        # Re-raises the warning/clippy gate (see the gate step above): the job stays red for a lint,
+        # but only after every later step has produced the evidence the branch's logs are for.
+        if: always()
+        run: |
+          if [ -z "${ax004_status:-}" ]; then
+            echo "::error::AX-004: the warning/clippy gate recorded no verdict (step skipped or aborted)"
+            exit 1
+          fi
+          if [ "$ax004_status" != "0" ]; then
+            echo "the warning/clippy gate failed with status $ax004_status; see ci/logs/warnings.log"
+            exit "$ax004_status"
+          fi
 
       - name: Stage the release binary (verification/artifact)
         if: success()
@@ -409,9 +498,14 @@ jobs:
             sudo apt-get install -y lld "libclang-rt-${CLANG_MAJOR}-dev" || sudo apt-get install -y lld libclang-rt-dev
           fi
           test -f "$RESOURCE_DIR/lib/linux/libclang_rt.hwasan-aarch64.a"
+          # AX-098 diagnosis: gdb records the faulting PC/disassembly when a sanitized binary dies
+          # by signal (run 52894601299: SIGILL with no sanitizer report).
+          command -v gdb >/dev/null 2>&1 || sudo apt-get install -y gdb
           {
             uname -a
+            grep -m1 -E "model name|CPU part|Features" /proc/cpuinfo || true
             clang --version
+            gdb --version | head -n 1
             python3 --version
             echo "clang resource dir: $RESOURCE_DIR"
             ls "$RESOURCE_DIR/lib/linux"/libclang_rt.hwasan-aarch64.a 2>/dev/null || true
@@ -422,11 +516,32 @@ jobs:
           set -o pipefail
           cargo build --release 2>&1 | tee ci/logs/build-arm64.log
 
-      - name: Sanitizer matrix (AX-098): HWASan + ShadowCallStack on AArch64 Linux
+      - name: "Sanitizer matrix (AX-098): HWASan + ShadowCallStack on AArch64 Linux"
         run: |
-          set -o pipefail
-          python3 ci/sanitizers.py --archx ./target/release/archx \
-            --profiles hwasan,shadow-call-stack 2>&1 | tee ci/logs/sanitizers-arm64.log
+          # The harness writes straight into the repo-bound log (no pipe): a stale checkout copy
+          # must never masquerade as this run's output, and the exit code is recorded in the file.
+          mkdir -p ci/logs
+          rm -f ci/logs/sanitizers-arm64-run.log
+          set +e
+          python3 -u ci/sanitizers.py --archx ./target/release/archx \
+            --profiles hwasan,shadow-call-stack > ci/logs/sanitizers-arm64-run.log 2>&1
+          rc=$?
+          echo "harness exit code: $rc" >> ci/logs/sanitizers-arm64-run.log
+          cat ci/logs/sanitizers-arm64-run.log
+          exit "$rc"
+
+      # Integrator (B4 follow-up): stamp the log with its own staging listing so that if this
+      # file ever again fails to reach the repo, the absence/presence of this trailer in the
+      # committed copy distinguishes "job cancelled before upload" from "save job dropped it".
+      - name: Stamp sanitizer log for persistence check
+        if: always()
+        run: |
+          { echo "--- staging stamp (integrator) run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT ---"; ls -la ci/logs/ 2>&1; } >> ci/logs/sanitizers-arm64-run.log 2>/dev/null || true
+          # Decisive persistence probe (Round 44 follow-up): a brand-new unique filename that
+          # cannot collide with any checkout copy. If this lands but the run log above does not
+          # update, the loss is filename-specific in save-ci-records; if neither lands, the
+          # ci-sanitizers-arm64 artifact/download path itself is broken.
+          { echo "arm64 staging proof run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT"; ls -la ci/logs/ 2>&1; } > ci/logs/zz-arm64-staging-proof.log 2>/dev/null || true
 
       - name: Stage AArch64 sanitizer logs
         if: always()
@@ -458,9 +573,25 @@ jobs:
       - name: Cross-compile and verify all four targets (AX-046)
         run: |
           set -euo pipefail
-          mkdir -p ci/out/cross-targets
+          mkdir -p ci/out/cross-targets ci/logs
+          # Every line of this step (stdout + stderr) is teed into the repo-bound log so a failure
+          # is diagnosable from ci/logs/cross-targets.log even when job logs are unreachable.
+          exec > >(tee ci/logs/cross-targets.log) 2>&1
           cat > "$RUNNER_TEMP/zigcc" <<'EOF'
           #!/bin/sh
+          # archx passes LLVM/GNU triples (src/target.rs: x86_64-w64-windows-gnu); zig spells the
+          # same target x86_64-windows-gnu. Rewrite every argument (`-target X` or `--target=X`).
+          n=$#
+          i=0
+          while [ "$i" -lt "$n" ]; do
+            a=$1
+            shift
+            case "$a" in
+              *-w64-windows*) a=$(printf '%s' "$a" | sed 's/-w64-windows/-windows/g') ;;
+            esac
+            set -- "$@" "$a"
+            i=$((i + 1))
+          done
           exec "$ZIG" cc "$@"
           EOF
           chmod +x "$RUNNER_TEMP/zigcc"
@@ -514,18 +645,47 @@ jobs:
           mkdir -p ci/logs
           cat > "$RUNNER_TEMP/zigcc" <<'EOF'
           #!/bin/sh
+          # archx passes LLVM/GNU triples (src/target.rs: x86_64-w64-windows-gnu); zig spells the
+          # same target x86_64-windows-gnu. Rewrite every argument (`-target X` or `--target=X`).
+          n=$#
+          i=0
+          while [ "$i" -lt "$n" ]; do
+            a=$1
+            shift
+            case "$a" in
+              *-w64-windows*) a=$(printf '%s' "$a" | sed 's/-w64-windows/-windows/g') ;;
+            esac
+            set -- "$@" "$a"
+            i=$((i + 1))
+          done
           exec "$ZIG" cc "$@"
           EOF
           chmod +x "$RUNNER_TEMP/zigcc"
           export ARCHX_CC="$RUNNER_TEMP/zigcc"
           python3 tools/hardened_check.py --archx ./target/debug/archx --mode cross 2>&1 | tee ci/logs/hardened-cross.log
 
+      - name: Stage cross-target logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-cross-targets
+          # Only this job's own logs: uploading ci/logs/** wholesale also ships stale
+          # checkout copies of every other job's logs, which save-ci-records then copied
+          # back over fresh files (root cause of the AX-098 stale-log bug, Round 45).
+          path: |
+            ci/logs/cross-targets.log
+            ci/logs/hardened-cross.log
+          if-no-files-found: warn
+
   cross-platform-test:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14
+          # macos-14 was retired by GitHub (run 52894601299: "configuration
+          # 'macos-14-arm64-us-default' is not supported", job cancelled with
+          # zero steps run). macos-15 is the current supported ARM64 image.
+          - os: macos-15
             label: macos
           - os: windows-2022
             label: windows
@@ -694,7 +854,15 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: conformance-py${{ matrix.python }}
-          path: ci/out/conformance/
+          # Only this leg's own files — never the whole directory: a committed
+          # matrix report.json in ci/out/conformance/ would be re-uploaded by
+          # every leg and then mis-loaded as a leg result by the consolidator
+          # (self-poisoning, CI runs 52895109267+; see tools/conformance_matrix.py).
+
+          path: |
+            ci/out/conformance/result-py${{ matrix.python }}.json
+            ci/out/conformance/conformance-py${{ matrix.python }}.log
+            ci/out/conformance/toolchain-py${{ matrix.python }}.log
           if-no-files-found: error
 
   conformance-report:
@@ -746,7 +914,7 @@ jobs:
           if-no-files-found: warn
 
   save-ci-records:
-    needs: [build-and-test, cross-platform-test, conformance-report, sanitizers-arm64]
+    needs: [build-and-test, cross-platform-test, conformance-report, sanitizers-arm64, cross-targets]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -765,17 +933,67 @@ jobs:
           VDIR="ci/test-history/v${VERSION}"
           mkdir -p ci/logs ci/out "$VDIR"
 
-          if [ -d /tmp/ci-collected/ci-linux ]; then
-            cp -r /tmp/ci-collected/ci-linux/logs/* ci/logs/ 2>/dev/null || true
-            cp -r /tmp/ci-collected/ci-linux/out/* ci/out/ 2>/dev/null || true
-            cp -r /tmp/ci-collected/ci-linux/ci/logs/* ci/logs/ 2>/dev/null || true
-            cp -r /tmp/ci-collected/ci-linux/ci/out/* ci/out/ 2>/dev/null || true
-            cp ci/logs/test.log "$VDIR/linux-test.log" 2>/dev/null || true
-          fi
+          # Layout of every downloaded artifact, published as an annotation. Run 52917089878 showed
+          # the `*/out/*` copy land a file while the `*/logs/*` copy changed nothing, and neither the
+          # job log nor the artifact zip is readable from outside the Actions UI, so the copy rules
+          # have to carry their own evidence.
           # AX-098: AArch64 HWASan + ShadowCallStack logs (hwasan.log, shadow_call_stack.log,
           # sanitizers-arm64.log, toolchain-arm64.log, build-arm64.log).
           if [ -d /tmp/ci-collected/ci-sanitizers-arm64 ]; then
-            find /tmp/ci-collected/ci-sanitizers-arm64 -type f -name '*.log' -exec cp {} ci/logs/ \;
+            # Remove destinations first: observed (runs 52924616961/52926822530/52927377904,
+            # zz-save-debug.log md5s) that cp onto pre-existing checkout copies of these names
+            # silently keeps the stale file, while brand-new names land fine. rm+cp cannot
+            # lose that race regardless of mechanism.
+            rm -f ci/logs/hwasan.log ci/logs/shadow_call_stack.log \
+                  ci/logs/sanitizers-arm64.log ci/logs/sanitizers-arm64-run.log \
+                  ci/logs/toolchain-arm64.log ci/logs/build-arm64.log
+            # Explicit arm64-owned names only (Round 45): the artifact also carries stale
+            # checkout copies of other jobs' logs; a wholesale find-copy could overwrite
+            # fresher files from those jobs' own artifacts.
+            for f in hwasan.log shadow_call_stack.log sanitizers-arm64.log \
+                     sanitizers-arm64-run.log toolchain-arm64.log build-arm64.log \
+                     zz-arm64-staging-proof.log; do
+              find /tmp/ci-collected/ci-sanitizers-arm64 -name "$f" -type f -exec cp {} ci/logs/ \; 2>/dev/null || true
+            done
+          fi
+          # AX-046: cross-targets.log (captured stdout/stderr of the four-triple cross build).
+          # Explicit names only (Round 45): a wholesale find-copy here previously overwrote
+          # fresh sanitizer logs with this job's stale checkout copies.
+          for f in cross-targets.log hardened-cross.log; do
+            find /tmp/ci-collected/ci-cross-targets -name "$f" -type f -exec cp {} ci/logs/ \; 2>/dev/null || true
+          done
+
+          python3 - <<'PY'
+          import subprocess
+
+          found = subprocess.run(
+              ["find", "/tmp/ci-collected", "-type", "f"], capture_output=True, text=True
+          ).stdout.splitlines()
+          rel = [p.replace("/tmp/ci-collected/", "") for p in found]
+          msg = f"{len(found)} collected files; sample: " + " | ".join(rel[:30])
+          msg = msg.replace("%", "%25").replace("#", "%23").replace("\n", "%0A")
+          print(f"::notice::{msg[:6000]}")
+          PY
+
+          if [ -d /tmp/ci-collected/ci-linux ]; then
+            # Match by file name, the way the AArch64 artifact's copies (which do land every run)
+            # already do — layout-independent (B2). Arm64-owned names are excluded
+            # (Round 45): this artifact carries stale checkout copies of them, and they
+            # must only come from ci-sanitizers-arm64.
+            find /tmp/ci-collected/ci-linux -type f -name '*.log' \
+              ! -name 'hwasan.log' ! -name 'shadow_call_stack.log' \
+              ! -name 'sanitizers-arm64*.log' ! -name 'toolchain-arm64.log' ! -name 'build-arm64.log' \
+              -exec cp {} ci/logs/ \; 2>/dev/null || true
+            # `runtime-corpus` is generated IR (gitignored) and `conformance*` keeps its own
+            # subdirectory: flattening those into ci/out/ would commit duplicates.
+            find /tmp/ci-collected/ci-linux -type f -path '*/out/*' \
+              -not -path '*runtime-corpus*' -not -path '*conformance*' \
+              \( -name '*.txt' -o -name '*.ll' -o -name '*.md' -o -name '*.json' -o -name '*.csv' \) \
+              -exec cp {} ci/out/ \; 2>/dev/null || true
+            cp ci/logs/test.log "$VDIR/linux-test.log" 2>/dev/null || true
+            echo "::notice::post-copy test.log=$(md5sum ci/logs/test.log | cut -c1-8) \
+            warnings.log=$(md5sum ci/logs/warnings.log | cut -c1-8) \
+            emit_tests=$(grep -c emit_opt_ir ci/logs/test.log)"
           fi
           if [ -f /tmp/ci-collected/ci-macos/macos-test.log ]; then
             cp /tmp/ci-collected/ci-macos/macos-test.log "$VDIR/macos-test.log"
@@ -786,22 +1004,37 @@ jobs:
 
           # AX-115: persist the cross-version conformance matrix report next to the other CI outputs
           # so the published percentage is visible in Git even when artifact hosts are unreachable.
+          # Its own directory (conformance-matrix/), NOT ci/out/conformance/: leg runners check
+          # out this tree and upload ci/out/conformance/*, so a report.json committed there is
+          # re-uploaded by every leg and mis-loaded as a leg result (self-poisoning, 52895109267+).
           if [ -d /tmp/ci-collected/conformance-matrix ]; then
-            mkdir -p ci/out/conformance
+            mkdir -p ci/out/conformance-matrix
             find /tmp/ci-collected/conformance-matrix -maxdepth 4 -type f \
-              -exec cp {} ci/out/conformance/ \; 2>/dev/null || true
+              -exec cp {} ci/out/conformance-matrix/ \; 2>/dev/null || true
           fi
 
-          # Ship the built Linux binary to the branch as base64 so a network-restricted
-          # sandbox (which cannot reach the artifact-download hosts) can fetch it via git.
-          if [ -f /tmp/ci-collected/archx-linux/archx ]; then
-            base64 -w 76 /tmp/ci-collected/archx-linux/archx > ci/out/archx-linux.base64
-            sha256sum /tmp/ci-collected/archx-linux/archx > ci/out/archx-linux.sha256
-            printf 'run=%s\nsha256=' "${GITHUB_RUN_ID}" >> ci/out/archx-linux.sha256
-          fi
+          # NOTE (2026-12-31 repo audit): the built Linux binary is NOT committed to the
+          # branch as base64 any more. A compiled binary does not belong in the source
+          # tree (AX-005: binaries are build output, never source); it remains available
+          # as the `archx-linux` workflow artifact above and, for releases, as a GitHub
+          # Release asset. Logs/IR/benchmark text outputs still commit back per
+          # docs/Workaround.md Rule 1.
 
           # Retain at most the latest 3 version directories (previous 2 + current):
           ls -1dt ci/test-history/v* 2>/dev/null | tail -n +4 | xargs -r rm -rf
+
+          # Persistence debug (integrator): record what the sanitizers artifact contained and
+          # what landed, so any future stale-copy regression is diagnosable from the repo.
+          {
+            echo "save debug run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT"
+            echo "-- ci-sanitizers-arm64 artifact contents --"
+            find /tmp/ci-collected/ci-sanitizers-arm64 -type f -name '*.log' -exec ls -la {} + 2>&1
+            echo "-- md5: artifact vs landed --"
+            for f in hwasan.log sanitizers-arm64-run.log; do
+              find /tmp/ci-collected/ci-sanitizers-arm64 -name "$f" -exec md5sum {} + 2>&1
+              md5sum "ci/logs/$f" 2>&1
+            done
+          } > ci/logs/zz-save-debug.log 2>&1 || true
 
           # The README table is generated from the report this job is about to commit, so regenerate it
           # here: otherwise each benchmark run would leave the README stale for the next run's check.

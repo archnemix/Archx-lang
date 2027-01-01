@@ -1,0 +1,9 @@
+# archx: dialect=native, version=1
+# Integrator manual test (dialect audit #1): same surface text as the compat twin,
+# minus the constructs native rejects by contract (mixed int/float widening and
+# value-position range() are E0401/E0801 in native, covered by tests/cli.rs).
+fn main():
+    print(True, [1, "a"])
+    print(7 / 2)
+    let words = "héllo"
+    print(len(words))

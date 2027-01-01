@@ -688,13 +688,14 @@ salting (`docs/AX090_PGO.md`); `archx fmt` is token-preserving/idempotent (`docs
 ## 18. Dialect rules and gates
 
 The generated matrix in `docs/DIALECTS.md` is produced from `src/dialect_rules.rs` and is
-the single table the backend consults. Its current **13 rows** classify behaviour; enforced
+the single table the backend consults. Its current **14 rows** classify behaviour; enforced
 rows include bool/container repr, wrapping/opt-out rejection in compat, code-point vs byte
 string indexing, runtime failure exception-vs-trap, compat materialisation vs native
-rejection of value-position iterables, and big-int growth in compat. Rows marked **planned**
-(`int division`, `mixed numeric arithmetic` at their current classification) are intended
-contract but not yet fully enforced at every call site; they are tracked in the backlog and
-this document rather than silently claimed as complete. Summary of the dialect split:
+rejection of value-position iterables, big-int growth in compat, and mixed numeric
+arithmetic (compat widens `int`/`float`; native requires matching operands with `E0401`,
+while mixed *comparisons* stay exact in both dialects). The one row still marked
+**planned**, `int division`, is a shared placeholder: both dialects do true division
+today, and false-division probing is tracked separately (AX-086). Summary of the dialect split:
 
 * **compat:** `True`/`False`, quoted/repr container elements, code-point string units,
   arbitrary-precision growth via `%ArchxBig` for growth sites, catchable Python exceptions

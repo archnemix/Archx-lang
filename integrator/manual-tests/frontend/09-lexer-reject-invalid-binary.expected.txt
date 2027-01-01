@@ -1,0 +1,1 @@
+error: invalid binary literal `0b102`

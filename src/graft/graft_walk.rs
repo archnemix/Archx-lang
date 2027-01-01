@@ -467,7 +467,7 @@ pub(super) fn walk_expr(
                 walk_expr(item, alias, deps, locals, ns);
             }
         }
-        ExprKind::ArrayRepeat { value, count } => {
+        ExprKind::ArrayRepeat { value, count, .. } => {
             walk_expr(value, alias, deps, locals, ns);
             walk_expr(count, alias, deps, locals, ns);
         }
@@ -896,7 +896,7 @@ pub(super) fn child_exprs(expr: &Expr) -> Vec<&Expr> {
         ExprKind::ArrayLit(items) | ExprKind::SetLit(items) | ExprKind::TupleLit(items) => {
             items.iter().collect()
         }
-        ExprKind::ArrayRepeat { value, count } => vec![value, count],
+        ExprKind::ArrayRepeat { value, count, .. } => vec![value, count],
         ExprKind::DictLit(pairs) => pairs.iter().flat_map(|(k, v)| [k, v]).collect(),
         ExprKind::ListComp { elt, clauses }
         | ExprKind::SetComp { elt, clauses }
