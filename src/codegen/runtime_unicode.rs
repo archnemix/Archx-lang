@@ -1183,7 +1183,6 @@ done:
 "#,
             );
         }
-    }
 
     /// Compat format-width padding: width is measured in code points (CPython), bytes copied.
     fn emit_unicode_pad_runtime(&self, out: &mut String) {
