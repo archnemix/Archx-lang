@@ -627,10 +627,10 @@ fn exception_ir_uses_pending_slot_not_llvm_eh() {
          f()\n",
     );
     assert!(
-        ir.contains("@__archx_exc_pending = linkonce_odr global ptr null, align 8"),
+        ir.contains("@__archx_exc_pending = common ptr, align 8"),
         "missing shared pending slot"
     );
-    assert!(ir.contains("@__archx_exc_active = linkonce_odr global ptr null, align 8"));
+    assert!(ir.contains("@__archx_exc_active = common ptr, align 8"));
     assert!(ir.contains("@archx_exc_new"));
     assert!(ir.contains("@archx_exc_print_uncaught"));
     for forbidden in [

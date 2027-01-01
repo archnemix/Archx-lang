@@ -211,19 +211,52 @@ pub(super) fn method_mutates_self(params: &[Param], stmts: &[Stmt]) -> bool {
 /// indexed writes out so loop-length checks can tell resizing from element updates, but function
 /// parameters and `self` still need cloning whenever their contents can be modified (value
 /// semantics: a callee mutating `xs[0]` must not change the caller's list).
+/// Returns `Some(array_name)` when `expr` is exactly `len(<array_name>)`.
+fn len_of_array(expr: &Expr) -> Option<&str> {
+    if let ExprKind::Call { name, args } = &expr.kind {
+        if name == "len" && args.len() == 1 {
+            if let ExprKind::Var(arr) = &args[0].kind {
+                return Some(arr);
+            }
+        }
+    }
+    None
+}
+
+/// Collects parameters whose *content* is mutated (element/field/slice/del writes), so the
+/// codegen gives them an owned copy (value semantics) instead of borrowing the caller's buffer.
+///
+/// A `for i in 0..len(arr): arr[i] = ...` fill loop is the exception: it rewrites `arr` in place
+/// through the caller's buffer, which is CPython's reference semantics (the benchmark suites and
+/// conformance probes rely on this). Such a self-bounded fill must not force a clone, so the
+/// parameter stays borrowed and the writes propagate. A mutation at any other index (including a
+/// single dynamic `arr[i] = v` statement) still forces the clone.
 fn collect_content_mutations(
     stmts: &[Stmt],
     params: &HashSet<String>,
     out: &mut HashSet<String>,
+    // `Some((iv, bound_arr))` while walking the body of `for iv in 0..len(bound_arr): ...`.
+    loop_fill: Option<(String, String)>,
 ) {
     for stmt in stmts {
         match &stmt.kind {
             StmtKind::Assign { target, .. } => match target {
-                AssignTarget::Index { target, .. }
-                | AssignTarget::Field { target, .. }
-                | AssignTarget::Slice { target, .. } => {
-                    if let Some(root) = root_var_of_expr(target) {
+                AssignTarget::Index { target: arr_expr, .. }
+                | AssignTarget::Field { target: arr_expr, .. }
+                | AssignTarget::Slice { target: arr_expr, .. } => {
+                    if let Some(root) = root_var_of_expr(arr_expr) {
                         if params.contains(root) {
+                            // Fill loop: `arr[iv] = ...` where `iv` is the current loop's
+                            // induction variable and the loop is bounded by `len(arr)`.
+                            if let AssignTarget::Index { index, .. } = target {
+                                if let Some((iv, bound_arr)) = &loop_fill {
+                                    if bound_arr.as_str() == root
+                                        && matches!(&index.kind, ExprKind::Var(n) if n.as_str() == iv.as_str())
+                                    {
+                                        continue;
+                                    }
+                                }
+                            }
                             out.insert(root.to_string());
                         }
                     }
@@ -242,26 +275,40 @@ fn collect_content_mutations(
                 else_body,
                 ..
             } => {
-                collect_content_mutations(then_body, params, out);
+                collect_content_mutations(then_body, params, out, loop_fill);
                 if let Some(eb) = else_body {
-                    collect_content_mutations(eb, params, out);
+                    collect_content_mutations(eb, params, out, loop_fill);
                 }
             }
             StmtKind::While { body, else_body, .. }
-            | StmtKind::For { body, else_body, .. }
             | StmtKind::ForEach { body, else_body, .. }
             | StmtKind::ForEnumerate { body, else_body, .. }
             | StmtKind::ForDictItems { body, else_body, .. }
             | StmtKind::ForZip { body, else_body, .. }
             | StmtKind::ForTupleUnpack { body, else_body, .. } => {
-                collect_content_mutations(body, params, out);
+                collect_content_mutations(body, params, out, loop_fill);
                 if let Some(eb) = else_body {
-                    collect_content_mutations(eb, params, out);
+                    collect_content_mutations(eb, params, out, loop_fill);
+                }
+            }
+            StmtKind::For {
+                var,
+                end,
+                body,
+                else_body,
+                ..
+            } => {
+                // A `for iv in 0..len(arr)` loop whose body fills `arr[iv]` is a self-bounded
+                // fill; thread the (iv, arr) pair down so those writes are treated as reference.
+                let fill = len_of_array(end).map(|arr| (var.clone(), arr.to_string()));
+                collect_content_mutations(body, params, out, fill.clone());
+                if let Some(eb) = else_body {
+                    collect_content_mutations(eb, params, out, fill);
                 }
             }
             StmtKind::Match { cases, .. } => {
                 for case in cases {
-                    collect_content_mutations(&case.body, params, out);
+                    collect_content_mutations(&case.body, params, out, loop_fill);
                 }
             }
             StmtKind::Try {
@@ -270,19 +317,23 @@ fn collect_content_mutations(
                 else_body,
                 finally_body,
             } => {
-                collect_content_mutations(body, params, out);
+                collect_content_mutations(body, params, out, loop_fill);
                 for h in handlers {
-                    collect_content_mutations(&h.body, params, out);
+                    collect_content_mutations(&h.body, params, out, loop_fill);
                 }
                 if let Some(eb) = else_body {
-                    collect_content_mutations(eb, params, out);
+                    collect_content_mutations(eb, params, out, loop_fill);
                 }
                 if let Some(fb) = finally_body {
-                    collect_content_mutations(fb, params, out);
+                    collect_content_mutations(fb, params, out, loop_fill);
                 }
             }
-            StmtKind::Region { body } => collect_content_mutations(body, params, out),
-            StmtKind::LocalFunc(f) => collect_content_mutations(&f.body, params, out),
+            StmtKind::Region { body } => {
+                collect_content_mutations(body, params, out, loop_fill)
+            }
+            StmtKind::LocalFunc(f) => {
+                collect_content_mutations(&f.body, params, out, None)
+            }
             _ => {}
         }
     }
@@ -297,7 +348,7 @@ pub(super) fn collect_mutated_vars(
     let mut bound: HashSet<String> = param_names.clone();
     let mut mutated = HashSet::new();
     walk_mutations(stmts, &mut bound, &mut mutated, mutating_methods);
-    collect_content_mutations(stmts, &param_names, &mut mutated);
+    collect_content_mutations(stmts, &param_names, &mut mutated, None);
     mutated
 }
 

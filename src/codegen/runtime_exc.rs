@@ -20,9 +20,14 @@ impl Codegen {
             return;
         }
         // Shared state is needed even in a compat module that only calls a raising function.
+        // Emitted as `common` (tentative) rather than `linkonce_odr`: each separately compiled
+        // module carries its own weak COMDAT default under `linkonce_odr`, and the MSVC linker
+        // (clang -Wl on Windows) rejects the conflicting weak extern definitions with LNK1227.
+        // `common` symbols are merged by the linker into a single definition, so every module
+        // observes the same slot — the intended semantics — without the conflict.
         out.push_str(
-            "@__archx_exc_pending = linkonce_odr global ptr null, align 8\n\
-             @__archx_exc_active = linkonce_odr global ptr null, align 8\n\n",
+            "@__archx_exc_pending = common ptr, align 8\n\
+             @__archx_exc_active = common ptr, align 8\n\n",
         );
         if !self.used_exception_rt {
             return;
