@@ -1,18 +1,4 @@
 [1m[92m   Compiling[0m archx v0.9.1 (/home/runner/work/Archx-lang/Archx-lang)
-[1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 13.95s
+[1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 11.74s
 [1m[92m    Checking[0m archx v0.9.1 (/home/runner/work/Archx-lang/Archx-lang)
-[1m[91merror[0m[1m: this block may be rewritten with the `?` operator[0m
-   [1m[94m--> [0msrc/toolchain.rs:617:5
-    [1m[94m|[0m
-[1m[94m617[0m [1m[94m|[0m [1m[91m/[0m     if let Err(detail) = run_clang_command(&mut cmd, options, "clang failed to link the module objects") {
-[1m[94m618[0m [1m[94m|[0m [1m[91m|[0m         return Err(detail);
-[1m[94m619[0m [1m[94m|[0m [1m[91m|[0m     }
-    [1m[94m|[0m [1m[91m|_____^[0m [1m[91mhelp: replace it with: `run_clang_command(&mut cmd, options, "clang failed to link the module objects")?;`[0m
-    [1m[94m|[0m
-    [1m[94m= [0m[1mhelp[0m: for further information visit https://clippy.rust-lang.org/rust-1.101.0/index.html#question_mark
-    [1m[94m= [0m[1mnote[0m: `-D clippy::question-mark` implied by `-D warnings`
-    [1m[94m= [0m[1mhelp[0m: to override `-D warnings` add `#[allow(clippy::question_mark)]`
-
-[1m[91merror[0m: could not compile `archx` (bin "archx") due to 1 previous error
-[1m[33mwarning[0m: build failed, waiting for other jobs to finish...
-[1m[91merror[0m: could not compile `archx` (bin "archx" test) due to 1 previous error
+[1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 4.91s

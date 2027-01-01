@@ -4,7 +4,7 @@ archx: /home/runner/work/Archx-lang/Archx-lang/target/release/archx
 description: MemorySanitizer: uninitialized-memory reads, with origin tracking and PIE
 flags: opt=-O1 compile=[-fsanitize=memory -fsanitize-memory-track-origins=2 -fno-omit-frame-pointer -fno-optimize-sibling-calls -fPIE -g] link=[-fsanitize=memory -pie] env=MSAN_OPTIONS=halt_on_error=1:exitcode=1
 cc: clang-18
-targets: 11; work: /tmp/archx-sanitizers-j3ozq6dk/msan
+targets: 11; work: /tmp/archx-sanitizers-rk91q4ew/msan
 SELFTEST: PASS - planted msan finding caught (exit 1)
 == msan: examples/arrays.archx.lang ==
    binary marker present (125 matches)
@@ -39,5 +39,5 @@ CLEAN: benchmarks/dict_bench.archx.lang (exit 0, 0 findings)
 == msan: benchmarks/dict_dynamic.archx.lang ==
    binary marker present (125 matches)
 CLEAN: benchmarks/dict_dynamic.archx.lang (exit 0, 0 findings)
-SUMMARY: msan: 11/11 targets clean, 0 findings (5.9s)
+SUMMARY: msan: 11/11 targets clean, 0 findings (4.3s)
 STATUS: CLEAN
