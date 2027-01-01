@@ -10,9 +10,9 @@ Status: **TARGET_MET**
 
 | Python | Interpreter | Probes | Matched | Xfail | Diverged | Xpass | Invalid | Skipped | Strict pass | Reproducible |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 3.11 | CPython 3.11.18 | 139 | 133 | 6 | 0 | 0 | 0 | 0 | 95.7% | 100.0% |
-| 3.12 | CPython 3.12.16 | 139 | 133 | 6 | 0 | 0 | 0 | 0 | 95.7% | 100.0% |
-| 3.13 | CPython 3.13.18 | 139 | 133 | 6 | 0 | 0 | 0 | 0 | 95.7% | 100.0% |
+| 3.11 | CPython 3.11.18 | 139 | 135 | 4 | 0 | 0 | 0 | 0 | 97.1% | 100.0% |
+| 3.12 | CPython 3.12.16 | 139 | 135 | 4 | 0 | 0 | 0 | 0 | 97.1% | 100.0% |
+| 3.13 | CPython 3.13.18 | 139 | 135 | 4 | 0 | 0 | 0 | 0 | 97.1% | 100.0% |
 
 Documented ratchet floor: **95.0000%** per version.
 
@@ -33,18 +33,15 @@ Documented ratchet floor: **95.0000%** per version.
 
 | Code | Meaning | Probes |
 |---|---|---|
-| `C0001` | compiled output differs from CPython | 2 |
+| `C0001` | compiled output differs from CPython | 1 |
 | `E0402` | type mismatch | 1 |
 | `E0502` | undefined function | 1 |
 | `E0507` | module not found | 1 |
-| `E0901` | internal compiler error | 1 |
 
 ## Documented gaps (xfail)
 
 | Probe | Code | Reason |
 |---|---|---|
-| `060-list_append_pop` | `C0001` | arguments to one call are formatted before later ones run, so `print(xs, xs.pop())` shows the post-pop list |
-| `066-list_index_count` | `E0901` | internal error: `list.index`/`list.count` reject a list that has no storage slot |
 | `090-mod_sys_argv` | `E0402` | deliberate contract: `std.sys.argv()` is the Archx API; Python's `sys.argv` list attribute is intentionally unsupported |
 | `091-mod_open_file` | `E0502` | deliberate contract: `open()` is not bundled; use `std.fs` file APIs |
 | `093-mod_os_path` | `E0507` | deliberate contract: `os` is not bundled; use `std.fs`/`std.sys` instead |

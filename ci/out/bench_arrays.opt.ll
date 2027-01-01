@@ -63,46 +63,49 @@ for.fast.body.1.i.preheader.i:                    ; preds = %for.body.13.i, %mod
   %var.checksum.79.019.i = phi i64 [ %t140.i, %mod.ok.47.i ], [ 0, %for.body.13.i ]
   br label %for.fast.body.1.i.i
 
-for.fast.cond.0.i.i:                              ; preds = %overflow.ok.10.i.i
-  %t35.i.i = add nuw nsw i64 %for.i.4.023.i.i, 1
-  %exitcond30.not.i.i = icmp eq i64 %t35.i.i, 1000000
-  br i1 %exitcond30.not.i.i, label %archx_fn_6_arrays_8_vec_step.exit.i, label %for.fast.body.1.i.i
-
-for.fast.body.1.i.i:                              ; preds = %for.fast.cond.0.i.i, %for.fast.body.1.i.preheader.i
-  %for.i.4.023.i.i = phi i64 [ %t35.i.i, %for.fast.cond.0.i.i ], [ 0, %for.fast.body.1.i.preheader.i ]
-  %t19.i.i = getelementptr inbounds i64, ptr %t3.i, i64 %for.i.4.023.i.i
-  %t20.i.i = load i64, ptr %t19.i.i, align 8
-  %t21.i.i = tail call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t20.i.i, i64 3)
-  %t23.i.i = extractvalue { i64, i1 } %t21.i.i, 1
-  br i1 %t23.i.i, label %overflow.mul.7.i.i, label %overflow.ok.8.i.i
+for.fast.body.1.i.i:                              ; preds = %overflow.ok.12.i.i, %for.fast.body.1.i.preheader.i
+  %for.i.1.09.i.i = phi i64 [ %t31.i.i, %overflow.ok.12.i.i ], [ 0, %for.fast.body.1.i.preheader.i ]
+  %t12.i.i = getelementptr inbounds i64, ptr %t21.i, i64 %for.i.1.09.i.i
+  %t15.i.i = getelementptr inbounds i64, ptr %t3.i, i64 %for.i.1.09.i.i
+  %t16.i.i = load i64, ptr %t15.i.i, align 8
+  %t17.i.i = tail call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t16.i.i, i64 3)
+  %t19.i.i = extractvalue { i64, i1 } %t17.i.i, 1
+  br i1 %t19.i.i, label %overflow.mul.7.i.i, label %overflow.ok.8.i.i
 
 overflow.mul.7.i.i:                               ; preds = %for.fast.body.1.i.i
   tail call fastcc void @archx_int_overflow_fail()
   unreachable
 
 overflow.ok.8.i.i:                                ; preds = %for.fast.body.1.i.i
-  %t22.i.i = extractvalue { i64, i1 } %t21.i.i, 0
-  %t26.i.i = getelementptr inbounds i64, ptr %t12.i, i64 %for.i.4.023.i.i
-  %t27.i.i = load i64, ptr %t26.i.i, align 8
-  %t28.i.i = tail call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t22.i.i, i64 %t27.i.i)
-  %t30.i.i = extractvalue { i64, i1 } %t28.i.i, 1
-  br i1 %t30.i.i, label %overflow.add.9.i.i, label %overflow.ok.10.i.i
+  %t18.i.i = extractvalue { i64, i1 } %t17.i.i, 0
+  %t22.i.i = getelementptr inbounds i64, ptr %t12.i, i64 %for.i.1.09.i.i
+  %t23.i.i = load i64, ptr %t22.i.i, align 8
+  %t24.i.i = tail call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t18.i.i, i64 %t23.i.i)
+  %t26.i.i = extractvalue { i64, i1 } %t24.i.i, 1
+  br i1 %t26.i.i, label %overflow.add.9.i.i, label %overflow.ok.10.i.i
 
 overflow.add.9.i.i:                               ; preds = %overflow.ok.8.i.i
   tail call fastcc void @archx_int_overflow_fail()
   unreachable
 
 overflow.ok.10.i.i:                               ; preds = %overflow.ok.8.i.i
-  %t29.i.i = extractvalue { i64, i1 } %t28.i.i, 0
-  %t31.i.i = tail call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t29.i.i, i64 %for.r.80.020.i)
-  %t33.i.i = extractvalue { i64, i1 } %t31.i.i, 1
-  br i1 %t33.i.i, label %overflow.add.11.i.i, label %for.fast.cond.0.i.i
+  %t25.i.i = extractvalue { i64, i1 } %t24.i.i, 0
+  %t27.i.i = tail call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t25.i.i, i64 %for.r.80.020.i)
+  %t29.i.i = extractvalue { i64, i1 } %t27.i.i, 1
+  br i1 %t29.i.i, label %overflow.add.11.i.i, label %overflow.ok.12.i.i
 
 overflow.add.11.i.i:                              ; preds = %overflow.ok.10.i.i
   tail call fastcc void @archx_int_overflow_fail()
   unreachable
 
-archx_fn_6_arrays_8_vec_step.exit.i:              ; preds = %for.fast.cond.0.i.i
+overflow.ok.12.i.i:                               ; preds = %overflow.ok.10.i.i
+  %t28.i.i = extractvalue { i64, i1 } %t27.i.i, 0
+  store i64 %t28.i.i, ptr %t12.i.i, align 8
+  %t31.i.i = add nuw nsw i64 %for.i.1.09.i.i, 1
+  %exitcond.not.i.i = icmp eq i64 %t31.i.i, 1000000
+  br i1 %exitcond.not.i.i, label %archx_fn_6_arrays_8_vec_step.exit.i, label %for.fast.body.1.i.i
+
+archx_fn_6_arrays_8_vec_step.exit.i:              ; preds = %overflow.ok.12.i.i
   %t106.i = getelementptr inbounds i64, ptr %t21.i, i64 %for.r.80.020.i
   %t107.i = load i64, ptr %t106.i, align 8
   %t108.i = tail call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %var.checksum.79.019.i, i64 %t107.i)
@@ -392,10 +395,10 @@ declare void @free(ptr allocptr nocapture noundef) local_unnamed_addr #6
 declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #7
 
 ; Function Attrs: mustprogress nocallback nofree nosync nounwind speculatable willreturn memory(none)
-declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64) #8
+declare { i64, i1 } @llvm.sadd.with.overflow.i64(i64, i64) #8
 
 ; Function Attrs: mustprogress nocallback nofree nosync nounwind speculatable willreturn memory(none)
-declare { i64, i1 } @llvm.sadd.with.overflow.i64(i64, i64) #8
+declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64) #8
 
 ; Function Attrs: cold noreturn nounwind
 declare void @exit(i32) local_unnamed_addr #2
@@ -421,7 +424,7 @@ attributes #8 = { mustprogress nocallback nofree nosync nounwind speculatable wi
 attributes #9 = { nocallback nofree nosync nounwind willreturn memory(argmem: readwrite) }
 
 !llvm.module.flags = !{!0, !1, !2, !3}
-!archx.proofs = !{!4, !5, !6, !7, !4, !8, !9, !10, !11, !12, !13, !14, !15, !16, !17, !18, !19, !20, !21, !22, !23, !24, !25, !26, !27, !28, !29, !30, !31, !32, !33, !34}
+!archx.proofs = !{!4, !5, !6, !7, !4, !8, !9, !10, !11, !12, !13, !14, !15, !16, !17, !18, !19, !20, !21, !22, !23, !24, !25, !26, !27, !28, !29, !30, !31}
 
 !0 = !{i32 1, !"archx.dialect", !"native"}
 !1 = !{i32 1, !"archx.directive_version", !"1"}
@@ -430,8 +433,8 @@ attributes #9 = { nocallback nofree nosync nounwind willreturn memory(argmem: re
 !4 = !{!"function", !"archx_fn_6_arrays_8_vec_step", !"value", !"bounds:dst[i]", !"kind", !"loop-bound", !"site", !"bounds-elided", !"line", !"10", !"detail", !"for-loop induction variable `i` is bounded by `len(dst)`; the array length does not change in the loop body"}
 !5 = !{!"function", !"archx_fn_6_arrays_8_vec_step", !"value", !"bounds:a[i]", !"kind", !"loop-bound", !"site", !"bounds-elided", !"line", !"10", !"detail", !"for-loop induction variable `i` is bounded by `len(a)`; the array length does not change in the loop body"}
 !6 = !{!"function", !"archx_fn_6_arrays_8_vec_step", !"value", !"bounds:b[i]", !"kind", !"loop-bound", !"site", !"bounds-elided", !"line", !"10", !"detail", !"for-loop induction variable `i` is bounded by `len(b)`; the array length does not change in the loop body"}
-!7 = !{!"function", !"archx_fn_6_arrays_8_vec_step", !"value", !"%t35", !"kind", !"loop-bound", !"site", !"loop-step", !"line", !"9", !"detail", !"for-loop step: induction variable `i` is guarded by `i < end` with step 1, so i + 1 <= end <= i64::MAX; step counter increments are non-negative"}
-!8 = !{!"function", !"archx_fn_6_arrays_8_vec_step", !"value", !"%t70", !"kind", !"loop-bound", !"site", !"loop-step", !"line", !"9", !"detail", !"for-loop slow-path step: induction variable `i` is guarded by `i < end` with step 1; i + 1 fits i64"}
+!7 = !{!"function", !"archx_fn_6_arrays_8_vec_step", !"value", !"%t31", !"kind", !"loop-bound", !"site", !"loop-step", !"line", !"9", !"detail", !"for-loop step: induction variable `i` is guarded by `i < end` with step 1, so i + 1 <= end <= i64::MAX; step counter increments are non-negative"}
+!8 = !{!"function", !"archx_fn_6_arrays_8_vec_step", !"value", !"%t65", !"kind", !"loop-bound", !"site", !"loop-step", !"line", !"9", !"detail", !"for-loop slow-path step: induction variable `i` is guarded by `i < end` with step 1; i + 1 fits i64"}
 !9 = !{!"function", !"archx_fn_6_arrays_10_vec_kernel", !"value", !"%t3", !"kind", !"aligned", !"site", !"allocation", !"line", !"13", !"detail", !"calloc allocations are 16-byte aligned at the Archx ABI boundary (declared align 16)"}
 !10 = !{!"function", !"archx_fn_6_arrays_10_vec_kernel", !"value", !"%t3", !"kind", !"noalias", !"site", !"allocation", !"line", !"13", !"detail", !"the calloc declaration carries noalias: a fresh allocation does not alias any other live object"}
 !11 = !{!"function", !"archx_fn_6_arrays_10_vec_kernel", !"value", !"%t3", !"kind", !"nonnull", !"site", !"allocation", !"line", !"13", !"detail", !"the null-check branch (`ptr != null`) dominates this block; ptr is nonnull"}
@@ -453,8 +456,5 @@ attributes #9 = { nocallback nofree nosync nounwind willreturn memory(argmem: re
 !27 = !{!"function", !"archx_fn_6_arrays_11_sieve_count", !"value", !"bounds:is_prime[j]", !"kind", !"loop-bound", !"site", !"bounds-elided", !"line", !"42", !"detail", !"for-loop induction variable `j` lies in [0, limit) and array `is_prime` has length `limit`"}
 !28 = !{!"function", !"archx_fn_6_arrays_11_sieve_count", !"value", !"bounds:is_prime[i]", !"kind", !"loop-bound", !"site", !"bounds-elided", !"line", !"48", !"detail", !"for-loop induction variable `i` lies in [0, limit) and array `is_prime` has length `limit`"}
 !29 = !{!"function", !"archx_fn_6_arrays_11_sieve_count", !"value", !"%t97", !"kind", !"loop-bound", !"site", !"loop-step", !"line", !"47", !"detail", !"for-loop step for `i`: positive constant step 1 with i < end and bounded end keeps i + step within i64"}
-!30 = !{!"function", !"archx_vec_clone_i", !"value", !"%t5", !"kind", !"aligned", !"site", !"allocation", !"line", !"", !"detail", !"malloc allocations are 16-byte aligned at the Archx ABI boundary (declared align 16)"}
-!31 = !{!"function", !"archx_vec_clone_i", !"value", !"%t5", !"kind", !"noalias", !"site", !"allocation", !"line", !"", !"detail", !"the malloc declaration carries noalias: a fresh allocation does not alias any other live object"}
-!32 = !{!"function", !"archx_vec_clone_i", !"value", !"%t5", !"kind", !"nonnull", !"site", !"allocation", !"line", !"", !"detail", !"the null-check branch (`ptr != null`) dominates this block; ptr is nonnull"}
-!33 = !{!"function", !"archx_region_alloc_slow", !"value", !"%tot", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"region allocator overflow guard (body_sz <= i64::MAX - 16) dominates body_sz + 16"}
-!34 = !{!"function", !"archx_region_alloc", !"value", !"%a1", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"region allocator overflow guard (sz <= i64::MAX - 15) dominates sz + 15"}
+!30 = !{!"function", !"archx_region_alloc_slow", !"value", !"%tot", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"region allocator overflow guard (body_sz <= i64::MAX - 16) dominates body_sz + 16"}
+!31 = !{!"function", !"archx_region_alloc", !"value", !"%a1", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"region allocator overflow guard (sz <= i64::MAX - 15) dominates sz + 15"}
