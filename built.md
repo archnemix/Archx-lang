@@ -1,14 +1,14 @@
 # Built — completely built, no known error
 
-_Last updated: 2027-01-01 from ACTUAL CI runs. Method: triggered run `53087797541`
-via `ci/trigger`, read its freshly committed logs (save commit `91a7885`, md5s
-changed), fixed what they proved, then re-ran run `53088388322` (save commit
-`ef3df8a`) and read those logs the same way. Details in `errors.md`. Local sandbox
-gates (`check_test_count`, `check_binaries`, `sync_readme_benchmarks --check`,
+_Last updated: 2027-01-01 from ACTUAL CI runs (latest integrator verification
+runs `53107879968` + `53108784057`, save commit `acb08e6` for `7d80f44`).
+Method: `ci/trigger` bump → Actions → read the freshly saved committed logs
+only after md5/save-sha freshness checks. Local sandbox gates
+(`check_test_count`, `check_binaries`, `sync_readme_benchmarks --check`,
 `test_conformance_matrix`) also pass._
 
 An item is on this list only if it is implemented **and** covered by passing tests.
-471 tests total: 157 unit + 308 CLI + 2 conformance + 4 diagnostics (Phase 1 added pinning tests)
+472 tests total: 157 unit + 309 CLI + 2 conformance + 4 diagnostics
 (`tools/check_test_count.py` agrees). No `todo!`, `unimplemented!`, `#[ignore]`, or
 TODO/FIXME markers exist anywhere in `src/` or `tests/`.
 
@@ -16,8 +16,8 @@ TODO/FIXME markers exist anywhere in `src/` or `tests/`.
 
 | Area | What is built | Evidence |
 |---|---|---|
-| Front end | Lexer, parser, checker/type inference, resolver (`src/lexer.rs`, `ast.rs`, `check.rs`, `resolve.rs`) | 157 unit tests pass (fresh run `53088388322`, `ci/logs/test.log`) |
-| Code generation | 78 modules in `src/codegen/` emit LLVM IR; checked i64 arithmetic, bounds checks, escape analysis + region/stack promotion, deterministic RAII, no GC, no external Rust crates | Fresh run `53088388322`: Linux 24 suites/467 tests pass, macOS leg passes — with the Suite-2 benchmark exception in `errors.md` |
+| Front end | Lexer, parser, checker/type inference, resolver (`src/lexer.rs`, `ast.rs`, `check.rs`, `resolve.rs`) | 157 unit tests pass (fresh logs, latest save `acb08e6`) |
+| Code generation | 78 modules in `src/codegen/` emit LLVM IR; checked i64 arithmetic, bounds checks, escape analysis + region/stack promotion, deterministic RAII, no GC, no external Rust crates | Latest logs: Linux 24 suites/472 tests pass, macOS passes, Suite-2 arrays fixed (57243166/348513) |
 | Dialects | `compat` (Pythonic) and `native` (systems) from one source of truth (`src/dialect_rules.rs`, `--dialect-matrix`) | Dialect tests in `tests/cli.rs` pass |
 | Toolchain | IR → `clang -O2` → native binary; `-ffp-contract=off`, no fast-math | Examples/benchmarks compile+run in CI; perf gate PASS (`ci/logs/perf_gate.log`) |
 
@@ -58,18 +58,21 @@ TODO/FIXME markers exist anywhere in `src/` or `tests/`.
 - 7 benchmark suites (`benchmarks/`): all compile under Archx in CI. Suite 2 output verified 57243166/348513 (errors.md #2 fixed 2027-01-01).
 - PGO single-file roundtrip (B1), LTO (B2), stack-overflow fix (B3): integrated and
   CI-verified per `PROBLEM.txt`.
-- Sanitizers (fresh run `53088388322`): HWASan, ShadowCallStack, UBSan, MSan, TSan,
-  CFI, SafeStack all `STATUS: CLEAN` in their `ci/logs/*.log`; ASan+LSan leak checks
-  pass; perf gate PASS; `hardened_check: OK` (worst +1.63%).
+- Sanitizers: HWASan, ShadowCallStack, UBSan, MSan, CFI, SafeStack clean;
+  ASan+LSan leak checks pass; perf gate PASS; `hardened_check: OK` (worst
+  +1.92% latest). TSan targets are clean when its runner self-test passes;
+  the intermittent self-test failure itself is tracked in `errors.md` E2.
 - Phase 0 + B6 additions (verified 2027-01-01, runs `53107879968` + `53108784057`,
   matrix 135/139): `int(x, base)`, `str.title/count/zfill/ljust/rjust`,
   bundled `std.datetime.date`, source-order print arg evaluation (probe 060),
   working `list.index/count` (066), Windows graft linking restored (LNK1227),
   arrays benchmark prints 57243166/348513.
-- Conformance matrix on CPython 3.11/3.12/3.13: **really run** in runs `53087797541`
-  and `53088388322` — 135 matched / 4 xfail / 0 diverged on every version, **TARGET_MET**, all
-  integrity checks true; ratchet floor capped at 95.0% in
-  `tests/conformance/baseline.json` (the tool rejects a floor above the target).
+- Conformance matrix on CPython 3.11/3.12/3.13: **really run** in integrator
+  runs `53107879968` + `53108784057` — 135 matched / 4 xfail / 0 diverged on
+  every version, **TARGET_MET**, all integrity checks true; ratchet floor
+  capped at 95.0% in `tests/conformance/baseline.json` (the tool rejects a
+  floor above the target). Windows-local conformance is 134/139 pending
+  `errors.md` E1.
 
 ## Test & CI infrastructure — built
 
@@ -78,7 +81,8 @@ TODO/FIXME markers exist anywhere in `src/` or `tests/`.
   compares stdout byte-for-byte.
 - Python gates in `tools/` all pass locally today (see header).
 - `ci/verify_ir.sh` reparses/verifies emitted and committed IR: **0 failures,
-  58 modules** in fresh run `53088388322` (AX-009 closed; see `errors.md`).
+  58 modules** in the latest committed verify log (AX-009 closed; see
+  `errors.md`).
 
 _Nothing on this list needs work. Items that are started-but-incomplete are in
 `partial.md`; absent features in `not-built.md`; known failures in `errors.md`._

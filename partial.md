@@ -7,10 +7,14 @@ evidence (run id + date): probe passes in the 3-version conformance matrix with
 Rule: **partial** = working version exists, a case/form is missing (this file);
 **not built at all** = no version exists (`not-built.md`); **broken** = `errors.md`
 (a builder AI is working those now — probes 060/066 live there, not here).
-Today: **8/10 language items match CPython + 2 decided** (Phase 1 builder
-branch merged after independent re-verification, CI runs `53099999436` +
-`53100508563`), 128/139 probes match (92.0863% strict, floor 92.0863%). Completing all of Group A + the `errors.md`/`not-built.md` items that
-close probes is how AX-115 reaches ≥133/139 = 95%._
+Today: **A1-A10 and B1-B6 are ticked/integrated; only B7 (docs restore,
+Phase 4) remains unticked.** Phase 1 was verified in runs `53099999436` +
+`53100508563` (128/139); the B6 round then closed 035/044/046/056/095 and —
+with the errors builder's 060/066 — reached **135/139 = 97.1223% strict**
+(integrator runs `53107879968` + `53108784057`, `TARGET_MET`, floor capped
+at 95.0%). Caveat: B1/B2 are ticked as recorded deferral/interim-contract
+decisions, not full redesigns; Windows-local conformance is 134/139 until
+`errors.md` E1 (probe 121) is fixed._
 
 ## A. Language partials — do in this order
 
@@ -89,8 +93,8 @@ close probes is how AX-115 reaches ≥133/139 = 95%._
   - HWASan, ShadowCallStack, UBSan, MSan, TSan, CFI, SafeStack all `STATUS: CLEAN`
     in fresh `ci/logs/*.log`. Re-check per release; nothing to build.
 - [x] **B6. AX-115 conformance target ≥95%** — `tests/conformance/baseline.json`
-  - Exists: harness + real 3-version matrix (128/139, 0 diverged, runs
-    `53099999436` / `53100508563`); ratchet floor 92.0863%.
+  - Exists: harness + real 3-version matrix (128/139 at Phase 1, runs
+    `53099999436` / `53100508563`; ratchet floor was then 92.0863%).
   - DONE 2027-01-01: 135/139 = 97.1% strict, TARGET_MET on 3.11/3.12/3.13
     (integrator runs 53107879968 + 53100508563 lineage; closable probes
     035/044/046/056/095 closed by B6 builder, 060/066 by errors builder).
@@ -125,5 +129,9 @@ close probes is how AX-115 reaches ≥133/139 = 95%._
   growth remain future redesigns.
 - B3: PGO measured (builder +0.00%/+5.26%, integrator re-run +0.00%/+0.00%):
   the blanket >=5% bar is refuted on CI runners; PGO itself verified working.
-- B6 still open: 128/139 < 133/139 (95%) — remaining 11 gaps are Phase 2
-  (`not-built.md`) + probes 060/066 (`errors.md`).
+- Round 2 (B6 + errors builders, integrated at `56e7276` lineage and
+  re-verified in runs `53107879968` + `53108784057`): probes
+  035/044/046/056/095 closed, 060/066 closed, 091/093 decided as
+  `std.fs`/`std.sys` contracts — **135/139 TARGET_MET**, floor 95.0%.
+  B4/B6 ticked above; **B7 (docs restore) is now the only unticked item in
+  this file.** Windows probe 121 is tracked in `errors.md` E1.

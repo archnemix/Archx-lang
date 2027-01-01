@@ -4,7 +4,8 @@ _Built 2027-01-01 from `built.md`, `partial.md`, `not-built.md`, `errors.md`.
 Order is deliberate: **errors first, then partials, then missing features, then
 release.** One item at a time; an item closes only when its probe/test passes in CI
 (never by reclassifying an xfail as a pass). Conformance ratchet may only rise
-(current floor 92.0863% = 128/139; 95% target needs ≥133/139, i.e. close ≥5 of the 9 still-closable gaps)._
+(**current floor 95.0% = 135/139 TARGET_MET** on the 3.11/3.12/3.13 Linux legs;
+Windows-local is 134/139 until `errors.md` E1 is fixed)._
 
 ## Phase 0 — Fix errors (`errors.md`)
 
@@ -30,6 +31,15 @@ release.** One item at a time; an item closes only when its probe/test passes in
 - [x] **macOS E0100 flake fixed (2027-01-01, run `53088388322`).** Shared stdlib
       cache was written non-atomically (`src/resolve.rs`); now temp-file + rename.
       macOS leg green in the verification run.
+- [ ] **0.6 Windows probe 121 subnormal float repr (new, `errors.md` E1).**
+      `print(5e-324)` prints `0.0` under MSVC CRT; add a subnormal fast-path in
+      float-repr IR (`src/codegen/runtime_py_conv.rs`).
+      _Exit: Windows `conformance_probes_match_cpython` ok (135/4/0); Linux
+      matrix unchanged._
+- [ ] **0.7 TSan runner self-test flake (`errors.md` E2).** Intermittent
+      `SELFTEST: FAIL` with 0 Archx targets run (PASS in `53107879968`, FAIL in
+      `53108784057`, same code). Infrastructure unless proven otherwise.
+      _Exit: fresh sanitizer step `SELFTEST: PASS` + `STATUS: CLEAN` 11/11._
 
 ## Phase 1 — Complete the partials (`partial.md`, cheapest honest wins first)
 
@@ -73,18 +83,18 @@ floor raised to the new measured value._
 - [ ] **2.4** (optional, post-1.0 candidates) `\N{...}` unicode escapes; LSP server
       basics. Not blockers for 1.0.0 unless explicitly pulled in.
 
-_Exit: `cargo test --test conformance` + 3-version matrix show the new matched
-count with 0 diverged/xpass; ≥133/139 (95%) reached — close at least 13 of the
-original 19 gaps across Phases 1–2._
+_Exit reached 2027-01-01: 135/139 (97.1223%) TARGET_MET, 0 diverged/xpass on
+the 3.11/3.12/3.13 legs; floor capped at 95.0%._
 
 ## Phase 3 — Freeze & verify
 
 - [ ] Full CI green on Linux, macOS, Windows (all jobs, including AX-009 verify,
-      Windows graft tests, sanitizer legs).
-- [ ] Conformance: CPython 3.11/3.12/3.13 matrix at ≥95% strict; raise
-      `tests/conformance/baseline.json` floor to the measured value.
-- [ ] Benchmarks re-run and README table synced (`sync_readme_benchmarks --check`);
-      test count rechecked (`check_test_count`, currently 467).
+      Windows graft tests, sanitizer legs). Blocked by 0.6/0.7 above.
+- [x] Conformance: CPython 3.11/3.12/3.13 matrix at ≥95% strict (**135/139
+      TARGET_MET**, runs `53107879968` + `53108784057`); floor raised to the
+      95.0% cap in `tests/conformance/baseline.json`.
+- [x] Benchmarks re-run and README table synced (`sync_readme_benchmarks --check`);
+      test count rechecked (`check_test_count`, currently **472**).
 
 ## Phase 4 — Publish 1.0.0
 
