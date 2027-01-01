@@ -20,16 +20,27 @@ impl Codegen {
             return;
         }
         // Shared state is needed even in a compat module that only calls a raising function.
-        // Emitted as `weak global` rather than `linkonce_odr`: each separately compiled module
-        // carries its own weak COMDAT default under `linkonce_odr`, and the MSVC linker (clang
-        // -Wl on Windows) rejects the conflicting weak extern definitions with LNK1227. Plain
-        // `weak` globals carry no COMDAT `.default.<obj>` member, so the linker merges them into
-        // a single definition — every module observes the same slot (the intended semantics)
-        // without the conflict, and the text is valid LLVM IR for clang to compile.
-        out.push_str(
-            "@__archx_exc_pending = weak global ptr null, align 8\n\
-             @__archx_exc_active = weak global ptr null, align 8\n\n",
-        );
+        // AX-047/LNK1227: each separately compiled module used to carry its own copy of these
+        // slots. `linkonce_odr` emits a COMDAT `.default.<obj>` member per object and the MSVC
+        // linker (clang -Wl on Windows) rejects the conflicting weak extern definitions with
+        // LNK1227; plain `weak` globals are not enough either (LLVM 20 COFF still emits them as
+        // COMDAT with a `.weak.__archx_exc_pending.default.<obj>` member). The robust shape is
+        // a single strong definition: only the root of the module graph defines the slots
+        // (plain `global`), and every other module carries a plain `external` declaration that
+        // resolves to the root's definition at link time. The text is valid LLVM IR for clang
+        // on every target, and the root object is always linked, so exactly one definition
+        // reaches the linker — every module observes the same slot (the intended semantics).
+        if self.is_root {
+            out.push_str(
+                "@__archx_exc_pending = global ptr null, align 8\n\
+                 @__archx_exc_active = global ptr null, align 8\n\n",
+            );
+        } else {
+            out.push_str(
+                "@__archx_exc_pending = external global ptr\n\
+                 @__archx_exc_active = external global ptr\n\n",
+            );
+        }
         if !self.used_exception_rt {
             return;
         }

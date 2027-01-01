@@ -298,6 +298,10 @@ pub(super) struct Codegen {
     pub(super) sanitizer: Option<crate::sanitizer::Sanitizer>,
     /// Only the root module must define `main`; a dependency is a library.
     pub(super) requires_main: bool,
+    /// True only for the root of the compiled module graph. Shared linkonce state (the exception
+    /// runtime slots) is *defined* here and merely declared `external` in every other module,
+    /// so the linker sees exactly one definition (LNK1227 avoidance on COFF).
+    pub(super) is_root: bool,
     /// The dotted module name (`pkg.tools`) every emitted symbol is qualified with (AX-031):
     /// a function's ABI name is stable across rebuilds and unique across modules, which is what
     /// lets separately compiled objects link without colliding.

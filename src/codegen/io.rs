@@ -253,7 +253,7 @@ impl Codegen {
                         "  call fastcc i64 @__archx_print_to_stream(i64 {fval}, %ArchxStr {sep_op})"
                     );
                 }
-                let render_val = self.render_arg_value(val, slot, out);
+                let render_val = self.render_arg_value(val, ty, slot, out);
                 let rendered = self.emit_value_to_str(ty, &render_val, *aspan, out)?;
                 let _ = writeln!(
                     out,
@@ -281,7 +281,7 @@ impl Codegen {
                     let _ = writeln!(out, "  {pc} = call i32 @putchar(i32 32)");
                 }
             }
-            let render_val = self.render_arg_value(val, slot, out);
+            let render_val = self.render_arg_value(val, ty, slot, out);
             self.emit_print_inline_val(ty, &render_val, false, *aspan, out)?;
         }
 
@@ -303,14 +303,15 @@ impl Codegen {
     /// Resolves the SSA value to render for one already-evaluated `print` argument.
     ///
     /// For a container argument that was deferred to its alloca slot (see `gen_builtin_print`),
-    /// this loads the live `%ArchxVec` from the slot so the rendered value reflects any in-place
-    /// mutation a later argument performed. Every other argument renders the value produced at
-    /// evaluation time.
-    fn render_arg_value(&mut self, val: &str, slot: &Option<String>, out: &mut String) -> String {
+    /// this loads the live value from the slot so the rendered value reflects any in-place
+    /// mutation a later argument performed. The slot's IR type depends on the container:
+    /// `Array` stores a `%ArchxVec`, while `Dict`/`Set` store an `i64` handle. Every other
+    /// argument renders the value produced at evaluation time.
+    fn render_arg_value(&mut self, val: &str, ty: &Type, slot: &Option<String>, out: &mut String) -> String {
         match slot {
             Some(slot) => {
                 let v = self.next_tmp();
-                let _ = writeln!(out, "  {v} = load %ArchxVec, ptr {slot}, align 8");
+                let _ = writeln!(out, "  {v} = load {}, ptr {slot}, align 8", ir_type(ty));
                 v
             }
             None => val.to_string(),

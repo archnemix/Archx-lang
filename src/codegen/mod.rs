@@ -149,6 +149,7 @@ pub fn lower_with_source(
         source_name,
         &GraphImports {
             require_main: true,
+            is_root: true,
             ..GraphImports::default()
         },
         visibility,
@@ -203,6 +204,11 @@ pub struct GraphImports {
     /// AX-045: whether this module must define `main`. True for `bin` roots; false for a library
     /// crate root (`lib`/`staticlib`/`cdylib`) and for every dependency module.
     pub require_main: bool,
+    /// Whether this module is the root of the compiled module graph (the `bin` root, the
+    /// single-file program, or the library root). Shared linkonce state (the exception runtime
+    /// slots) is *defined* only here; every other module carries a plain `external` declaration,
+    /// so the linker sees exactly one definition instead of one COMDAT per object (LNK1227).
+    pub is_root: bool,
     /// AX-045: root-module `pub fn` names to export when building a library crate type.
     pub export_names: Vec<String>,
     /// AX-045: emit `dllexport` on the C wrappers (Windows `cdylib` only).
@@ -1321,6 +1327,7 @@ fn lower_module(
         extern_symbols: extern_symbol_seed,
         graph_inits: inits.to_vec(),
         requires_main: require_main,
+        is_root: imports.is_root,
         uses_sys,
         sanitizer,
         module: module.to_string(),

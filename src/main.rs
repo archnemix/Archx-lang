@@ -1298,6 +1298,7 @@ fn compile_module_graph(
             extern_consts: prepared.extern_consts,
             inits,
             require_main,
+            is_root,
             export_names: if is_root {
                 root_export_names.clone()
             } else {
@@ -1461,6 +1462,7 @@ fn compile_module(input: &Path, options: &CompileOptions, json: bool) -> DriverR
     }
     let imports = codegen::GraphImports {
         require_main: !is_library,
+        is_root: true,
         export_names: if is_library {
             library::root_export_names(&program)
         } else {
