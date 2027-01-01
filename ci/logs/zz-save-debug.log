@@ -1,48 +1,48 @@
-save debug run=53073924804 attempt=1
+save debug run=53081552541 attempt=1
 -- ci-sanitizers-arm64 artifact contents --
--rw-r--r-- 1 runner runner  1478 Jan  1 02:15 /tmp/ci-collected/ci-sanitizers-arm64/asan_lsan.log
--rw-r--r-- 1 runner runner    86 Jan  1 02:15 /tmp/ci-collected/ci-sanitizers-arm64/audit_proofs.log
--rw-r--r-- 1 runner runner  8597 Jan  1 02:15 /tmp/ci-collected/ci-sanitizers-arm64/benchmarks.log
--rw-r--r-- 1 runner runner   157 Jan  1 02:15 /tmp/ci-collected/ci-sanitizers-arm64/build-arm64.log
--rw-r--r-- 1 runner runner   242 Jan  1 02:15 /tmp/ci-collected/ci-sanitizers-arm64/build.log
--rw-r--r-- 1 runner runner   639 Jan  1 02:15 /tmp/ci-collected/ci-sanitizers-arm64/cfi.log
--rw-r--r-- 1 runner runner    52 Jan  1 02:15 /tmp/ci-collected/ci-sanitizers-arm64/compat-gate.log
--rw-r--r-- 1 runner runner    61 Jan  1 02:15 /tmp/ci-collected/ci-sanitizers-arm64/compile-arrays.log
--rw-r--r-- 1 runner runner    87 Jan  1 02:15 /tmp/ci-collected/ci-sanitizers-arm64/compile-collections_dynamic.log
--rw-r--r-- 1 runner runner    77 Jan  1 02:15 /tmp/ci-collected/ci-sanitizers-arm64/compile-enums_matching.log
--rw-r--r-- 1 runner runner    67 Jan  1 02:15 /tmp/ci-collected/ci-sanitizers-arm64/compile-functions.log
--rw-r--r-- 1 runner runner    59 Jan  1 02:15 /tmp/ci-collected/ci-sanitizers-arm64/compile-hello.log
--rw-r--r-- 1 runner runner    53 Jan  1 02:15 /tmp/ci-collected/ci-sanitizers-arm64/compile-if.log
--rw-r--r-- 1 runner runner    59 Jan  1 02:15 /tmp/ci-collected/ci-sanitizers-arm64/compile-loops.log
--rw-r--r-- 1 runner runner    65 Jan  1 02:15 /tmp/ci-collected/ci-sanitizers-arm64/compile-pythonic.log
--rw-r--r-- 1 runner runner    79 Jan  1 02:15 /tmp/ci-collected/ci-sanitizers-arm64/compile-structs_regions.log
--rw-r--r-- 1 runner runner   617 Jan  1 02:15 /tmp/ci-collected/ci-sanitizers-arm64/conformance.log
--rw-r--r-- 1 runner runner   699 Jan  1 02:15 /tmp/ci-collected/ci-sanitizers-arm64/cross-targets.log
--rw-r--r-- 1 runner runner  2349 Jan  1 02:15 /tmp/ci-collected/ci-sanitizers-arm64/examples.log
--rw-r--r-- 1 runner runner     0 Jan  1 02:15 /tmp/ci-collected/ci-sanitizers-arm64/fmt-check.log
--rw-r--r-- 1 runner runner   524 Jan  1 02:15 /tmp/ci-collected/ci-sanitizers-arm64/hardened-cross.log
--rw-r--r-- 1 runner runner  1918 Jan  1 02:15 /tmp/ci-collected/ci-sanitizers-arm64/hardened.log
--rw-r--r-- 1 runner runner  2320 Jan  1 02:15 /tmp/ci-collected/ci-sanitizers-arm64/hwasan.log
--rw-r--r-- 1 runner runner  1748 Jan  1 02:15 /tmp/ci-collected/ci-sanitizers-arm64/leakcheck.log
--rw-r--r-- 1 runner runner   913 Jan  1 02:15 /tmp/ci-collected/ci-sanitizers-arm64/lto_ab.log
--rw-r--r-- 1 runner runner   623 Jan  1 02:15 /tmp/ci-collected/ci-sanitizers-arm64/msan.log
--rw-r--r-- 1 runner runner  1130 Jan  1 02:15 /tmp/ci-collected/ci-sanitizers-arm64/perf_gate.log
--rw-r--r-- 1 runner runner    97 Jan  1 02:15 /tmp/ci-collected/ci-sanitizers-arm64/reproducibility.log
--rw-r--r-- 1 runner runner   590 Jan  1 02:15 /tmp/ci-collected/ci-sanitizers-arm64/safe_stack.log
--rw-r--r-- 1 runner runner  9300 Jan  1 02:15 /tmp/ci-collected/ci-sanitizers-arm64/sanitizers-arm64-run.log
--rw-r--r-- 1 runner runner  6221 Jan  1 02:15 /tmp/ci-collected/ci-sanitizers-arm64/sanitizers-arm64.log
--rw-r--r-- 1 runner runner  4074 Jan  1 02:15 /tmp/ci-collected/ci-sanitizers-arm64/shadow_call_stack.log
--rw-r--r-- 1 runner runner 34930 Jan  1 02:15 /tmp/ci-collected/ci-sanitizers-arm64/test.log
--rw-r--r-- 1 runner runner   706 Jan  1 02:15 /tmp/ci-collected/ci-sanitizers-arm64/toolchain-arm64.log
--rw-r--r-- 1 runner runner   507 Jan  1 02:15 /tmp/ci-collected/ci-sanitizers-arm64/toolchain.log
--rw-r--r-- 1 runner runner   542 Jan  1 02:15 /tmp/ci-collected/ci-sanitizers-arm64/tsan.log
--rw-r--r-- 1 runner runner  2759 Jan  1 02:15 /tmp/ci-collected/ci-sanitizers-arm64/ubsan.log
--rw-r--r-- 1 runner runner  5573 Jan  1 02:15 /tmp/ci-collected/ci-sanitizers-arm64/verify_ir.log
--rw-r--r-- 1 runner runner   333 Jan  1 02:15 /tmp/ci-collected/ci-sanitizers-arm64/warnings.log
--rw-r--r-- 1 runner runner  2780 Jan  1 02:15 /tmp/ci-collected/ci-sanitizers-arm64/zz-arm64-staging-proof.log
--rw-r--r-- 1 runner runner  4540 Jan  1 02:15 /tmp/ci-collected/ci-sanitizers-arm64/zz-save-debug.log
+-rw-r--r-- 1 runner runner  1478 Jan  1 03:26 /tmp/ci-collected/ci-sanitizers-arm64/asan_lsan.log
+-rw-r--r-- 1 runner runner    86 Jan  1 03:26 /tmp/ci-collected/ci-sanitizers-arm64/audit_proofs.log
+-rw-r--r-- 1 runner runner  8597 Jan  1 03:26 /tmp/ci-collected/ci-sanitizers-arm64/benchmarks.log
+-rw-r--r-- 1 runner runner   157 Jan  1 03:26 /tmp/ci-collected/ci-sanitizers-arm64/build-arm64.log
+-rw-r--r-- 1 runner runner   242 Jan  1 03:26 /tmp/ci-collected/ci-sanitizers-arm64/build.log
+-rw-r--r-- 1 runner runner   639 Jan  1 03:26 /tmp/ci-collected/ci-sanitizers-arm64/cfi.log
+-rw-r--r-- 1 runner runner    52 Jan  1 03:26 /tmp/ci-collected/ci-sanitizers-arm64/compat-gate.log
+-rw-r--r-- 1 runner runner    61 Jan  1 03:26 /tmp/ci-collected/ci-sanitizers-arm64/compile-arrays.log
+-rw-r--r-- 1 runner runner    87 Jan  1 03:26 /tmp/ci-collected/ci-sanitizers-arm64/compile-collections_dynamic.log
+-rw-r--r-- 1 runner runner    77 Jan  1 03:26 /tmp/ci-collected/ci-sanitizers-arm64/compile-enums_matching.log
+-rw-r--r-- 1 runner runner    67 Jan  1 03:26 /tmp/ci-collected/ci-sanitizers-arm64/compile-functions.log
+-rw-r--r-- 1 runner runner    59 Jan  1 03:26 /tmp/ci-collected/ci-sanitizers-arm64/compile-hello.log
+-rw-r--r-- 1 runner runner    53 Jan  1 03:26 /tmp/ci-collected/ci-sanitizers-arm64/compile-if.log
+-rw-r--r-- 1 runner runner    59 Jan  1 03:26 /tmp/ci-collected/ci-sanitizers-arm64/compile-loops.log
+-rw-r--r-- 1 runner runner    65 Jan  1 03:26 /tmp/ci-collected/ci-sanitizers-arm64/compile-pythonic.log
+-rw-r--r-- 1 runner runner    79 Jan  1 03:26 /tmp/ci-collected/ci-sanitizers-arm64/compile-structs_regions.log
+-rw-r--r-- 1 runner runner   617 Jan  1 03:26 /tmp/ci-collected/ci-sanitizers-arm64/conformance.log
+-rw-r--r-- 1 runner runner   699 Jan  1 03:26 /tmp/ci-collected/ci-sanitizers-arm64/cross-targets.log
+-rw-r--r-- 1 runner runner  2349 Jan  1 03:26 /tmp/ci-collected/ci-sanitizers-arm64/examples.log
+-rw-r--r-- 1 runner runner     0 Jan  1 03:26 /tmp/ci-collected/ci-sanitizers-arm64/fmt-check.log
+-rw-r--r-- 1 runner runner   524 Jan  1 03:26 /tmp/ci-collected/ci-sanitizers-arm64/hardened-cross.log
+-rw-r--r-- 1 runner runner  2116 Jan  1 03:26 /tmp/ci-collected/ci-sanitizers-arm64/hardened.log
+-rw-r--r-- 1 runner runner  2320 Jan  1 03:26 /tmp/ci-collected/ci-sanitizers-arm64/hwasan.log
+-rw-r--r-- 1 runner runner  1748 Jan  1 03:26 /tmp/ci-collected/ci-sanitizers-arm64/leakcheck.log
+-rw-r--r-- 1 runner runner   913 Jan  1 03:26 /tmp/ci-collected/ci-sanitizers-arm64/lto_ab.log
+-rw-r--r-- 1 runner runner   623 Jan  1 03:26 /tmp/ci-collected/ci-sanitizers-arm64/msan.log
+-rw-r--r-- 1 runner runner  1130 Jan  1 03:26 /tmp/ci-collected/ci-sanitizers-arm64/perf_gate.log
+-rw-r--r-- 1 runner runner    97 Jan  1 03:26 /tmp/ci-collected/ci-sanitizers-arm64/reproducibility.log
+-rw-r--r-- 1 runner runner   590 Jan  1 03:26 /tmp/ci-collected/ci-sanitizers-arm64/safe_stack.log
+-rw-r--r-- 1 runner runner  9300 Jan  1 03:26 /tmp/ci-collected/ci-sanitizers-arm64/sanitizers-arm64-run.log
+-rw-r--r-- 1 runner runner  6221 Jan  1 03:26 /tmp/ci-collected/ci-sanitizers-arm64/sanitizers-arm64.log
+-rw-r--r-- 1 runner runner  4074 Jan  1 03:26 /tmp/ci-collected/ci-sanitizers-arm64/shadow_call_stack.log
+-rw-r--r-- 1 runner runner 34930 Jan  1 03:26 /tmp/ci-collected/ci-sanitizers-arm64/test.log
+-rw-r--r-- 1 runner runner   694 Jan  1 03:26 /tmp/ci-collected/ci-sanitizers-arm64/toolchain-arm64.log
+-rw-r--r-- 1 runner runner   507 Jan  1 03:26 /tmp/ci-collected/ci-sanitizers-arm64/toolchain.log
+-rw-r--r-- 1 runner runner   542 Jan  1 03:26 /tmp/ci-collected/ci-sanitizers-arm64/tsan.log
+-rw-r--r-- 1 runner runner  2759 Jan  1 03:26 /tmp/ci-collected/ci-sanitizers-arm64/ubsan.log
+-rw-r--r-- 1 runner runner  5573 Jan  1 03:26 /tmp/ci-collected/ci-sanitizers-arm64/verify_ir.log
+-rw-r--r-- 1 runner runner   333 Jan  1 03:26 /tmp/ci-collected/ci-sanitizers-arm64/warnings.log
+-rw-r--r-- 1 runner runner  2780 Jan  1 03:26 /tmp/ci-collected/ci-sanitizers-arm64/zz-arm64-staging-proof.log
+-rw-r--r-- 1 runner runner  4540 Jan  1 03:26 /tmp/ci-collected/ci-sanitizers-arm64/zz-save-debug.log
 -- md5: artifact vs landed --
-62145397b7673ef2777b54ec776f24eb  /tmp/ci-collected/ci-sanitizers-arm64/hwasan.log
-62145397b7673ef2777b54ec776f24eb  ci/logs/hwasan.log
-71824ef3974f83856e74db17b1a5162a  /tmp/ci-collected/ci-sanitizers-arm64/sanitizers-arm64-run.log
-71824ef3974f83856e74db17b1a5162a  ci/logs/sanitizers-arm64-run.log
+b0e2c5b47b22d6ea7e6c72e10a73d0fa  /tmp/ci-collected/ci-sanitizers-arm64/hwasan.log
+b0e2c5b47b22d6ea7e6c72e10a73d0fa  ci/logs/hwasan.log
+dbc194cddb2f2a945c7c72f730ee76a9  /tmp/ci-collected/ci-sanitizers-arm64/sanitizers-arm64-run.log
+dbc194cddb2f2a945c7c72f730ee76a9  ci/logs/sanitizers-arm64-run.log
