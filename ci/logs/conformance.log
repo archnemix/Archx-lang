@@ -3,8 +3,8 @@
 
 running 2 tests
 test parse_marker_scans_leading_header_and_rejects_empty_or_duplicate_markers ... ok
-conformance: 131/139 probes match CPython (94.2% strict, target 95.0% BELOW_TARGET); 8 documented gaps, 0 diverged, 0 xpass, 0 invalid, 0 skipped; CPython 3.12.3
+conformance: 133/139 probes match CPython (95.7% strict, target 95.0% TARGET_MET); 6 documented gaps, 0 diverged, 0 xpass, 0 invalid, 0 skipped; CPython 3.12.3
 test conformance_probes_match_cpython ... ok
 
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 21.75s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 23.40s
 

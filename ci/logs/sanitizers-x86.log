@@ -1,10 +1,10 @@
 == AX-098 sanitizer profile: ubsan ==
 host: x86_64-linux
-archx: /home/runner/work/Archx-lang/Archx-lang/target/release/archx
+archx: /home/runner/work/Subagents/Subagents/target/release/archx
 description: Archx IR UBSan checks: signed/unsigned overflow (nsw/nuw), div/rem by zero and INT_MIN/-1, shift counts, float-to-int casts (Clang's -fsanitize=undefined is frontend-only and a no-op on LLVM IR input)
 flags: opt=-O1 compile=[-fno-omit-frame-pointer -g] link=[] env=(none)
 cc: clang-18
-targets: 11; work: /tmp/archx-sanitizers-z5ponp1c/ubsan
+targets: 11; work: /tmp/archx-sanitizers-f2lkoxtg/ubsan
 SELFTEST: PASS - planted division-by-zero caught (exit 1)
 == ubsan: examples/arrays.archx.lang ==
    IR: 28 UBSan check calls, 8 helper definitions
@@ -37,17 +37,17 @@ CLEAN: benchmarks/nbody_float.archx.lang (exit 0, 0 findings (checks=81 helpers=
    IR: 88 UBSan check calls, 10 helper definitions
 CLEAN: benchmarks/dict_bench.archx.lang (exit 0, 0 findings (checks=88 helpers=10))
 == ubsan: benchmarks/dict_dynamic.archx.lang ==
-   IR: 175 UBSan check calls, 16 helper definitions
-CLEAN: benchmarks/dict_dynamic.archx.lang (exit 0, 0 findings (checks=175 helpers=16))
-SUMMARY: ubsan: 11/11 targets clean, 0 findings (3.1s)
+   IR: 176 UBSan check calls, 16 helper definitions
+CLEAN: benchmarks/dict_dynamic.archx.lang (exit 0, 0 findings (checks=176 helpers=16))
+SUMMARY: ubsan: 11/11 targets clean, 0 findings (3.2s)
 STATUS: CLEAN
 == AX-098 sanitizer profile: msan ==
 host: x86_64-linux
-archx: /home/runner/work/Archx-lang/Archx-lang/target/release/archx
+archx: /home/runner/work/Subagents/Subagents/target/release/archx
 description: MemorySanitizer: uninitialized-memory reads, with origin tracking and PIE
 flags: opt=-O1 compile=[-fsanitize=memory -fsanitize-memory-track-origins=2 -fno-omit-frame-pointer -fno-optimize-sibling-calls -fPIE -g] link=[-fsanitize=memory -pie] env=MSAN_OPTIONS=halt_on_error=1:exitcode=1
 cc: clang-18
-targets: 11; work: /tmp/archx-sanitizers-z5ponp1c/msan
+targets: 11; work: /tmp/archx-sanitizers-f2lkoxtg/msan
 SELFTEST: PASS - planted msan finding caught (exit 1)
 == msan: examples/arrays.archx.lang ==
    binary marker present (125 matches)
@@ -86,21 +86,54 @@ SUMMARY: msan: 11/11 targets clean, 0 findings (4.2s)
 STATUS: CLEAN
 == AX-098 sanitizer profile: tsan ==
 host: x86_64-linux
-archx: /home/runner/work/Archx-lang/Archx-lang/target/release/archx
+archx: /home/runner/work/Subagents/Subagents/target/release/archx
 description: ThreadSanitizer: data races and synchronization misuse (PIE)
 flags: opt=-O1 compile=[-fsanitize=thread -fno-omit-frame-pointer -fPIE -g] link=[-fsanitize=thread -pie] env=TSAN_OPTIONS=halt_on_error=1:exitcode=66
 cc: clang-18
-targets: 11; work: /tmp/archx-sanitizers-z5ponp1c/tsan
-SELFTEST: FAIL - planted tsan probe was not reported (exit 0): 
-STATUS: FAIL - instrumentation self-test failed; refusing to report clean
-TARGETS RUN: 0 of 11
+targets: 11; work: /tmp/archx-sanitizers-f2lkoxtg/tsan
+SELFTEST: PASS - planted tsan finding caught (exit 66)
+== tsan: examples/arrays.archx.lang ==
+   binary marker present (314 matches)
+CLEAN: examples/arrays.archx.lang (exit 0, 0 findings)
+== tsan: examples/structs_regions.archx.lang ==
+   binary marker present (314 matches)
+CLEAN: examples/structs_regions.archx.lang (exit 0, 0 findings)
+== tsan: examples/pythonic.archx.lang ==
+   binary marker present (314 matches)
+CLEAN: examples/pythonic.archx.lang (exit 0, 0 findings)
+== tsan: examples/collections_dynamic.archx.lang ==
+   binary marker present (314 matches)
+CLEAN: examples/collections_dynamic.archx.lang (exit 0, 0 findings)
+== tsan: examples/enums_matching.archx.lang ==
+   binary marker present (314 matches)
+CLEAN: examples/enums_matching.archx.lang (exit 0, 0 findings)
+== tsan: examples/comparison/full_tour_pythonic.archx.lang ==
+   binary marker present (314 matches)
+CLEAN: examples/comparison/full_tour_pythonic.archx.lang (exit 0, 0 findings)
+== tsan: examples/comparison/full_tour_speed.archx.lang ==
+   binary marker present (314 matches)
+CLEAN: examples/comparison/full_tour_speed.archx.lang (exit 0, 0 findings)
+== tsan: benchmarks/composite.archx.lang ==
+   binary marker present (314 matches)
+CLEAN: benchmarks/composite.archx.lang (exit 0, 0 findings)
+== tsan: benchmarks/nbody_float.archx.lang ==
+   binary marker present (314 matches)
+CLEAN: benchmarks/nbody_float.archx.lang (exit 0, 0 findings)
+== tsan: benchmarks/dict_bench.archx.lang ==
+   binary marker present (314 matches)
+CLEAN: benchmarks/dict_bench.archx.lang (exit 0, 0 findings)
+== tsan: benchmarks/dict_dynamic.archx.lang ==
+   binary marker present (314 matches)
+CLEAN: benchmarks/dict_dynamic.archx.lang (exit 0, 0 findings)
+SUMMARY: tsan: 11/11 targets clean, 0 findings (3.8s)
+STATUS: CLEAN
 == AX-098 sanitizer profile: cfi ==
 host: x86_64-linux
-archx: /home/runner/work/Archx-lang/Archx-lang/target/release/archx
+archx: /home/runner/work/Subagents/Subagents/target/release/archx
 description: Control-flow integrity for Archx function values: LLVM !type metadata + llvm.type.test at every indirect call, lowered by LTO with hidden visibility (traps on signature mismatch)
 flags: opt=-O1 compile=[-fsanitize=cfi-icall -fvisibility=hidden -fno-omit-frame-pointer -g] link=[-fsanitize=cfi-icall] env=(none)
 cc: clang-18
-targets: 11; work: /tmp/archx-sanitizers-z5ponp1c/cfi
+targets: 11; work: /tmp/archx-sanitizers-f2lkoxtg/cfi
 SELFTEST: PASS - CFI positive probe ran clean and mismatched-type probe trapped
 == cfi: examples/arrays.archx.lang ==
    IR: 0 llvm.type.test calls, 0 !type attachments
@@ -150,11 +183,11 @@ SUMMARY: cfi: 11/11 targets clean, 0 findings (3.0s)
 STATUS: CLEAN
 == AX-098 sanitizer profile: safe-stack ==
 host: x86_64-linux
-archx: /home/runner/work/Archx-lang/Archx-lang/target/release/archx
+archx: /home/runner/work/Subagents/Subagents/target/release/archx
 description: SafeStack: splits safe/unsafe stacks; Archx IR marks every function with the `safestack` attribute so LLVM's pass actually runs on IR
 flags: opt=-O1 compile=[-fsanitize=safe-stack -fno-omit-frame-pointer -g] link=[-fsanitize=safe-stack] env=(none)
 cc: clang-18
-targets: 11; work: /tmp/archx-sanitizers-z5ponp1c/safe-stack
+targets: 11; work: /tmp/archx-sanitizers-f2lkoxtg/safe-stack
 SELFTEST: PASS - SafeStack pass instrumented the planted escaping alloca and ran clean
 == safe-stack: examples/arrays.archx.lang ==
    IR: `safestack` attribute on 17/17 definitions
@@ -206,6 +239,6 @@ STATUS: CLEAN
 == sanitizer matrix summary ==
   ubsan                clean
   msan                 clean
-  tsan                 fail
+  tsan                 clean
   cfi                  clean
   safe-stack           clean

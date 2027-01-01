@@ -1,10 +1,10 @@
 == AX-098 sanitizer profile: cfi ==
 host: x86_64-linux
-archx: /home/runner/work/Archx-lang/Archx-lang/target/release/archx
+archx: /home/runner/work/Subagents/Subagents/target/release/archx
 description: Control-flow integrity for Archx function values: LLVM !type metadata + llvm.type.test at every indirect call, lowered by LTO with hidden visibility (traps on signature mismatch)
 flags: opt=-O1 compile=[-fsanitize=cfi-icall -fvisibility=hidden -fno-omit-frame-pointer -g] link=[-fsanitize=cfi-icall] env=(none)
 cc: clang-18
-targets: 11; work: /tmp/archx-sanitizers-z5ponp1c/cfi
+targets: 11; work: /tmp/archx-sanitizers-f2lkoxtg/cfi
 SELFTEST: PASS - CFI positive probe ran clean and mismatched-type probe trapped
 == cfi: examples/arrays.archx.lang ==
    IR: 0 llvm.type.test calls, 0 !type attachments

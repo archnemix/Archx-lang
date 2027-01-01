@@ -2,19 +2,19 @@
 
 Target: **>= 95.0%** strict pass rate per Python version (matched / all probes; documented xfail gaps count as not passing).
 
-Status: **BELOW_TARGET**
+Status: **TARGET_MET**
 
-**Target not met.** The honest strict pass rate is below 95.0% on at least one required CPython version. The documented ratchet floor in `tests/conformance/baseline.json` is 92.0863%; CI fails on any regression or integrity violation and fails the target once that floor reaches the acceptance threshold. xfail gaps are never counted as passes.
+**Target met on every required CPython version.**
 
 ## Per-version results
 
 | Python | Interpreter | Probes | Matched | Xfail | Diverged | Xpass | Invalid | Skipped | Strict pass | Reproducible |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 3.11 | CPython 3.11.18 | 139 | 131 | 8 | 0 | 0 | 0 | 0 | 94.2% | 100.0% |
-| 3.12 | CPython 3.12.16 | 139 | 131 | 8 | 0 | 0 | 0 | 0 | 94.2% | 100.0% |
-| 3.13 | CPython 3.13.18 | 139 | 131 | 8 | 0 | 0 | 0 | 0 | 94.2% | 100.0% |
+| 3.11 | CPython 3.11.18 | 139 | 133 | 6 | 0 | 0 | 0 | 0 | 95.7% | 100.0% |
+| 3.12 | CPython 3.12.16 | 139 | 133 | 6 | 0 | 0 | 0 | 0 | 95.7% | 100.0% |
+| 3.13 | CPython 3.13.18 | 139 | 133 | 6 | 0 | 0 | 0 | 0 | 95.7% | 100.0% |
 
-Documented ratchet floor: **92.0863%** per version.
+Documented ratchet floor: **95.0000%** per version.
 
 ## Cross-version and integrity checks
 
@@ -26,7 +26,7 @@ Documented ratchet floor: **92.0863%** per version.
 | Archx stdout identical across versions/toolchain legs | PASS |
 | probe status and failure code identical across versions | PASS |
 | no diverged/xpass/invalid/skipped probes | PASS |
-| strict pass rate >= 95.0% on every version | FAIL |
+| strict pass rate >= 95.0% on every version | PASS |
 | no regression below documented ratchet floor | PASS |
 
 ## Documented failures by code
@@ -36,21 +36,18 @@ Documented ratchet floor: **92.0863%** per version.
 | `C0001` | compiled output differs from CPython | 2 |
 | `E0402` | type mismatch | 1 |
 | `E0502` | undefined function | 1 |
-| `E0504` | unknown member | 1 |
-| `E0507` | module not found | 2 |
+| `E0507` | module not found | 1 |
 | `E0901` | internal compiler error | 1 |
 
 ## Documented gaps (xfail)
 
 | Probe | Code | Reason |
 |---|---|---|
-| `056-str_zfill_rjust` | `E0504` | `str.zfill`/`ljust`/`rjust` are not implemented |
 | `060-list_append_pop` | `C0001` | arguments to one call are formatted before later ones run, so `print(xs, xs.pop())` shows the post-pop list |
 | `066-list_index_count` | `E0901` | internal error: `list.index`/`list.count` reject a list that has no storage slot |
 | `090-mod_sys_argv` | `E0402` | deliberate contract: `std.sys.argv()` is the Archx API; Python's `sys.argv` list attribute is intentionally unsupported |
-| `091-mod_open_file` | `E0502` | the Python `open()` builtin is not implemented; use `std.fs` file APIs |
-| `093-mod_os_path` | `E0507` | Python's `os` module is not bundled; use `std.fs`/`std.sys` where available |
-| `095-mod_datetime` | `E0507` | Python's `datetime` module is not bundled; `std.time` provides time functions instead |
+| `091-mod_open_file` | `E0502` | deliberate contract: `open()` is not bundled; use `std.fs` file APIs |
+| `093-mod_os_path` | `E0507` | deliberate contract: `os` is not bundled; use `std.fs`/`std.sys` instead |
 | `102-misc_type` | `C0001` | deliberate contract (AX-060): `type(x)` prints the bare Archx type name (`int`), not CPython's `<class 'int'>` |
 
 ## Provenance

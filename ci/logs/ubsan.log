@@ -1,10 +1,10 @@
 == AX-098 sanitizer profile: ubsan ==
 host: x86_64-linux
-archx: /home/runner/work/Archx-lang/Archx-lang/target/release/archx
+archx: /home/runner/work/Subagents/Subagents/target/release/archx
 description: Archx IR UBSan checks: signed/unsigned overflow (nsw/nuw), div/rem by zero and INT_MIN/-1, shift counts, float-to-int casts (Clang's -fsanitize=undefined is frontend-only and a no-op on LLVM IR input)
 flags: opt=-O1 compile=[-fno-omit-frame-pointer -g] link=[] env=(none)
 cc: clang-18
-targets: 11; work: /tmp/archx-sanitizers-z5ponp1c/ubsan
+targets: 11; work: /tmp/archx-sanitizers-f2lkoxtg/ubsan
 SELFTEST: PASS - planted division-by-zero caught (exit 1)
 == ubsan: examples/arrays.archx.lang ==
    IR: 28 UBSan check calls, 8 helper definitions
@@ -37,7 +37,7 @@ CLEAN: benchmarks/nbody_float.archx.lang (exit 0, 0 findings (checks=81 helpers=
    IR: 88 UBSan check calls, 10 helper definitions
 CLEAN: benchmarks/dict_bench.archx.lang (exit 0, 0 findings (checks=88 helpers=10))
 == ubsan: benchmarks/dict_dynamic.archx.lang ==
-   IR: 175 UBSan check calls, 16 helper definitions
-CLEAN: benchmarks/dict_dynamic.archx.lang (exit 0, 0 findings (checks=175 helpers=16))
-SUMMARY: ubsan: 11/11 targets clean, 0 findings (3.1s)
+   IR: 176 UBSan check calls, 16 helper definitions
+CLEAN: benchmarks/dict_dynamic.archx.lang (exit 0, 0 findings (checks=176 helpers=16))
+SUMMARY: ubsan: 11/11 targets clean, 0 findings (3.2s)
 STATUS: CLEAN

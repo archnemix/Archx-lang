@@ -1,15 +1,15 @@
 {
   "baseline": {
-    "minimum_pass_rate_percent": 92.0863,
+    "minimum_pass_rate_percent": 95.0,
     "recorded": {
-      "matched": 128,
+      "matched": 133,
       "probes": 139,
       "python_versions": [
         "3.11",
         "3.12",
         "3.13"
       ],
-      "xfail": 11
+      "xfail": 6
     },
     "target_pass_rate_percent": 95.0
   },
@@ -21,22 +21,16 @@
     "probe_sets_identical": true,
     "reference_output_identical": true,
     "status_and_code_identical": true,
-    "target_met": false
+    "target_met": true
   },
   "code_counts": {
     "C0001": 2,
     "E0402": 1,
     "E0502": 1,
-    "E0504": 1,
-    "E0507": 2,
+    "E0507": 1,
     "E0901": 1
   },
   "documented_gaps": [
-    {
-      "code": "E0504",
-      "probe": "056-str_zfill_rjust",
-      "reason": "`str.zfill`/`ljust`/`rjust` are not implemented"
-    },
     {
       "code": "C0001",
       "probe": "060-list_append_pop",
@@ -55,17 +49,12 @@
     {
       "code": "E0502",
       "probe": "091-mod_open_file",
-      "reason": "the Python `open()` builtin is not implemented; use `std.fs` file APIs"
+      "reason": "deliberate contract: `open()` is not bundled; use `std.fs` file APIs"
     },
     {
       "code": "E0507",
       "probe": "093-mod_os_path",
-      "reason": "Python's `os` module is not bundled; use `std.fs`/`std.sys` where available"
-    },
-    {
-      "code": "E0507",
-      "probe": "095-mod_datetime",
-      "reason": "Python's `datetime` module is not bundled; `std.time` provides time functions instead"
+      "reason": "deliberate contract: `os` is not bundled; use `std.fs`/`std.sys` instead"
     },
     {
       "code": "C0001",
@@ -82,7 +71,7 @@
     "3.13"
   ],
   "schema": 1,
-  "status": "BELOW_TARGET",
+  "status": "TARGET_MET",
   "target_percent": 95.0,
   "versions": {
     "3.11": {
@@ -93,13 +82,13 @@
       "executable": "/opt/hostedtoolcache/Python/3.11.18/x64/bin/python",
       "implementation": "CPython",
       "invalid": 0,
-      "matched": 131,
-      "pass_rate_percent": 94.244604,
+      "matched": 133,
+      "pass_rate_percent": 95.683453,
       "probes": 139,
       "reproducible_percent": 100.0,
       "skipped": 0,
       "version": "3.11.18",
-      "xfail": 8,
+      "xfail": 6,
       "xpass": 0
     },
     "3.12": {
@@ -110,13 +99,13 @@
       "executable": "/opt/hostedtoolcache/Python/3.12.16/x64/bin/python",
       "implementation": "CPython",
       "invalid": 0,
-      "matched": 131,
-      "pass_rate_percent": 94.244604,
+      "matched": 133,
+      "pass_rate_percent": 95.683453,
       "probes": 139,
       "reproducible_percent": 100.0,
       "skipped": 0,
       "version": "3.12.16",
-      "xfail": 8,
+      "xfail": 6,
       "xpass": 0
     },
     "3.13": {
@@ -127,13 +116,13 @@
       "executable": "/opt/hostedtoolcache/Python/3.13.18/x64/bin/python",
       "implementation": "CPython",
       "invalid": 0,
-      "matched": 131,
-      "pass_rate_percent": 94.244604,
+      "matched": 133,
+      "pass_rate_percent": 95.683453,
       "probes": 139,
       "reproducible_percent": 100.0,
       "skipped": 0,
       "version": "3.13.18",
-      "xfail": 8,
+      "xfail": 6,
       "xpass": 0
     }
   }

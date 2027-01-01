@@ -1,10 +1,10 @@
 == AX-098 sanitizer profile: safe-stack ==
 host: x86_64-linux
-archx: /home/runner/work/Archx-lang/Archx-lang/target/release/archx
+archx: /home/runner/work/Subagents/Subagents/target/release/archx
 description: SafeStack: splits safe/unsafe stacks; Archx IR marks every function with the `safestack` attribute so LLVM's pass actually runs on IR
 flags: opt=-O1 compile=[-fsanitize=safe-stack -fno-omit-frame-pointer -g] link=[-fsanitize=safe-stack] env=(none)
 cc: clang-18
-targets: 11; work: /tmp/archx-sanitizers-z5ponp1c/safe-stack
+targets: 11; work: /tmp/archx-sanitizers-f2lkoxtg/safe-stack
 SELFTEST: PASS - SafeStack pass instrumented the planted escaping alloca and ran clean
 == safe-stack: examples/arrays.archx.lang ==
    IR: `safestack` attribute on 17/17 definitions

@@ -1,10 +1,10 @@
 == AX-098 sanitizer profile: msan ==
 host: x86_64-linux
-archx: /home/runner/work/Archx-lang/Archx-lang/target/release/archx
+archx: /home/runner/work/Subagents/Subagents/target/release/archx
 description: MemorySanitizer: uninitialized-memory reads, with origin tracking and PIE
 flags: opt=-O1 compile=[-fsanitize=memory -fsanitize-memory-track-origins=2 -fno-omit-frame-pointer -fno-optimize-sibling-calls -fPIE -g] link=[-fsanitize=memory -pie] env=MSAN_OPTIONS=halt_on_error=1:exitcode=1
 cc: clang-18
-targets: 11; work: /tmp/archx-sanitizers-z5ponp1c/msan
+targets: 11; work: /tmp/archx-sanitizers-f2lkoxtg/msan
 SELFTEST: PASS - planted msan finding caught (exit 1)
 == msan: examples/arrays.archx.lang ==
    binary marker present (125 matches)
