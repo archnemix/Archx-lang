@@ -2,17 +2,17 @@
 
 Target: **>= 95.0%** strict pass rate per Python version (matched / all probes; documented xfail gaps count as not passing).
 
-Status: **FAILED**
+Status: **BELOW_TARGET**
 
-**Gate failed.** See the issues below; no failure is silently tolerated.
+**Target not met.** The honest strict pass rate is below 95.0% on at least one required CPython version. The documented ratchet floor in `tests/conformance/baseline.json` is 92.0863%; CI fails on any regression or integrity violation and fails the target once that floor reaches the acceptance threshold. xfail gaps are never counted as passes.
 
 ## Per-version results
 
 | Python | Interpreter | Probes | Matched | Xfail | Diverged | Xpass | Invalid | Skipped | Strict pass | Reproducible |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 3.11 | MISSING | - | - | - | - | - | - | - | - | - |
-| 3.12 | MISSING | - | - | - | - | - | - | - | - | - |
-| 3.13 | MISSING | - | - | - | - | - | - | - | - | - |
+| 3.11 | CPython 3.11.18 | 139 | 131 | 8 | 0 | 0 | 0 | 0 | 94.2% | 100.0% |
+| 3.12 | CPython 3.12.16 | 139 | 131 | 8 | 0 | 0 | 0 | 0 | 94.2% | 100.0% |
+| 3.13 | CPython 3.13.18 | 139 | 131 | 8 | 0 | 0 | 0 | 0 | 94.2% | 100.0% |
 
 Documented ratchet floor: **92.0863%** per version.
 
@@ -20,18 +20,43 @@ Documented ratchet floor: **92.0863%** per version.
 
 | Check | Result |
 |---|---|
-| required CPython versions present | FAIL |
-| identical probe set across versions | FAIL |
-| CPython reference stdout identical across versions | FAIL |
-| Archx stdout identical across versions/toolchain legs | FAIL |
-| probe status and failure code identical across versions | FAIL |
+| required CPython versions present | PASS |
+| identical probe set across versions | PASS |
+| CPython reference stdout identical across versions | PASS |
+| Archx stdout identical across versions/toolchain legs | PASS |
+| probe status and failure code identical across versions | PASS |
 | no diverged/xpass/invalid/skipped probes | PASS |
 | strict pass rate >= 95.0% on every version | FAIL |
-| no regression below documented ratchet floor | FAIL |
+| no regression below documented ratchet floor | PASS |
 
-## Issues (fail closed)
+## Documented failures by code
 
-- no conformance result JSON artifacts were found
-- missing CPython 3.11 result (matrix leg failed or did not upload its JSON artifact)
-- missing CPython 3.12 result (matrix leg failed or did not upload its JSON artifact)
-- missing CPython 3.13 result (matrix leg failed or did not upload its JSON artifact)
+| Code | Meaning | Probes |
+|---|---|---|
+| `C0001` | compiled output differs from CPython | 2 |
+| `E0402` | type mismatch | 1 |
+| `E0502` | undefined function | 1 |
+| `E0504` | unknown member | 1 |
+| `E0507` | module not found | 2 |
+| `E0901` | internal compiler error | 1 |
+
+## Documented gaps (xfail)
+
+| Probe | Code | Reason |
+|---|---|---|
+| `056-str_zfill_rjust` | `E0504` | `str.zfill`/`ljust`/`rjust` are not implemented |
+| `060-list_append_pop` | `C0001` | arguments to one call are formatted before later ones run, so `print(xs, xs.pop())` shows the post-pop list |
+| `066-list_index_count` | `E0901` | internal error: `list.index`/`list.count` reject a list that has no storage slot |
+| `090-mod_sys_argv` | `E0402` | deliberate contract: `std.sys.argv()` is the Archx API; Python's `sys.argv` list attribute is intentionally unsupported |
+| `091-mod_open_file` | `E0502` | the Python `open()` builtin is not implemented; use `std.fs` file APIs |
+| `093-mod_os_path` | `E0507` | Python's `os` module is not bundled; use `std.fs`/`std.sys` where available |
+| `095-mod_datetime` | `E0507` | Python's `datetime` module is not bundled; `std.time` provides time functions instead |
+| `102-misc_type` | `C0001` | deliberate contract (AX-060): `type(x)` prints the bare Archx type name (`int`), not CPython's `<class 'int'>` |
+
+## Provenance
+
+| Python | Interpreter version | Archx | clang |
+|---|---|---|---|
+| 3.11 | 3.11.18 | 0.9.1 | Ubuntu clang version 18.1.3 (1ubuntu1) (`clang-18`) |
+| 3.12 | 3.12.16 | 0.9.1 | Ubuntu clang version 18.1.3 (1ubuntu1) (`clang-18`) |
+| 3.13 | 3.13.18 | 0.9.1 | Ubuntu clang version 18.1.3 (1ubuntu1) (`clang-18`) |

@@ -1,1 +1,17 @@
-error: archx binary not found at /home/runner/work/Subagents/Subagents/target/release/archx (set ARCHX=...)
+LTO A/B (AX-035) — archx 0.9.1
+host: Linux 7.0.0-1020-azure x86_64
+date: 2027-01-01T07:19:10Z
+runs per data point: 5 (median wall-clock ms, smaller is better)
+
+benchmark           lto=off   lto=thin   lto=full  thin vs off
+primes                   93         93         94        1.00x
+arrays                   55         54         53        1.02x
+composite                12         12         12        1.00x
+nbody_float              36         36         39        1.00x
+dict_bench               31         31         31        1.00x
+dict_dynamic             47         45         47        1.04x
+pipelines                 6          6          6        1.00x
+crossmod                 58         26         28        2.23x
+
+crossmod: 50M calls of `util.score` defined in a separate module (benchmarks/crossmod/).
+Single-module suites are expected to be ~1.00x: one module is already whole-program to clang.
