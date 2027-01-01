@@ -1,41 +1,108 @@
-# Partially built — exists, but specific pieces remain
+# Partially built — todo list (what exactly remains)
 
-_Last updated: 2027-01-01. Method: conformance probe markers (`# conformance: xfail`),
-code comments in `src/`, and committed CI logs. Rule used here: **partial** = a working
-version exists but a case/form is missing; **not built at all** = no version exists
-(that list is `not-built.md`). 19 of 139 probes carry coded xfails today
-(120 match = 86.3% strict; floor 86.3309% in `tests/conformance/baseline.json`).
+_Last updated: 2027-01-01. This is the Phase 1 queue (see `ROADMAP.md`): a working
+version exists, one specific piece is missing. Tick a box **only** with fresh CI
+evidence (run id + date): probe passes in the 3-version conformance matrix with
+0 diverged, marker removed, `tests/conformance/baseline.json` ratchet raised.
+Rule: **partial** = working version exists, a case/form is missing (this file);
+**not built at all** = no version exists (`not-built.md`); **broken** = `errors.md`
+(a builder AI is working those now — probes 060/066 live there, not here).
+Today: **0/10 language items done**, 120/139 probes match (86.3% strict, floor
+86.3309%). Completing all of Group A + the `errors.md`/`not-built.md` items that
+close probes is how AX-115 reaches ≥133/139 = 95%._
 
-## Language partials (each names exactly what remains)
+## A. Language partials — do in this order
 
-| Probe | Exists today | Missing piece |
-|---|---|---|
-| `009-pass_and_truthiness` | `if` on `bool` | Python truthiness (`if 0:`, `bool([])`) — [E0402] |
-| `016-func_multiple_return` | `min`/`max` over `list[int]`/`list[float]` | General iterables (tuple/range/generator) — [E0402], `src/codegen/builtins_scalar.rs:862` |
-| `040-num_bool_is_int` | `int`/`float` arithmetic; `bool` separate | `bool` as `int` subtype (`True + 1`) — [E0401] |
-| `055-str_strip_chars` | `str.strip()` with 0 args | `str.strip(chars)` with argument — [E0403] |
-| `076-set_ops` | `sorted()` over lists | `sorted()` over sets — [E0402] |
-| `105-misc_idiom_wordcount` | `sorted()` over lists | `sorted()` over dict keys — [E0402] |
-| `077-tuple_basic` | Tuples, indexing, `len` | Tuple slicing (`t[1:]`) — [E0602] |
-| `090-mod_sys_argv` | `std.sys.argv()` function API | Python `sys.argv` list-attribute form is a deliberate divergence — [E0402] (decide: keep or support both) |
-| `102-misc_type` | `type(x)` prints Archx name (`int`) | CPython repr `<class 'int'>` — [C0001] (decide: deliberate repr or match CPython) |
-| `113-num_augassign_loop_int_promotion` | `+=` for ints; `s = 0.0` works | Float promotion of a pre-loop int binding per iteration — [E0402] |
+- [ ] **A1. `str.strip(chars)` with argument** — probe `055-str_strip_chars` [E0403]
+  - Exists: `str.strip()` / `lstrip()` / `rstrip()` with 0 arguments.
+  - Remains: accept the optional `chars` argument with CPython semantics
+    (strip any of the given codepoints, both ends for `strip`).
+  - Done when: probe 055 matches CPython in a fresh matrix run; marker removed.
+- [ ] **A2. `sorted()` over dict keys** — probe `105-misc_idiom_wordcount` [E0402]
+  - Exists: `sorted()` over lists.
+  - Remains: accept a `dict` (iterate its keys in deterministic order) and sort like a list.
+  - Done when: probe 105 matches CPython in a fresh matrix run; marker removed.
+- [ ] **A3. `sorted()` over sets** — probe `076-set_ops` [E0402]
+  - Exists: `sorted()` over lists.
+  - Remains: accept `set` values (deterministic order) and sort like a list.
+  - Done when: probe 076 matches CPython in a fresh matrix run; marker removed.
+- [ ] **A4. `min()` / `max()` over general iterables** — probe `016-func_multiple_return` [E0402]
+  - Exists: single-argument `min(seq)`/`max(seq)` for `list[int]`/`list[float]` only
+    (`src/codegen/builtins_scalar.rs:862`).
+  - Remains: tuple, `range`, and generator iterables; CPython-exact error on empty iterable.
+  - Done when: probe 016 matches CPython in a fresh matrix run; marker removed.
+- [ ] **A5. Tuple slicing** — probe `077-tuple_basic` [E0602]
+  - Exists: tuples, indexing (incl. negative), `len()`.
+  - Remains: slice syntax on tuples (`t[1:]`, bounds, negative indices).
+  - Done when: probe 077 matches CPython in a fresh matrix run; marker removed.
+- [ ] **A6. Python truthiness in conditions** — probe `009-pass_and_truthiness` [E0402]
+  - Exists: `if`/`while` on `bool` only.
+  - Remains: truthiness for `int` (`if 0:`), empty/non-empty containers and strings,
+    `bool(x)` — i.e. every value type needs a defined truth value in compat.
+  - Done when: probe 009 matches CPython in a fresh matrix run; marker removed.
+- [ ] **A7. `bool` as `int` subtype** — probe `040-num_bool_is_int` [E0401]
+  - Exists: `int`/`float` arithmetic; `bool` is a separate type.
+  - Remains: `True + 1 == 2`, `isinstance(True, int)`, `int(True)`/`int(False)` per CPython.
+  - Done when: probe 040 matches CPython in a fresh matrix run; marker removed.
+- [ ] **A8. `+=` float promotion of a pre-loop int binding** — probe `113-num_augassign_loop_int_promotion` [E0402]
+  - Exists: int `+=`; float accumulation works if bound as `s = 0.0` upfront.
+  - Remains: per-iteration promotion when the RHS is float and the target was bound
+    as int before the loop (today: hard compile error asking for `s = 0.0`).
+  - Done when: probe 113 matches CPython in a fresh matrix run; marker removed.
+- [ ] **A9. DECIDE: `sys.argv` attribute form** — probe `090-mod_sys_argv` [E0402]
+  - Exists: `std.sys.argv()` function API.
+  - Remains (a decision, then work to it): either support Python's `sys.argv` list
+    attribute too, or record the function API as the permanent contract with tests
+    pinning it — the xfail must stop being an accident either way.
+  - Done when: decision recorded in code/tests and probe status is intentional in a fresh matrix run.
+- [ ] **A10. DECIDE: `type(x)` repr** — probe `102-misc_type` [C0001]
+  - Exists: `type(x)` prints the bare Archx name (`int`, `float`, …).
+  - Remains (a decision, then work to it): print CPython's `<class 'int'>`, or keep
+    bare names as a documented deliberate repr with tests pinning it.
+  - Done when: decision recorded in code/tests and probe status is intentional in a fresh matrix run.
 
-## Subsystem partials (from code comments / logs, not probes)
+## B. Subsystem partials (code-level, from comments/logs — not single probes)
 
-| Item | Exists today | What remains | Evidence |
-|---|---|---|---|
-| AX-015 dual-ABI | Module-level dialect resolves ABI | Full per-keyword semantic split / dual-ABI wrapper | `src/ast.rs:243` ("AX-015, partial") |
-| AX-027 compat bigint | `%ArchxBig` type exists; growth stops at the i64 boundary for `+ - * // %`, unary `-`, `abs` | Grow everywhere CPython does, or spec the boundary as contract; bigint bitwise ops, `abs(i64::MIN)` | `src/codegen/runtime_hash_any.rs:923` (AX-027) |
-| AX-090 PGO | Generate/use roundtrip built and CI-verified (B1) | Acceptance measurement: ≥5% `full_tour` gain not yet confirmed on a quiet host | `src/main.rs:1173`, `PROBLEM.txt` |
-| AX-094 escape promotion | Region/stack promotion implemented and tested | Full CI-evidence completion (local ASan link unavailable on some hosts) | `src/codegen/state.rs:333` |
-| AX-098 sanitizers | All profiles now run: HWASan/ShadowCallStack/UBSan/MSan/TSan/CFI/SafeStack `STATUS: CLEAN` in fresh run `53088388322` | Keep green; evidence collected 2027-01-01 — this item is effectively done, re-check per release | `ci/logs/msan.log`, `tsan.log`, `cfi.log`, `safe_stack.log`; `src/sanitizer.rs:170` |
-| AX-115 conformance | Harness + real 3-version matrix runs (`53087797541`, `53088388322`): 120/139, 0 diverged everywhere | 95% target: needs ≥133/139 matched, i.e. close at least 13 of the 19 gaps | `tests/conformance/baseline.json`, `ci/out/conformance-matrix/report.json` |
-| Docs system | Generators in `tools/` kept | `docs/` deleted 2027-01-01 by choice; regenerate from tools and restore doc-drift gates when docs return | `Makefile` check + `ci.yml` notes |
+- [ ] **B1. AX-015 dual-ABI split** — `src/ast.rs:243` ("AX-015, partial")
+  - Exists: module-level dialect resolves the ABI.
+  - Remains: full per-keyword semantic split / dual-ABI wrapper, or a formal deferral
+    (blocker + interim contract) recorded in code/tests.
+  - Done when: implemented with per-target ABI tests, or deferral recorded.
+- [ ] **B2. AX-027 compat bigint boundary** — `src/codegen/runtime_hash_any.rs:923`
+  - Exists: `%ArchxBig` type; compat `+ - * // %`, unary `-`, `abs` stop at the i64 boundary.
+  - Remains: grow everywhere CPython does (incl. bigint bitwise ops, `abs(i64::MIN)`)
+    **or** spec the i64 boundary as the permanent contract with tests pinning it.
+  - Done when: boundary implemented or formally specced; differential tests at i64 edges pass.
+- [ ] **B3. AX-090 PGO acceptance measurement** — `src/main.rs:1173`, `PROBLEM.txt`
+  - Exists: PGO generate/use roundtrip built and CI-verified.
+  - Remains: measure on a quiet host — confirm or refute the ≥5% `full_tour` gain
+    acceptance bar; record the number either way. Code is done; evidence is not.
+  - Done when: a recorded measurement (CI run id + %) confirms or formally drops the bar.
+- [ ] **B4. AX-094 escape-promotion evidence** — `src/codegen/state.rs:333`
+  - Exists: region/stack promotion implemented and tested.
+  - Remains: complete the CI evidence set (runs where ASan linking is available);
+    keep existing sanitizer legs green as the standing proof.
+  - Done when: a fresh full CI run shows the escape/ASan legs green (no new code expected).
+- [x] **B5. AX-098 sanitizer evidence — DONE 2027-01-01 (CI run `53088388322`)**
+  - HWASan, ShadowCallStack, UBSan, MSan, TSan, CFI, SafeStack all `STATUS: CLEAN`
+    in fresh `ci/logs/*.log`. Re-check per release; nothing to build.
+- [ ] **B6. AX-115 conformance target ≥95%** — `tests/conformance/baseline.json`
+  - Exists: harness + real 3-version matrix (120/139, 0 diverged, runs
+    `53087797541` / `53088388322`); ratchet floor 86.3309%.
+  - Remains: close ≥13 of the 19 gaps (Group A here + `errors.md` probes 060/066 +
+    Phase 2 items in `not-built.md`) to reach ≥133/139; raise the floor only to
+    measured values.
+  - Done when: fresh matrix shows ≥95% strict on 3.11/3.12/3.13, 0 diverged/xpass.
+- [ ] **B7. Docs system restore (Phase 4)** — `Makefile`, `.github/workflows/ci.yml`
+  - Exists: generators in `tools/` (`gen_limitations`, `gen_error_codes`,
+    `gen_dialect_matrix`, `grammar_gen`, `gen_tracker`).
+  - Remains: regenerate `docs/` from the tools and restore the doc-drift gates.
+    Deliberately last — docs follow the finished language, not the other way round.
+  - Done when: `make check` runs the generator `--check` gates green again.
 
-## Not partial-by-accident
+## Recently completed — do not redo
 
-- Probe `060-list_append_pop` (eval order) and `066-list_index_count` (E0901 internal
-  error) are **wrong behaviour**, so they are tracked in `errors.md`, not here.
-- `any`/`all`, `reversed()`, list repeat were partial before and are now **built**
-  (see `built.md`).
+- [x] `any` / `all` — probe `080-sum_any_all` now matches (was [E0502]).
+- [x] `reversed()` — probe `064-list_reverse` now matches (was [E0502]).
+- [x] list repetition `list * int` — probe `065-list_concat_repeat` now matches (was [E0401]).
+  (All three matrix-verified, run `52942303662`; see `built.md`.)
