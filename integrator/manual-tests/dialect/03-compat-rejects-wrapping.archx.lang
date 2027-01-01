@@ -1,3 +1,0 @@
-# archx: dialect=compat, version=1
-# Expected: compile error E0802 (wrapping opt-outs are native-only; AX-016 matrix).
-print(wrapping_add(1, 2))

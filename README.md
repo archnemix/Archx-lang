@@ -12,7 +12,7 @@ Archx compiles Pythonic source code directly to **LLVM IR** (`clang -O2`), using
 > - **1:1 Pythonic syntax, algebraic types, pattern matching & collections**: `def`, `class` (`def __init__(self, ...):` + `self` methods), **zero-heap tuples & multiple returns** (`(a, b, c)` / `tuple[T1, T2]`, `lo, hi, total = analyze(xs)`, `a, b = b, a`, `for k, v in pairs:`), **unboxed `T | None` optionals & flow-sensitive narrowing** (`if x is not None:` / `if x is None: return` / `x + 1 if x is not None else -1`), **algebraic `enum` sum types & exhaustive Pythonic `match`/`case`** (`|`, `if` guards, tuple & variant destructuring), **Planar `<16 x i8>` SIMD `dict` & `set`**, **Pythonic slicing & negative indexing** (`xs[a:b:step]`, `s[::-1]`, `xs[-1]`), **Smart Two-Tier Adaptive Typing (`any`)**, top-level scripts & `if __name__ == "__main__":`, `float` (`f64`), `range`, `enumerate`, `f"..."`, `print(*args, sep=..., end=...)`, `input([prompt])`, `//`, `**`, `assert`, `pass`, and `with region:`.
 > - **Systems-grade performance & zero-UB safety**: **4.4×–65.9× faster than Python 3** on Suites 2–7, matching `-O2` C on Suites 3, 4, 5, 6 and 7 and `-O` Rust on 3, 4 and 5, beating both on Suite 3 (`ci/out/benchmarks.txt`; Suite 1 `primes` is Python-favourable by design and Archx is slower there) — including compiling **unchanged Python 3.10+ code (`examples/comparison/full_tour.py` == `full_tour_pythonic.archx.lang`, byte-for-byte identical!)** to run **27.3× faster than Python 3** (`19 ms` vs `519 ms`, against `clang -O2` `16 ms` and `rustc -O` `21 ms`), with `0` leaks verified across **11 targets under ASan + LSan** and **467 automated tests** (157 unit + 304 CLI + 2 conformance + 4 diagnostics) green on **Linux, macOS, and Windows**.
 
-> **New here?** Read [`docs/LANGUAGE.md`](docs/LANGUAGE.md) for the current compact language guide, [`docs/USAGE.md`](docs/USAGE.md) for the complete user guide, [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md) for the measured list of what is **not** supported yet (generated from 139 conformance probes that are valid Python *and* valid Archx; 120 match CPython and 19 gaps carry coded xfails, 86.3% strict: the 95% AX-115 target is not yet met), [`examples/comparison/`](examples/comparison/) for the 5-way `Python 3` / `Archx Pythonic` / `Archx Speed` / `C` / `Rust` showcase, and [`docs/Roadmap.md`](docs/Roadmap.md) for the roadmap.
+> **New here?** 139 conformance probes that are valid Python *and* valid Archx are measured against CPython (120 match CPython and 19 gaps carry coded xfails, 86.3% strict: the 95% AX-115 target is not yet met). See [`examples/comparison/`](examples/comparison/) for the 5-way `Python 3` / `Archx Pythonic` / `Archx Speed` / `C` / `Rust` showcase.
 
 ## Install & Usage
 
@@ -102,7 +102,7 @@ if idx is not None:                             # flow-sensitive narrowing: `idx
 |  | Clang C (`pipelines.c -O2`) | 13 ms (13) | 3.7× | 18 KB |
 |  | Rust (`pipelines.rs` `rustc -O`) | **10 ms (11)** | 4.8× | 399 KB |
 
-See [`examples/comparison/`](examples/comparison/), [`benchmarks/README.md`](benchmarks/README.md), and [`docs/OPTIMIZATION.md`](docs/OPTIMIZATION.md) for the side-by-side code and `-O2` LLVM IR proofs.
+See [`examples/comparison/`](examples/comparison/), [`benchmarks/README.md`](benchmarks/README.md) for the side-by-side code and `-O2` LLVM IR proofs.
 
 ## Architecture
 
@@ -126,12 +126,12 @@ These are checked on every push, so they are properties of the project rather th
 | Property | Gate |
 |---|---|
 | **Same source → same artifact.** Emitted IR *and* the linked binary are byte-identical across compilations (including a separate process with a different hash seed), and stdout/stderr never depend on the build. | `ci/reproducibility.sh` (AX-012) |
-| **CPython conformance is measured, not assumed.** 139 programs that are legal Python *and* legal Archx run under both; 120 match CPython and 19 documented coded xfails remain (86.3% strict; target 95% not yet met); a divergence must carry a documented `xfail` reason, and a stale marker fails the build. | `cargo test --test conformance` (AX-007), [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md) (AX-008) |
+| **CPython conformance is measured, not assumed.** 139 programs that are legal Python *and* legal Archx run under both; 120 match CPython and 19 documented coded xfails remain (86.3% strict; target 95% not yet met); a divergence must carry a documented `xfail` reason, and a stale marker fails the build. | `cargo test --test conformance` (AX-007)  |
 | **No leaks, no UB.** Every target runs under ASan + LSan, plus an independent `--wrap=malloc` leak gate on Linux. | ASan/LSan steps in `.github/workflows/ci.yml` |
 | **Every emitted module verifies.** Each generated `.ll` is re-parsed and verified by LLVM, at `-O2` as well as unoptimised. | `ci/verify_ir.sh` (AX-009) |
 | **The compiler can tell you what costs time.** `archx explain-perf` prices every expression by representation tier (`static` / `iterator` / `any` / `heap` / `unwind`) and prints a concrete native rewrite for each costly one — never just "this is slow", and never a fix that removes a check. | `src/explain_perf.rs` (AX-018) |
-| **Every dialect divergence is one table row.** `compat` and `native` cannot disagree by accident: each difference is decided in `src/dialect_rules.rs`, and `--dialect-matrix` (with [`docs/DIALECTS.md`](docs/DIALECTS.md)) is generated from it. | `tests/cli.rs` (AX-016) |
-| **Every diagnostic is coded and explainable.** A message that ships without a code fails the suite (it scans the compiler's own source), and `--message-format=json` is parseable by construction. | `tests/error_codes.rs` (AX-011), [`docs/ERROR_CODES.md`](docs/ERROR_CODES.md) |
+| **Every dialect divergence is one table row.** `compat` and `native` cannot disagree by accident: each difference is decided in `src/dialect_rules.rs`, and `--dialect-matrix` is generated from it. | `tests/cli.rs` (AX-016) |
+| **Every diagnostic is coded and explainable.** A message that ships without a code fails the suite (it scans the compiler's own source), and `--message-format=json` is parseable by construction. | `tests/error_codes.rs` (AX-011) |
 | **Overflow traps instead of wrapping.** Checked `i64` arithmetic and checked `abs`/`pow` trap on overflow, and the constant folder obeys the same rule. | trap probes in `tests/cli.rs` (AX-002) |
 
 ## License

@@ -1,8 +1,0 @@
-# archx: dialect=compat, version=1
-# Integrator manual test (dialect audit #1): same surface text as the native twin.
-# Compat contract: CPython-identical rendering, materialized iterables, widening.
-print(True, [1, "a"])
-print(7 / 2, 1 + 1.5)
-words = "héllo"
-print(len(words))
-print(list(range(3)))

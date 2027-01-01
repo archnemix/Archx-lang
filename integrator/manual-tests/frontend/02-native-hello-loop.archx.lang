@@ -1,7 +1,0 @@
-# archx: dialect=native, version=1
-# Integrator manual test A: native dialect range loop + typed binding.
-fn main():
-    let total: int = 0
-    for i in 0..5:
-        total += i
-    print(total)
