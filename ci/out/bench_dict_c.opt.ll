@@ -621,7 +621,7 @@ define internal fastcc nonnull ptr @strmap_upsert(ptr noundef nonnull %0, ptr no
 }
 
 ; Function Attrs: nounwind uwtable
-define internal fastcc void @intmap_put(ptr noundef nonnull %0, i64 noundef range(i64 -9223372036854775805, 1106484) %1, i64 noundef range(i64 -9223372036854775807, 100000) %2) unnamed_addr #0 {
+define internal fastcc void @intmap_put(ptr noundef nonnull %0, i64 noundef %1, i64 noundef %2) unnamed_addr #0 {
   %4 = getelementptr inbounds i8, ptr %0, i64 24
   %5 = load i64, ptr %4, align 8, !tbaa !50
   %6 = mul i64 %5, 10

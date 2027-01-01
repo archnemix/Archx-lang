@@ -2094,7 +2094,7 @@ archx_region_release_from.exit:                   ; preds = %loop.i983, %drop.ve
 }
 
 ; Function Attrs: nofree noinline nounwind
-define private fastcc noalias nonnull align 16 ptr @archx_region_alloc_slow(ptr nonnull %reg, i64 range(i64 16, 2147483663) %aligned) unnamed_addr #1 {
+define private fastcc noalias nonnull align 16 ptr @archx_region_alloc_slow(ptr nonnull %reg, i64 %aligned) unnamed_addr #1 {
 entry:
   %body_sz = tail call i64 @llvm.umax.i64(i64 %aligned, i64 65536)
   %tot = add nuw nsw i64 %body_sz, 16
@@ -2136,7 +2136,7 @@ finish:                                           ; preds = %link_head, %link_ta
 }
 
 ; Function Attrs: noinline nounwind
-define private fastcc noalias nonnull align 16 ptr @archx_region_alloc_fallback(ptr nonnull %reg, i64 range(i64 16, 2147483663) %aligned) unnamed_addr #2 {
+define private fastcc noalias nonnull align 16 ptr @archx_region_alloc_fallback(ptr nonnull %reg, i64 %aligned) unnamed_addr #2 {
 entry:
   %end_slot = getelementptr inbounds i8, ptr %reg, i64 8
   %tail_slot = getelementptr inbounds i8, ptr %reg, i64 24

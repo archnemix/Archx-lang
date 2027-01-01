@@ -43,7 +43,7 @@ mod.ok.5:                                         ; preds = %entry, %for.step.2
 
 if.then.6:                                        ; preds = %mod.ok.5
   call void @llvm.lifetime.start.p0(i64 32, ptr nonnull %buf.i)
-  %n32.i = call i32 (ptr, ptr, ...) @sprintf(ptr nonnull dereferenceable(1) %buf.i, ptr nonnull dereferenceable(1) @.fmt.i64s, i64 range(i64 -9223372036854775808, 1024) %for.i.5.0206)
+  %n32.i = call i32 (ptr, ptr, ...) @sprintf(ptr nonnull dereferenceable(1) %buf.i, ptr nonnull dereferenceable(1) @.fmt.i64s, i64 %for.i.5.0206)
   %len.i78 = sext i32 %n32.i to i64
   call void @llvm.lifetime.start.p0(i64 16, ptr nonnull %sso.i.i)
   %z.i.i = icmp slt i32 %n32.i, 1
@@ -60,7 +60,7 @@ chk_sso.i.i:                                      ; preds = %if.then.6
 pack_sso.i.i:                                     ; preds = %chk_sso.i.i
   call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(16) %sso.i.i, i8 0, i64 16, i1 false)
   store i32 %n32.i, ptr %sso.i.i, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 4 %sso.i.i.4.sroa_idx, ptr nonnull readonly align 8 %buf.i, i64 range(i64 -2147483648, 2147483648) %len.i78, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 4 %sso.i.i.4.sroa_idx, ptr nonnull readonly align 8 %buf.i, i64 %len.i78, i1 false)
   %sso.i.i.0.sso.i.i.0.sso.i.i.0.sso.i.0.sso.i.0.sso.0.sso.0.sso.0.sw0.i.i = load i64, ptr %sso.i.i, align 8
   %sso.i.i.8.sso.i.i.8.sso.i.i.8.sso.i.8.sso.i.8.sso.8.sso.8.sso.8.sw1.i.i = load i64, ptr %sso.i.i.8.sroa_idx, align 8
   %ss0.i.i = insertvalue %ArchxStr poison, i64 %sso.i.i.0.sso.i.i.0.sso.i.i.0.sso.i.0.sso.i.0.sso.0.sso.0.sso.0.sw0.i.i, 0
@@ -68,14 +68,14 @@ pack_sso.i.i:                                     ; preds = %chk_sso.i.i
   br label %archx_str_from_int.exit
 
 alloc_heap.i.i:                                   ; preds = %chk_sso.i.i
-  %hp.i.i = tail call noalias align 16 ptr @malloc(i64 range(i64 -2147483648, 2147483648) %len.i78)
+  %hp.i.i = tail call noalias align 16 ptr @malloc(i64 %len.i78)
   %hnull.i.i = icmp eq ptr %hp.i.i, null
   br i1 %hnull.i.i, label %oom.i.i, label %copy_long.i.i
 
 copy_long.i.i:                                    ; preds = %alloc_heap.i.i
   %hp_i.i.i = ptrtoint ptr %hp.i.i to i64
   %htagged.i.i = or disjoint i64 %hp_i.i.i, 1
-  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 16 %hp.i.i, ptr nonnull readonly align 8 %buf.i, i64 range(i64 -2147483648, 2147483648) %len.i78, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 16 %hp.i.i, ptr nonnull readonly align 8 %buf.i, i64 %len.i78, i1 false)
   %pref32.i.i = load i32, ptr %hp.i.i, align 16
   %pref64.i.i = zext i32 %pref32.i.i to i64
   %pref_sh.i.i = shl nuw i64 %pref64.i.i, 32
@@ -216,7 +216,7 @@ push.store.10:                                    ; preds = %push.grow.from_heap
 
 if.else.7:                                        ; preds = %mod.ok.5
   call void @llvm.lifetime.start.p0(i64 32, ptr nonnull %buf.i81)
-  %n32.i82 = call i32 (ptr, ptr, ...) @sprintf(ptr nonnull dereferenceable(1) %buf.i81, ptr nonnull dereferenceable(1) @.fmt.i64s, i64 range(i64 -9223372036854775808, 1024) %for.i.5.0206)
+  %n32.i82 = call i32 (ptr, ptr, ...) @sprintf(ptr nonnull dereferenceable(1) %buf.i81, ptr nonnull dereferenceable(1) @.fmt.i64s, i64 %for.i.5.0206)
   %len.i83 = sext i32 %n32.i82 to i64
   call void @llvm.lifetime.start.p0(i64 16, ptr nonnull %sso.i.i80)
   %z.i.i84 = icmp slt i32 %n32.i82, 1
@@ -233,7 +233,7 @@ chk_sso.i.i85:                                    ; preds = %if.else.7
 pack_sso.i.i101:                                  ; preds = %chk_sso.i.i85
   call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(16) %sso.i.i80, i8 0, i64 16, i1 false)
   store i32 %n32.i82, ptr %sso.i.i80, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 4 %sso.i.i80.4.sroa_idx, ptr nonnull readonly align 8 %buf.i81, i64 range(i64 -2147483648, 2147483648) %len.i83, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 4 %sso.i.i80.4.sroa_idx, ptr nonnull readonly align 8 %buf.i81, i64 %len.i83, i1 false)
   %sso.i.i80.0.sso.i.i80.0.sso.i.i80.0.sso.i.0.sso.i.0.sso.0.sso.0.sso.0.sw0.i.i103 = load i64, ptr %sso.i.i80, align 8
   %sso.i.i80.8.sso.i.i80.8.sso.i.i80.8.sso.i.8.sso.i.8.sso.8.sso.8.sso.8.sw1.i.i105 = load i64, ptr %sso.i.i80.8.sroa_idx, align 8
   %ss0.i.i106 = insertvalue %ArchxStr poison, i64 %sso.i.i80.0.sso.i.i80.0.sso.i.i80.0.sso.i.0.sso.i.0.sso.0.sso.0.sso.0.sw0.i.i103, 0
@@ -241,14 +241,14 @@ pack_sso.i.i101:                                  ; preds = %chk_sso.i.i85
   br label %archx_str_from_int.exit108
 
 alloc_heap.i.i87:                                 ; preds = %chk_sso.i.i85
-  %hp.i.i88 = tail call noalias align 16 ptr @malloc(i64 range(i64 -2147483648, 2147483648) %len.i83)
+  %hp.i.i88 = tail call noalias align 16 ptr @malloc(i64 %len.i83)
   %hnull.i.i89 = icmp eq ptr %hp.i.i88, null
   br i1 %hnull.i.i89, label %oom.i.i100, label %copy_long.i.i90
 
 copy_long.i.i90:                                  ; preds = %alloc_heap.i.i87
   %hp_i.i.i91 = ptrtoint ptr %hp.i.i88 to i64
   %htagged.i.i92 = or disjoint i64 %hp_i.i.i91, 1
-  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 16 %hp.i.i88, ptr nonnull readonly align 8 %buf.i81, i64 range(i64 -2147483648, 2147483648) %len.i83, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 16 %hp.i.i88, ptr nonnull readonly align 8 %buf.i81, i64 %len.i83, i1 false)
   %pref32.i.i93 = load i32, ptr %hp.i.i88, align 16
   %pref64.i.i94 = zext i32 %pref32.i.i93 to i64
   %pref_sh.i.i95 = shl nuw i64 %pref64.i.i94, 32
@@ -737,7 +737,7 @@ chk_key.i.i.i.preheader.i:                        ; preds = %probe.i.i.i.i
 
 chk_key.i.i.i.i:                                  ; preds = %mbit_cont.i.i.i.i, %chk_key.i.i.i.preheader.i
   %mmask.i.i.i575.i = phi i32 [ %mmask_next.i.i.i.i, %mbit_cont.i.i.i.i ], [ %mmask0.i.i.i.i, %chk_key.i.i.i.preheader.i ]
-  %tz.i2.i.i.i = call range(i32 0, 33) i32 @llvm.cttz.i32(i32 %mmask.i.i.i575.i, i1 true)
+  %tz.i2.i.i.i = call i32 @llvm.cttz.i32(i32 %mmask.i.i.i575.i, i1 true)
   %tz64.i.i.i.i = zext i32 %tz.i2.i.i.i to i64
   %s_add.i.i.i.i = add i64 %pos.i.i.i.i, %tz64.i.i.i.i
   %slot.i.i.i.i = and i64 %s_add.i.i.i.i, %mask.i.i.i.i
@@ -787,7 +787,7 @@ find_a.i.i.i.i:                                   ; preds = %chk_empty.i.i.i.i
   br i1 %has_a0.not.i.i.i.i, label %after_a.i.i.i.i, label %set_a.i.i.i.i
 
 set_a.i.i.i.i:                                    ; preds = %find_a.i.i.i.i
-  %16 = call range(i16 0, 17) i16 @llvm.cttz.i16(i16 %abits16.i.i.i.i, i1 true)
+  %16 = call i16 @llvm.cttz.i16(i16 %abits16.i.i.i.i, i1 true)
   %atz64.i.i.i.i = zext i16 %16 to i64
   %as_add.i.i.i.i = add i64 %pos.i.i.i.i, %atz64.i.i.i.i
   %aslot.i.i.i.i = and i64 %as_add.i.i.i.i, %mask.i.i.i.i
@@ -1116,7 +1116,7 @@ chk_key.i.i.i106.preheader.i:                     ; preds = %probe.i.i.i93.i
 
 chk_key.i.i.i106.i:                               ; preds = %mbit_cont.i.i.i123.i, %chk_key.i.i.i106.preheader.i
   %mmask.i.i.i104584.i = phi i32 [ %mmask_next.i.i.i125.i, %mbit_cont.i.i.i123.i ], [ %mmask0.i.i.i102.i, %chk_key.i.i.i106.preheader.i ]
-  %tz.i2.i.i107.i = call range(i32 0, 33) i32 @llvm.cttz.i32(i32 %mmask.i.i.i104584.i, i1 true)
+  %tz.i2.i.i107.i = call i32 @llvm.cttz.i32(i32 %mmask.i.i.i104584.i, i1 true)
   %tz64.i.i.i108.i = zext i32 %tz.i2.i.i107.i to i64
   %s_add.i.i.i109.i = add i64 %pos.i.i.i97.i, %tz64.i.i.i108.i
   %slot.i.i.i110.i = and i64 %s_add.i.i.i109.i, %mask.i.i.i86.i
@@ -1166,7 +1166,7 @@ find_a.i.i.i161.i:                                ; preds = %chk_empty.i.i.i149.
   br i1 %has_a0.not.i.i.i164.i, label %after_a.i.i.i151.i, label %set_a.i.i.i165.i
 
 set_a.i.i.i165.i:                                 ; preds = %find_a.i.i.i161.i
-  %28 = call range(i16 0, 17) i16 @llvm.cttz.i16(i16 %abits16.i.i.i163.i, i1 true)
+  %28 = call i16 @llvm.cttz.i16(i16 %abits16.i.i.i163.i, i1 true)
   %atz64.i.i.i166.i = zext i16 %28 to i64
   %as_add.i.i.i167.i = add i64 %pos.i.i.i97.i, %atz64.i.i.i166.i
   %aslot.i.i.i168.i = and i64 %as_add.i.i.i167.i, %mask.i.i.i86.i
@@ -1248,7 +1248,7 @@ chk_key.i.i.i274.preheader.i:                     ; preds = %probe.i.i.i261.i
 
 chk_key.i.i.i274.i:                               ; preds = %mbit_cont.i.i.i290.i, %chk_key.i.i.i274.preheader.i
   %mmask.i.i.i272594.i = phi i32 [ %mmask_next.i.i.i292.i, %mbit_cont.i.i.i290.i ], [ %mmask0.i.i.i270.i, %chk_key.i.i.i274.preheader.i ]
-  %tz.i2.i.i275.i = call range(i32 0, 33) i32 @llvm.cttz.i32(i32 %mmask.i.i.i272594.i, i1 true)
+  %tz.i2.i.i275.i = call i32 @llvm.cttz.i32(i32 %mmask.i.i.i272594.i, i1 true)
   %tz64.i.i.i276.i = zext i32 %tz.i2.i.i275.i to i64
   %s_add.i.i.i277.i = add i64 %pos.i.i.i265.i, %tz64.i.i.i276.i
   %slot.i.i.i278.i = and i64 %s_add.i.i.i277.i, %mask.i.i.i254.i
@@ -1291,7 +1291,7 @@ find_a.i.i.i324.i:                                ; preds = %chk_empty.i.i.i312.
   br i1 %has_a0.not.i.i.i327.i, label %after_a.i.i.i314.i, label %set_a.i.i.i328.i
 
 set_a.i.i.i328.i:                                 ; preds = %find_a.i.i.i324.i
-  %30 = call range(i16 0, 17) i16 @llvm.cttz.i16(i16 %abits16.i.i.i326.i, i1 true)
+  %30 = call i16 @llvm.cttz.i16(i16 %abits16.i.i.i326.i, i1 true)
   %atz64.i.i.i329.i = zext i16 %30 to i64
   %as_add.i.i.i330.i = add i64 %pos.i.i.i265.i, %atz64.i.i.i329.i
   %aslot.i.i.i331.i = and i64 %as_add.i.i.i330.i, %mask.i.i.i254.i
@@ -1327,7 +1327,7 @@ chk_key.i.i.i406.preheader.i:                     ; preds = %probe.i.i.i393.i
 
 chk_key.i.i.i406.i:                               ; preds = %mbit_cont.i.i.i422.i, %chk_key.i.i.i406.preheader.i
   %mmask.i.i.i404602.i = phi i32 [ %mmask_next.i.i.i424.i, %mbit_cont.i.i.i422.i ], [ %mmask0.i.i.i402.i, %chk_key.i.i.i406.preheader.i ]
-  %tz.i2.i.i407.i = call range(i32 0, 33) i32 @llvm.cttz.i32(i32 %mmask.i.i.i404602.i, i1 true)
+  %tz.i2.i.i407.i = call i32 @llvm.cttz.i32(i32 %mmask.i.i.i404602.i, i1 true)
   %tz64.i.i.i408.i = zext i32 %tz.i2.i.i407.i to i64
   %s_add.i.i.i409.i = add i64 %pos.i.i.i397.i, %tz64.i.i.i408.i
   %slot.i.i.i410.i = and i64 %s_add.i.i.i409.i, %mask.i.i.i254.i
@@ -1370,7 +1370,7 @@ find_a.i.i.i456.i:                                ; preds = %chk_empty.i.i.i444.
   br i1 %has_a0.not.i.i.i459.i, label %after_a.i.i.i446.i, label %set_a.i.i.i460.i
 
 set_a.i.i.i460.i:                                 ; preds = %find_a.i.i.i456.i
-  %31 = call range(i16 0, 17) i16 @llvm.cttz.i16(i16 %abits16.i.i.i458.i, i1 true)
+  %31 = call i16 @llvm.cttz.i16(i16 %abits16.i.i.i458.i, i1 true)
   %atz64.i.i.i461.i = zext i16 %31 to i64
   %as_add.i.i.i462.i = add i64 %pos.i.i.i397.i, %atz64.i.i.i461.i
   %aslot.i.i.i463.i = and i64 %as_add.i.i.i462.i, %mask.i.i.i254.i
@@ -1592,7 +1592,7 @@ chk_key.i.i.preheader.i:                          ; preds = %probe.i.i.i
 
 chk_key.i.i.i:                                    ; preds = %mbit_cont.i.i.i, %chk_key.i.i.preheader.i
   %mmask.i.i31.i = phi i32 [ %mmask_next.i.i.i, %mbit_cont.i.i.i ], [ %mmask0.i.i.i, %chk_key.i.i.preheader.i ]
-  %tz.i.i.i = call range(i32 0, 33) i32 @llvm.cttz.i32(i32 %mmask.i.i31.i, i1 true)
+  %tz.i.i.i = call i32 @llvm.cttz.i32(i32 %mmask.i.i31.i, i1 true)
   %tz64.i.i.i = zext i32 %tz.i.i.i to i64
   %s_add.i.i.i = add i64 %pos.i.i.i, %tz64.i.i.i
   %slot.i.i.i = and i64 %s_add.i.i.i, %mask.i.i.i
@@ -1621,7 +1621,7 @@ find_a.i.i.i:                                     ; preds = %chk_empty.i.i.i
   br i1 %has_a0.not.i.i.i, label %after_a.i.i.i, label %set_a.i.i.i
 
 set_a.i.i.i:                                      ; preds = %find_a.i.i.i
-  %35 = call range(i16 0, 17) i16 @llvm.cttz.i16(i16 %abits16.i.i.i, i1 true)
+  %35 = call i16 @llvm.cttz.i16(i16 %abits16.i.i.i, i1 true)
   %atz64.i.i.i = zext i16 %35 to i64
   %as_add.i.i.i = add i64 %pos.i.i.i, %atz64.i.i.i
   %aslot.i.i.i = and i64 %as_add.i.i.i, %mask.i.i.i
@@ -1736,7 +1736,7 @@ fchk.preheader.i.i:                               ; preds = %fprobe.i.i
 
 fchk.i.i:                                         ; preds = %fbit_cont.i.i, %fchk.preheader.i.i
   %mmask2.i.i = phi i32 [ %mmask_next.i.i, %fbit_cont.i.i ], [ %mmask0.i.i, %fchk.preheader.i.i ]
-  %tz.i.i = call range(i32 0, 33) i32 @llvm.cttz.i32(i32 %mmask2.i.i, i1 true)
+  %tz.i.i = call i32 @llvm.cttz.i32(i32 %mmask2.i.i, i1 true)
   %tz64.i.i = zext i32 %tz.i.i to i64
   %s_add.i.i = add i64 %pos.i.i, %tz64.i.i
   %cand.i.i = and i64 %s_add.i.i, %mask.i.i
@@ -1899,7 +1899,7 @@ archx_vec_drop_s.exit:                            ; preds = %check.free.i, %do.f
 }
 
 ; Function Attrs: nofree noinline nounwind
-define private fastcc noalias nonnull align 16 ptr @archx_region_alloc_slow(ptr nonnull %reg, i64 range(i64 0, -15) %aligned) unnamed_addr #1 {
+define private fastcc noalias nonnull align 16 ptr @archx_region_alloc_slow(ptr nonnull %reg, i64 %aligned) unnamed_addr #1 {
 entry:
   %body_sz = tail call i64 @llvm.smax.i64(i64 %aligned, i64 65536)
   %ovf_chk = icmp sgt i64 %aligned, 9223372036854775791
@@ -1945,7 +1945,7 @@ finish:                                           ; preds = %link_head, %link_ta
 }
 
 ; Function Attrs: noinline nounwind
-define private fastcc noalias nonnull align 16 ptr @archx_region_alloc_fallback(ptr nonnull %reg, i64 range(i64 0, -15) %aligned) unnamed_addr #2 {
+define private fastcc noalias nonnull align 16 ptr @archx_region_alloc_fallback(ptr nonnull %reg, i64 %aligned) unnamed_addr #2 {
 entry:
   %end_slot = getelementptr inbounds i8, ptr %reg, i64 8
   %tail_slot = getelementptr inbounds i8, ptr %reg, i64 24
@@ -2052,7 +2052,7 @@ declare void @exit(i32) local_unnamed_addr #3
 declare noundef i32 @sprintf(ptr noalias noundef writeonly, ptr noundef readonly, ...) local_unnamed_addr #4
 
 ; Function Attrs: nofree norecurse nosync nounwind
-define private fastcc i64 @archx_dict_key_hash_at(ptr readonly %keys, i64 %idx, i64 range(i64 0, 256) %kind) unnamed_addr #12 {
+define private fastcc i64 @archx_dict_key_hash_at(ptr readonly %keys, i64 %idx, i64 %kind) unnamed_addr #12 {
 entry:
   %is0 = icmp eq i64 %kind, 0
   br i1 %is0, label %k_i64, label %k_str
@@ -2495,7 +2495,7 @@ rprobe_next:                                      ; preds = %rehash_item, %rprob
 rehash_put:                                       ; preds = %rprobe_next, %rehash_item
   %pos.lcssa = phi i64 [ %pos41, %rehash_item ], [ %pos, %rprobe_next ]
   %ebits.lcssa = phi i16 [ %ebits45, %rehash_item ], [ %ebits, %rprobe_next ]
-  %1 = tail call range(i16 0, 17) i16 @llvm.cttz.i16(i16 %ebits.lcssa, i1 true)
+  %1 = tail call i16 @llvm.cttz.i16(i16 %ebits.lcssa, i1 true)
   %tz64 = zext i16 %1 to i64
   %s_add = add i64 %pos.lcssa, %tz64
   %slot = and i64 %s_add, %new_mask
@@ -2531,7 +2531,7 @@ rehash_done:                                      ; preds = %archx_dict_set_ctrl
 }
 
 ; Function Attrs: nounwind
-define private fastcc i64 @archx_dict_upsert_i64(i64 range(i64 1, 0) %d, i64 range(i64 -9223372036854775805, 1106484) %key) unnamed_addr #0 {
+define private fastcc i64 @archx_dict_upsert_i64(i64 %d, i64 %key) unnamed_addr #0 {
 entry:
   %s1.i = lshr i64 %key, 30
   %x1.i = xor i64 %s1.i, %key
@@ -2583,7 +2583,7 @@ chk_key.i.preheader:                              ; preds = %probe.i
 
 chk_key.i:                                        ; preds = %chk_key.i.preheader, %mbit_cont.i
   %mmask.i4 = phi i32 [ %mmask_next.i, %mbit_cont.i ], [ %mmask0.i, %chk_key.i.preheader ]
-  %tz.i = tail call range(i32 0, 33) i32 @llvm.cttz.i32(i32 %mmask.i4, i1 true)
+  %tz.i = tail call i32 @llvm.cttz.i32(i32 %mmask.i4, i1 true)
   %tz64.i = zext i32 %tz.i to i64
   %s_add.i = add i64 %pos.i, %tz64.i
   %slot.i = and i64 %s_add.i, %mask.i
@@ -2612,7 +2612,7 @@ find_a.i:                                         ; preds = %chk_empty.i
   br i1 %has_a0.not.i, label %after_a.i, label %set_a.i
 
 set_a.i:                                          ; preds = %find_a.i
-  %1 = tail call range(i16 0, 17) i16 @llvm.cttz.i16(i16 %abits16.i, i1 true)
+  %1 = tail call i16 @llvm.cttz.i16(i16 %abits16.i, i1 true)
   %atz64.i = zext i16 %1 to i64
   %as_add.i = add i64 %pos.i, %atz64.i
   %aslot.i = and i64 %as_add.i, %mask.i
@@ -2702,7 +2702,7 @@ inext:                                            ; preds = %probe_insert_init, 
 iput:                                             ; preds = %inext, %probe_insert_init
   %pos.lcssa = phi i64 [ %pos5, %probe_insert_init ], [ %pos, %inext ]
   %abits.lcssa = phi i16 [ %abits9, %probe_insert_init ], [ %abits, %inext ]
-  %4 = tail call range(i16 0, 17) i16 @llvm.cttz.i16(i16 %abits.lcssa, i1 true)
+  %4 = tail call i16 @llvm.cttz.i16(i16 %abits.lcssa, i1 true)
   %tz64 = zext i16 %4 to i64
   %s_add = add i64 %pos.lcssa, %tz64
   %slot_g = and i64 %s_add, %mask
@@ -2749,7 +2749,7 @@ archx_dict_set_ctrl.exit:                         ; preds = %iput_commit, %do_mi
 }
 
 ; Function Attrs: nounwind
-define private fastcc i64 @archx_dict_upsert_str(i64 range(i64 1, 0) %d, %ArchxStr %key) unnamed_addr #0 {
+define private fastcc i64 @archx_dict_upsert_str(i64 %d, %ArchxStr %key) unnamed_addr #0 {
 entry:
   %w0.i = extractvalue %ArchxStr %key, 0
   %w1.i = extractvalue %ArchxStr %key, 1
@@ -2995,7 +2995,7 @@ chk_key.i.preheader:                              ; preds = %probe.i
 
 chk_key.i:                                        ; preds = %chk_key.i.preheader, %mbit_cont.i
   %mmask.i21 = phi i32 [ %mmask_next.i, %mbit_cont.i ], [ %mmask0.i, %chk_key.i.preheader ]
-  %tz.i6 = tail call range(i32 0, 33) i32 @llvm.cttz.i32(i32 %mmask.i21, i1 true)
+  %tz.i6 = tail call i32 @llvm.cttz.i32(i32 %mmask.i21, i1 true)
   %tz64.i = zext i32 %tz.i6 to i64
   %s_add.i = add i64 %pos.i, %tz64.i
   %slot.i = and i64 %s_add.i, %mask.i
@@ -3045,7 +3045,7 @@ find_a.i:                                         ; preds = %chk_empty.i
   br i1 %has_a0.not.i, label %after_a.i, label %set_a.i
 
 set_a.i:                                          ; preds = %find_a.i
-  %10 = tail call range(i16 0, 17) i16 @llvm.cttz.i16(i16 %abits16.i, i1 true)
+  %10 = tail call i16 @llvm.cttz.i16(i16 %abits16.i, i1 true)
   %atz64.i = zext i16 %10 to i64
   %as_add.i = add i64 %pos.i, %atz64.i
   %aslot.i = and i64 %as_add.i, %mask.i
@@ -3135,7 +3135,7 @@ inext:                                            ; preds = %probe_insert_init, 
 iput:                                             ; preds = %inext, %probe_insert_init
   %pos.lcssa = phi i64 [ %pos22, %probe_insert_init ], [ %pos, %inext ]
   %abits.lcssa = phi i16 [ %abits26, %probe_insert_init ], [ %abits, %inext ]
-  %13 = tail call range(i16 0, 17) i16 @llvm.cttz.i16(i16 %abits.lcssa, i1 true)
+  %13 = tail call i16 @llvm.cttz.i16(i16 %abits.lcssa, i1 true)
   %tz64 = zext i16 %13 to i64
   %s_add = add i64 %pos.lcssa, %tz64
   %slot_g = and i64 %s_add, %mask

@@ -141,7 +141,7 @@ pack_sso.i.i:                                     ; preds = %chk_sso.i.i
   call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(16) %sso.i.i, i8 0, i64 16, i1 false)
   store i32 %n32.i, ptr %sso.i.i, align 8
   %sso.i.i.4.sroa_idx = getelementptr inbounds i8, ptr %sso.i.i, i64 4
-  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 4 %sso.i.i.4.sroa_idx, ptr nonnull readonly align 8 %buf.i, i64 range(i64 -2147483648, 2147483650) %len.i1326, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 4 %sso.i.i.4.sroa_idx, ptr nonnull readonly align 8 %buf.i, i64 %len.i1326, i1 false)
   %sso.i.i.0.sso.i.i.0.sso.i.i.0.sso.i.0.sso.i.0.sso.0.sso.0.sso.0.sw0.i.i = load i64, ptr %sso.i.i, align 8
   %sso.i.i.8.sroa_idx = getelementptr inbounds i8, ptr %sso.i.i, i64 8
   %sso.i.i.8.sso.i.i.8.sso.i.i.8.sso.i.8.sso.i.8.sso.8.sso.8.sso.8.sw1.i.i = load i64, ptr %sso.i.i.8.sroa_idx, align 8
@@ -150,14 +150,14 @@ pack_sso.i.i:                                     ; preds = %chk_sso.i.i
   br label %archx_str_from_int.exit
 
 alloc_heap.i.i:                                   ; preds = %chk_sso.i.i
-  %hp.i.i = tail call noalias align 16 ptr @malloc(i64 range(i64 -2147483648, 2147483650) %len.i1326)
+  %hp.i.i = tail call noalias align 16 ptr @malloc(i64 %len.i1326)
   %hnull.i.i = icmp eq ptr %hp.i.i, null
   br i1 %hnull.i.i, label %oom.i.i, label %copy_long.i.i
 
 copy_long.i.i:                                    ; preds = %alloc_heap.i.i
   %hp_i.i.i = ptrtoint ptr %hp.i.i to i64
   %htagged.i.i = or disjoint i64 %hp_i.i.i, 1
-  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 16 %hp.i.i, ptr nonnull readonly align 8 %buf.i, i64 range(i64 -2147483648, 2147483650) %len.i1326, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 16 %hp.i.i, ptr nonnull readonly align 8 %buf.i, i64 %len.i1326, i1 false)
   %pref32.i.i = load i32, ptr %hp.i.i, align 16
   %pref64.i.i = zext i32 %pref32.i.i to i64
   %pref_sh.i.i = shl nuw i64 %pref64.i.i, 32
@@ -331,7 +331,7 @@ pack_sso.i.i1350:                                 ; preds = %chk_sso.i.i1334
   call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(16) %sso.i.i1329, i8 0, i64 16, i1 false)
   store i32 %n32.i1331, ptr %sso.i.i1329, align 8
   %sso.i.i1329.4.sroa_idx = getelementptr inbounds i8, ptr %sso.i.i1329, i64 4
-  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 4 %sso.i.i1329.4.sroa_idx, ptr nonnull readonly align 8 %buf.i1330, i64 range(i64 -2147483648, 2147483650) %len.i1332, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 4 %sso.i.i1329.4.sroa_idx, ptr nonnull readonly align 8 %buf.i1330, i64 %len.i1332, i1 false)
   %sso.i.i1329.0.sso.i.i1329.0.sso.i.i1329.0.sso.i.0.sso.i.0.sso.0.sso.0.sso.0.sw0.i.i1352 = load i64, ptr %sso.i.i1329, align 8
   %sso.i.i1329.8.sroa_idx = getelementptr inbounds i8, ptr %sso.i.i1329, i64 8
   %sso.i.i1329.8.sso.i.i1329.8.sso.i.i1329.8.sso.i.8.sso.i.8.sso.8.sso.8.sso.8.sw1.i.i1354 = load i64, ptr %sso.i.i1329.8.sroa_idx, align 8
@@ -340,14 +340,14 @@ pack_sso.i.i1350:                                 ; preds = %chk_sso.i.i1334
   br label %archx_str_from_int.exit1357
 
 alloc_heap.i.i1336:                               ; preds = %chk_sso.i.i1334
-  %hp.i.i1337 = tail call noalias align 16 ptr @malloc(i64 range(i64 -2147483648, 2147483650) %len.i1332)
+  %hp.i.i1337 = tail call noalias align 16 ptr @malloc(i64 %len.i1332)
   %hnull.i.i1338 = icmp eq ptr %hp.i.i1337, null
   br i1 %hnull.i.i1338, label %oom.i.i1349, label %copy_long.i.i1339
 
 copy_long.i.i1339:                                ; preds = %alloc_heap.i.i1336
   %hp_i.i.i1340 = ptrtoint ptr %hp.i.i1337 to i64
   %htagged.i.i1341 = or disjoint i64 %hp_i.i.i1340, 1
-  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 16 %hp.i.i1337, ptr nonnull readonly align 8 %buf.i1330, i64 range(i64 -2147483648, 2147483650) %len.i1332, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 16 %hp.i.i1337, ptr nonnull readonly align 8 %buf.i1330, i64 %len.i1332, i1 false)
   %pref32.i.i1342 = load i32, ptr %hp.i.i1337, align 16
   %pref64.i.i1343 = zext i32 %pref32.i.i1342 to i64
   %pref_sh.i.i1344 = shl nuw i64 %pref64.i.i1343, 32
@@ -607,7 +607,7 @@ pack_sso.i.i1408:                                 ; preds = %chk_sso.i.i1392
   call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(16) %sso.i.i1387, i8 0, i64 16, i1 false)
   store i32 %n32.i1389, ptr %sso.i.i1387, align 8
   %sso.i.i1387.4.sroa_idx = getelementptr inbounds i8, ptr %sso.i.i1387, i64 4
-  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 4 %sso.i.i1387.4.sroa_idx, ptr nonnull readonly align 8 %buf.i1388, i64 range(i64 -2147483648, 2147483650) %len.i1390, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 4 %sso.i.i1387.4.sroa_idx, ptr nonnull readonly align 8 %buf.i1388, i64 %len.i1390, i1 false)
   %sso.i.i1387.0.sso.i.i1387.0.sso.i.i1387.0.sso.i.0.sso.i.0.sso.0.sso.0.sso.0.sw0.i.i1410 = load i64, ptr %sso.i.i1387, align 8
   %sso.i.i1387.8.sroa_idx = getelementptr inbounds i8, ptr %sso.i.i1387, i64 8
   %sso.i.i1387.8.sso.i.i1387.8.sso.i.i1387.8.sso.i.8.sso.i.8.sso.8.sso.8.sso.8.sw1.i.i1412 = load i64, ptr %sso.i.i1387.8.sroa_idx, align 8
@@ -616,14 +616,14 @@ pack_sso.i.i1408:                                 ; preds = %chk_sso.i.i1392
   br label %archx_str_from_int.exit1415
 
 alloc_heap.i.i1394:                               ; preds = %chk_sso.i.i1392
-  %hp.i.i1395 = tail call noalias align 16 ptr @malloc(i64 range(i64 -2147483648, 2147483650) %len.i1390)
+  %hp.i.i1395 = tail call noalias align 16 ptr @malloc(i64 %len.i1390)
   %hnull.i.i1396 = icmp eq ptr %hp.i.i1395, null
   br i1 %hnull.i.i1396, label %oom.i.i1407, label %copy_long.i.i1397
 
 copy_long.i.i1397:                                ; preds = %alloc_heap.i.i1394
   %hp_i.i.i1398 = ptrtoint ptr %hp.i.i1395 to i64
   %htagged.i.i1399 = or disjoint i64 %hp_i.i.i1398, 1
-  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 16 %hp.i.i1395, ptr nonnull readonly align 8 %buf.i1388, i64 range(i64 -2147483648, 2147483650) %len.i1390, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 16 %hp.i.i1395, ptr nonnull readonly align 8 %buf.i1388, i64 %len.i1390, i1 false)
   %pref32.i.i1400 = load i32, ptr %hp.i.i1395, align 16
   %pref64.i.i1401 = zext i32 %pref32.i.i1400 to i64
   %pref_sh.i.i1402 = shl nuw i64 %pref64.i.i1401, 32
@@ -960,7 +960,7 @@ pack_sso.i.i1479:                                 ; preds = %chk_sso.i.i1463
   call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(16) %sso.i.i1458, i8 0, i64 16, i1 false)
   store i32 %n32.i1460, ptr %sso.i.i1458, align 8
   %sso.i.i1458.4.sroa_idx = getelementptr inbounds i8, ptr %sso.i.i1458, i64 4
-  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 4 %sso.i.i1458.4.sroa_idx, ptr nonnull readonly align 8 %buf.i1459, i64 range(i64 -2147483648, 2147483650) %len.i1461, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 4 %sso.i.i1458.4.sroa_idx, ptr nonnull readonly align 8 %buf.i1459, i64 %len.i1461, i1 false)
   %sso.i.i1458.0.sso.i.i1458.0.sso.i.i1458.0.sso.i.0.sso.i.0.sso.0.sso.0.sso.0.sw0.i.i1481 = load i64, ptr %sso.i.i1458, align 8
   %sso.i.i1458.8.sroa_idx = getelementptr inbounds i8, ptr %sso.i.i1458, i64 8
   %sso.i.i1458.8.sso.i.i1458.8.sso.i.i1458.8.sso.i.8.sso.i.8.sso.8.sso.8.sso.8.sw1.i.i1483 = load i64, ptr %sso.i.i1458.8.sroa_idx, align 8
@@ -969,14 +969,14 @@ pack_sso.i.i1479:                                 ; preds = %chk_sso.i.i1463
   br label %archx_str_from_int.exit1486
 
 alloc_heap.i.i1465:                               ; preds = %chk_sso.i.i1463
-  %hp.i.i1466 = call noalias align 16 ptr @malloc(i64 range(i64 -2147483648, 2147483650) %len.i1461)
+  %hp.i.i1466 = call noalias align 16 ptr @malloc(i64 %len.i1461)
   %hnull.i.i1467 = icmp eq ptr %hp.i.i1466, null
   br i1 %hnull.i.i1467, label %oom.i.i1478, label %copy_long.i.i1468
 
 copy_long.i.i1468:                                ; preds = %alloc_heap.i.i1465
   %hp_i.i.i1469 = ptrtoint ptr %hp.i.i1466 to i64
   %htagged.i.i1470 = or disjoint i64 %hp_i.i.i1469, 1
-  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 16 %hp.i.i1466, ptr nonnull readonly align 8 %buf.i1459, i64 range(i64 -2147483648, 2147483650) %len.i1461, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 16 %hp.i.i1466, ptr nonnull readonly align 8 %buf.i1459, i64 %len.i1461, i1 false)
   %pref32.i.i1471 = load i32, ptr %hp.i.i1466, align 16
   %pref64.i.i1472 = zext i32 %pref32.i.i1471 to i64
   %pref_sh.i.i1473 = shl nuw i64 %pref64.i.i1472, 32
@@ -1150,7 +1150,7 @@ pack_sso.i.i1510:                                 ; preds = %chk_sso.i.i1494
   call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(16) %sso.i.i1489, i8 0, i64 16, i1 false)
   store i32 %n32.i1491, ptr %sso.i.i1489, align 8
   %sso.i.i1489.4.sroa_idx = getelementptr inbounds i8, ptr %sso.i.i1489, i64 4
-  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 4 %sso.i.i1489.4.sroa_idx, ptr nonnull readonly align 8 %buf.i1490, i64 range(i64 -2147483648, 2147483650) %len.i1492, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 4 %sso.i.i1489.4.sroa_idx, ptr nonnull readonly align 8 %buf.i1490, i64 %len.i1492, i1 false)
   %sso.i.i1489.0.sso.i.i1489.0.sso.i.i1489.0.sso.i.0.sso.i.0.sso.0.sso.0.sso.0.sw0.i.i1512 = load i64, ptr %sso.i.i1489, align 8
   %sso.i.i1489.8.sroa_idx = getelementptr inbounds i8, ptr %sso.i.i1489, i64 8
   %sso.i.i1489.8.sso.i.i1489.8.sso.i.i1489.8.sso.i.8.sso.i.8.sso.8.sso.8.sso.8.sw1.i.i1514 = load i64, ptr %sso.i.i1489.8.sroa_idx, align 8
@@ -1159,14 +1159,14 @@ pack_sso.i.i1510:                                 ; preds = %chk_sso.i.i1494
   br label %archx_str_from_int.exit1517
 
 alloc_heap.i.i1496:                               ; preds = %chk_sso.i.i1494
-  %hp.i.i1497 = call noalias align 16 ptr @malloc(i64 range(i64 -2147483648, 2147483650) %len.i1492)
+  %hp.i.i1497 = call noalias align 16 ptr @malloc(i64 %len.i1492)
   %hnull.i.i1498 = icmp eq ptr %hp.i.i1497, null
   br i1 %hnull.i.i1498, label %oom.i.i1509, label %copy_long.i.i1499
 
 copy_long.i.i1499:                                ; preds = %alloc_heap.i.i1496
   %hp_i.i.i1500 = ptrtoint ptr %hp.i.i1497 to i64
   %htagged.i.i1501 = or disjoint i64 %hp_i.i.i1500, 1
-  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 16 %hp.i.i1497, ptr nonnull readonly align 8 %buf.i1490, i64 range(i64 -2147483648, 2147483650) %len.i1492, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 16 %hp.i.i1497, ptr nonnull readonly align 8 %buf.i1490, i64 %len.i1492, i1 false)
   %pref32.i.i1502 = load i32, ptr %hp.i.i1497, align 16
   %pref64.i.i1503 = zext i32 %pref32.i.i1502 to i64
   %pref_sh.i.i1504 = shl nuw i64 %pref64.i.i1503, 32
@@ -1734,7 +1734,7 @@ pack_sso.i.i1582:                                 ; preds = %chk_sso.i.i1566
   call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(16) %sso.i.i1561, i8 0, i64 16, i1 false)
   store i32 %n32.i1563, ptr %sso.i.i1561, align 8
   %sso.i.i1561.4.sroa_idx = getelementptr inbounds i8, ptr %sso.i.i1561, i64 4
-  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 4 %sso.i.i1561.4.sroa_idx, ptr nonnull readonly align 8 %buf.i1562, i64 range(i64 -2147483648, 2147483650) %len.i1564, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 4 %sso.i.i1561.4.sroa_idx, ptr nonnull readonly align 8 %buf.i1562, i64 %len.i1564, i1 false)
   %sso.i.i1561.0.sso.i.i1561.0.sso.i.i1561.0.sso.i.0.sso.i.0.sso.0.sso.0.sso.0.sw0.i.i1584 = load i64, ptr %sso.i.i1561, align 8
   %sso.i.i1561.8.sroa_idx = getelementptr inbounds i8, ptr %sso.i.i1561, i64 8
   %sso.i.i1561.8.sso.i.i1561.8.sso.i.i1561.8.sso.i.8.sso.i.8.sso.8.sso.8.sso.8.sw1.i.i1586 = load i64, ptr %sso.i.i1561.8.sroa_idx, align 8
@@ -1743,14 +1743,14 @@ pack_sso.i.i1582:                                 ; preds = %chk_sso.i.i1566
   br label %archx_str_from_int.exit1589
 
 alloc_heap.i.i1568:                               ; preds = %chk_sso.i.i1566
-  %hp.i.i1569 = call noalias align 16 ptr @malloc(i64 range(i64 -2147483648, 2147483650) %len.i1564)
+  %hp.i.i1569 = call noalias align 16 ptr @malloc(i64 %len.i1564)
   %hnull.i.i1570 = icmp eq ptr %hp.i.i1569, null
   br i1 %hnull.i.i1570, label %oom.i.i1581, label %copy_long.i.i1571
 
 copy_long.i.i1571:                                ; preds = %alloc_heap.i.i1568
   %hp_i.i.i1572 = ptrtoint ptr %hp.i.i1569 to i64
   %htagged.i.i1573 = or disjoint i64 %hp_i.i.i1572, 1
-  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 16 %hp.i.i1569, ptr nonnull readonly align 8 %buf.i1562, i64 range(i64 -2147483648, 2147483650) %len.i1564, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 16 %hp.i.i1569, ptr nonnull readonly align 8 %buf.i1562, i64 %len.i1564, i1 false)
   %pref32.i.i1574 = load i32, ptr %hp.i.i1569, align 16
   %pref64.i.i1575 = zext i32 %pref32.i.i1574 to i64
   %pref_sh.i.i1576 = shl nuw i64 %pref64.i.i1575, 32
@@ -2217,7 +2217,7 @@ pack_sso.i.i1704:                                 ; preds = %chk_sso.i.i1688
   call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(16) %sso.i.i1683, i8 0, i64 16, i1 false)
   store i32 %n32.i1685, ptr %sso.i.i1683, align 8
   %sso.i.i1683.4.sroa_idx = getelementptr inbounds i8, ptr %sso.i.i1683, i64 4
-  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 4 %sso.i.i1683.4.sroa_idx, ptr nonnull readonly align 8 %buf.i1684, i64 range(i64 -2147483648, 2147483650) %len.i1686, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 4 %sso.i.i1683.4.sroa_idx, ptr nonnull readonly align 8 %buf.i1684, i64 %len.i1686, i1 false)
   %sso.i.i1683.0.sso.i.i1683.0.sso.i.i1683.0.sso.i.0.sso.i.0.sso.0.sso.0.sso.0.sw0.i.i1706 = load i64, ptr %sso.i.i1683, align 8
   %sso.i.i1683.8.sroa_idx = getelementptr inbounds i8, ptr %sso.i.i1683, i64 8
   %sso.i.i1683.8.sso.i.i1683.8.sso.i.i1683.8.sso.i.8.sso.i.8.sso.8.sso.8.sso.8.sw1.i.i1708 = load i64, ptr %sso.i.i1683.8.sroa_idx, align 8
@@ -2226,14 +2226,14 @@ pack_sso.i.i1704:                                 ; preds = %chk_sso.i.i1688
   br label %archx_str_from_int.exit1711
 
 alloc_heap.i.i1690:                               ; preds = %chk_sso.i.i1688
-  %hp.i.i1691 = call noalias align 16 ptr @malloc(i64 range(i64 -2147483648, 2147483650) %len.i1686)
+  %hp.i.i1691 = call noalias align 16 ptr @malloc(i64 %len.i1686)
   %hnull.i.i1692 = icmp eq ptr %hp.i.i1691, null
   br i1 %hnull.i.i1692, label %oom.i.i1703, label %copy_long.i.i1693
 
 copy_long.i.i1693:                                ; preds = %alloc_heap.i.i1690
   %hp_i.i.i1694 = ptrtoint ptr %hp.i.i1691 to i64
   %htagged.i.i1695 = or disjoint i64 %hp_i.i.i1694, 1
-  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 16 %hp.i.i1691, ptr nonnull readonly align 8 %buf.i1684, i64 range(i64 -2147483648, 2147483650) %len.i1686, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 16 %hp.i.i1691, ptr nonnull readonly align 8 %buf.i1684, i64 %len.i1686, i1 false)
   %pref32.i.i1696 = load i32, ptr %hp.i.i1691, align 16
   %pref64.i.i1697 = zext i32 %pref32.i.i1696 to i64
   %pref_sh.i.i1698 = shl nuw i64 %pref64.i.i1697, 32
@@ -2407,7 +2407,7 @@ pack_sso.i.i1735:                                 ; preds = %chk_sso.i.i1719
   call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(16) %sso.i.i1714, i8 0, i64 16, i1 false)
   store i32 %n32.i1716, ptr %sso.i.i1714, align 8
   %sso.i.i1714.4.sroa_idx = getelementptr inbounds i8, ptr %sso.i.i1714, i64 4
-  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 4 %sso.i.i1714.4.sroa_idx, ptr nonnull readonly align 8 %buf.i1715, i64 range(i64 -2147483648, 2147483650) %len.i1717, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 4 %sso.i.i1714.4.sroa_idx, ptr nonnull readonly align 8 %buf.i1715, i64 %len.i1717, i1 false)
   %sso.i.i1714.0.sso.i.i1714.0.sso.i.i1714.0.sso.i.0.sso.i.0.sso.0.sso.0.sso.0.sw0.i.i1737 = load i64, ptr %sso.i.i1714, align 8
   %sso.i.i1714.8.sroa_idx = getelementptr inbounds i8, ptr %sso.i.i1714, i64 8
   %sso.i.i1714.8.sso.i.i1714.8.sso.i.i1714.8.sso.i.8.sso.i.8.sso.8.sso.8.sso.8.sw1.i.i1739 = load i64, ptr %sso.i.i1714.8.sroa_idx, align 8
@@ -2416,14 +2416,14 @@ pack_sso.i.i1735:                                 ; preds = %chk_sso.i.i1719
   br label %archx_str_from_int.exit1742
 
 alloc_heap.i.i1721:                               ; preds = %chk_sso.i.i1719
-  %hp.i.i1722 = call noalias align 16 ptr @malloc(i64 range(i64 -2147483648, 2147483650) %len.i1717)
+  %hp.i.i1722 = call noalias align 16 ptr @malloc(i64 %len.i1717)
   %hnull.i.i1723 = icmp eq ptr %hp.i.i1722, null
   br i1 %hnull.i.i1723, label %oom.i.i1734, label %copy_long.i.i1724
 
 copy_long.i.i1724:                                ; preds = %alloc_heap.i.i1721
   %hp_i.i.i1725 = ptrtoint ptr %hp.i.i1722 to i64
   %htagged.i.i1726 = or disjoint i64 %hp_i.i.i1725, 1
-  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 16 %hp.i.i1722, ptr nonnull readonly align 8 %buf.i1715, i64 range(i64 -2147483648, 2147483650) %len.i1717, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 16 %hp.i.i1722, ptr nonnull readonly align 8 %buf.i1715, i64 %len.i1717, i1 false)
   %pref32.i.i1727 = load i32, ptr %hp.i.i1722, align 16
   %pref64.i.i1728 = zext i32 %pref32.i.i1727 to i64
   %pref_sh.i.i1729 = shl nuw i64 %pref64.i.i1728, 32
@@ -2726,7 +2726,7 @@ pack_sso.i.i1833:                                 ; preds = %chk_sso.i.i1817
   call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(16) %sso.i.i1812, i8 0, i64 16, i1 false)
   store i32 %n32.i1814, ptr %sso.i.i1812, align 8
   %sso.i.i1812.4.sroa_idx = getelementptr inbounds i8, ptr %sso.i.i1812, i64 4
-  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 4 %sso.i.i1812.4.sroa_idx, ptr nonnull readonly align 8 %buf.i1813, i64 range(i64 -2147483648, 2147483650) %len.i1815, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 4 %sso.i.i1812.4.sroa_idx, ptr nonnull readonly align 8 %buf.i1813, i64 %len.i1815, i1 false)
   %sso.i.i1812.0.sso.i.i1812.0.sso.i.i1812.0.sso.i.0.sso.i.0.sso.0.sso.0.sso.0.sw0.i.i1835 = load i64, ptr %sso.i.i1812, align 8
   %sso.i.i1812.8.sroa_idx = getelementptr inbounds i8, ptr %sso.i.i1812, i64 8
   %sso.i.i1812.8.sso.i.i1812.8.sso.i.i1812.8.sso.i.8.sso.i.8.sso.8.sso.8.sso.8.sw1.i.i1837 = load i64, ptr %sso.i.i1812.8.sroa_idx, align 8
@@ -2735,14 +2735,14 @@ pack_sso.i.i1833:                                 ; preds = %chk_sso.i.i1817
   br label %stropt.done.8
 
 alloc_heap.i.i1819:                               ; preds = %chk_sso.i.i1817
-  %hp.i.i1820 = call noalias align 16 ptr @malloc(i64 range(i64 -2147483648, 2147483650) %len.i1815)
+  %hp.i.i1820 = call noalias align 16 ptr @malloc(i64 %len.i1815)
   %hnull.i.i1821 = icmp eq ptr %hp.i.i1820, null
   br i1 %hnull.i.i1821, label %oom.i.i1832, label %copy_long.i.i1822
 
 copy_long.i.i1822:                                ; preds = %alloc_heap.i.i1819
   %hp_i.i.i1823 = ptrtoint ptr %hp.i.i1820 to i64
   %htagged.i.i1824 = or disjoint i64 %hp_i.i.i1823, 1
-  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 16 %hp.i.i1820, ptr nonnull readonly align 8 %buf.i1813, i64 range(i64 -2147483648, 2147483650) %len.i1815, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 16 %hp.i.i1820, ptr nonnull readonly align 8 %buf.i1813, i64 %len.i1815, i1 false)
   %pref32.i.i1825 = load i32, ptr %hp.i.i1820, align 16
   %pref64.i.i1826 = zext i32 %pref32.i.i1825 to i64
   %pref_sh.i.i1827 = shl nuw i64 %pref64.i.i1826, 32
@@ -3511,7 +3511,7 @@ chk_sso.i.i.i:                                    ; preds = %archx_str_concat.ex
 pack_sso.i.i.i:                                   ; preds = %chk_sso.i.i.i
   call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(16) %sso.i.i.i, i8 0, i64 16, i1 false)
   store i32 %n32.i.i, ptr %sso.i.i.i, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 4 %sso.i.i.i.4.sroa_idx, ptr nonnull readonly align 8 %buf.i.i, i64 range(i64 -2147483648, 2147483650) %len.i578.i, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 4 %sso.i.i.i.4.sroa_idx, ptr nonnull readonly align 8 %buf.i.i, i64 %len.i578.i, i1 false)
   %sso.i.i.i.0.sso.i.i.i.0.sso.i.i.i.0.sso.i.i.0.sso.i.i.0.sso.i.0.sso.i.0.sso.0.sso.0.sso.0.sw0.i.i.i = load i64, ptr %sso.i.i.i, align 8
   %sso.i.i.i.8.sso.i.i.i.8.sso.i.i.i.8.sso.i.i.8.sso.i.i.8.sso.i.8.sso.i.8.sso.8.sso.8.sso.8.sw1.i.i.i = load i64, ptr %sso.i.i.i.8.sroa_idx, align 8
   %ss0.i.i.i = insertvalue %ArchxStr poison, i64 %sso.i.i.i.0.sso.i.i.i.0.sso.i.i.i.0.sso.i.i.0.sso.i.i.0.sso.i.0.sso.i.0.sso.0.sso.0.sso.0.sw0.i.i.i, 0
@@ -3519,14 +3519,14 @@ pack_sso.i.i.i:                                   ; preds = %chk_sso.i.i.i
   br label %archx_str_from_int.exit.i
 
 alloc_heap.i.i.i:                                 ; preds = %chk_sso.i.i.i
-  %hp.i.i.i = call noalias align 16 ptr @malloc(i64 range(i64 -2147483648, 2147483650) %len.i578.i)
+  %hp.i.i.i = call noalias align 16 ptr @malloc(i64 %len.i578.i)
   %hnull.i.i.i = icmp eq ptr %hp.i.i.i, null
   br i1 %hnull.i.i.i, label %oom.i.i580.i, label %copy_long.i.i.i
 
 copy_long.i.i.i:                                  ; preds = %alloc_heap.i.i.i
   %hp_i.i.i.i = ptrtoint ptr %hp.i.i.i to i64
   %htagged.i.i.i = or disjoint i64 %hp_i.i.i.i, 1
-  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 16 %hp.i.i.i, ptr nonnull readonly align 8 %buf.i.i, i64 range(i64 -2147483648, 2147483650) %len.i578.i, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 16 %hp.i.i.i, ptr nonnull readonly align 8 %buf.i.i, i64 %len.i578.i, i1 false)
   %pref32.i.i.i = load i32, ptr %hp.i.i.i, align 16
   %pref64.i.i.i = zext i32 %pref32.i.i.i to i64
   %pref_sh.i.i.i = shl nuw i64 %pref64.i.i.i, 32
@@ -3778,7 +3778,7 @@ chk_sso.i.i625.i:                                 ; preds = %archx_str_concat.ex
 pack_sso.i.i641.i:                                ; preds = %chk_sso.i.i625.i
   call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(16) %sso.i.i620.i, i8 0, i64 16, i1 false)
   store i32 %n32.i622.i, ptr %sso.i.i620.i, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 4 %sso.i.i620.i.4.sroa_idx, ptr nonnull readonly align 8 %buf.i621.i, i64 range(i64 -2147483648, 2147483650) %len.i623.i, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 4 %sso.i.i620.i.4.sroa_idx, ptr nonnull readonly align 8 %buf.i621.i, i64 %len.i623.i, i1 false)
   %sso.i.i620.i.0.sso.i.i620.i.0.sso.i.i620.i.0.sso.i.i620.0.sso.i.i620.0.sso.i.0.sso.i.0.sso.0.sso.0.sso.0.sw0.i.i643.i = load i64, ptr %sso.i.i620.i, align 8
   %sso.i.i620.i.8.sso.i.i620.i.8.sso.i.i620.i.8.sso.i.i620.8.sso.i.i620.8.sso.i.8.sso.i.8.sso.8.sso.8.sso.8.sw1.i.i645.i = load i64, ptr %sso.i.i620.i.8.sroa_idx, align 8
   %ss0.i.i646.i = insertvalue %ArchxStr poison, i64 %sso.i.i620.i.0.sso.i.i620.i.0.sso.i.i620.i.0.sso.i.i620.0.sso.i.i620.0.sso.i.0.sso.i.0.sso.0.sso.0.sso.0.sw0.i.i643.i, 0
@@ -3786,14 +3786,14 @@ pack_sso.i.i641.i:                                ; preds = %chk_sso.i.i625.i
   br label %archx_str_from_int.exit648.i
 
 alloc_heap.i.i627.i:                              ; preds = %chk_sso.i.i625.i
-  %hp.i.i628.i = call noalias align 16 ptr @malloc(i64 range(i64 -2147483648, 2147483650) %len.i623.i)
+  %hp.i.i628.i = call noalias align 16 ptr @malloc(i64 %len.i623.i)
   %hnull.i.i629.i = icmp eq ptr %hp.i.i628.i, null
   br i1 %hnull.i.i629.i, label %oom.i.i640.i, label %copy_long.i.i630.i
 
 copy_long.i.i630.i:                               ; preds = %alloc_heap.i.i627.i
   %hp_i.i.i631.i = ptrtoint ptr %hp.i.i628.i to i64
   %htagged.i.i632.i = or disjoint i64 %hp_i.i.i631.i, 1
-  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 16 %hp.i.i628.i, ptr nonnull readonly align 8 %buf.i621.i, i64 range(i64 -2147483648, 2147483650) %len.i623.i, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 16 %hp.i.i628.i, ptr nonnull readonly align 8 %buf.i621.i, i64 %len.i623.i, i1 false)
   %pref32.i.i633.i = load i32, ptr %hp.i.i628.i, align 16
   %pref64.i.i634.i = zext i32 %pref32.i.i633.i to i64
   %pref_sh.i.i635.i = shl nuw i64 %pref64.i.i634.i, 32
@@ -4163,7 +4163,7 @@ archx_region_release_from.exit:                   ; preds = %archx_vec_drop_U5_S
 }
 
 ; Function Attrs: cold nofree noreturn nounwind
-define private fastcc void @archx_bounds_fail(i64 range(i64 5, 0) %idx) unnamed_addr #1 {
+define private fastcc void @archx_bounds_fail(i64 %idx) unnamed_addr #1 {
 entry:
   %c = tail call i32 (ptr, ...) @printf(ptr nonnull dereferenceable(1) @.err.bounds, i64 %idx, i64 5)
   tail call void @exit(i32 101)
@@ -4277,7 +4277,7 @@ pack_sso.i:                                       ; preds = %chk_sso.i
   call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(16) %sso.i, i8 0, i64 16, i1 false)
   store i32 %len32.i, ptr %sso.i, align 8
   %sso.i.4.sroa_idx = getelementptr inbounds i8, ptr %sso.i, i64 4
-  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 4 %sso.i.4.sroa_idx, ptr nonnull readonly align 8 %buf, i64 range(i64 -2147483648, 2147483650) %common.ret.op.i, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 4 %sso.i.4.sroa_idx, ptr nonnull readonly align 8 %buf, i64 %common.ret.op.i, i1 false)
   %sso.i.0.sso.i.0.sso.i.0.sso.0.sso.0.sso.0.sw0.i = load i64, ptr %sso.i, align 8
   %sso.i.8.sroa_idx = getelementptr inbounds i8, ptr %sso.i, i64 8
   %sso.i.8.sso.i.8.sso.i.8.sso.8.sso.8.sso.8.sw1.i = load i64, ptr %sso.i.8.sroa_idx, align 8
@@ -4286,14 +4286,14 @@ pack_sso.i:                                       ; preds = %chk_sso.i
   br label %archx_str_from_slice.exit
 
 alloc_heap.i:                                     ; preds = %chk_sso.i
-  %hp.i = tail call noalias align 16 ptr @malloc(i64 range(i64 -2147483648, 2147483650) %common.ret.op.i)
+  %hp.i = tail call noalias align 16 ptr @malloc(i64 %common.ret.op.i)
   %hnull.i = icmp eq ptr %hp.i, null
   br i1 %hnull.i, label %oom.i, label %copy_long.i
 
 copy_long.i:                                      ; preds = %alloc_heap.i
   %hp_i.i = ptrtoint ptr %hp.i to i64
   %htagged.i = or disjoint i64 %hp_i.i, 1
-  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 16 %hp.i, ptr nonnull readonly align 8 %buf, i64 range(i64 -2147483648, 2147483650) %common.ret.op.i, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 16 %hp.i, ptr nonnull readonly align 8 %buf, i64 %common.ret.op.i, i1 false)
   %pref32.i = load i32, ptr %hp.i, align 16
   %pref64.i = zext i32 %pref32.i to i64
   %pref_sh.i = shl nuw i64 %pref64.i, 32

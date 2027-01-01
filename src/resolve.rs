@@ -316,9 +316,25 @@ fn bundled_stdlib_file(path: &[String]) -> Option<PathBuf> {
         }
     }
     // Rewrite only when the bytes differ, so a warm cache keeps a stable path and mtime.
+    // The rewrite is atomic (per-process temp file + rename): an in-place truncate/write
+    // lets a concurrent compiler process read a half-written module (empty first line ->
+    // a bogus E0100), which is exactly how parallel test runs flaked on macOS.
     let current = std::fs::read(&file).unwrap_or_default();
-    if current != source.as_bytes() && std::fs::write(&file, source).is_err() {
-        return None;
+    if current != source.as_bytes() {
+        let tmp = file.with_extension(format!("tmp{}", std::process::id()));
+        if std::fs::write(&tmp, source).is_err() {
+            return None;
+        }
+        if std::fs::rename(&tmp, &file).is_err() {
+            // Windows cannot rename over an existing destination; another process may
+            // also have landed the same bytes. Accept the file if it is correct now,
+            // otherwise fall back to a direct write.
+            let _ = std::fs::remove_file(&tmp);
+            let now = std::fs::read(&file).unwrap_or_default();
+            if now != source.as_bytes() && std::fs::write(&file, source).is_err() {
+                return None;
+            }
+        }
     }
     Some(file)
 }

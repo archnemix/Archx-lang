@@ -87,7 +87,7 @@ overflow.add.9.i.i:                               ; preds = %overflow.ok.8.i.i
 
 overflow.ok.10.i.i:                               ; preds = %overflow.ok.8.i.i
   %t25.i.i = extractvalue { i64, i1 } %t24.i.i, 0
-  %t27.i.i = tail call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t25.i.i, i64 range(i64 -9223372036854775808, 60) %for.r.80.020.i)
+  %t27.i.i = tail call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t25.i.i, i64 %for.r.80.020.i)
   %t29.i.i = extractvalue { i64, i1 } %t27.i.i, 1
   br i1 %t29.i.i, label %overflow.add.11.i.i, label %overflow.ok.12.i.i
 
