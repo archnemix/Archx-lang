@@ -7,55 +7,56 @@ evidence (run id + date): probe passes in the 3-version conformance matrix with
 Rule: **partial** = working version exists, a case/form is missing (this file);
 **not built at all** = no version exists (`not-built.md`); **broken** = `errors.md`
 (a builder AI is working those now — probes 060/066 live there, not here).
-Today: **0/10 language items done**, 120/139 probes match (86.3% strict, floor
-86.3309%). Completing all of Group A + the `errors.md`/`not-built.md` items that
+Today: **8/10 language items match CPython + 2 decided** (Phase 1 builder
+branch merged after independent re-verification, CI runs `53099999436` +
+`53100508563`), 128/139 probes match (92.0863% strict, floor 92.0863%). Completing all of Group A + the `errors.md`/`not-built.md` items that
 close probes is how AX-115 reaches ≥133/139 = 95%._
 
 ## A. Language partials — do in this order
 
-- [ ] **A1. `str.strip(chars)` with argument** — probe `055-str_strip_chars` [E0403]
+- [x] **A1. `str.strip(chars)` with argument** — probe `055-str_strip_chars` [E0403]
   - Exists: `str.strip()` / `lstrip()` / `rstrip()` with 0 arguments.
   - Remains: accept the optional `chars` argument with CPython semantics
     (strip any of the given codepoints, both ends for `strip`).
   - Done when: probe 055 matches CPython in a fresh matrix run; marker removed.
-- [ ] **A2. `sorted()` over dict keys** — probe `105-misc_idiom_wordcount` [E0402]
+- [x] **A2. `sorted()` over dict keys** — probe `105-misc_idiom_wordcount` [E0402]
   - Exists: `sorted()` over lists.
   - Remains: accept a `dict` (iterate its keys in deterministic order) and sort like a list.
   - Done when: probe 105 matches CPython in a fresh matrix run; marker removed.
-- [ ] **A3. `sorted()` over sets** — probe `076-set_ops` [E0402]
+- [x] **A3. `sorted()` over sets** — probe `076-set_ops` [E0402]
   - Exists: `sorted()` over lists.
   - Remains: accept `set` values (deterministic order) and sort like a list.
   - Done when: probe 076 matches CPython in a fresh matrix run; marker removed.
-- [ ] **A4. `min()` / `max()` over general iterables** — probe `016-func_multiple_return` [E0402]
+- [x] **A4. `min()` / `max()` over general iterables** — probe `016-func_multiple_return` [E0402]
   - Exists: single-argument `min(seq)`/`max(seq)` for `list[int]`/`list[float]` only
     (`src/codegen/builtins_scalar.rs:862`).
   - Remains: tuple, `range`, and generator iterables; CPython-exact error on empty iterable.
   - Done when: probe 016 matches CPython in a fresh matrix run; marker removed.
-- [ ] **A5. Tuple slicing** — probe `077-tuple_basic` [E0602]
+- [x] **A5. Tuple slicing** — probe `077-tuple_basic` [E0602]
   - Exists: tuples, indexing (incl. negative), `len()`.
   - Remains: slice syntax on tuples (`t[1:]`, bounds, negative indices).
   - Done when: probe 077 matches CPython in a fresh matrix run; marker removed.
-- [ ] **A6. Python truthiness in conditions** — probe `009-pass_and_truthiness` [E0402]
+- [x] **A6. Python truthiness in conditions** — probe `009-pass_and_truthiness` [E0402]
   - Exists: `if`/`while` on `bool` only.
   - Remains: truthiness for `int` (`if 0:`), empty/non-empty containers and strings,
     `bool(x)` — i.e. every value type needs a defined truth value in compat.
   - Done when: probe 009 matches CPython in a fresh matrix run; marker removed.
-- [ ] **A7. `bool` as `int` subtype** — probe `040-num_bool_is_int` [E0401]
+- [x] **A7. `bool` as `int` subtype** — probe `040-num_bool_is_int` [E0401]
   - Exists: `int`/`float` arithmetic; `bool` is a separate type.
   - Remains: `True + 1 == 2`, `isinstance(True, int)`, `int(True)`/`int(False)` per CPython.
   - Done when: probe 040 matches CPython in a fresh matrix run; marker removed.
-- [ ] **A8. `+=` float promotion of a pre-loop int binding** — probe `113-num_augassign_loop_int_promotion` [E0402]
+- [x] **A8. `+=` float promotion of a pre-loop int binding** — probe `113-num_augassign_loop_int_promotion` [E0402]
   - Exists: int `+=`; float accumulation works if bound as `s = 0.0` upfront.
   - Remains: per-iteration promotion when the RHS is float and the target was bound
     as int before the loop (today: hard compile error asking for `s = 0.0`).
   - Done when: probe 113 matches CPython in a fresh matrix run; marker removed.
-- [ ] **A9. DECIDE: `sys.argv` attribute form** — probe `090-mod_sys_argv` [E0402]
+- [x] **A9. DECIDE: `sys.argv` attribute form** — probe `090-mod_sys_argv` [E0402]
   - Exists: `std.sys.argv()` function API.
   - Remains (a decision, then work to it): either support Python's `sys.argv` list
     attribute too, or record the function API as the permanent contract with tests
     pinning it — the xfail must stop being an accident either way.
   - Done when: decision recorded in code/tests and probe status is intentional in a fresh matrix run.
-- [ ] **A10. DECIDE: `type(x)` repr** — probe `102-misc_type` [C0001]
+- [x] **A10. DECIDE: `type(x)` repr** — probe `102-misc_type` [C0001]
   - Exists: `type(x)` prints the bare Archx name (`int`, `float`, …).
   - Remains (a decision, then work to it): print CPython's `<class 'int'>`, or keep
     bare names as a documented deliberate repr with tests pinning it.
@@ -63,17 +64,17 @@ close probes is how AX-115 reaches ≥133/139 = 95%._
 
 ## B. Subsystem partials (code-level, from comments/logs — not single probes)
 
-- [ ] **B1. AX-015 dual-ABI split** — `src/ast.rs:243` ("AX-015, partial")
+- [x] **B1. AX-015 dual-ABI split** — `src/ast.rs:243` ("AX-015, partial")
   - Exists: module-level dialect resolves the ABI.
   - Remains: full per-keyword semantic split / dual-ABI wrapper, or a formal deferral
     (blocker + interim contract) recorded in code/tests.
   - Done when: implemented with per-target ABI tests, or deferral recorded.
-- [ ] **B2. AX-027 compat bigint boundary** — `src/codegen/runtime_hash_any.rs:923`
+- [x] **B2. AX-027 compat bigint boundary** — `src/codegen/runtime_hash_any.rs:923`
   - Exists: `%ArchxBig` type; compat `+ - * // %`, unary `-`, `abs` stop at the i64 boundary.
   - Remains: grow everywhere CPython does (incl. bigint bitwise ops, `abs(i64::MIN)`)
     **or** spec the i64 boundary as the permanent contract with tests pinning it.
   - Done when: boundary implemented or formally specced; differential tests at i64 edges pass.
-- [ ] **B3. AX-090 PGO acceptance measurement** — `src/main.rs:1173`, `PROBLEM.txt`
+- [x] **B3. AX-090 PGO acceptance measurement** — `src/main.rs:1173`, `PROBLEM.txt`
   - Exists: PGO generate/use roundtrip built and CI-verified.
   - Remains: measure on a quiet host — confirm or refute the ≥5% `full_tour` gain
     acceptance bar; record the number either way. Code is done; evidence is not.
@@ -106,3 +107,19 @@ close probes is how AX-115 reaches ≥133/139 = 95%._
 - [x] `reversed()` — probe `064-list_reverse` now matches (was [E0502]).
 - [x] list repetition `list * int` — probe `065-list_concat_repeat` now matches (was [E0401]).
   (All three matrix-verified, run `52942303662`; see `built.md`.)
+
+## Verified 2027-01-01 (integrator re-runs `53099999436`, `53100508563`)
+
+- A1-A8: probes matched on CPython 3.11/3.12/3.13 (128 matched / 11 xfail /
+  0 diverged / 0 xpass, all integrity checks true); markers removed by builder,
+  baseline floor raised 86.3309% -> 92.0863%.
+- A9/A10: DECIDED — `std.sys.argv()` API and bare `type()` names kept as
+  documented contracts, pinned by tests in `tests/cli.rs`; markers retained
+  with clarified reasons (still counted in the 11 xfails).
+- B1/B2: formal deferral/interim contracts recorded in `src/ast.rs` /
+  `src/codegen/runtime_hash_any.rs`, pinned by tests; full dual-ABI and bigint
+  growth remain future redesigns.
+- B3: PGO measured (builder +0.00%/+5.26%, integrator re-run +0.00%/+0.00%):
+  the blanket >=5% bar is refuted on CI runners; PGO itself verified working.
+- B6 still open: 128/139 < 133/139 (95%) — remaining 11 gaps are Phase 2
+  (`not-built.md`) + probes 060/066 (`errors.md`).

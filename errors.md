@@ -90,6 +90,21 @@ steps were read from the GitHub API (`gh run view --json jobs`)._
   mechanism that explains the intermittency; keep an eye on it, don't re-open
   without a failing log.
 
+### 5. TSan instrumentation self-test fails on the CI runner (infrastructure)
+
+- Fresh in builder final run `53097629501` and integrator runs `53099999436`,
+  `53100508563`: `SELFTEST: FAIL - planted tsan probe was not reported (exit 0)`
+  then `STATUS: FAIL ... TARGETS RUN: 0 of 11` (`ci/logs/tsan.log`). The self-test
+  compiles a planted probe with the runner's clang-18 directly — no Archx target
+  runs, so this is a runner/clang environment failure, not a compiler-code
+  regression (same tree was `STATUS: CLEAN` on 2027-01-01 run `53088388322`, and
+  every other sanitizer profile is CLEAN). It currently blocks the sanitizer-matrix
+  step, which in turn skips the benchmark step on fail-fast — so Suite 2 (item 2)
+  could not be re-verified by the integrator runs; the builder's committed
+  `benchmarks.log` evidence (mismatch present) still stands.
+- Also seen once: AX-097 hardened gate `composite +5.19%` in run `53099999436`,
+  passed (+1.60%) on identical code in `53100508563` — confirmed runner variance.
+
 ## Checked fresh in run `53088388322` and green
 
 - Linux `cargo test`: 24 suites, **467 passed, 0 failed** (`ci/logs/test.log`).

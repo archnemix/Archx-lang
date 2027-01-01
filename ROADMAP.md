@@ -33,22 +33,26 @@ release.** One item at a time; an item closes only when its probe/test passes in
 
 ## Phase 1 — Complete the partials (`partial.md`, cheapest honest wins first)
 
-- [ ] **1.1 `str.strip(chars)`** (055) — argument form of an existing method.
-- [ ] **1.2 `sorted()` over dict keys** (105), then **over sets** (076) — deterministic
+_Done 2027-01-01 via builder branch `eilnaazenterprise-netizen/Subagents@9ad7540`,
+merged and independently verified (integrator CI runs `53099999436`, `53100508563`:
+471 tests green, conformance 128/139). 1.11 also done earlier (see Phase 0 note)._
+
+- [x] **1.1 `str.strip(chars)`** (055) — argument form of an existing method.
+- [x] **1.2 `sorted()` over dict keys** (105), then **over sets** (076) — deterministic
       order documented; reuse list sort machinery.
-- [ ] **1.3 `min`/`max` over general iterables** (016) — tuple/range/generator;
+- [x] **1.3 `min`/`max` over general iterables** (016) — tuple/range/generator;
       CPython-exact empty-iterable error.
-- [ ] **1.4 Tuple slicing** (077).
-- [ ] **1.5 Truthiness** (009) — `if 0:`, `bool([])` etc. in compat.
-- [ ] **1.6 `bool` <: `int`** (040) — `True + 1`, `isinstance(True, int)`.
-- [ ] **1.7 `+=` float promotion in loops** (113) — per-iteration promotion or a
+- [x] **1.4 Tuple slicing** (077).
+- [x] **1.5 Truthiness** (009) — `if 0:`, `bool([])` etc. in compat.
+- [x] **1.6 `bool` <: `int`** (040) — `True + 1`, `isinstance(True, int)`.
+- [x] **1.7 `+=` float promotion in loops** (113) — per-iteration promotion or a
       clearly coded rejection that matches the probe decision.
-- [ ] **1.8 Decide deliberate divergences**: `type(x)` repr (102) and `sys.argv`
+- [x] **1.8 Decide deliberate divergences**: `type(x)` repr (102) and `sys.argv`
       attribute form (090) — implement CPython behaviour or record as permanent
       contract with tests pinning it. Either way the probe stops being an accident.
-- [ ] **1.9 AX-015 / AX-027 scope decisions** — implement fully or record formal
+- [x] **1.9 AX-015 / AX-027 scope decisions** — implement fully or record formal
       deferral (blocker + interim contract) in code/tests.
-- [ ] **1.10 AX-090 PGO measurement** — confirm or refute ≥5% `full_tour` gain on a
+- [x] **1.10 AX-090 PGO measurement** — confirm or refute ≥5% `full_tour` gain on a
       quiet host; record the number either way.
 - [x] **1.11 AX-098 evidence collected (2027-01-01, run `53088388322`)** —
       MSan/TSan/CFI/SafeStack legs ran on Linux: all `STATUS: CLEAN`. AX-094 escape

@@ -8,7 +8,7 @@ gates (`check_test_count`, `check_binaries`, `sync_readme_benchmarks --check`,
 `test_conformance_matrix`) also pass._
 
 An item is on this list only if it is implemented **and** covered by passing tests.
-467 tests total: 157 unit + 304 CLI + 2 conformance + 4 diagnostics
+471 tests total: 157 unit + 308 CLI + 2 conformance + 4 diagnostics (Phase 1 added pinning tests)
 (`tools/check_test_count.py` agrees). No `todo!`, `unimplemented!`, `#[ignore]`, or
 TODO/FIXME markers exist anywhere in `src/` or `tests/`.
 
@@ -21,12 +21,17 @@ TODO/FIXME markers exist anywhere in `src/` or `tests/`.
 | Dialects | `compat` (Pythonic) and `native` (systems) from one source of truth (`src/dialect_rules.rs`, `--dialect-matrix`) | Dialect tests in `tests/cli.rs` pass |
 | Toolchain | IR → `clang -O2` → native binary; `-ffp-contract=off`, no fast-math | Examples/benchmarks compile+run in CI; perf gate PASS (`ci/logs/perf_gate.log`) |
 
-## Language features — built (120 of 139 conformance probes match CPython byte-for-byte)
+## Language features — built (128 of 139 conformance probes match CPython byte-for-byte)
 
 - Core syntax: functions, classes with inheritance/traits, tuples & multiple returns,
   optionals with flow narrowing, `enum` + `match`, slicing/negative indexing, comprehensions,
   generators (probes 131–136 pass), PEP 695 generics, first-class function values and
   closures, `zip`, inline `sorted`/`list.sort`, `map`/`filter`.
+- Phase 1 completions (verified by integrator re-runs `53099999436`/`53100508563`):
+  `str.strip/lstrip/rstrip(chars)`, `sorted()` over dict keys and sets, `min`/`max`
+  over general iterables, tuple slicing, compat truthiness, `bool` as `int`,
+  per-iteration `+=` float promotion — probes 009/016/040/055/076/077/105/113
+  now match on 3.11/3.12/3.13 (128/139, 0 diverged).
 - Recently completed and matrix-verified: `any`/`all`, `reversed()`, list repeat
   (`list * int`) — probes 064/065/080 now match (run `52942303662`; `tests/any_all_reversed_repeat.rs`).
 - Compat exceptions, native `Result`/`?`, varargs, FFI `extern "C"`, multi-file projects
@@ -59,8 +64,8 @@ TODO/FIXME markers exist anywhere in `src/` or `tests/`.
   CFI, SafeStack all `STATUS: CLEAN` in their `ci/logs/*.log`; ASan+LSan leak checks
   pass; perf gate PASS; `hardened_check: OK` (worst +1.63%).
 - Conformance matrix on CPython 3.11/3.12/3.13: **really run** in runs `53087797541`
-  and `53088388322` — 120 matched / 19 xfail / 0 diverged on every version, all
-  integrity checks true; ratchet floor 86.3309% in `tests/conformance/baseline.json`
+  and `53088388322` — 128 matched / 11 xfail / 0 diverged on every version, all
+  integrity checks true; ratchet floor 92.0863% in `tests/conformance/baseline.json`
   (below the 95% target, by design of the ratchet).
 
 ## Test & CI infrastructure — built
