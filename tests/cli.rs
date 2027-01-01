@@ -7674,15 +7674,22 @@ fn ax027_compat_integer_arithmetic_i64_boundary_contract() {
         return;
     }
     let run = Command::new(&exe).output().unwrap();
-    assert_eq!(
-        run.status.code(),
-        Some(101),
-        "stdout was {:?}",
-        String::from_utf8_lossy(&run.stdout)
+    // Native-style trap exits 101 with the message on stdout; compat publishes the pending
+    // OverflowError and exits 1 with the message on stderr. Both reject i64::MAX + 1.
+    let code = run.status.code();
+    assert!(
+        code == Some(101) || code == Some(1),
+        "unexpected exit {code:?}; stdout {:?}, stderr {:?}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
     );
     assert!(
-        String::from_utf8_lossy(&run.stdout).contains("integer overflow"),
-        "stdout was {:?}",
-        String::from_utf8_lossy(&run.stdout)
+        combined.contains("integer overflow"),
+        "expected the i64 boundary error, got {combined:?}"
     );
 }
