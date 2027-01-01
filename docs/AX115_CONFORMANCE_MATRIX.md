@@ -74,14 +74,14 @@ separate from the existing default-Python CI step, and future clang-range expans
   (xfail counted as not passing) and the secondary reproducible-probe percentage explicitly labelled
   as excluding documented gaps.
 
-### Failure codes documented on the current tree (22 gaps)
+### Failure codes documented on the current tree (19 gaps)
 
 | Code | Count | Probes |
 |---|---|---|
-| `E0401` | 2 | `040-num_bool_is_int`, `065-list_concat_repeat` |
+| `E0401` | 1 | `040-num_bool_is_int` |
 | `E0402` | 6 | `009-pass_and_truthiness`, `016-func_multiple_return`, `076-set_ops`, `090-mod_sys_argv`, `105-misc_idiom_wordcount`, `113-num_augassign_loop_int_promotion` |
 | `E0403` | 2 | `035-num_bases`, `055-str_strip_chars` |
-| `E0502` | 3 | `064-list_reverse`, `080-sum_any_all`, `091-mod_open_file` |
+| `E0502` | 1 | `091-mod_open_file` |
 | `E0504` | 3 | `044-str_methods`, `046-str_replace_find`, `056-str_zfill_rjust` |
 | `E0507` | 2 | `093-mod_os_path`, `095-mod_datetime` |
 | `E0602` | 1 | `077-tuple_basic` |
@@ -152,13 +152,13 @@ separate from the existing default-Python CI step, and future clang-range expans
 
 ## Post-merge addendum (Wave-2 integration)
 
-After AX-051 (generators) merged, six generator probes (`131`-`136`) were added and all six match CPython. The current tree has **139 probes, 117 matched, 22 coded xfails, 0 diverged/xpass/invalid/skipped = 84.2% strict** (`tests/conformance/conformance.md`); the ratchet floor in `tests/conformance/baseline.json` is 84.1726% and the 95% target is still not met. The 133-probe/83.5% numbers below are the measured AX-115 baseline evidence at its merge commit.
+After AX-051 (generators) merged, six generator probes (`131`-`136`) were added and all six match CPython. The current tree has **139 probes, 120 matched, 19 coded xfails, 0 diverged/xpass/invalid/skipped = 86.3% strict** (`tests/conformance/conformance.md`); the ratchet floor in `tests/conformance/baseline.json` is 86.3309% and the 95% target is still not met. The 133-probe/83.5% numbers below are the measured AX-115 baseline evidence at its merge commit.
 
 ## Honest remaining limitations
 
-- **AX-115 acceptance is not met:** the honest strict compat pass rate is 83.5% (111/133), below the
-  95% target. The 22 gaps above need compiler features/fixes (truthiness, builtins/methods/imports,
-  tuple slicing, list repetition/sorted-acceptance, eval-order/type repr fixes, and the `E0901`
+- **AX-115 acceptance is not met:** the honest strict compat pass rate is 86.3% (120/139), below the
+  95% target. The 19 gaps above need compiler features/fixes (truthiness, builtins/methods/imports,
+  tuple slicing, sorted-acceptance, eval-order/type repr fixes, and the `E0901`
   internal error in `066`). Fixing them is compiler work outside this work order; none was hidden or
   reclassified as a pass.
 - The GitHub Actions matrix itself has not been executed from this local Windows worktree. Local

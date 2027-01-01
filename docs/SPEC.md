@@ -519,11 +519,11 @@ Every module starts with a directive on line 1:
   UTF-8 byte strings, explicit `Result[T,E]`/`?`). Neither dialect silently wraps integer
   overflow or skips bounds checks.
 * Conformance is measured by `tests/conformance/` (currently **139 probes** against CPython
-  3.14.11 locally and 3.11/3.12/3.13 in CI): **117 matched, 22 coded xfails, 0 diverged,
-  0 xpass, 0 invalid markers/probes, 0 skipped = 84.2% strict**. The AX-115 target is 95%;
+  3.11/3.12/3.13 in CI): **120 matched, 19 coded xfails, 0 diverged,
+  0 xpass, 0 invalid markers/probes, 0 skipped = 86.3% strict**. The AX-115 target is 95%;
   it is **not met**, and every gap is listed in section 22 and `docs/LIMITATIONS.md`.
   Documented xfails are not counted as passes; `tests/conformance/baseline.json` carries
-  the rising ratchet floor (84.1726%).
+  the rising ratchet floor (86.3309%).
 
 ## 14. Evaluation order and execution model
 
@@ -798,8 +798,8 @@ The conformance harness (`tests/conformance.rs`, 139 probes) compares Archx comp
 byte-for-byte with CPython. Unknown silent divergences fail the suite; documented xfails
 carry a non-empty reason and a compiler/conformance code (`E####` or `C0001`/`C0002`), and
 `tools/conformance_matrix.py` validates 3.11/3.12/3.13 artifacts. Current local result:
-**117 matched, 22 xfails, 0 diverged, 0 xpass, 0 invalid/skipped = 84.2% strict** (target
-95%, not met; ratchet floor 84.1726%). Every measured gap is one of the following:
+**120 matched, 19 xfails, 0 diverged, 0 xpass, 0 invalid/skipped = 86.3% strict** (target
+95%, not met; ratchet floor 86.3309%). Every measured gap is one of the following:
 
 | Probe(s) | Code | Measured gap | Tracking |
 |---|---|---|---|
@@ -812,12 +812,9 @@ carry a non-empty reason and a compiler/conformance code (`E####` or `C0001`/`C0
 | `055-str_strip_chars` | `E0403` | `str.strip(chars)` with argument not implemented | Open tracked gap |
 | `056-str_zfill_rjust` | `E0504` | `str.zfill`/`ljust`/`rjust` not implemented | Open tracked gap |
 | `060-list_append_pop` | `C0001` | A single call's earlier argument formatting observes a later mutation (`print(xs, xs.pop())`) | Open evaluation-order gap |
-| `064-list_reverse` | `E0502` | `reversed()` not implemented | Open tracked gap |
-| `065-list_concat_repeat` | `E0401` | `list * int` repetition not implemented | Open tracked gap |
 | `066-list_index_count` | `E0901` | `list.index`/`list.count` internal error when list has no storage slot | Open tracked gap (bug) |
 | `076-set_ops` | `E0402` | `sorted()` accepts only lists, not sets | Open tracked gap |
 | `077-tuple_basic` | `E0602` | tuple slicing not implemented | Open tracked gap |
-| `080-sum_any_all` | `E0502` | `any`/`all` not implemented | Open tracked gap |
 | `090-mod_sys_argv` | `E0402` | Python `sys.argv` list attribute differs from Archx `std.sys.argv()` API | Deliberate API divergence (tracked) |
 | `091-mod_open_file` | `E0502` | Python `open()` builtin not implemented; use `std.fs` | Open tracked gap / deliberate stdlib API |
 | `093-mod_os_path` | `E0507` | Python `os` module not bundled; use `std.fs`/`std.sys` | Deliberate module surface |

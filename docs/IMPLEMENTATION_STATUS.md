@@ -82,11 +82,11 @@ Full notes live in `docs/backlog/status.json`; the decisive gaps are:
 | macOS leg of `cross-platform-test` | GitHub Actions | **Fixed during audit:** runner label `macos-14` retired by GitHub → `macos-15`; raw-IR `@stderr`/`@__stderr` undefined on Darwin → now emits libSystem's `__stdinp`/`__stdoutp`/`__stderrp`. Verified run 52898376583: leg executes fully, 159 passed / 1 failed (only the shared PGO failure below) |
 | HWASan profile (AX-098) | AArch64 Linux CI | **RESOLVED (run 52930792719, job SUCCESS):** 11/11 targets clean, self-test PASS. Root cause was two stacked bugs: (1) clang 18 emits MTE SUBG tag instructions for HWASan tagged globals, SIGILL on the non-MTE runner (gdb-proven, 0xb2e77fe0); fixed with `-mllvm -hwasan-globals=0` in the HWASan profile (trade-off: globals unchecked; heap/stack unaffected). (2) save-ci-records overwrote fresh arm64 logs with stale checkout copies shipped in the ci-cross-targets artifact; fixed with allowlist uploads/copies (Round 45) |
 | `cross-targets` job (AX-046) | Linux CI | **Fixed (run 52912162725, job SUCCESS).** Earlier failure was `archx: error: E0007: clang failed to compile module std.fs ... unable to parse target query 'x86_64-w64-windows-gnu': UnknownOperatingSystem` (archx passes the GNU triple from `src/target.rs`; zig spells it `x86_64-windows-gnu`). The zig wrapper now rewrites `-w64-windows` to `-windows`. Step output is captured in `ci/logs/cross-targets.log` (all four triples built and verified: x86_64-linux, aarch64-linux, x86_64-windows, arm64-macos; host probe ran `linux true true true true`). Staging is `if: always()` and `save-ci-records` copies it. |
-| `conformance-report` gate (AX-115) | GitHub Actions | **Fixed by integrator (run 52906131068, SUCCESS):** self-poisoning — committed matrix `report.json` inside the leg-upload directory was re-uploaded by every leg and mis-loaded as a leg result. Legs now upload only their 3 files, report persists to `ci/out/conformance-matrix/`, collector skips matrix-report-shaped JSON. Status honestly BELOW_TARGET (117/139 ≥ floor, < 95% target) |
+| `conformance-report` gate (AX-115) | GitHub Actions | **Fixed by integrator (run 52906131068, SUCCESS):** self-poisoning — committed matrix `report.json` inside the leg-upload directory was re-uploaded by every leg and mis-loaded as a leg result. Legs now upload only their 3 files, report persists to `ci/out/conformance-matrix/`, collector skips matrix-report-shaped JSON. Status honestly BELOW_TARGET (120/139 ≥ floor, < 95% target) |
 
 Everything else in the Linux suite passed on that run (158/160 CLI tests + all other
 binaries), Windows passed except the fuzz crash above, and conformance matched on
-CPython 3.11/3.12/3.13 (117/139, §4).
+CPython 3.11/3.12/3.13 (120/139, §4).
 
 **Later runs of the AX-035 lane** (`docs/REPO_AUDIT.md` §6 records the earlier ones):
 
@@ -153,8 +153,8 @@ CPython 3.11/3.12/3.13 (117/139, §4).
 
 Snapshot generated from the probe markers on 2026-12-31. The living source of truth is
 `docs/LIMITATIONS.md` (regenerate with `python3 tools/gen_limitations.py`); a gap leaves
-this list only by making its probe pass. 139 probes: 117 match CPython byte-for-byte,
-22 coded xfails (84.2% strict; the 95% AX-115 target is **not** met).
+this list only by making its probe pass. 139 probes: 120 match CPython byte-for-byte,
+19 coded xfails (86.3% strict; the 95% AX-115 target is **not** met).
 
 | Probe | Code | What is missing |
 |---|---|---|
@@ -167,8 +167,6 @@ this list only by making its probe pass. 139 probes: 117 match CPython byte-for-
 | `055-str_strip_chars.py` | `E0403` | `str.strip(chars)` with an argument is not implemented |
 | `056-str_zfill_rjust.py` | `E0504` | `str.zfill`/`ljust`/`rjust` are not implemented |
 | `060-list_append_pop.py` | `C0001` | arguments to one call are formatted before later ones run, so `print(xs, xs.pop())` shows the post-pop list |
-| `064-list_reverse.py` | `E0502` | `reversed()` is not implemented |
-| `065-list_concat_repeat.py` | `E0401` | `list * int` repetition is not implemented |
 | `066-list_index_count.py` | `E0901` | internal error: `list.index`/`list.count` reject a list that has no storage slot |
 | `076-set_ops.py` | `E0402` | `sorted()` accepts only lists, not sets |
 | `077-tuple_basic.py` | `E0602` | tuple slicing is not implemented |
@@ -194,3 +192,4 @@ exception-aware C-ABI wrappers are out of scope; `type(x)` prints the bare type 
 After any feature lands: (1) update `docs/backlog/status.json` with evidence, (2) regenerate
 the generated docs (`make check` lists the gates), (3) move the feature between §2/§3/§4
 here with its test evidence. Never mark something "implemented" from memory — Rules §5.2.
+with its test evidence. Never mark something "implemented" from memory — Rules §5.2.

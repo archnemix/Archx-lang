@@ -22,14 +22,14 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
   br label %7
 
 4:                                                ; preds = %7
-  %5 = getelementptr inbounds nuw i8, ptr %2, i64 8
-  %6 = getelementptr inbounds nuw i8, ptr %2, i64 16
+  %5 = getelementptr inbounds i8, ptr %2, i64 8
+  %6 = getelementptr inbounds i8, ptr %2, i64 16
   br label %22
 
 7:                                                ; preds = %0, %7
   %8 = phi i64 [ 0, %0 ], [ %16, %7 ]
   %9 = tail call noalias dereferenceable_or_null(32) ptr @malloc(i64 noundef 32) #11
-  %10 = getelementptr inbounds nuw [1024 x ptr], ptr %1, i64 0, i64 %8
+  %10 = getelementptr inbounds [1024 x ptr], ptr %1, i64 0, i64 %8
   store ptr %9, ptr %10, align 8, !tbaa !5
   %11 = trunc i64 %8 to i32
   %12 = and i32 %11, 1
@@ -42,9 +42,9 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
 
 18:                                               ; preds = %161
   call void @llvm.lifetime.start.p0(i64 32, ptr nonnull %3) #10
-  %19 = getelementptr inbounds nuw i8, ptr %3, i64 8
+  %19 = getelementptr inbounds i8, ptr %3, i64 8
   store i64 8, ptr %19, align 8, !tbaa !12
-  %20 = getelementptr inbounds nuw i8, ptr %3, i64 16
+  %20 = getelementptr inbounds i8, ptr %3, i64 16
   %21 = tail call noalias dereferenceable_or_null(192) ptr @calloc(i64 noundef 8, i64 noundef 24) #12
   call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(16) %20, i8 0, i64 16, i1 false)
   store ptr %21, ptr %3, align 8, !tbaa !15
@@ -66,7 +66,7 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
 
 28:                                               ; preds = %22, %28
   %29 = phi i64 [ 0, %22 ], [ %33, %28 ]
-  %30 = getelementptr inbounds nuw [1024 x ptr], ptr %1, i64 0, i64 %29
+  %30 = getelementptr inbounds [1024 x ptr], ptr %1, i64 0, i64 %29
   %31 = load ptr, ptr %30, align 8, !tbaa !5
   %32 = call fastcc ptr @strmap_upsert(ptr noundef %2, ptr noundef %31)
   store i64 1, ptr %32, align 8, !tbaa !20
@@ -86,14 +86,14 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
   %42 = mul nuw nsw i64 %41, 73
   %43 = add nuw nsw i64 %42, %27
   %44 = and i64 %43, 1023
-  %45 = getelementptr inbounds nuw [1024 x ptr], ptr %1, i64 0, i64 %44
+  %45 = getelementptr inbounds [1024 x ptr], ptr %1, i64 0, i64 %44
   %46 = load ptr, ptr %45, align 8, !tbaa !5
   %47 = call fastcc ptr @strmap_upsert(ptr noundef %2, ptr noundef %46)
   %48 = load i64, ptr %47, align 8, !tbaa !20
   %49 = trunc i64 %41 to i16
   %50 = urem i16 %49, 7
   %51 = add nuw nsw i16 %50, 1
-  %52 = zext nneg i16 %51 to i64
+  %52 = zext i16 %51 to i64
   %53 = add i64 %48, %52
   store i64 %53, ptr %47, align 8, !tbaa !20
   %54 = add nuw nsw i64 %41, 1
@@ -102,8 +102,8 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
 
 56:                                               ; preds = %119
   %57 = and i64 %38, -1846765514441464167
-  %58 = getelementptr inbounds nuw %struct.StrEntry, ptr %39, i64 %57
-  %59 = getelementptr inbounds nuw i8, ptr %58, i64 16
+  %58 = getelementptr inbounds %struct.StrEntry, ptr %39, i64 %57
+  %59 = getelementptr inbounds i8, ptr %58, i64 16
   %60 = load i8, ptr %59, align 8, !tbaa !23
   %61 = icmp eq i8 %60, 1
   br i1 %61, label %69, label %139
@@ -111,8 +111,8 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
 62:                                               ; preds = %69
   %63 = add i64 %71, 1
   %64 = and i64 %63, %38
-  %65 = getelementptr inbounds nuw %struct.StrEntry, ptr %39, i64 %64
-  %66 = getelementptr inbounds nuw i8, ptr %65, i64 16
+  %65 = getelementptr inbounds %struct.StrEntry, ptr %39, i64 %64
+  %66 = getelementptr inbounds i8, ptr %65, i64 16
   %67 = load i8, ptr %66, align 8, !tbaa !23
   %68 = icmp eq i8 %67, 1
   br i1 %68, label %69, label %130, !llvm.loop !25
@@ -131,7 +131,7 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
   %78 = mul nuw nsw i64 %77, 131
   %79 = add nuw nsw i64 %78, %36
   %80 = and i64 %79, 1023
-  %81 = getelementptr inbounds nuw [1024 x ptr], ptr %1, i64 0, i64 %80
+  %81 = getelementptr inbounds [1024 x ptr], ptr %1, i64 0, i64 %80
   %82 = load ptr, ptr %81, align 8, !tbaa !5
   %83 = load i8, ptr %82, align 1, !tbaa !27
   %84 = icmp eq i8 %83, 0
@@ -144,7 +144,7 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
   %89 = zext i8 %86 to i64
   %90 = xor i64 %88, %89
   %91 = mul i64 %90, 1099511628211
-  %92 = getelementptr inbounds nuw i8, ptr %87, i64 1
+  %92 = getelementptr inbounds i8, ptr %87, i64 1
   %93 = load i8, ptr %92, align 1, !tbaa !27
   %94 = icmp eq i8 %93, 0
   br i1 %94, label %95, label %85, !llvm.loop !28
@@ -152,8 +152,8 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
 95:                                               ; preds = %85, %75
   %96 = phi i64 [ -3750763034362895579, %75 ], [ %91, %85 ]
   %97 = and i64 %96, %38
-  %98 = getelementptr inbounds nuw %struct.StrEntry, ptr %39, i64 %97
-  %99 = getelementptr inbounds nuw i8, ptr %98, i64 16
+  %98 = getelementptr inbounds %struct.StrEntry, ptr %39, i64 %97
+  %99 = getelementptr inbounds i8, ptr %98, i64 16
   %100 = load i8, ptr %99, align 8, !tbaa !23
   %101 = icmp eq i8 %100, 1
   br i1 %101, label %109, label %119
@@ -161,8 +161,8 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
 102:                                              ; preds = %109
   %103 = add i64 %111, 1
   %104 = and i64 %103, %38
-  %105 = getelementptr inbounds nuw %struct.StrEntry, ptr %39, i64 %104
-  %106 = getelementptr inbounds nuw i8, ptr %105, i64 16
+  %105 = getelementptr inbounds %struct.StrEntry, ptr %39, i64 %104
+  %106 = getelementptr inbounds i8, ptr %105, i64 16
   %107 = load i8, ptr %106, align 8, !tbaa !23
   %108 = icmp eq i8 %107, 1
   br i1 %108, label %109, label %119, !llvm.loop !25
@@ -176,7 +176,7 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
   br i1 %114, label %115, label %102
 
 115:                                              ; preds = %109
-  %116 = getelementptr inbounds nuw i8, ptr %110, i64 8
+  %116 = getelementptr inbounds i8, ptr %110, i64 8
   %117 = load i64, ptr %116, align 8, !tbaa !20
   %118 = add nsw i64 %117, %76
   br label %119
@@ -190,8 +190,8 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
 123:                                              ; preds = %130
   %124 = add i64 %132, 1
   %125 = and i64 %124, %38
-  %126 = getelementptr inbounds nuw %struct.StrEntry, ptr %39, i64 %125
-  %127 = getelementptr inbounds nuw i8, ptr %126, i64 16
+  %126 = getelementptr inbounds %struct.StrEntry, ptr %39, i64 %125
+  %127 = getelementptr inbounds i8, ptr %126, i64 16
   %128 = load i8, ptr %127, align 8, !tbaa !23
   %129 = icmp eq i8 %128, 1
   br i1 %129, label %130, label %139, !llvm.loop !25
@@ -205,7 +205,7 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
   br i1 %135, label %136, label %123
 
 136:                                              ; preds = %130
-  %137 = getelementptr inbounds nuw i8, ptr %131, i64 8
+  %137 = getelementptr inbounds i8, ptr %131, i64 8
   %138 = load i64, ptr %137, align 8, !tbaa !20
   br label %139
 
@@ -230,8 +230,8 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
 
 150:                                              ; preds = %206, %158
   %151 = phi i64 [ %159, %158 ], [ 0, %206 ]
-  %152 = getelementptr inbounds nuw %struct.StrEntry, ptr %39, i64 %151
-  %153 = getelementptr inbounds nuw i8, ptr %152, i64 16
+  %152 = getelementptr inbounds %struct.StrEntry, ptr %39, i64 %151
+  %153 = getelementptr inbounds i8, ptr %152, i64 16
   %154 = load i8, ptr %153, align 8, !tbaa !23
   %155 = icmp eq i8 %154, 1
   br i1 %155, label %156, label %158
@@ -258,28 +258,28 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
   %166 = phi i64 [ %143, %148 ], [ %188, %187 ]
   %167 = phi i64 [ 0, %148 ], [ %189, %187 ]
   %168 = phi i64 [ 0, %148 ], [ %190, %187 ]
-  %169 = getelementptr inbounds nuw %struct.StrEntry, ptr %39, i64 %167
-  %170 = getelementptr inbounds nuw i8, ptr %169, i64 16
+  %169 = getelementptr inbounds %struct.StrEntry, ptr %39, i64 %167
+  %170 = getelementptr inbounds i8, ptr %169, i64 16
   %171 = load i8, ptr %170, align 8, !tbaa !23
   %172 = icmp eq i8 %171, 1
   br i1 %172, label %173, label %177
 
 173:                                              ; preds = %165
-  %174 = getelementptr inbounds nuw i8, ptr %169, i64 8
+  %174 = getelementptr inbounds i8, ptr %169, i64 8
   %175 = load i64, ptr %174, align 8, !tbaa !32
   %176 = add nsw i64 %175, %166
   br label %177
 
 177:                                              ; preds = %165, %173
   %178 = phi i64 [ %176, %173 ], [ %166, %165 ]
-  %179 = getelementptr inbounds nuw %struct.StrEntry, ptr %39, i64 %167
-  %180 = getelementptr inbounds nuw i8, ptr %179, i64 40
+  %179 = getelementptr inbounds %struct.StrEntry, ptr %39, i64 %167
+  %180 = getelementptr inbounds i8, ptr %179, i64 40
   %181 = load i8, ptr %180, align 8, !tbaa !23
   %182 = icmp eq i8 %181, 1
   br i1 %182, label %183, label %187
 
 183:                                              ; preds = %177
-  %184 = getelementptr inbounds nuw i8, ptr %179, i64 32
+  %184 = getelementptr inbounds i8, ptr %179, i64 32
   %185 = load i64, ptr %184, align 8, !tbaa !32
   %186 = add nsw i64 %185, %178
   br label %187
@@ -299,14 +299,14 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
   br i1 %196, label %206, label %197
 
 197:                                              ; preds = %192
-  %198 = getelementptr inbounds nuw %struct.StrEntry, ptr %39, i64 %195
-  %199 = getelementptr inbounds nuw i8, ptr %198, i64 16
+  %198 = getelementptr inbounds %struct.StrEntry, ptr %39, i64 %195
+  %199 = getelementptr inbounds i8, ptr %198, i64 16
   %200 = load i8, ptr %199, align 8, !tbaa !23
   %201 = icmp eq i8 %200, 1
   br i1 %201, label %202, label %206
 
 202:                                              ; preds = %197
-  %203 = getelementptr inbounds nuw i8, ptr %198, i64 8
+  %203 = getelementptr inbounds i8, ptr %198, i64 8
   %204 = load i64, ptr %203, align 8, !tbaa !32
   %205 = add nsw i64 %204, %194
   br label %206
@@ -331,7 +331,7 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
   %219 = mul nuw nsw i32 %218, 31
   %220 = add nuw nsw i32 %219, 7
   %221 = urem i32 %220, 100000
-  %222 = zext nneg i32 %221 to i64
+  %222 = zext i32 %221 to i64
   call fastcc void @intmap_put(ptr noundef %3, i64 noundef %217, i64 noundef %222)
   %223 = add nuw nsw i64 %215, 1
   %224 = icmp eq i64 %223, 32768
@@ -354,8 +354,8 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
 234:                                              ; preds = %243, %226
   %235 = phi i64 [ %233, %226 ], [ %244, %243 ]
   %236 = and i64 %235, %210
-  %237 = getelementptr inbounds nuw %struct.IntEntry, ptr %211, i64 %236
-  %238 = getelementptr inbounds nuw i8, ptr %237, i64 16
+  %237 = getelementptr inbounds %struct.IntEntry, ptr %211, i64 %236
+  %238 = getelementptr inbounds i8, ptr %237, i64 16
   %239 = load i8, ptr %238, align 8, !tbaa !35
   switch i8 %239, label %243 [
     i8 0, label %245
@@ -376,13 +376,13 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
   unreachable
 
 246:                                              ; preds = %240
-  %247 = getelementptr inbounds nuw i8, ptr %237, i64 16
-  %248 = getelementptr inbounds nuw i8, ptr %237, i64 8
+  %247 = getelementptr inbounds i8, ptr %237, i64 16
+  %248 = getelementptr inbounds i8, ptr %237, i64 8
   %249 = load i64, ptr %248, align 8, !tbaa !39
   store i8 2, ptr %247, align 8, !tbaa !35
   %250 = add nsw i64 %249, %228
   %251 = add nuw nsw i64 %227, 4
-  %252 = icmp samesign ult i64 %227, 32764
+  %252 = icmp ult i64 %227, 32764
   br i1 %252, label %226, label %225, !llvm.loop !40
 
 253:                                              ; preds = %259
@@ -422,8 +422,8 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
 275:                                              ; preds = %267, %289
   %276 = phi i64 [ %291, %289 ], [ 0, %267 ]
   %277 = phi i64 [ %290, %289 ], [ %269, %267 ]
-  %278 = getelementptr inbounds nuw %struct.IntEntry, ptr %258, i64 %276
-  %279 = getelementptr inbounds nuw i8, ptr %278, i64 16
+  %278 = getelementptr inbounds %struct.IntEntry, ptr %258, i64 %276
+  %279 = getelementptr inbounds i8, ptr %278, i64 16
   %280 = load i8, ptr %279, align 8, !tbaa !35
   %281 = icmp eq i8 %280, 1
   br i1 %281, label %282, label %289
@@ -431,7 +431,7 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
 282:                                              ; preds = %275
   %283 = load i64, ptr %278, align 8, !tbaa !37
   %284 = srem i64 %283, 997
-  %285 = getelementptr inbounds nuw i8, ptr %278, i64 8
+  %285 = getelementptr inbounds i8, ptr %278, i64 8
   %286 = load i64, ptr %285, align 8, !tbaa !39
   %287 = mul nsw i64 %284, %286
   %288 = add nsw i64 %287, %277
@@ -451,7 +451,7 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
 
 295:                                              ; preds = %270, %295
   %296 = phi i64 [ 0, %270 ], [ %299, %295 ]
-  %297 = getelementptr inbounds nuw [1024 x ptr], ptr %1, i64 0, i64 %296
+  %297 = getelementptr inbounds [1024 x ptr], ptr %1, i64 0, i64 %296
   %298 = load ptr, ptr %297, align 8, !tbaa !5
   tail call void @free(ptr noundef %298) #10
   %299 = add nuw nsw i64 %296, 1
@@ -473,11 +473,11 @@ declare void @llvm.lifetime.end.p0(i64 immarg, ptr) #1
 
 ; Function Attrs: nounwind uwtable
 define internal fastcc nonnull ptr @strmap_upsert(ptr noundef nonnull %0, ptr noundef readonly %1) unnamed_addr #0 {
-  %3 = getelementptr inbounds nuw i8, ptr %0, i64 16
+  %3 = getelementptr inbounds i8, ptr %0, i64 16
   %4 = load i64, ptr %3, align 8, !tbaa !18
   %5 = mul i64 %4, 10
   %6 = add i64 %5, 10
-  %7 = getelementptr inbounds nuw i8, ptr %0, i64 8
+  %7 = getelementptr inbounds i8, ptr %0, i64 8
   %8 = load i64, ptr %7, align 8, !tbaa !16
   %9 = mul i64 %8, 7
   %10 = icmp ult i64 %6, %9
@@ -495,8 +495,8 @@ define internal fastcc nonnull ptr @strmap_upsert(ptr noundef nonnull %0, ptr no
 
 17:                                               ; preds = %11, %49
   %18 = phi i64 [ %50, %49 ], [ 0, %11 ]
-  %19 = getelementptr inbounds nuw %struct.StrEntry, ptr %13, i64 %18
-  %20 = getelementptr inbounds nuw i8, ptr %19, i64 16
+  %19 = getelementptr inbounds %struct.StrEntry, ptr %13, i64 %18
+  %20 = getelementptr inbounds i8, ptr %19, i64 16
   %21 = load i8, ptr %20, align 8, !tbaa !23
   %22 = icmp eq i8 %21, 1
   br i1 %22, label %23, label %49
@@ -514,7 +514,7 @@ define internal fastcc nonnull ptr @strmap_upsert(ptr noundef nonnull %0, ptr no
   %31 = zext i8 %28 to i64
   %32 = xor i64 %30, %31
   %33 = mul i64 %32, 1099511628211
-  %34 = getelementptr inbounds nuw i8, ptr %29, i64 1
+  %34 = getelementptr inbounds i8, ptr %29, i64 1
   %35 = load i8, ptr %34, align 1, !tbaa !27
   %36 = icmp eq i8 %35, 0
   br i1 %36, label %37, label %27, !llvm.loop !28
@@ -527,8 +527,8 @@ define internal fastcc nonnull ptr @strmap_upsert(ptr noundef nonnull %0, ptr no
 40:                                               ; preds = %40, %37
   %41 = phi i64 [ %38, %37 ], [ %47, %40 ]
   %42 = and i64 %41, %15
-  %43 = getelementptr inbounds nuw %struct.StrEntry, ptr %39, i64 %42
-  %44 = getelementptr inbounds nuw i8, ptr %43, i64 16
+  %43 = getelementptr inbounds %struct.StrEntry, ptr %39, i64 %42
+  %44 = getelementptr inbounds i8, ptr %43, i64 16
   %45 = load i8, ptr %44, align 8, !tbaa !23
   %46 = icmp eq i8 %45, 1
   %47 = add i64 %42, 1
@@ -562,7 +562,7 @@ define internal fastcc nonnull ptr @strmap_upsert(ptr noundef nonnull %0, ptr no
   %63 = zext i8 %60 to i64
   %64 = xor i64 %62, %63
   %65 = mul i64 %64, 1099511628211
-  %66 = getelementptr inbounds nuw i8, ptr %61, i64 1
+  %66 = getelementptr inbounds i8, ptr %61, i64 1
   %67 = load i8, ptr %66, align 1, !tbaa !27
   %68 = icmp eq i8 %67, 0
   br i1 %68, label %69, label %59, !llvm.loop !28
@@ -571,8 +571,8 @@ define internal fastcc nonnull ptr @strmap_upsert(ptr noundef nonnull %0, ptr no
   %70 = phi i64 [ -3750763034362895579, %54 ], [ %65, %59 ]
   %71 = load ptr, ptr %0, align 8, !tbaa !19
   %72 = and i64 %70, %56
-  %73 = getelementptr inbounds nuw %struct.StrEntry, ptr %71, i64 %72
-  %74 = getelementptr inbounds nuw i8, ptr %73, i64 16
+  %73 = getelementptr inbounds %struct.StrEntry, ptr %71, i64 %72
+  %74 = getelementptr inbounds i8, ptr %73, i64 16
   %75 = load i8, ptr %74, align 8, !tbaa !23
   %76 = icmp eq i8 %75, 1
   br i1 %76, label %77, label %92
@@ -586,14 +586,14 @@ define internal fastcc nonnull ptr @strmap_upsert(ptr noundef nonnull %0, ptr no
   br i1 %82, label %83, label %85
 
 83:                                               ; preds = %77
-  %84 = getelementptr inbounds nuw i8, ptr %78, i64 8
+  %84 = getelementptr inbounds i8, ptr %78, i64 8
   br label %102
 
 85:                                               ; preds = %77
   %86 = add i64 %79, 1
   %87 = and i64 %86, %56
-  %88 = getelementptr inbounds nuw %struct.StrEntry, ptr %71, i64 %87
-  %89 = getelementptr inbounds nuw i8, ptr %88, i64 16
+  %88 = getelementptr inbounds %struct.StrEntry, ptr %71, i64 %87
+  %89 = getelementptr inbounds i8, ptr %88, i64 16
   %90 = load i8, ptr %89, align 8, !tbaa !23
   %91 = icmp eq i8 %90, 1
   br i1 %91, label %77, label %92, !llvm.loop !49
@@ -606,9 +606,9 @@ define internal fastcc nonnull ptr @strmap_upsert(ptr noundef nonnull %0, ptr no
   %97 = tail call noalias ptr @malloc(i64 noundef %96) #11
   tail call void @llvm.memcpy.p0.p0.i64(ptr align 1 %97, ptr nonnull align 1 %1, i64 %96, i1 false)
   store ptr %97, ptr %94, align 8, !tbaa !26
-  %98 = getelementptr inbounds nuw %struct.StrEntry, ptr %71, i64 %93, i32 1
+  %98 = getelementptr inbounds %struct.StrEntry, ptr %71, i64 %93, i32 1
   store i64 0, ptr %98, align 8, !tbaa !32
-  %99 = getelementptr inbounds nuw %struct.StrEntry, ptr %71, i64 %93, i32 2
+  %99 = getelementptr inbounds %struct.StrEntry, ptr %71, i64 %93, i32 2
   store i8 1, ptr %99, align 8, !tbaa !23
   %100 = load i64, ptr %3, align 8, !tbaa !18
   %101 = add i64 %100, 1
@@ -622,18 +622,18 @@ define internal fastcc nonnull ptr @strmap_upsert(ptr noundef nonnull %0, ptr no
 
 ; Function Attrs: nounwind uwtable
 define internal fastcc void @intmap_put(ptr noundef nonnull %0, i64 noundef range(i64 -9223372036854775805, 1106484) %1, i64 noundef range(i64 -9223372036854775807, 100000) %2) unnamed_addr #0 {
-  %4 = getelementptr inbounds nuw i8, ptr %0, i64 24
+  %4 = getelementptr inbounds i8, ptr %0, i64 24
   %5 = load i64, ptr %4, align 8, !tbaa !50
   %6 = mul i64 %5, 10
   %7 = add i64 %6, 10
-  %8 = getelementptr inbounds nuw i8, ptr %0, i64 8
+  %8 = getelementptr inbounds i8, ptr %0, i64 8
   %9 = load i64, ptr %8, align 8, !tbaa !12
   %10 = mul i64 %9, 7
   %11 = icmp ult i64 %7, %10
   br i1 %11, label %51, label %12
 
 12:                                               ; preds = %3
-  %13 = getelementptr inbounds nuw i8, ptr %0, i64 16
+  %13 = getelementptr inbounds i8, ptr %0, i64 16
   %14 = load i64, ptr %13, align 8, !tbaa !41
   %15 = shl i64 %14, 1
   %16 = icmp uge i64 %15, %9
@@ -650,8 +650,8 @@ define internal fastcc void @intmap_put(ptr noundef nonnull %0, i64 noundef rang
 
 23:                                               ; preds = %12, %46
   %24 = phi i64 [ %47, %46 ], [ 0, %12 ]
-  %25 = getelementptr inbounds nuw %struct.IntEntry, ptr %19, i64 %24
-  %26 = getelementptr inbounds nuw i8, ptr %25, i64 16
+  %25 = getelementptr inbounds %struct.IntEntry, ptr %19, i64 %24
+  %26 = getelementptr inbounds i8, ptr %25, i64 16
   %27 = load i8, ptr %26, align 8, !tbaa !35
   %28 = icmp eq i8 %27, 1
   br i1 %28, label %29, label %46
@@ -669,8 +669,8 @@ define internal fastcc void @intmap_put(ptr noundef nonnull %0, i64 noundef rang
 37:                                               ; preds = %37, %29
   %38 = phi i64 [ %35, %29 ], [ %44, %37 ]
   %39 = and i64 %38, %21
-  %40 = getelementptr inbounds nuw %struct.IntEntry, ptr %36, i64 %39
-  %41 = getelementptr inbounds nuw i8, ptr %40, i64 16
+  %40 = getelementptr inbounds %struct.IntEntry, ptr %36, i64 %39
+  %41 = getelementptr inbounds i8, ptr %40, i64 16
   %42 = load i8, ptr %41, align 8, !tbaa !35
   %43 = icmp eq i8 %42, 1
   %44 = add i64 %39, 1
@@ -705,8 +705,8 @@ define internal fastcc void @intmap_put(ptr noundef nonnull %0, i64 noundef rang
   %61 = phi i64 [ -1, %51 ], [ %76, %72 ]
   %62 = phi i64 [ %58, %51 ], [ %77, %72 ]
   %63 = and i64 %62, %53
-  %64 = getelementptr inbounds nuw %struct.IntEntry, ptr %59, i64 %63
-  %65 = getelementptr inbounds nuw i8, ptr %64, i64 16
+  %64 = getelementptr inbounds %struct.IntEntry, ptr %59, i64 %63
+  %65 = getelementptr inbounds i8, ptr %64, i64 16
   %66 = load i8, ptr %65, align 8, !tbaa !35
   switch i8 %66, label %72 [
     i8 0, label %78
@@ -719,7 +719,7 @@ define internal fastcc void @intmap_put(ptr noundef nonnull %0, i64 noundef rang
   br i1 %69, label %70, label %72
 
 70:                                               ; preds = %67
-  %71 = getelementptr inbounds nuw i8, ptr %64, i64 8
+  %71 = getelementptr inbounds i8, ptr %64, i64 8
   store i64 %2, ptr %71, align 8, !tbaa !39
   br label %91
 
@@ -743,13 +743,13 @@ define internal fastcc void @intmap_put(ptr noundef nonnull %0, i64 noundef rang
   br label %84
 
 84:                                               ; preds = %81, %78
-  %85 = getelementptr inbounds nuw %struct.IntEntry, ptr %59, i64 %80
+  %85 = getelementptr inbounds %struct.IntEntry, ptr %59, i64 %80
   store i64 %1, ptr %85, align 8, !tbaa !37
-  %86 = getelementptr inbounds nuw %struct.IntEntry, ptr %59, i64 %80, i32 1
+  %86 = getelementptr inbounds %struct.IntEntry, ptr %59, i64 %80, i32 1
   store i64 %2, ptr %86, align 8, !tbaa !39
-  %87 = getelementptr inbounds nuw %struct.IntEntry, ptr %59, i64 %80, i32 2
+  %87 = getelementptr inbounds %struct.IntEntry, ptr %59, i64 %80, i32 2
   store i8 1, ptr %87, align 8, !tbaa !35
-  %88 = getelementptr inbounds nuw i8, ptr %0, i64 16
+  %88 = getelementptr inbounds i8, ptr %0, i64 16
   %89 = load i64, ptr %88, align 8, !tbaa !41
   %90 = add i64 %89, 1
   store i64 %90, ptr %88, align 8, !tbaa !41

@@ -4,7 +4,7 @@ Target: **>= 95.0%** strict pass rate per Python version (matched / all probes; 
 
 Status: **BELOW_TARGET**
 
-**Target not met.** The honest strict pass rate is below 95.0% on at least one required CPython version. The documented ratchet floor in `tests/conformance/baseline.json` is 84.1726%; CI fails on any regression or integrity violation and fails the target once that floor reaches the acceptance threshold. xfail gaps are never counted as passes.
+**Target not met.** The honest strict pass rate is below 95.0% on at least one required CPython version. The documented ratchet floor in `tests/conformance/baseline.json` is 86.3309%; CI fails on any regression or integrity violation and fails the target once that floor reaches the acceptance threshold. xfail gaps are never counted as passes.
 
 ## Per-version results
 
@@ -14,7 +14,7 @@ Status: **BELOW_TARGET**
 | 3.12 | CPython 3.12.16 | 139 | 120 | 19 | 0 | 0 | 0 | 0 | 86.3% | 100.0% |
 | 3.13 | CPython 3.13.18 | 139 | 120 | 19 | 0 | 0 | 0 | 0 | 86.3% | 100.0% |
 
-Documented ratchet floor: **84.1726%** per version.
+Documented ratchet floor: **86.3309%** per version.
 
 ## Cross-version and integrity checks
 

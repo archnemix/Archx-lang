@@ -17,8 +17,8 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
   %4 = phi i64 [ %18, %3 ], [ 0, %0 ]
   %5 = phi <2 x i64> [ %19, %3 ], [ <i64 0, i64 1>, %0 ]
   %6 = add nuw nsw <2 x i64> %5, splat (i64 1)
-  %7 = uitofp nneg <2 x i64> %6 to <2 x double>
-  %8 = getelementptr inbounds nuw %struct.Body, ptr %1, i64 %4
+  %7 = uitofp <2 x i64> %6 to <2 x double>
+  %8 = getelementptr inbounds %struct.Body, ptr %1, i64 %4
   %9 = fmul <2 x double> %7, splat (double 5.000000e-04)
   %10 = tail call <2 x double> @llvm.fmuladd.v2f64(<2 x double> %7, <2 x double> splat (double 1.000000e-04), <2 x double> splat (double 1.000000e+00))
   %11 = shufflevector <2 x double> %7, <2 x double> poison, <4 x i32> <i32 0, i32 1, i32 0, i32 1>
@@ -35,14 +35,14 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
   br i1 %20, label %21, label %3, !llvm.loop !9
 
 21:                                               ; preds = %3
-  %22 = getelementptr inbounds nuw i8, ptr %1, i64 5599888
-  %23 = getelementptr inbounds nuw i8, ptr %1, i64 5599904
-  %24 = getelementptr inbounds nuw i8, ptr %1, i64 5599912
-  %25 = getelementptr inbounds nuw i8, ptr %1, i64 5599928
-  %26 = getelementptr inbounds nuw i8, ptr %1, i64 5599944
-  %27 = getelementptr inbounds nuw i8, ptr %1, i64 5599960
-  %28 = getelementptr inbounds nuw i8, ptr %1, i64 5599968
-  %29 = getelementptr inbounds nuw i8, ptr %1, i64 5599984
+  %22 = getelementptr inbounds i8, ptr %1, i64 5599888
+  %23 = getelementptr inbounds i8, ptr %1, i64 5599904
+  %24 = getelementptr inbounds i8, ptr %1, i64 5599912
+  %25 = getelementptr inbounds i8, ptr %1, i64 5599928
+  %26 = getelementptr inbounds i8, ptr %1, i64 5599944
+  %27 = getelementptr inbounds i8, ptr %1, i64 5599960
+  %28 = getelementptr inbounds i8, ptr %1, i64 5599968
+  %29 = getelementptr inbounds i8, ptr %1, i64 5599984
   br label %31
 
 30:                                               ; preds = %0
@@ -55,21 +55,21 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
 
 33:                                               ; preds = %33, %31
   %34 = phi i64 [ 0, %31 ], [ %96, %33 ]
-  %35 = getelementptr inbounds nuw %struct.Body, ptr %1, i64 %34
-  %36 = getelementptr inbounds nuw %struct.Body, ptr %1, i64 %34
-  %37 = getelementptr inbounds nuw i8, ptr %36, i64 56
+  %35 = getelementptr inbounds %struct.Body, ptr %1, i64 %34
+  %36 = getelementptr inbounds %struct.Body, ptr %1, i64 %34
+  %37 = getelementptr inbounds i8, ptr %36, i64 56
   %38 = load double, ptr %35, align 8, !tbaa !13
   %39 = load double, ptr %37, align 8, !tbaa !13
   %40 = insertelement <2 x double> poison, double %38, i64 0
   %41 = insertelement <2 x double> %40, double %39, i64 1
-  %42 = getelementptr inbounds nuw i8, ptr %35, i64 8
-  %43 = getelementptr inbounds nuw i8, ptr %36, i64 64
+  %42 = getelementptr inbounds i8, ptr %35, i64 8
+  %43 = getelementptr inbounds i8, ptr %36, i64 64
   %44 = load double, ptr %42, align 8, !tbaa !15
   %45 = load double, ptr %43, align 8, !tbaa !15
   %46 = insertelement <2 x double> poison, double %44, i64 0
   %47 = insertelement <2 x double> %46, double %45, i64 1
-  %48 = getelementptr inbounds nuw i8, ptr %35, i64 16
-  %49 = getelementptr inbounds nuw i8, ptr %36, i64 72
+  %48 = getelementptr inbounds i8, ptr %35, i64 16
+  %49 = getelementptr inbounds i8, ptr %36, i64 72
   %50 = load double, ptr %48, align 8, !tbaa !16
   %51 = load double, ptr %49, align 8, !tbaa !16
   %52 = insertelement <2 x double> poison, double %50, i64 0
@@ -80,8 +80,8 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
   %57 = fadd <2 x double> %56, splat (double 1.000000e+00)
   %58 = tail call <2 x double> @llvm.sqrt.v2f64(<2 x double> %57)
   %59 = fdiv <2 x double> splat (double 1.000000e-02), %58
-  %60 = getelementptr inbounds nuw i8, ptr %35, i64 24
-  %61 = getelementptr inbounds nuw i8, ptr %36, i64 80
+  %60 = getelementptr inbounds i8, ptr %35, i64 24
+  %61 = getelementptr inbounds i8, ptr %36, i64 80
   %62 = load double, ptr %60, align 8, !tbaa !17
   %63 = load double, ptr %61, align 8, !tbaa !17
   %64 = insertelement <2 x double> poison, double %62, i64 0
@@ -90,8 +90,8 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
   %67 = tail call <2 x double> @llvm.fmuladd.v2f64(<2 x double> %66, <2 x double> %59, <2 x double> %65)
   %68 = extractelement <2 x double> %67, i64 0
   store double %68, ptr %60, align 8, !tbaa !17
-  %69 = getelementptr inbounds nuw i8, ptr %35, i64 32
-  %70 = getelementptr inbounds nuw i8, ptr %36, i64 88
+  %69 = getelementptr inbounds i8, ptr %35, i64 32
+  %70 = getelementptr inbounds i8, ptr %36, i64 88
   %71 = load double, ptr %69, align 8, !tbaa !18
   %72 = load double, ptr %70, align 8, !tbaa !18
   %73 = insertelement <2 x double> poison, double %71, i64 0
@@ -100,8 +100,8 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
   %76 = tail call <2 x double> @llvm.fmuladd.v2f64(<2 x double> %75, <2 x double> %59, <2 x double> %74)
   %77 = extractelement <2 x double> %76, i64 0
   store double %77, ptr %69, align 8, !tbaa !18
-  %78 = getelementptr inbounds nuw i8, ptr %35, i64 40
-  %79 = getelementptr inbounds nuw i8, ptr %36, i64 96
+  %78 = getelementptr inbounds i8, ptr %35, i64 40
+  %79 = getelementptr inbounds i8, ptr %36, i64 96
   %80 = load double, ptr %78, align 8, !tbaa !19
   %81 = load double, ptr %79, align 8, !tbaa !19
   %82 = insertelement <2 x double> poison, double %80, i64 0
@@ -185,17 +185,17 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
 141:                                              ; preds = %98, %141
   %142 = phi i64 [ %159, %141 ], [ 0, %98 ]
   %143 = phi double [ %158, %141 ], [ 0.000000e+00, %98 ]
-  %144 = getelementptr inbounds nuw %struct.Body, ptr %1, i64 %142
-  %145 = getelementptr inbounds nuw i8, ptr %144, i64 48
+  %144 = getelementptr inbounds %struct.Body, ptr %1, i64 %142
+  %145 = getelementptr inbounds i8, ptr %144, i64 48
   %146 = load double, ptr %145, align 8, !tbaa !22
   %147 = fmul double %146, 5.000000e-01
-  %148 = getelementptr inbounds nuw i8, ptr %144, i64 24
+  %148 = getelementptr inbounds i8, ptr %144, i64 24
   %149 = load double, ptr %148, align 8, !tbaa !17
-  %150 = getelementptr inbounds nuw i8, ptr %144, i64 32
+  %150 = getelementptr inbounds i8, ptr %144, i64 32
   %151 = load double, ptr %150, align 8, !tbaa !18
   %152 = fmul double %151, %151
   %153 = tail call double @llvm.fmuladd.f64(double %149, double %149, double %152)
-  %154 = getelementptr inbounds nuw i8, ptr %144, i64 40
+  %154 = getelementptr inbounds i8, ptr %144, i64 40
   %155 = load double, ptr %154, align 8, !tbaa !19
   %156 = tail call double @llvm.fmuladd.f64(double %155, double %155, double %153)
   %157 = fmul double %147, %156
@@ -220,33 +220,33 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
 168:                                              ; preds = %161, %168
   %169 = phi i64 [ %181, %168 ], [ 0, %161 ]
   %170 = or disjoint i64 %169, 1
-  %171 = uitofp nneg i64 %170 to double
-  %172 = getelementptr inbounds nuw %struct.Body, ptr %165, i64 %169
+  %171 = uitofp i64 %170 to double
+  %172 = getelementptr inbounds %struct.Body, ptr %165, i64 %169
   %173 = fmul double %171, 3.000000e-02
   %174 = tail call double @llvm.fmuladd.f64(double %171, double 1.000000e-02, double 5.000000e-01)
   %175 = insertelement <2 x double> poison, double %171, i64 0
   %176 = shufflevector <2 x double> %175, <2 x double> poison, <2 x i32> zeroinitializer
   %177 = fmul <2 x double> %176, <double 1.000000e-01, double -7.000000e-02>
   store <2 x double> %177, ptr %172, align 8, !tbaa !5
-  %178 = getelementptr inbounds nuw i8, ptr %172, i64 16
+  %178 = getelementptr inbounds i8, ptr %172, i64 16
   store double %173, ptr %178, align 8, !tbaa !5
-  %179 = getelementptr inbounds nuw i8, ptr %172, i64 24
-  %180 = getelementptr inbounds nuw i8, ptr %172, i64 48
+  %179 = getelementptr inbounds i8, ptr %172, i64 24
+  %180 = getelementptr inbounds i8, ptr %172, i64 48
   tail call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(24) %179, i8 0, i64 24, i1 false)
   store double %174, ptr %180, align 8, !tbaa !5
   %181 = add nuw nsw i64 %169, 2
-  %182 = uitofp nneg i64 %181 to double
-  %183 = getelementptr inbounds nuw %struct.Body, ptr %165, i64 %170
+  %182 = uitofp i64 %181 to double
+  %183 = getelementptr inbounds %struct.Body, ptr %165, i64 %170
   %184 = fmul double %182, 3.000000e-02
   %185 = tail call double @llvm.fmuladd.f64(double %182, double 1.000000e-02, double 5.000000e-01)
   %186 = insertelement <2 x double> poison, double %182, i64 0
   %187 = shufflevector <2 x double> %186, <2 x double> poison, <2 x i32> zeroinitializer
   %188 = fmul <2 x double> %187, <double 1.000000e-01, double -7.000000e-02>
   store <2 x double> %188, ptr %183, align 8, !tbaa !5
-  %189 = getelementptr inbounds nuw i8, ptr %183, i64 16
+  %189 = getelementptr inbounds i8, ptr %183, i64 16
   store double %184, ptr %189, align 8, !tbaa !5
-  %190 = getelementptr inbounds nuw i8, ptr %183, i64 24
-  %191 = getelementptr inbounds nuw i8, ptr %183, i64 48
+  %190 = getelementptr inbounds i8, ptr %183, i64 24
+  %191 = getelementptr inbounds i8, ptr %183, i64 48
   tail call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(24) %190, i8 0, i64 24, i1 false)
   store double %185, ptr %191, align 8, !tbaa !5
   %192 = icmp eq i64 %181, 64
@@ -258,18 +258,18 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
 
 195:                                              ; preds = %201, %193
   %196 = phi i64 [ 0, %193 ], [ %208, %201 ]
-  %197 = getelementptr inbounds nuw %struct.Body, ptr %165, i64 %196
+  %197 = getelementptr inbounds %struct.Body, ptr %165, i64 %196
   %198 = load <2 x double>, ptr %197, align 8, !tbaa !5
-  %199 = getelementptr inbounds nuw i8, ptr %197, i64 16
+  %199 = getelementptr inbounds i8, ptr %197, i64 16
   %200 = load double, ptr %199, align 8, !tbaa !16
   br label %210
 
 201:                                              ; preds = %210
-  %202 = getelementptr inbounds nuw i8, ptr %197, i64 24
+  %202 = getelementptr inbounds i8, ptr %197, i64 24
   %203 = load <2 x double>, ptr %202, align 8, !tbaa !5
   %204 = fadd <2 x double> %234, %203
   store <2 x double> %204, ptr %202, align 8, !tbaa !5
-  %205 = getelementptr inbounds nuw i8, ptr %197, i64 40
+  %205 = getelementptr inbounds i8, ptr %197, i64 40
   %206 = load double, ptr %205, align 8, !tbaa !19
   %207 = fadd double %235, %206
   store double %207, ptr %205, align 8, !tbaa !19
@@ -281,10 +281,10 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
   %211 = phi i64 [ 0, %195 ], [ %236, %210 ]
   %212 = phi double [ 0.000000e+00, %195 ], [ %235, %210 ]
   %213 = phi <2 x double> [ zeroinitializer, %195 ], [ %234, %210 ]
-  %214 = getelementptr inbounds nuw %struct.Body, ptr %165, i64 %211
+  %214 = getelementptr inbounds %struct.Body, ptr %165, i64 %211
   %215 = load <2 x double>, ptr %214, align 8, !tbaa !5
   %216 = fsub <2 x double> %215, %198
-  %217 = getelementptr inbounds nuw i8, ptr %214, i64 16
+  %217 = getelementptr inbounds i8, ptr %214, i64 16
   %218 = load double, ptr %217, align 8, !tbaa !16
   %219 = fsub double %218, %200
   %220 = fmul <2 x double> %216, %216
@@ -293,7 +293,7 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
   %223 = tail call double @llvm.fmuladd.f64(double %222, double %222, double %221)
   %224 = tail call double @llvm.fmuladd.f64(double %219, double %219, double %223)
   %225 = fadd double %224, 5.000000e-02
-  %226 = getelementptr inbounds nuw i8, ptr %214, i64 48
+  %226 = getelementptr inbounds i8, ptr %214, i64 48
   %227 = load double, ptr %226, align 8, !tbaa !22
   %228 = fmul double %227, 5.000000e-03
   %229 = tail call double @llvm.sqrt.f64(double %225)
@@ -314,28 +314,28 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
 
 241:                                              ; preds = %201, %241
   %242 = phi i64 [ %264, %241 ], [ 0, %201 ]
-  %243 = getelementptr inbounds nuw %struct.Body, ptr %165, i64 %242
-  %244 = getelementptr inbounds nuw i8, ptr %243, i64 24
+  %243 = getelementptr inbounds %struct.Body, ptr %165, i64 %242
+  %244 = getelementptr inbounds i8, ptr %243, i64 24
   %245 = load <2 x double>, ptr %244, align 8, !tbaa !5
   %246 = load <2 x double>, ptr %243, align 8, !tbaa !5
   %247 = tail call <2 x double> @llvm.fmuladd.v2f64(<2 x double> %245, <2 x double> splat (double 5.000000e-03), <2 x double> %246)
   store <2 x double> %247, ptr %243, align 8, !tbaa !5
-  %248 = getelementptr inbounds nuw i8, ptr %243, i64 40
+  %248 = getelementptr inbounds i8, ptr %243, i64 40
   %249 = load double, ptr %248, align 8, !tbaa !19
-  %250 = getelementptr inbounds nuw i8, ptr %243, i64 16
+  %250 = getelementptr inbounds i8, ptr %243, i64 16
   %251 = load double, ptr %250, align 8, !tbaa !16
   %252 = tail call double @llvm.fmuladd.f64(double %249, double 5.000000e-03, double %251)
   store double %252, ptr %250, align 8, !tbaa !16
-  %253 = getelementptr inbounds nuw %struct.Body, ptr %165, i64 %242
-  %254 = getelementptr inbounds nuw i8, ptr %253, i64 56
-  %255 = getelementptr inbounds nuw i8, ptr %253, i64 80
+  %253 = getelementptr inbounds %struct.Body, ptr %165, i64 %242
+  %254 = getelementptr inbounds i8, ptr %253, i64 56
+  %255 = getelementptr inbounds i8, ptr %253, i64 80
   %256 = load <2 x double>, ptr %255, align 8, !tbaa !5
   %257 = load <2 x double>, ptr %254, align 8, !tbaa !5
   %258 = tail call <2 x double> @llvm.fmuladd.v2f64(<2 x double> %256, <2 x double> splat (double 5.000000e-03), <2 x double> %257)
   store <2 x double> %258, ptr %254, align 8, !tbaa !5
-  %259 = getelementptr inbounds nuw i8, ptr %253, i64 96
+  %259 = getelementptr inbounds i8, ptr %253, i64 96
   %260 = load double, ptr %259, align 8, !tbaa !19
-  %261 = getelementptr inbounds nuw i8, ptr %253, i64 72
+  %261 = getelementptr inbounds i8, ptr %253, i64 72
   %262 = load double, ptr %261, align 8, !tbaa !16
   %263 = tail call double @llvm.fmuladd.f64(double %260, double 5.000000e-03, double %262)
   store double %263, ptr %261, align 8, !tbaa !16
@@ -346,17 +346,17 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
 266:                                              ; preds = %238, %266
   %267 = phi i64 [ %284, %266 ], [ 0, %238 ]
   %268 = phi double [ %283, %266 ], [ 0.000000e+00, %238 ]
-  %269 = getelementptr inbounds nuw %struct.Body, ptr %165, i64 %267
-  %270 = getelementptr inbounds nuw i8, ptr %269, i64 48
+  %269 = getelementptr inbounds %struct.Body, ptr %165, i64 %267
+  %270 = getelementptr inbounds i8, ptr %269, i64 48
   %271 = load double, ptr %270, align 8, !tbaa !22
   %272 = fmul double %271, 5.000000e-01
-  %273 = getelementptr inbounds nuw i8, ptr %269, i64 24
+  %273 = getelementptr inbounds i8, ptr %269, i64 24
   %274 = load double, ptr %273, align 8, !tbaa !17
-  %275 = getelementptr inbounds nuw i8, ptr %269, i64 32
+  %275 = getelementptr inbounds i8, ptr %269, i64 32
   %276 = load double, ptr %275, align 8, !tbaa !18
   %277 = fmul double %276, %276
   %278 = tail call double @llvm.fmuladd.f64(double %274, double %274, double %277)
-  %279 = getelementptr inbounds nuw i8, ptr %269, i64 40
+  %279 = getelementptr inbounds i8, ptr %269, i64 40
   %280 = load double, ptr %279, align 8, !tbaa !19
   %281 = tail call double @llvm.fmuladd.f64(double %280, double %280, double %278)
   %282 = fmul double %272, %281

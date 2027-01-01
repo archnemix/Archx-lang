@@ -14,9 +14,9 @@ A zero-dependency Rust compiler (`Cargo.toml`: no `[dependencies]`, `Cargo.lock`
 compiling Pythonic/native-dialect source to textual LLVM IR through `clang -O2`, with RAII/region
 memory management (no GC), trapping `i64` arithmetic, planar-SIMD `dict`/`set`, tuples/`enum`/`match`,
 compat exceptions, generators, inheritance, FFI, and an 8-module bundled stdlib. Test surface:
-**457 `#[test]`s** (152 unit + 299 integration/CLI + 2 conformance + 4 diagnostics — counted, and
-`tools/check_test_count.py` agrees), **139 conformance probes** vs CPython (117 match, 22 coded
-xfails = 84.2% strict).
+**467 `#[test]`s** (157 unit + 304 CLI + 2 conformance + 4 diagnostics — counted, and
+`tools/check_test_count.py` agrees), **139 conformance probes** vs CPython (120 match, 19 coded
+xfails = 86.3% strict).
 
 ## 2. Findings (each with evidence)
 
@@ -26,7 +26,7 @@ xfails = 84.2% strict).
 exceptions, generators, inheritance, fn-values…) unchecked — all of which **are** implemented
 with tests (see `IMPLEMENTATION_STATUS.md` §2). `docs/README.md` still labelled five docs
 "v0.8.0". Verdict: features real, versioning/release hygiene not done → Roadmap Phase 0.
-No feature was found claimed-but-absent; the 7 partial + 1 blocked AX items and 22 xfails are
+No feature was found claimed-but-absent; the 7 partial + 1 blocked AX items and 19 xfails are
 already honestly recorded in `status.json`/`LIMITATIONS.md` and are now consolidated in
 `IMPLEMENTATION_STATUS.md` §3–§4 with exact missing behaviour.
 
@@ -89,7 +89,7 @@ before pushing, and never trust a green badge from memory.**
 - `tools/test_conformance_matrix.py` — 15/15 ✅
 - Own structural audits: every non-exempt directory has a `README.md`; every `docs/*.md` is
   indexed; no references to removed files remain (except intentional historical notes);
-  all 139 conformance probes `py_compile` clean under CPython; all 22 xfail markers match
+  all 139 conformance probes `py_compile` clean under CPython; all 19 xfail markers match
   `[CODE] reason` format; all 8 stdlib modules resolve in `src/resolve.rs`; no dead modules
   (`mod` declarations match files in `src/` and `src/codegen/`).
 - `tools/test_grammar.py` — needs a built compiler; covered by CI below.

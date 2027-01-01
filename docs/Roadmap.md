@@ -61,10 +61,10 @@ v1.0 is a promise that nothing in §2 of `IMPLEMENTATION_STATUS.md` regresses an
       block-level safety decorators, AX-027 bigint bitwise/`abs` promotion, AX-090 PGO
       acceptance measurement, AX-094/AX-098 CI-evidence completion, AX-115 ≥95% conformance).
       Each closes only with tests + CI logs, per Rules §5.
-- [ ] **Conformance**: 117/139 (84.2%) → agreed 1.0 target (the AX-115 ratchet floor is
-      83.4586%, target 95% unmet). Cheapest honest wins first: `any`/`all`, `reversed()`,
-      `list * int`, `str.title/count/zfill/ljust/rjust/strip(chars)`, `int(x, base)`,
-      `min/max` over general iterables, `sorted()` over dict keys/sets.
+- [ ] **Conformance**: 120/139 (86.3%) → agreed 1.0 target (the AX-115 ratchet floor is
+      86.3309%, target 95% unmet). Cheapest honest wins first: `str.title/count/zfill/ljust/rjust/strip(chars)`,
+      `int(x, base)`, `min/max` over general iterables, `sorted()` over dict keys/sets,
+      tuple slicing, truthiness, `bool <: int`, `open()`, `os`/`datetime`, eval order, `type(x)` repr.
 - [ ] **Compat-exceptions limits decided**: exception chaining, custom exception classes in
       the matcher, traceback source excerpts — implement or document as permanent dialect
       divergences in `docs/SPEC.md` §22.

@@ -5,15 +5,15 @@
 * probes: 139
 * reference: CPython 3.14.11
 * clang: clang version 22.1.8 (`C:\Users\Dua\AppData\Local\Temp\zigbin\clang.exe`)
-* match CPython: 117
+* match CPython: 120
 * diverged: 0
-* documented gaps (xfail): 22
+* documented gaps (xfail): 19
 * unexpected passes (xpass): 0
 * invalid markers/probes: 0
 * skipped: 0
 
-Strict pass rate (matched / all probes; xfail counts as not passing): **84.2%** (117 of 139).
-Reproducible probes matching CPython (excluding documented gaps): **100.0%** (117 of 117).
+Strict pass rate (matched / all probes; xfail counts as not passing): **86.3%** (120 of 139).
+Reproducible probes matching CPython (excluding documented gaps): **100.0%** (120 of 120).
 Acceptance target: **95.0%** — status: **BELOW_TARGET**.
 
 ## Documented gaps
@@ -27,12 +27,9 @@ Acceptance target: **95.0%** — status: **BELOW_TARGET**.
 * `055-str_strip_chars` — [E0403] `str.strip(chars)` with an argument is not implemented (archx rejected the program: error[E0403]: `str.strip()` takes 0 arguments   --> 3:15    |   3 | print('xxhixx'.strip('x'), ' hi '.lstrip(), ' hi '.rstrip())    |               ^)
 * `056-str_zfill_rjust` — [E0504] `str.zfill`/`ljust`/`rjust` are not implemented (archx rejected the program: error[E0504]: `str` has no method `zfill`   --> 3:10    |   3 | print('7'.zfill(3), 'ab'.rjust(5, '.'), 'ab'.ljust(4, '-'))    |          ^)
 * `060-list_append_pop` — [C0001] arguments to one call are formatted before later ones run, so `print(xs, xs.pop())` shows the post-pop list (stdout differs --- CPython 3.14.11 --- [1, 2, 3] 4 [1, 2, 3] --- archx --- [1, 2, 3, 4] 4 [1, 2, 3] )
-* `064-list_reverse` — [E0502] `reversed()` is not implemented (archx rejected the program: error[E0502]: undefined function `reversed`   --> 5:16    |   5 | print(xs, list(reversed([1, 2, 3])))    |                ^)
-* `065-list_concat_repeat` — [E0401] `list * int` repetition is not implemented (archx rejected the program: error[E0401]: operator `*` requires matching `int` or `float` operands, found `list[int]` and `int`   --> 3:37    |   3 | print([1, 2] + [3], [0] * 3, [1, 2] * 2)    |                                     ^)
 * `066-list_index_count` — [E0901] internal error: `list.index`/`list.count` reject a list that has no storage slot (archx rejected the program: error[E0901]: internal error: scan slot missing   --> 4:9    |   4 | print(xs.index(2), xs.count(2), xs.count(9))    |         ^)
 * `076-set_ops` — [E0402] `sorted()` accepts only lists, not sets (archx rejected the program: error[E0402]: `sorted(...)` expects a list, found `set[int]`   --> 3:21    |   3 | print(sorted({1, 2} | {2, 3}), sorted({1, 2} & {2, 3}), sorted({1, 2} - {2}))    |                     ^)
 * `077-tuple_basic` — [E0602] tuple slicing is not implemented (archx rejected the program: error[E0602]: cannot slice value of type `tuple[int, int, int]`   --> 4:32    |   4 | print(t, len(t), t[0], t[-1], t[1:])    |                                ^)
-* `080-sum_any_all` — [E0502] `any`/`all` are not implemented (archx rejected the program: error[E0502]: undefined function `any`   --> 3:23    |   3 | print(sum([1, 2, 3]), any([0, 1]), all([1, 1]), all([1, 0]), sum(range(5)))    |                       ^)
 * `090-mod_sys_argv` — [E0402] Python's `sys.argv` list attribute is not the Archx API (`std.sys.argv()` is a function); attribute access resolves to that function value (archx rejected the program: error[E0402]: `len` expects a `list`, `tuple`, `dict`, `set`, or `str`, found `Fn[[], list[str]]`   --> 4:14    |   4 | print(len(sys.argv) > 0)    |              ^)
 * `091-mod_open_file` — [E0502] the Python `open()` builtin is not implemented; use `std.fs` file APIs (archx rejected the program: error[E0502]: undefined function `open`   --> 3:1    |   3 | open('archx_probe.txt', 'w')    | ^)
 * `093-mod_os_path` — [E0507] Python's `os` module is not bundled; use `std.fs`/`std.sys` where available (archx rejected the program: error[E0507]: module `os` not found (looked for `os` next to ``, in the project root ``, and in vendored package roots; the bundled standard library provides `math`, `fs`, `sys`, `time`, `io`, `collections`, `string`, and `json` — also spelled `std.math`, `std.fs`, `std.sys`, `std.time`, `std.io`, `std.collections`, `std.string`, `std.json`)   --> 3:1    |   3 | import os    | ^)

@@ -29,29 +29,29 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
 4:                                                ; preds = %0, %4
   %5 = phi i64 [ %25, %4 ], [ 0, %0 ]
   %6 = mul nuw nsw i64 %5, 3
-  %7 = getelementptr inbounds nuw %struct.Body, ptr %1, i64 %5
+  %7 = getelementptr inbounds %struct.Body, ptr %1, i64 %5
   store i64 %6, ptr %7, align 8, !tbaa !5
   %8 = mul nuw nsw i64 %5, 5
-  %9 = getelementptr inbounds nuw i8, ptr %7, i64 8
+  %9 = getelementptr inbounds i8, ptr %7, i64 8
   store i64 %8, ptr %9, align 8, !tbaa !10
   %10 = mul nuw nsw i64 %5, 7
-  %11 = getelementptr inbounds nuw i8, ptr %7, i64 16
+  %11 = getelementptr inbounds i8, ptr %7, i64 16
   store i64 %10, ptr %11, align 8, !tbaa !11
   %12 = trunc i64 %5 to i32
   %13 = urem i32 %12, 7
   %14 = add nuw nsw i32 %13, 1
-  %15 = zext nneg i32 %14 to i64
-  %16 = getelementptr inbounds nuw i8, ptr %7, i64 24
+  %15 = zext i32 %14 to i64
+  %16 = getelementptr inbounds i8, ptr %7, i64 24
   store i64 %15, ptr %16, align 8, !tbaa !12
   %17 = urem i32 %12, 5
   %18 = add nuw nsw i32 %17, 1
-  %19 = zext nneg i32 %18 to i64
-  %20 = getelementptr inbounds nuw i8, ptr %7, i64 32
+  %19 = zext i32 %18 to i64
+  %20 = getelementptr inbounds i8, ptr %7, i64 32
   store i64 %19, ptr %20, align 8, !tbaa !13
   %21 = urem i32 %12, 3
   %22 = add nuw nsw i32 %21, 1
-  %23 = zext nneg i32 %22 to i64
-  %24 = getelementptr inbounds nuw i8, ptr %7, i64 40
+  %23 = zext i32 %22 to i64
+  %24 = getelementptr inbounds i8, ptr %7, i64 40
   store i64 %23, ptr %24, align 8, !tbaa !14
   %25 = add nuw nsw i64 %5, 1
   %26 = icmp eq i64 %25, 100000
@@ -63,17 +63,17 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
 
 29:                                               ; preds = %29, %27
   %30 = phi i64 [ 0, %27 ], [ %46, %29 ]
-  %31 = getelementptr inbounds nuw %struct.Body, ptr %1, i64 %30
-  %32 = getelementptr inbounds nuw i8, ptr %31, i64 24
+  %31 = getelementptr inbounds %struct.Body, ptr %1, i64 %30
+  %32 = getelementptr inbounds i8, ptr %31, i64 24
   %33 = load <2 x i64>, ptr %32, align 8, !tbaa !17
   %34 = load <2 x i64>, ptr %31, align 8, !tbaa !17
   %35 = add nsw <2 x i64> %34, %33
   %36 = sub nsw <2 x i64> %34, %33
   %37 = shufflevector <2 x i64> %35, <2 x i64> %36, <2 x i32> <i32 0, i32 3>
   store <2 x i64> %37, ptr %31, align 8, !tbaa !17
-  %38 = getelementptr inbounds nuw %struct.Body, ptr %1, i64 %30
-  %39 = getelementptr inbounds nuw i8, ptr %38, i64 48
-  %40 = getelementptr inbounds nuw i8, ptr %38, i64 72
+  %38 = getelementptr inbounds %struct.Body, ptr %1, i64 %30
+  %39 = getelementptr inbounds i8, ptr %38, i64 48
+  %40 = getelementptr inbounds i8, ptr %38, i64 72
   %41 = load <2 x i64>, ptr %40, align 8, !tbaa !17
   %42 = load <2 x i64>, ptr %39, align 8, !tbaa !17
   %43 = add nsw <2 x i64> %42, %41
@@ -87,7 +87,7 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
 48:                                               ; preds = %29
   %49 = trunc i64 %28 to i8
   %50 = urem i8 %49, 3
-  %51 = zext nneg i8 %50 to i64
+  %51 = zext i8 %50 to i64
   %52 = add nsw i64 %51, -1
   br label %56
 
@@ -98,48 +98,48 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
 
 56:                                               ; preds = %56, %48
   %57 = phi i64 [ 0, %48 ], [ %73, %56 ]
-  %58 = getelementptr inbounds nuw %struct.Body, ptr %1, i64 %57
-  %59 = getelementptr inbounds nuw i8, ptr %58, i64 40
+  %58 = getelementptr inbounds %struct.Body, ptr %1, i64 %57
+  %59 = getelementptr inbounds i8, ptr %58, i64 40
   %60 = load i64, ptr %59, align 8, !tbaa !14
   %61 = add nsw i64 %52, %60
-  %62 = getelementptr inbounds nuw i8, ptr %58, i64 16
+  %62 = getelementptr inbounds i8, ptr %58, i64 16
   %63 = load i64, ptr %62, align 8, !tbaa !11
   %64 = add nsw i64 %61, %63
   store i64 %64, ptr %62, align 8, !tbaa !11
   %65 = or disjoint i64 %57, 8
-  %66 = getelementptr inbounds nuw %struct.Body, ptr %1, i64 %65
-  %67 = getelementptr inbounds nuw i8, ptr %66, i64 40
+  %66 = getelementptr inbounds %struct.Body, ptr %1, i64 %65
+  %67 = getelementptr inbounds i8, ptr %66, i64 40
   %68 = load i64, ptr %67, align 8, !tbaa !14
   %69 = add nsw i64 %52, %68
-  %70 = getelementptr inbounds nuw i8, ptr %66, i64 16
+  %70 = getelementptr inbounds i8, ptr %66, i64 16
   %71 = load i64, ptr %70, align 8, !tbaa !11
   %72 = add nsw i64 %69, %71
   store i64 %72, ptr %70, align 8, !tbaa !11
   %73 = add nuw nsw i64 %57, 16
-  %74 = icmp samesign ult i64 %65, 99992
+  %74 = icmp ult i64 %65, 99992
   br i1 %74, label %56, label %53, !llvm.loop !20
 
 75:                                               ; preds = %53, %75
   %76 = phi i64 [ %99, %75 ], [ 0, %53 ]
   %77 = phi i64 [ %98, %75 ], [ 0, %53 ]
-  %78 = getelementptr inbounds nuw %struct.Body, ptr %1, i64 %76
+  %78 = getelementptr inbounds %struct.Body, ptr %1, i64 %76
   %79 = load i64, ptr %78, align 8, !tbaa !5
   %80 = add nsw i64 %79, %77
-  %81 = getelementptr inbounds nuw i8, ptr %78, i64 8
+  %81 = getelementptr inbounds i8, ptr %78, i64 8
   %82 = load i64, ptr %81, align 8, !tbaa !10
   %83 = add nsw i64 %80, %82
-  %84 = getelementptr inbounds nuw i8, ptr %78, i64 16
+  %84 = getelementptr inbounds i8, ptr %78, i64 16
   %85 = load i64, ptr %84, align 8, !tbaa !11
   %86 = add nsw i64 %83, %85
   %87 = srem i64 %86, 1000000007
-  %88 = getelementptr inbounds nuw %struct.Body, ptr %1, i64 %76
-  %89 = getelementptr inbounds nuw i8, ptr %88, i64 48
+  %88 = getelementptr inbounds %struct.Body, ptr %1, i64 %76
+  %89 = getelementptr inbounds i8, ptr %88, i64 48
   %90 = load i64, ptr %89, align 8, !tbaa !5
   %91 = add nsw i64 %90, %87
-  %92 = getelementptr inbounds nuw i8, ptr %88, i64 56
+  %92 = getelementptr inbounds i8, ptr %88, i64 56
   %93 = load i64, ptr %92, align 8, !tbaa !10
   %94 = add nsw i64 %91, %93
-  %95 = getelementptr inbounds nuw i8, ptr %88, i64 64
+  %95 = getelementptr inbounds i8, ptr %88, i64 64
   %96 = load i64, ptr %95, align 8, !tbaa !11
   %97 = add nsw i64 %94, %96
   %98 = srem i64 %97, 1000000007
@@ -183,7 +183,7 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
   %122 = phi i64 [ %127, %120 ], [ 0, %118 ]
   %123 = mul nuw nsw i64 %121, 3
   %124 = add nuw nsw i64 %123, %105
-  %125 = getelementptr inbounds nuw i64, ptr %112, i64 %121
+  %125 = getelementptr inbounds i64, ptr %112, i64 %121
   store i64 %124, ptr %125, align 8, !tbaa !17
   %126 = add nuw nsw i64 %121, 4
   %127 = add i64 %122, 1
@@ -194,11 +194,11 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
   %130 = mul nuw nsw i64 %105, 7
   %131 = urem i64 %130, %111
   %132 = load i64, ptr %112, align 8, !tbaa !17
-  %133 = getelementptr inbounds nuw i64, ptr %112, i64 %131
+  %133 = getelementptr inbounds i64, ptr %112, i64 %131
   %134 = load i64, ptr %133, align 8, !tbaa !17
   %135 = add nsw i64 %134, %132
-  %136 = getelementptr inbounds nuw i64, ptr %112, i64 %110
-  %137 = getelementptr inbounds nuw i8, ptr %136, i64 2040
+  %136 = getelementptr inbounds i64, ptr %112, i64 %110
+  %137 = getelementptr inbounds i8, ptr %136, i64 2040
   %138 = load i64, ptr %137, align 8, !tbaa !17
   %139 = add nsw i64 %135, %138
   %140 = tail call noalias dereferenceable_or_null(10) ptr @malloc(i64 noundef 10) #8
@@ -214,7 +214,7 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
   %145 = icmp eq i64 %144, 0
   %146 = select i1 %145, ptr @.str.1, ptr @.str.2
   tail call void @llvm.memcpy.p0.p0.i64(ptr noundef nonnull align 1 dereferenceable(3) %140, ptr noundef nonnull align 1 dereferenceable(3) @.str.3, i64 3, i1 false)
-  %147 = getelementptr inbounds nuw i8, ptr %140, i64 3
+  %147 = getelementptr inbounds i8, ptr %140, i64 3
   tail call void @llvm.memcpy.p0.p0.i64(ptr noundef nonnull align 1 dereferenceable(7) %147, ptr noundef nonnull readonly align 1 dereferenceable(7) %146, i64 7, i1 false)
   %148 = tail call noalias dereferenceable_or_null(27) ptr @malloc(i64 noundef 27) #8
   %149 = icmp eq ptr %148, null
@@ -229,7 +229,7 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
   %153 = icmp eq i64 %152, 0
   %154 = select i1 %153, ptr @.str.4, ptr @.str.5
   tail call void @llvm.memcpy.p0.p0.i64(ptr noundef nonnull align 1 dereferenceable(14) %148, ptr noundef nonnull align 1 dereferenceable(14) @.str.6, i64 14, i1 false)
-  %155 = getelementptr inbounds nuw i8, ptr %148, i64 14
+  %155 = getelementptr inbounds i8, ptr %148, i64 14
   tail call void @llvm.memcpy.p0.p0.i64(ptr noundef nonnull align 1 dereferenceable(13) %155, ptr noundef nonnull readonly align 1 dereferenceable(13) %154, i64 13, i1 false)
   %156 = tail call i32 @strcmp(ptr noundef nonnull dereferenceable(1) %140, ptr noundef nonnull dereferenceable(10) @.str.7) #12
   %157 = icmp eq i32 %156, 0
@@ -258,22 +258,22 @@ define dso_local noundef i32 @main() local_unnamed_addr #0 {
   %175 = phi i64 [ 0, %114 ], [ %192, %173 ]
   %176 = mul nuw nsw i64 %174, 3
   %177 = add nuw nsw i64 %176, %105
-  %178 = getelementptr inbounds nuw i64, ptr %112, i64 %174
+  %178 = getelementptr inbounds i64, ptr %112, i64 %174
   store i64 %177, ptr %178, align 8, !tbaa !17
   %179 = or disjoint i64 %174, 4
   %180 = mul nuw nsw i64 %179, 3
   %181 = add nuw nsw i64 %180, %105
-  %182 = getelementptr inbounds nuw i64, ptr %112, i64 %179
+  %182 = getelementptr inbounds i64, ptr %112, i64 %179
   store i64 %181, ptr %182, align 8, !tbaa !17
   %183 = or disjoint i64 %174, 8
   %184 = mul nuw nsw i64 %183, 3
   %185 = add nuw nsw i64 %184, %105
-  %186 = getelementptr inbounds nuw i64, ptr %112, i64 %183
+  %186 = getelementptr inbounds i64, ptr %112, i64 %183
   store i64 %185, ptr %186, align 8, !tbaa !17
   %187 = or disjoint i64 %174, 12
   %188 = mul nuw nsw i64 %187, 3
   %189 = add nuw nsw i64 %188, %105
-  %190 = getelementptr inbounds nuw i64, ptr %112, i64 %187
+  %190 = getelementptr inbounds i64, ptr %112, i64 %187
   store i64 %189, ptr %190, align 8, !tbaa !17
   %191 = add nuw nsw i64 %174, 16
   %192 = add nuw nsw i64 %175, 4

@@ -20,7 +20,7 @@ the forward plan is [`Roadmap.md`](Roadmap.md). Generated files are marked *(gen
 - [`GRAMMAR.md`](GRAMMAR.md) — the rendered grammar *(generated from `src/grammar/spec.rs` via `tools/grammar_gen.py`)*.
 - [`DIALECTS.md`](DIALECTS.md) — compat/native divergence matrix *(generated from `src/dialect_rules.rs`)*.
 - [`ERROR_CODES.md`](ERROR_CODES.md) — every diagnostic code *(generated from the compiler via `archx explain`)*.
-- [`LIMITATIONS.md`](LIMITATIONS.md) — measured list of what is not supported yet: the 22 coded conformance xfails *(generated from `tests/conformance/`)*.
+- [`LIMITATIONS.md`](LIMITATIONS.md) — measured list of what is not supported yet: the 19 coded conformance xfails *(generated from `tests/conformance/`)*.
 - [`IO_ERRORS.md`](IO_ERRORS.md) — portable `IoError` mapping and the `try_*` stdlib I/O APIs.
 
 ## Architecture & performance

@@ -50,28 +50,28 @@ calloc.ok.6.i:                                    ; preds = %calloc.ok.4.i
 
 vector.body:                                      ; preds = %calloc.ok.6.i, %vector.body
   %index = phi i64 [ %index.next.4, %vector.body ], [ 0, %calloc.ok.6.i ]
-  %0 = getelementptr inbounds nuw i64, ptr %t16.i, i64 %index
-  %1 = getelementptr inbounds nuw i8, ptr %0, i64 16
+  %0 = getelementptr inbounds i64, ptr %t16.i, i64 %index
+  %1 = getelementptr inbounds i8, ptr %0, i64 16
   store <2 x i64> splat (i64 1), ptr %0, align 16
   store <2 x i64> splat (i64 1), ptr %1, align 16
-  %2 = getelementptr inbounds nuw i64, ptr %t16.i, i64 %index
-  %3 = getelementptr inbounds nuw i8, ptr %2, i64 32
-  %4 = getelementptr inbounds nuw i8, ptr %2, i64 48
+  %2 = getelementptr inbounds i64, ptr %t16.i, i64 %index
+  %3 = getelementptr inbounds i8, ptr %2, i64 32
+  %4 = getelementptr inbounds i8, ptr %2, i64 48
   store <2 x i64> splat (i64 1), ptr %3, align 16
   store <2 x i64> splat (i64 1), ptr %4, align 16
-  %5 = getelementptr inbounds nuw i64, ptr %t16.i, i64 %index
-  %6 = getelementptr inbounds nuw i8, ptr %5, i64 64
-  %7 = getelementptr inbounds nuw i8, ptr %5, i64 80
+  %5 = getelementptr inbounds i64, ptr %t16.i, i64 %index
+  %6 = getelementptr inbounds i8, ptr %5, i64 64
+  %7 = getelementptr inbounds i8, ptr %5, i64 80
   store <2 x i64> splat (i64 1), ptr %6, align 16
   store <2 x i64> splat (i64 1), ptr %7, align 16
-  %8 = getelementptr inbounds nuw i64, ptr %t16.i, i64 %index
-  %9 = getelementptr inbounds nuw i8, ptr %8, i64 96
-  %10 = getelementptr inbounds nuw i8, ptr %8, i64 112
+  %8 = getelementptr inbounds i64, ptr %t16.i, i64 %index
+  %9 = getelementptr inbounds i8, ptr %8, i64 96
+  %10 = getelementptr inbounds i8, ptr %8, i64 112
   store <2 x i64> splat (i64 1), ptr %9, align 16
   store <2 x i64> splat (i64 1), ptr %10, align 16
-  %11 = getelementptr inbounds nuw i64, ptr %t16.i, i64 %index
-  %12 = getelementptr inbounds nuw i8, ptr %11, i64 128
-  %13 = getelementptr inbounds nuw i8, ptr %11, i64 144
+  %11 = getelementptr inbounds i64, ptr %t16.i, i64 %index
+  %12 = getelementptr inbounds i8, ptr %11, i64 128
+  %13 = getelementptr inbounds i8, ptr %11, i64 144
   store <2 x i64> splat (i64 1), ptr %12, align 16
   store <2 x i64> splat (i64 1), ptr %13, align 16
   %index.next.4 = add nuw nsw i64 %index, 20
@@ -89,28 +89,28 @@ fill.end.12.i:                                    ; preds = %vector.body
 
 vector.body47:                                    ; preds = %fill.end.12.i, %vector.body47
   %index48 = phi i64 [ %index.next49.4, %vector.body47 ], [ 0, %fill.end.12.i ]
-  %15 = getelementptr inbounds nuw i64, ptr %t26.i, i64 %index48
-  %16 = getelementptr inbounds nuw i8, ptr %15, i64 16
+  %15 = getelementptr inbounds i64, ptr %t26.i, i64 %index48
+  %16 = getelementptr inbounds i8, ptr %15, i64 16
   store <2 x i64> splat (i64 2), ptr %15, align 16
   store <2 x i64> splat (i64 2), ptr %16, align 16
-  %17 = getelementptr inbounds nuw i64, ptr %t26.i, i64 %index48
-  %18 = getelementptr inbounds nuw i8, ptr %17, i64 32
-  %19 = getelementptr inbounds nuw i8, ptr %17, i64 48
+  %17 = getelementptr inbounds i64, ptr %t26.i, i64 %index48
+  %18 = getelementptr inbounds i8, ptr %17, i64 32
+  %19 = getelementptr inbounds i8, ptr %17, i64 48
   store <2 x i64> splat (i64 2), ptr %18, align 16
   store <2 x i64> splat (i64 2), ptr %19, align 16
-  %20 = getelementptr inbounds nuw i64, ptr %t26.i, i64 %index48
-  %21 = getelementptr inbounds nuw i8, ptr %20, i64 64
-  %22 = getelementptr inbounds nuw i8, ptr %20, i64 80
+  %20 = getelementptr inbounds i64, ptr %t26.i, i64 %index48
+  %21 = getelementptr inbounds i8, ptr %20, i64 64
+  %22 = getelementptr inbounds i8, ptr %20, i64 80
   store <2 x i64> splat (i64 2), ptr %21, align 16
   store <2 x i64> splat (i64 2), ptr %22, align 16
-  %23 = getelementptr inbounds nuw i64, ptr %t26.i, i64 %index48
-  %24 = getelementptr inbounds nuw i8, ptr %23, i64 96
-  %25 = getelementptr inbounds nuw i8, ptr %23, i64 112
+  %23 = getelementptr inbounds i64, ptr %t26.i, i64 %index48
+  %24 = getelementptr inbounds i8, ptr %23, i64 96
+  %25 = getelementptr inbounds i8, ptr %23, i64 112
   store <2 x i64> splat (i64 2), ptr %24, align 16
   store <2 x i64> splat (i64 2), ptr %25, align 16
-  %26 = getelementptr inbounds nuw i64, ptr %t26.i, i64 %index48
-  %27 = getelementptr inbounds nuw i8, ptr %26, i64 128
-  %28 = getelementptr inbounds nuw i8, ptr %26, i64 144
+  %26 = getelementptr inbounds i64, ptr %t26.i, i64 %index48
+  %27 = getelementptr inbounds i8, ptr %26, i64 128
+  %28 = getelementptr inbounds i8, ptr %26, i64 144
   store <2 x i64> splat (i64 2), ptr %27, align 16
   store <2 x i64> splat (i64 2), ptr %28, align 16
   %index.next49.4 = add nuw nsw i64 %index48, 20
@@ -128,28 +128,28 @@ fill.end.17.i:                                    ; preds = %vector.body47
 
 vector.body54:                                    ; preds = %fill.end.17.i, %vector.body54
   %index55 = phi i64 [ %index.next56.4, %vector.body54 ], [ 0, %fill.end.17.i ]
-  %30 = getelementptr inbounds nuw i64, ptr %t36.i, i64 %index55
-  %31 = getelementptr inbounds nuw i8, ptr %30, i64 16
+  %30 = getelementptr inbounds i64, ptr %t36.i, i64 %index55
+  %31 = getelementptr inbounds i8, ptr %30, i64 16
   store <2 x i64> splat (i64 3), ptr %30, align 16
   store <2 x i64> splat (i64 3), ptr %31, align 16
-  %32 = getelementptr inbounds nuw i64, ptr %t36.i, i64 %index55
-  %33 = getelementptr inbounds nuw i8, ptr %32, i64 32
-  %34 = getelementptr inbounds nuw i8, ptr %32, i64 48
+  %32 = getelementptr inbounds i64, ptr %t36.i, i64 %index55
+  %33 = getelementptr inbounds i8, ptr %32, i64 32
+  %34 = getelementptr inbounds i8, ptr %32, i64 48
   store <2 x i64> splat (i64 3), ptr %33, align 16
   store <2 x i64> splat (i64 3), ptr %34, align 16
-  %35 = getelementptr inbounds nuw i64, ptr %t36.i, i64 %index55
-  %36 = getelementptr inbounds nuw i8, ptr %35, i64 64
-  %37 = getelementptr inbounds nuw i8, ptr %35, i64 80
+  %35 = getelementptr inbounds i64, ptr %t36.i, i64 %index55
+  %36 = getelementptr inbounds i8, ptr %35, i64 64
+  %37 = getelementptr inbounds i8, ptr %35, i64 80
   store <2 x i64> splat (i64 3), ptr %36, align 16
   store <2 x i64> splat (i64 3), ptr %37, align 16
-  %38 = getelementptr inbounds nuw i64, ptr %t36.i, i64 %index55
-  %39 = getelementptr inbounds nuw i8, ptr %38, i64 96
-  %40 = getelementptr inbounds nuw i8, ptr %38, i64 112
+  %38 = getelementptr inbounds i64, ptr %t36.i, i64 %index55
+  %39 = getelementptr inbounds i8, ptr %38, i64 96
+  %40 = getelementptr inbounds i8, ptr %38, i64 112
   store <2 x i64> splat (i64 3), ptr %39, align 16
   store <2 x i64> splat (i64 3), ptr %40, align 16
-  %41 = getelementptr inbounds nuw i64, ptr %t36.i, i64 %index55
-  %42 = getelementptr inbounds nuw i8, ptr %41, i64 128
-  %43 = getelementptr inbounds nuw i8, ptr %41, i64 144
+  %41 = getelementptr inbounds i64, ptr %t36.i, i64 %index55
+  %42 = getelementptr inbounds i8, ptr %41, i64 128
+  %43 = getelementptr inbounds i8, ptr %41, i64 144
   store <2 x i64> splat (i64 3), ptr %42, align 16
   store <2 x i64> splat (i64 3), ptr %43, align 16
   %index.next56.4 = add nuw nsw i64 %index55, 20
@@ -163,29 +163,29 @@ alloc.oom.19.i:                                   ; preds = %fill.end.17.i
 overflow.ok.28.i:                                 ; preds = %vector.body54, %overflow.ok.28.i
   %for.i.43.031.i = phi i64 [ %t123.i, %overflow.ok.28.i ], [ 0, %vector.body54 ]
   %t50.i = mul nuw nsw i64 %for.i.43.031.i, 3
-  %t48.i = getelementptr inbounds nuw i64, ptr %t3.i, i64 %for.i.43.031.i
+  %t48.i = getelementptr inbounds i64, ptr %t3.i, i64 %for.i.43.031.i
   store i64 %t50.i, ptr %t48.i, align 8
   %t56.i = mul nuw nsw i64 %for.i.43.031.i, 5
-  %t54.i = getelementptr inbounds nuw i64, ptr %t7.i, i64 %for.i.43.031.i
+  %t54.i = getelementptr inbounds i64, ptr %t7.i, i64 %for.i.43.031.i
   store i64 %t56.i, ptr %t54.i, align 8
   %t62.i = mul nuw nsw i64 %for.i.43.031.i, 7
-  %t60.i = getelementptr inbounds nuw i64, ptr %t11.i, i64 %for.i.43.031.i
+  %t60.i = getelementptr inbounds i64, ptr %t11.i, i64 %for.i.43.031.i
   store i64 %t62.i, ptr %t60.i, align 8
-  %t66.i = getelementptr inbounds nuw i64, ptr %t16.i, i64 %for.i.43.031.i
+  %t66.i = getelementptr inbounds i64, ptr %t16.i, i64 %for.i.43.031.i
   %t73.lhs.trunc.i = trunc i64 %for.i.43.031.i to i32
   %t7322.i = urem i32 %t73.lhs.trunc.i, 7
   %narrow.i = add nuw nsw i32 %t7322.i, 1
-  %t81.i = zext nneg i32 %narrow.i to i64
+  %t81.i = zext i32 %narrow.i to i64
   store i64 %t81.i, ptr %t66.i, align 8
-  %t85.i = getelementptr inbounds nuw i64, ptr %t26.i, i64 %for.i.43.031.i
+  %t85.i = getelementptr inbounds i64, ptr %t26.i, i64 %for.i.43.031.i
   %t9223.i = urem i32 %t73.lhs.trunc.i, 5
   %narrow26.i = add nuw nsw i32 %t9223.i, 1
-  %t100.i = zext nneg i32 %narrow26.i to i64
+  %t100.i = zext i32 %narrow26.i to i64
   store i64 %t100.i, ptr %t85.i, align 8
-  %t104.i = getelementptr inbounds nuw i64, ptr %t36.i, i64 %for.i.43.031.i
+  %t104.i = getelementptr inbounds i64, ptr %t36.i, i64 %for.i.43.031.i
   %t11124.i = urem i32 %t73.lhs.trunc.i, 3
   %narrow27.i = add nuw nsw i32 %t11124.i, 1
-  %t119.i = zext nneg i32 %narrow27.i to i64
+  %t119.i = zext i32 %narrow27.i to i64
   store i64 %t119.i, ptr %t104.i, align 8
   %t123.i = add nuw nsw i64 %for.i.43.031.i, 1
   %exitcond39.not.i = icmp eq i64 %t123.i, 100000
@@ -195,15 +195,15 @@ mod.ok.50.i:                                      ; preds = %overflow.ok.28.i, %
   %for.t.124.034.i = phi i64 [ %t188.i, %for.step.47.i ], [ 0, %overflow.ok.28.i ]
   %t134.lhs.trunc.i = trunc i64 %for.t.124.034.i to i8
   %t13425.i = urem i8 %t134.lhs.trunc.i, 3
-  %t134.zext.i = zext nneg i8 %t13425.i to i64
+  %t134.zext.i = zext i8 %t13425.i to i64
   %t142.i = add nsw i64 %t134.zext.i, -1
   br label %for.body.54.i
 
 for.body.54.i:                                    ; preds = %overflow.ok.60.i, %mod.ok.50.i
   %for.i.145.032.i = phi i64 [ 0, %mod.ok.50.i ], [ %t168.i, %overflow.ok.60.i ]
-  %t150.i = getelementptr inbounds nuw i64, ptr %t3.i, i64 %for.i.145.032.i
+  %t150.i = getelementptr inbounds i64, ptr %t3.i, i64 %for.i.145.032.i
   %t151.i = load i64, ptr %t150.i, align 8
-  %t153.i = getelementptr inbounds nuw i64, ptr %t16.i, i64 %for.i.145.032.i
+  %t153.i = getelementptr inbounds i64, ptr %t16.i, i64 %for.i.145.032.i
   %t154.i = load i64, ptr %t153.i, align 8
   %t155.i = tail call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t151.i, i64 %t154.i)
   %t157.i = extractvalue { i64, i1 } %t155.i, 1
@@ -216,9 +216,9 @@ overflow.add.57.i:                                ; preds = %for.body.54.i
 overflow.ok.58.i:                                 ; preds = %for.body.54.i
   %t156.i = extractvalue { i64, i1 } %t155.i, 0
   store i64 %t156.i, ptr %t150.i, align 8
-  %t159.i = getelementptr inbounds nuw i64, ptr %t7.i, i64 %for.i.145.032.i
+  %t159.i = getelementptr inbounds i64, ptr %t7.i, i64 %for.i.145.032.i
   %t160.i = load i64, ptr %t159.i, align 8
-  %t162.i = getelementptr inbounds nuw i64, ptr %t26.i, i64 %for.i.145.032.i
+  %t162.i = getelementptr inbounds i64, ptr %t26.i, i64 %for.i.145.032.i
   %t163.i = load i64, ptr %t162.i, align 8
   %t164.i = tail call { i64, i1 } @llvm.ssub.with.overflow.i64(i64 %t160.i, i64 %t163.i)
   %t166.i = extractvalue { i64, i1 } %t164.i, 1
@@ -237,8 +237,8 @@ overflow.ok.60.i:                                 ; preds = %overflow.ok.58.i
 
 for.body.62.i:                                    ; preds = %overflow.ok.60.i, %overflow.ok.68.i
   %for.i.169.033.i = phi i64 [ %t186.i, %overflow.ok.68.i ], [ 0, %overflow.ok.60.i ]
-  %t174.i = getelementptr inbounds nuw i64, ptr %t11.i, i64 %for.i.169.033.i
-  %t177.i = getelementptr inbounds nuw i64, ptr %t36.i, i64 %for.i.169.033.i
+  %t174.i = getelementptr inbounds i64, ptr %t11.i, i64 %for.i.169.033.i
+  %t177.i = getelementptr inbounds i64, ptr %t36.i, i64 %for.i.169.033.i
   %t178.i = load i64, ptr %t177.i, align 16
   %t179.i = tail call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t178.i, i64 %t142.i)
   %t181.i = extractvalue { i64, i1 } %t179.i, 1
@@ -263,7 +263,7 @@ overflow.ok.68.i:                                 ; preds = %overflow.ok.66.i
   %t183.i = extractvalue { i64, i1 } %t182.i, 0
   store i64 %t183.i, ptr %t174.i, align 16
   %t186.i = add nuw nsw i64 %for.i.169.033.i, 8
-  %t172.i = icmp samesign ult i64 %for.i.169.033.i, 99992
+  %t172.i = icmp ult i64 %for.i.169.033.i, 99992
   br i1 %t172.i, label %for.body.62.i, label %for.step.47.i
 
 for.step.47.i:                                    ; preds = %overflow.ok.68.i
@@ -274,9 +274,9 @@ for.step.47.i:                                    ; preds = %overflow.ok.68.i
 foreach.body.70.i:                                ; preds = %for.step.47.i, %mod.ok.80.i
   %foreach.idx.190.036.i = phi i64 [ %t238.i, %mod.ok.80.i ], [ 0, %for.step.47.i ]
   %var.acc.189.035.i = phi i64 [ %t236.i, %mod.ok.80.i ], [ 0, %for.step.47.i ]
-  %t193.i = getelementptr inbounds nuw i64, ptr %t3.i, i64 %foreach.idx.190.036.i
+  %t193.i = getelementptr inbounds i64, ptr %t3.i, i64 %foreach.idx.190.036.i
   %t194.i = load i64, ptr %t193.i, align 8
-  %t199.i = getelementptr inbounds nuw i64, ptr %t11.i, i64 %foreach.idx.190.036.i
+  %t199.i = getelementptr inbounds i64, ptr %t11.i, i64 %foreach.idx.190.036.i
   %t200.i = load i64, ptr %t199.i, align 8
   %t213.i = tail call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %var.acc.189.035.i, i64 %t194.i)
   %t215.i = extractvalue { i64, i1 } %t213.i, 1
@@ -288,7 +288,7 @@ overflow.add.73.i:                                ; preds = %foreach.body.70.i
 
 overflow.ok.74.i:                                 ; preds = %foreach.body.70.i
   %t214.i = extractvalue { i64, i1 } %t213.i, 0
-  %t196.i = getelementptr inbounds nuw i64, ptr %t7.i, i64 %foreach.idx.190.036.i
+  %t196.i = getelementptr inbounds i64, ptr %t7.i, i64 %foreach.idx.190.036.i
   %t197.i = load i64, ptr %t196.i, align 8
   %t217.i = tail call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t214.i, i64 %t197.i)
   %t219.i = extractvalue { i64, i1 } %t217.i, 1
@@ -327,12 +327,12 @@ archx_fn_9_composite_12_particle_sim.exit:        ; preds = %mod.ok.80.i
   tail call void @free(ptr nonnull %t3.i)
   %t1 = tail call i32 (ptr, ...) @printf(ptr nonnull dereferenceable(1) @.fmt.int, i64 %t236.i)
   call void @llvm.lifetime.start.p0(i64 32, ptr nonnull %func.region.i)
-  %.fca.1.gep.i = getelementptr inbounds nuw i8, ptr %func.region.i, i64 8
-  %.fca.2.gep.i = getelementptr inbounds nuw i8, ptr %func.region.i, i64 16
-  %.fca.3.gep.i = getelementptr inbounds nuw i8, ptr %func.region.i, i64 24
+  %.fca.1.gep.i = getelementptr inbounds i8, ptr %func.region.i, i64 8
+  %.fca.2.gep.i = getelementptr inbounds i8, ptr %func.region.i, i64 16
+  %.fca.3.gep.i = getelementptr inbounds i8, ptr %func.region.i, i64 24
   call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(32) %func.region.i, i8 0, i64 32, i1 false)
-  %btmp.i.i.4.sroa_idx = getelementptr inbounds nuw i8, ptr %btmp.i.i, i64 4
-  %btmp.i.i.1.sroa_idx = getelementptr inbounds nuw i8, ptr %btmp.i.i, i64 1
+  %btmp.i.i.4.sroa_idx = getelementptr inbounds i8, ptr %btmp.i.i, i64 4
+  %btmp.i.i.1.sroa_idx = getelementptr inbounds i8, ptr %btmp.i.i, i64 1
   br label %mod.ok.5.i
 
 mod.ok.5.i:                                       ; preds = %mod.ok.5.i.backedge, %archx_fn_9_composite_12_particle_sim.exit
@@ -357,7 +357,7 @@ mod.ok.5.i:                                       ; preds = %mod.ok.5.i.backedge
   br i1 %fits.not.i.i, label %fallback.i.i, label %fast.i.i
 
 fast.i.i:                                         ; preds = %mod.ok.5.i
-  %next.i.i = getelementptr inbounds nuw i8, ptr %cur.i.i, i64 %aligned.i.i
+  %next.i.i = getelementptr inbounds i8, ptr %cur.i.i, i64 %aligned.i.i
   store ptr %next.i.i, ptr %func.region.i, align 8
   br label %archx_region_alloc.exit.i
 
@@ -375,22 +375,22 @@ archx_region_alloc.exit.i:                        ; preds = %fallback.i.i, %fast
 overflow.ok.19.i:                                 ; preds = %overflow.ok.19.i, %archx_region_alloc.exit.i
   %for.k.34.0141.i = phi i64 [ 0, %archx_region_alloc.exit.i ], [ %t50.i4.3, %overflow.ok.19.i ]
   %niter = phi i64 [ 0, %archx_region_alloc.exit.i ], [ %niter.next.3, %overflow.ok.19.i ]
-  %t40.i3 = getelementptr inbounds nuw i64, ptr %common.ret.op.i.i, i64 %for.k.34.0141.i
+  %t40.i3 = getelementptr inbounds i64, ptr %common.ret.op.i.i, i64 %for.k.34.0141.i
   %49 = mul nuw nsw i64 %for.k.34.0141.i, 3
   %50 = add nuw nsw i64 %49, %for.r.1.0142.i
   store i64 %50, ptr %t40.i3, align 8
   %t50.i4 = or disjoint i64 %for.k.34.0141.i, 4
-  %t40.i3.1 = getelementptr inbounds nuw i64, ptr %common.ret.op.i.i, i64 %t50.i4
+  %t40.i3.1 = getelementptr inbounds i64, ptr %common.ret.op.i.i, i64 %t50.i4
   %51 = mul nuw nsw i64 %t50.i4, 3
   %52 = add nuw nsw i64 %51, %for.r.1.0142.i
   store i64 %52, ptr %t40.i3.1, align 8
   %t50.i4.1 = or disjoint i64 %for.k.34.0141.i, 8
-  %t40.i3.2 = getelementptr inbounds nuw i64, ptr %common.ret.op.i.i, i64 %t50.i4.1
+  %t40.i3.2 = getelementptr inbounds i64, ptr %common.ret.op.i.i, i64 %t50.i4.1
   %53 = mul nuw nsw i64 %t50.i4.1, 3
   %54 = add nuw nsw i64 %53, %for.r.1.0142.i
   store i64 %54, ptr %t40.i3.2, align 8
   %t50.i4.2 = or disjoint i64 %for.k.34.0141.i, 12
-  %t40.i3.3 = getelementptr inbounds nuw i64, ptr %common.ret.op.i.i, i64 %t50.i4.2
+  %t40.i3.3 = getelementptr inbounds i64, ptr %common.ret.op.i.i, i64 %t50.i4.2
   %55 = mul nuw nsw i64 %t50.i4.2, 3
   %56 = add nuw nsw i64 %55, %for.r.1.0142.i
   store i64 %56, ptr %t40.i3.3, align 8
@@ -406,7 +406,7 @@ for.end.15.i.unr-lcssa:                           ; preds = %overflow.ok.19.i
 overflow.ok.19.i.epil:                            ; preds = %for.end.15.i.unr-lcssa, %overflow.ok.19.i.epil
   %for.k.34.0141.i.epil = phi i64 [ %t50.i4.epil, %overflow.ok.19.i.epil ], [ %t50.i4.3, %for.end.15.i.unr-lcssa ]
   %epil.iter = phi i64 [ %epil.iter.next, %overflow.ok.19.i.epil ], [ 0, %for.end.15.i.unr-lcssa ]
-  %t40.i3.epil = getelementptr inbounds nuw i64, ptr %common.ret.op.i.i, i64 %for.k.34.0141.i.epil
+  %t40.i3.epil = getelementptr inbounds i64, ptr %common.ret.op.i.i, i64 %for.k.34.0141.i.epil
   %57 = mul nuw nsw i64 %for.k.34.0141.i.epil, 3
   %58 = add nuw nsw i64 %57, %for.r.1.0142.i
   store i64 %58, ptr %t40.i3.epil, align 8
@@ -419,7 +419,7 @@ for.end.15.i:                                     ; preds = %overflow.ok.19.i.ep
   %t52.i = mul nuw nsw i64 %for.r.1.0142.i, 7
   %t60.i6 = urem i64 %t52.i, %t19.i2
   %t72.i = load i64, ptr %common.ret.op.i.i, align 8
-  %t76.i = getelementptr inbounds nuw i64, ptr %common.ret.op.i.i, i64 %t60.i6
+  %t76.i = getelementptr inbounds i64, ptr %common.ret.op.i.i, i64 %t60.i6
   %t77.i = load i64, ptr %t76.i, align 8
   %t78.i = tail call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t72.i, i64 %t77.i)
   %t80.i = extractvalue { i64, i1 } %t78.i, 1
@@ -431,8 +431,8 @@ overflow.add.28.i:                                ; preds = %for.end.15.i
 
 idx.ok.32.i:                                      ; preds = %for.end.15.i
   %t79.i = extractvalue { i64, i1 } %t78.i, 0
-  %59 = getelementptr inbounds nuw i64, ptr %common.ret.op.i.i, i64 %t11.i1
-  %t87.i = getelementptr inbounds nuw i8, ptr %59, i64 2040
+  %59 = getelementptr inbounds i64, ptr %common.ret.op.i.i, i64 %t11.i1
+  %t87.i = getelementptr inbounds i8, ptr %59, i64 2040
   %t88.i = load i64, ptr %t87.i, align 8
   %t89.i = tail call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t79.i, i64 %t88.i)
   %t90.i = extractvalue { i64, i1 } %t89.i, 0
@@ -466,7 +466,7 @@ mod.ok.37.i:                                      ; preds = %idx.ok.32.i
   br i1 %fits.not.i.i.i, label %fallback.i.i.i, label %fast.i.i.i
 
 fast.i.i.i:                                       ; preds = %mod.ok.37.i
-  %next.i.i.i = getelementptr inbounds nuw i8, ptr %cur.i.i.i, i64 32
+  %next.i.i.i = getelementptr inbounds i8, ptr %cur.i.i.i, i64 32
   store ptr %next.i.i.i, ptr %func.region.i, align 8
   br label %archx_str_concat.exit.i
 
@@ -479,9 +479,9 @@ archx_str_concat.exit.i:                          ; preds = %fallback.i.i.i, %fa
   %rp_i.i.pre-phi.i = phi i64 [ %cur_i.i.i.i, %fast.i.i.i ], [ %.pre.i, %fallback.i.i.i ]
   %common.ret.op.i.i.i = phi ptr [ %cur.i.i.i, %fast.i.i.i ], [ %res.i.i.i, %fallback.i.i.i ]
   tail call void @llvm.memcpy.p0.p0.i64(ptr noundef nonnull align 16 dereferenceable(14) %common.ret.op.i.i.i, ptr noundef nonnull align 4 dereferenceable(14) @.str.0, i64 14, i1 false)
-  %dst_b.i.i = getelementptr inbounds nuw i8, ptr %common.ret.op.i.i.i, i64 14
+  %dst_b.i.i = getelementptr inbounds i8, ptr %common.ret.op.i.i.i, i64 14
   store i32 %bp4_32.i111.i, ptr %dst_b.i.i, align 1
-  %btmp.i100.sroa.4.0.dst_b.i.sroa_idx.i = getelementptr inbounds nuw i8, ptr %common.ret.op.i.i.i, i64 18
+  %btmp.i100.sroa.4.0.dst_b.i.sroa_idx.i = getelementptr inbounds i8, ptr %common.ret.op.i.i.i, i64 18
   store i64 %var.l_rhs.113.sroa.5.0.i, ptr %btmp.i100.sroa.4.0.dst_b.i.sroa_idx.i, align 1
   %60 = and i32 %bp4_32.i.i, 99
   %w0_eq.i.i = icmp eq i32 %60, 97
@@ -510,8 +510,8 @@ cmp_long.i67.i:                                   ; preds = %overflow.ok.50.i, %
 
 archx_str_eq.exit78.i:                            ; preds = %cmp_long.i67.i
   %ap.i71.i = inttoptr i64 %ap_i.i68.i to ptr
-  %ap4.i72.i = getelementptr inbounds nuw i8, ptr %ap.i71.i, i64 4
-  %bcmp.i74.i = tail call i32 @bcmp(ptr noundef nonnull dereferenceable(22) %ap4.i72.i, ptr noundef nonnull dereferenceable(22) getelementptr inbounds nuw (i8, ptr @.str.1, i64 4), i64 22)
+  %ap4.i72.i = getelementptr inbounds i8, ptr %ap.i71.i, i64 4
+  %bcmp.i74.i = tail call i32 @bcmp(ptr noundef nonnull dereferenceable(22) %ap4.i72.i, ptr noundef nonnull dereferenceable(22) getelementptr inbounds (i8, ptr @.str.1, i64 4), i64 22)
   %eq_m.i75.i = icmp eq i32 %bcmp.i74.i, 0
   br i1 %eq_m.i75.i, label %if.then.51.i, label %cmp_long.i86.i
 
@@ -535,8 +535,8 @@ cmp_long.i86.i:                                   ; preds = %overflow.ok.55.i, %
 
 archx_str_eq.exit97.i:                            ; preds = %cmp_long.i86.i
   %ap.i90.i = inttoptr i64 %ap_i.i68.i to ptr
-  %ap4.i91.i = getelementptr inbounds nuw i8, ptr %ap.i90.i, i64 4
-  %bcmp.i93.i = tail call i32 @bcmp(ptr noundef nonnull dereferenceable(22) %ap4.i91.i, ptr noundef nonnull dereferenceable(22) getelementptr inbounds nuw (i8, ptr @.str.2, i64 4), i64 22)
+  %ap4.i91.i = getelementptr inbounds i8, ptr %ap.i90.i, i64 4
+  %bcmp.i93.i = tail call i32 @bcmp(ptr noundef nonnull dereferenceable(22) %ap4.i91.i, ptr noundef nonnull dereferenceable(22) getelementptr inbounds (i8, ptr @.str.2, i64 4), i64 22)
   %eq_m.i94.i = icmp eq i32 %bcmp.i93.i, 0
   br i1 %eq_m.i94.i, label %if.then.56.i, label %if.merge.58.i
 
@@ -622,9 +622,9 @@ mod.ok.5.i.backedge:                              ; preds = %archx_region_rewind
   br label %mod.ok.5.i
 
 archx_region_rewind_root.exit.thread.i:           ; preds = %archx_str_drop.exit56.i
-  %cap_ptr.i.i = getelementptr inbounds nuw i8, ptr %head.i.i, i64 8
+  %cap_ptr.i.i = getelementptr inbounds i8, ptr %head.i.i, i64 8
   %cap.i.i = load i64, ptr %cap_ptr.i.i, align 8
-  %data.i.i = getelementptr inbounds nuw i8, ptr %head.i.i, i64 16
+  %data.i.i = getelementptr inbounds i8, ptr %head.i.i, i64 16
   %end.i.i = getelementptr inbounds i8, ptr %data.i.i, i64 %cap.i.i
   store ptr %data.i.i, ptr %func.region.i, align 8
   store ptr %end.i.i, ptr %.fca.1.gep.i, align 8
@@ -661,9 +661,9 @@ oom:                                              ; preds = %entry
 
 ok:                                               ; preds = %entry
   store ptr null, ptr %blk, align 16
-  %cap_ptr = getelementptr inbounds nuw i8, ptr %blk, i64 8
+  %cap_ptr = getelementptr inbounds i8, ptr %blk, i64 8
   store i64 %body_sz, ptr %cap_ptr, align 8
-  %tail_slot = getelementptr inbounds nuw i8, ptr %reg, i64 24
+  %tail_slot = getelementptr inbounds i8, ptr %reg, i64 24
   %old_tail = load ptr, ptr %tail_slot, align 8
   %has_tail.not = icmp eq ptr %old_tail, null
   br i1 %has_tail.not, label %link_head, label %link_tail
@@ -673,16 +673,16 @@ link_tail:                                        ; preds = %ok
   br label %finish
 
 link_head:                                        ; preds = %ok
-  %head_slot = getelementptr inbounds nuw i8, ptr %reg, i64 16
+  %head_slot = getelementptr inbounds i8, ptr %reg, i64 16
   store ptr %blk, ptr %head_slot, align 8
   br label %finish
 
 finish:                                           ; preds = %link_head, %link_tail
   store ptr %blk, ptr %tail_slot, align 8
-  %data = getelementptr inbounds nuw i8, ptr %blk, i64 16
-  %new_cur = getelementptr inbounds nuw i8, ptr %data, i64 %aligned
-  %new_end = getelementptr inbounds nuw i8, ptr %data, i64 %body_sz
-  %end_slot = getelementptr inbounds nuw i8, ptr %reg, i64 8
+  %data = getelementptr inbounds i8, ptr %blk, i64 16
+  %new_cur = getelementptr inbounds i8, ptr %data, i64 %aligned
+  %new_end = getelementptr inbounds i8, ptr %data, i64 %body_sz
+  %end_slot = getelementptr inbounds i8, ptr %reg, i64 8
   store ptr %new_cur, ptr %reg, align 8
   store ptr %new_end, ptr %end_slot, align 8
   ret ptr %data
@@ -691,18 +691,18 @@ finish:                                           ; preds = %link_head, %link_ta
 ; Function Attrs: noinline nounwind
 define private fastcc noalias nonnull align 16 ptr @archx_region_alloc_fallback(ptr nonnull %reg, i64 range(i64 16, 2147483663) %aligned) unnamed_addr #2 {
 entry:
-  %end_slot = getelementptr inbounds nuw i8, ptr %reg, i64 8
-  %tail_slot = getelementptr inbounds nuw i8, ptr %reg, i64 24
+  %end_slot = getelementptr inbounds i8, ptr %reg, i64 8
+  %tail_slot = getelementptr inbounds i8, ptr %reg, i64 24
   %tail = load ptr, ptr %tail_slot, align 8
   %has_tail.not = icmp eq ptr %tail, null
-  %head_slot = getelementptr inbounds nuw i8, ptr %reg, i64 16
+  %head_slot = getelementptr inbounds i8, ptr %reg, i64 16
   %cand.in = select i1 %has_tail.not, ptr %head_slot, ptr %tail
   %cand = load ptr, ptr %cand.in, align 8
   %has_cand.not = icmp eq ptr %cand, null
   br i1 %has_cand.not, label %slow, label %check_cand_cap
 
 check_cand_cap:                                   ; preds = %entry
-  %ccap_ptr = getelementptr inbounds nuw i8, ptr %cand, i64 8
+  %ccap_ptr = getelementptr inbounds i8, ptr %cand, i64 8
   %ccap = load i64, ptr %ccap_ptr, align 8
   %cfits.not = icmp slt i64 %ccap, %aligned
   br i1 %cfits.not, label %drop_stale_chain, label %reuse_cand
@@ -713,9 +713,9 @@ common.ret:                                       ; preds = %slow, %reuse_cand
 
 reuse_cand:                                       ; preds = %check_cand_cap
   store ptr %cand, ptr %tail_slot, align 8
-  %cdata = getelementptr inbounds nuw i8, ptr %cand, i64 16
-  %ccur = getelementptr inbounds nuw i8, ptr %cdata, i64 %aligned
-  %cend = getelementptr inbounds nuw i8, ptr %cdata, i64 %ccap
+  %cdata = getelementptr inbounds i8, ptr %cand, i64 16
+  %ccur = getelementptr inbounds i8, ptr %cdata, i64 %aligned
+  %cend = getelementptr inbounds i8, ptr %cdata, i64 %ccap
   store ptr %ccur, ptr %reg, align 8
   store ptr %cend, ptr %end_slot, align 8
   br label %common.ret

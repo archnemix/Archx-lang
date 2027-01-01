@@ -1,15 +1,15 @@
 {
   "baseline": {
-    "minimum_pass_rate_percent": 84.1726,
+    "minimum_pass_rate_percent": 86.3309,
     "recorded": {
-      "matched": 117,
+      "matched": 120,
       "probes": 139,
       "python_versions": [
         "3.11",
         "3.12",
         "3.13"
       ],
-      "xfail": 22
+      "xfail": 19
     },
     "target_pass_rate_percent": 95.0
   },

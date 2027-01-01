@@ -38,18 +38,18 @@ calloc.oom.11.i:                                  ; preds = %calloc.ok.6.i
 
 for.body.13.i:                                    ; preds = %calloc.ok.6.i, %for.body.13.i
   %for.i.27.018.i = phi i64 [ %t78.i, %for.body.13.i ], [ 0, %calloc.ok.6.i ]
-  %t33.i = getelementptr inbounds nuw i64, ptr %t3.i, i64 %for.i.27.018.i
+  %t33.i = getelementptr inbounds i64, ptr %t3.i, i64 %for.i.27.018.i
   %0 = trunc i64 %for.i.27.018.i to i32
   %1 = mul nuw nsw i32 %0, 7
   %t46.lhs.trunc.i = add nuw nsw i32 %1, 3
   %t4610.i = urem i32 %t46.lhs.trunc.i, 1000
-  %t46.zext.i = zext nneg i32 %t4610.i to i64
+  %t46.zext.i = zext i32 %t4610.i to i64
   store i64 %t46.zext.i, ptr %t33.i, align 8
-  %t56.i = getelementptr inbounds nuw i64, ptr %t12.i, i64 %for.i.27.018.i
+  %t56.i = getelementptr inbounds i64, ptr %t12.i, i64 %for.i.27.018.i
   %2 = mul nuw nsw i32 %0, 13
   %t69.lhs.trunc.i = add nuw nsw i32 %2, 5
   %t6911.i = urem i32 %t69.lhs.trunc.i, 1000
-  %t69.zext.i = zext nneg i32 %t6911.i to i64
+  %t69.zext.i = zext i32 %t6911.i to i64
   store i64 %t69.zext.i, ptr %t56.i, align 8
   %t78.i = add nuw nsw i64 %for.i.27.018.i, 1
   %exitcond.not.i = icmp eq i64 %t78.i, 1000000
@@ -62,8 +62,8 @@ for.fast.body.1.i.preheader.i:                    ; preds = %for.body.13.i, %mod
 
 for.fast.body.1.i.i:                              ; preds = %overflow.ok.12.i.i, %for.fast.body.1.i.preheader.i
   %for.i.1.09.i.i = phi i64 [ %t31.i.i, %overflow.ok.12.i.i ], [ 0, %for.fast.body.1.i.preheader.i ]
-  %t12.i.i = getelementptr inbounds nuw i64, ptr %t21.i, i64 %for.i.1.09.i.i
-  %t15.i.i = getelementptr inbounds nuw i64, ptr %t3.i, i64 %for.i.1.09.i.i
+  %t12.i.i = getelementptr inbounds i64, ptr %t21.i, i64 %for.i.1.09.i.i
+  %t15.i.i = getelementptr inbounds i64, ptr %t3.i, i64 %for.i.1.09.i.i
   %t16.i.i = load i64, ptr %t15.i.i, align 8
   %t17.i.i = tail call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t16.i.i, i64 3)
   %t19.i.i = extractvalue { i64, i1 } %t17.i.i, 1
@@ -75,7 +75,7 @@ overflow.mul.7.i.i:                               ; preds = %for.fast.body.1.i.i
 
 overflow.ok.8.i.i:                                ; preds = %for.fast.body.1.i.i
   %t18.i.i = extractvalue { i64, i1 } %t17.i.i, 0
-  %t22.i.i = getelementptr inbounds nuw i64, ptr %t12.i, i64 %for.i.1.09.i.i
+  %t22.i.i = getelementptr inbounds i64, ptr %t12.i, i64 %for.i.1.09.i.i
   %t23.i.i = load i64, ptr %t22.i.i, align 8
   %t24.i.i = tail call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t18.i.i, i64 %t23.i.i)
   %t26.i.i = extractvalue { i64, i1 } %t24.i.i, 1
@@ -103,7 +103,7 @@ overflow.ok.12.i.i:                               ; preds = %overflow.ok.10.i.i
   br i1 %exitcond.not.i.i, label %archx_fn_6_arrays_8_vec_step.exit.i, label %for.fast.body.1.i.i
 
 archx_fn_6_arrays_8_vec_step.exit.i:              ; preds = %overflow.ok.12.i.i
-  %t103.i = getelementptr inbounds nuw i64, ptr %t21.i, i64 %for.r.80.020.i
+  %t103.i = getelementptr inbounds i64, ptr %t21.i, i64 %for.r.80.020.i
   %t104.i = load i64, ptr %t103.i, align 8
   %t105.i = tail call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %var.checksum.79.019.i, i64 %t104.i)
   %t107.i = extractvalue { i64, i1 } %t105.i, 1
@@ -116,7 +116,7 @@ overflow.add.36.i:                                ; preds = %archx_fn_6_arrays_8
 overflow.ok.39.i:                                 ; preds = %archx_fn_6_arrays_8_vec_step.exit.i
   %t106.i = extractvalue { i64, i1 } %t105.i, 0
   %t111.i = sub nuw nsw i64 999999, %for.r.80.020.i
-  %t117.i = getelementptr inbounds nuw i64, ptr %t21.i, i64 %t111.i
+  %t117.i = getelementptr inbounds i64, ptr %t21.i, i64 %t111.i
   %t118.i = load i64, ptr %t117.i, align 8
   %t119.i = tail call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t106.i, i64 %t118.i)
   %t121.i = extractvalue { i64, i1 } %t119.i, 1
@@ -139,7 +139,7 @@ mod.ok.47.i:                                      ; preds = %overflow.ok.39.i
 for.body.49.i:                                    ; preds = %mod.ok.47.i, %mod.ok.55.i
   %for.i.139.022.i = phi i64 [ %t165.i, %mod.ok.55.i ], [ 0, %mod.ok.47.i ]
   %var.total.138.021.i = phi i64 [ %t163.i, %mod.ok.55.i ], [ %t134.i, %mod.ok.47.i ]
-  %t146.i = getelementptr inbounds nuw i64, ptr %t21.i, i64 %for.i.139.022.i
+  %t146.i = getelementptr inbounds i64, ptr %t21.i, i64 %for.i.139.022.i
   %t147.i = load i64, ptr %t146.i, align 8
   %t148.i = tail call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %var.total.138.021.i, i64 %t147.i)
   %t150.i = extractvalue { i64, i1 } %t148.i, 1
@@ -175,24 +175,24 @@ alloc.oom.3.i:                                    ; preds = %archx_fn_6_arrays_1
 alloc.ok.2.i:                                     ; preds = %archx_fn_6_arrays_10_vec_kernel.exit
   tail call void @llvm.memset.p0.i64(ptr noundef nonnull align 16 dereferenceable(5000000) %t3.i1, i8 1, i64 5000000, i1 false)
   store i8 0, ptr %t3.i1, align 16
-  %t18.i = getelementptr inbounds nuw i8, ptr %t3.i1, i64 1
+  %t18.i = getelementptr inbounds i8, ptr %t3.i1, i64 1
   store i8 0, ptr %t18.i, align 1
   br label %idx.ok.13.i
 
 idx.ok.13.i:                                      ; preds = %overflow.ok.32.i.1, %alloc.ok.2.i
   %var.p.20.022.i5 = phi i64 [ 2, %alloc.ok.2.i ], [ %t73.i.1, %overflow.ok.32.i.1 ]
   %t2424.i4 = phi i64 [ 4, %alloc.ok.2.i ], [ %t23.i.1, %overflow.ok.32.i.1 ]
-  %t31.i = getelementptr inbounds nuw i8, ptr %t3.i1, i64 %var.p.20.022.i5
+  %t31.i = getelementptr inbounds i8, ptr %t3.i1, i64 %var.p.20.022.i5
   %t32.i = load i8, ptr %t31.i, align 2
   %t33.i3 = trunc i8 %t32.i to i1
   br i1 %t33.i3, label %while.fast.body.21.i, label %overflow.ok.32.i
 
 while.fast.body.21.i:                             ; preds = %idx.ok.13.i, %while.fast.body.21.i
   %var.j.39.021.i = phi i64 [ %t57.i, %while.fast.body.21.i ], [ %t2424.i4, %idx.ok.13.i ]
-  %t52.i = getelementptr inbounds nuw i8, ptr %t3.i1, i64 %var.j.39.021.i
+  %t52.i = getelementptr inbounds i8, ptr %t3.i1, i64 %var.j.39.021.i
   store i8 0, ptr %t52.i, align 1
   %t57.i = add nuw nsw i64 %var.j.39.021.i, %var.p.20.022.i5
-  %t49.i = icmp samesign ult i64 %t57.i, 5000000
+  %t49.i = icmp ult i64 %t57.i, 5000000
   br i1 %t49.i, label %while.fast.body.21.i, label %overflow.ok.32.i
 
 overflow.ok.32.i:                                 ; preds = %while.fast.body.21.i, %idx.ok.13.i
@@ -202,17 +202,17 @@ overflow.ok.32.i:                                 ; preds = %while.fast.body.21.
   br i1 %exitcond.not, label %for.body.34.i.preheader, label %idx.ok.13.i.1
 
 idx.ok.13.i.1:                                    ; preds = %overflow.ok.32.i
-  %t31.i.1 = getelementptr inbounds nuw i8, ptr %t3.i1, i64 %t73.i
+  %t31.i.1 = getelementptr inbounds i8, ptr %t3.i1, i64 %t73.i
   %t32.i.1 = load i8, ptr %t31.i.1, align 1
   %t33.i3.1 = trunc i8 %t32.i.1 to i1
   br i1 %t33.i3.1, label %while.fast.body.21.i.1, label %overflow.ok.32.i.1
 
 while.fast.body.21.i.1:                           ; preds = %idx.ok.13.i.1, %while.fast.body.21.i.1
   %var.j.39.021.i.1 = phi i64 [ %t57.i.1, %while.fast.body.21.i.1 ], [ %t23.i, %idx.ok.13.i.1 ]
-  %t52.i.1 = getelementptr inbounds nuw i8, ptr %t3.i1, i64 %var.j.39.021.i.1
+  %t52.i.1 = getelementptr inbounds i8, ptr %t3.i1, i64 %var.j.39.021.i.1
   store i8 0, ptr %t52.i.1, align 1
   %t57.i.1 = add nuw nsw i64 %var.j.39.021.i.1, %t73.i
-  %t49.i.1 = icmp samesign ult i64 %t57.i.1, 5000000
+  %t49.i.1 = icmp ult i64 %t57.i.1, 5000000
   br i1 %t49.i.1, label %while.fast.body.21.i.1, label %overflow.ok.32.i.1
 
 overflow.ok.32.i.1:                               ; preds = %while.fast.body.21.i.1, %idx.ok.13.i.1
@@ -227,7 +227,7 @@ for.body.34.i.preheader:                          ; preds = %overflow.ok.32.i
 for.body.34.i:                                    ; preds = %for.step.35.i.1, %for.body.34.i.preheader
   %for.i.77.026.i = phi i64 [ 2, %for.body.34.i.preheader ], [ %t91.i.1, %for.step.35.i.1 ]
   %var.count.76.025.i = phi i64 [ 0, %for.body.34.i.preheader ], [ %var.count.76.1.i.1, %for.step.35.i.1 ]
-  %t83.i = getelementptr inbounds nuw i8, ptr %t3.i1, i64 %for.i.77.026.i
+  %t83.i = getelementptr inbounds i8, ptr %t3.i1, i64 %for.i.77.026.i
   %t84.i = load i8, ptr %t83.i, align 2
   %t85.i = trunc i8 %t84.i to i1
   br i1 %t85.i, label %if.then.37.i, label %for.step.35.i
