@@ -1,2 +1,0 @@
-reproducible: 22 sources (IR + binary byte-identical across two compilations)
-checked 22 sources

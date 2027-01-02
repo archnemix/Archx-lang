@@ -2086,7 +2086,7 @@ print(total)
 
 /// AX-001: the leak gate must be able to observe a live allocation.
 ///
-/// `ci/leakcheck.c` is the independent check that runs in CI. If the tracker itself regresses
+/// `tests/leakcheck/leakcheck.c` is the independent check that runs in CI. If the tracker itself regresses
 /// (wrong `--wrap` wiring, silently missing a destructor) every program looks clean and the gate
 /// becomes theatre. This pins the tracker's failing behaviour against a program that leaks by
 /// construction.
@@ -2116,7 +2116,7 @@ fn leakcheck_tracker_reports_leaks() {
     )
     .unwrap();
 
-    let tracker = Path::new(env!("CARGO_MANIFEST_DIR")).join("ci/leakcheck.c");
+    let tracker = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/leakcheck/leakcheck.c");
     let exe = exe_path(&dir, "leakdemo");
     let build = Command::new("clang")
         .arg("-O1")

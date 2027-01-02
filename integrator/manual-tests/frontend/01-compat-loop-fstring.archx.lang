@@ -1,7 +1,0 @@
-# archx: dialect=compat, version=1
-# Integrator manual test A: compat dialect must accept plain Python and match CPython.
-total = 0
-for i in range(5):
-    total += i
-print(f"sum=0..4 -> {total}")
-print("done")

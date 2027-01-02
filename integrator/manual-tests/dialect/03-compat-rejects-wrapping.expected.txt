@@ -1,1 +1,0 @@
-error[E0802]: wrapping_add is a native-dialect opt-out, rejected in compat

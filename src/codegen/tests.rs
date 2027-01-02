@@ -505,7 +505,7 @@ print(f\"{line}:{val}\", end=\"\\n\")
 /// The v0.9.1 `%` bug and the `%ArchxAny` binop bug were both *shape* bugs: the emitted text was
 /// plausible but ill-formed, and nothing fed it to an IR verifier until a program happened to
 /// exercise that path. This corpus is lowered by the unit test below; the emitted modules are written
-/// to `ci/out/runtime-corpus/` so `ci/verify_ir.sh` can verify the same sources with a real frontend.
+/// to `target/runtime-corpus/` (ignored build output).
 const RUNTIME_CORPUS: [(&str, &str); 9] = [
     (
         "ints_and_floats",
@@ -547,7 +547,7 @@ const RUNTIME_CORPUS: [(&str, &str); 9] = [
 
     #[test]
     fn every_runtime_feature_lowers_to_ir() {
-        let dir = std::path::Path::new("ci/out/runtime-corpus");
+        let dir = std::path::Path::new("target/runtime-corpus");
         std::fs::create_dir_all(dir).expect("create the runtime corpus directory");
         for (name, src) in RUNTIME_CORPUS {
             let ir = lower_src(src).unwrap_or_else(|e| panic!("`{name}` must lower to IR: {e}"));
