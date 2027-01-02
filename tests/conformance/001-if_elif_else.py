@@ -1,8 +1,0 @@
-# archx: dialect=compat, version=1
-x = 7
-if x > 10:
-    print('big')
-elif x > 5:
-    print('mid')
-else:
-    print('small')
