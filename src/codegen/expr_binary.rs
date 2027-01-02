@@ -8,7 +8,38 @@ use crate::diag::{Diagnostic, Result, Span};
 
 use super::*;
 
+/// E1: exact IEEE-754 bit pattern of `2.0 ** n` for an integer exponent `n`, matching the
+/// platform libm `pow` semantics that CPython observes:
+/// - normal range `[-1022, 1023]`: `(n + 1023) << 52` (exact).
+/// - subnormal range `[-1074, -1023]`: mantissa `1 << (n + 1074)` (exact).
+/// - `n == -1075`: the underflow edge — MSVC's CRT `pow` returns the smallest subnormal
+///   (`5e-324`, matching Windows CPython), while glibc/Darwin libm return `0.0`.
+/// - `n <= -1076`: underflow to `+0.0`.
+/// - `n >= 1024`: overflow to `+inf` (the compat guard turns this into OverflowError).
+fn pow2_int_bits(n: i64) -> u64 {
+    if n >= 1024 {
+        0x7FF0_0000_0000_0000
+    } else if n >= -1022 {
+        ((n + 1023) as u64) << 52
+    } else if n >= -1074 {
+        1u64 << (n + 1074) as u32
+    } else if n == -1075 {
+        1
+    } else {
+        0
+    }
+}
+
 impl Codegen {
+    /// E1: the exact `2.0 ** n` fold is safe for every target in the normal and subnormal
+    /// ranges (`n >= -1074`). Below that edge CPython's `float_pow` delegates to platform C
+    /// `pow`, which returns `5e-324` at `n == -1075` on Windows/MSVC but `0.0` on
+    /// Linux/glibc and macOS/Darwin. Only fold across that edge on Windows so every target
+    /// matches its own CPython byte-for-byte.
+    fn pow2_int_fold_allowed(&self, n: i64) -> bool {
+        n >= -1074 || self.target.is_windows()
+    }
+
     /// Emit a chained comparison (`a < b < c`, `a == b == c`).
     ///
     /// Python semantics: the links are evaluated left to right and evaluation stops at the first
@@ -358,6 +389,37 @@ impl Codegen {
                     && rhs_ty == Type::Int
                     && rhs_is_neg_lit
                 {
+                    // E1: `2 ** <neg int>` (int base) — same exact power-of-two fold as the
+                    // float-base case, so the subnormal underflow edge matches CPython on every
+                    // target without a runtime `@pow` call.
+                    if lhs_ty == Type::Int && lhs_val == "2" {
+                        let exponent = match &rhs.kind {
+                            ExprKind::Int(n) => Some(*n),
+                            ExprKind::Unary {
+                                op: UnOp::Neg,
+                                expr: inner,
+                            } => match &inner.kind {
+                                ExprKind::Int(m) => Some(-*m),
+                                _ => None,
+                            },
+                            _ => None,
+                        };
+                        if let Some(n) = exponent.filter(|&n| self.pow2_int_fold_allowed(n)) {
+                            let bits = pow2_int_bits(n);
+                            let res = format_llvm_double(f64::from_bits(bits));
+                            if self.is_compat() {
+                                let ex = self.next_tmp();
+                                let _ = writeln!(out, "  {ex} = sitofp i64 {rhs_val} to double");
+                                self.emit_float_pow_overflow_check(
+                                    "0x4000000000000000",
+                                    &ex,
+                                    &res,
+                                    out,
+                                );
+                            }
+                            return Ok((Type::Float, res));
+                        }
+                    }
                     // `int ** negative int` is a float in Python (`2 ** -1 == 0.5`,
                     // `(10**30) ** -1` converts the base to double first). Route through the
                     // float path so the compat zero-base and overflow guards apply uniformly.
@@ -384,6 +446,43 @@ impl Codegen {
                 if op == BinOp::Div && lhs_ty == Type::Int && rhs_ty == Type::Int {
                     let val = self.emit_int_true_div(&lhs_val, &rhs_val, out);
                     return Ok((Type::Float, val));
+                }
+                // E1: `2.0 ** <int>` is an exact power of two. libm `pow` resolves the subnormal
+                // underflow edge (`2.0 ** -1075` -> smallest subnormal `5e-324`) platform-
+                // dependently, and clang's -O2 constant-folds the `@pow` call to `0.0` on Windows
+                // (the MSVC APFloat model flushes subnormals), diverging from Windows CPython.
+                // Compute the exact IEEE-754 result from the exponent here, at codegen time, on
+                // the Windows side of that edge. CPython's `float_pow` delegates to the platform C
+                // `pow`: MSVC returns `5e-324` at `2**-1075` while glibc/Darwin libm return `0.0`,
+                // so non-Windows targets keep the `@pow` call to match their own CPython.
+                if op == BinOp::Pow
+                    && lhs_ty == Type::Float
+                    && rhs_ty == Type::Int
+                    && lhs_val == "0x4000000000000000"
+                {
+                    let exponent = match &rhs.kind {
+                        ExprKind::Int(n) => Some(*n),
+                        ExprKind::Unary {
+                            op: UnOp::Neg,
+                            expr: inner,
+                        } => match &inner.kind {
+                            ExprKind::Int(m) => Some(-*m),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    if let Some(n) = exponent.filter(|&n| self.pow2_int_fold_allowed(n)) {
+                        let bits = pow2_int_bits(n);
+                        let res = format_llvm_double(f64::from_bits(bits));
+                        if self.is_compat() {
+                            // AX-069 overflow guard: finite operands overflowing to +-inf raise
+                            // OverflowError. The exponent is widened to double for the check.
+                            let ex = self.next_tmp();
+                            let _ = writeln!(out, "  {ex} = sitofp i64 {rhs_val} to double");
+                            self.emit_float_pow_overflow_check(&lhs_val, &ex, &res, out);
+                        }
+                        return Ok((Type::Float, res));
+                    }
                 }
                 // Mixed `int`/`float`: Python widens the integer operand and yields a float.
                 if let Some((l, r)) =

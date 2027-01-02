@@ -2070,7 +2070,7 @@ fc_pow:
   %f_pow = icmp eq i64 %op, 6
   br i1 %f_pow, label %fl_pow, label %fc_div
 fl_pow:
-  %fvp = call double @llvm.pow.f64(double %da, double %db)
+  %fvp = call double @pow(double %da, double %db)
   br label %ret_flt
 fc_div:
   %fbz = fcmp oeq double %db, 0.0

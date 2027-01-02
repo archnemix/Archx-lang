@@ -2798,7 +2798,7 @@ fn emit_op_pow(f: &mut FnBuilder, compat: bool) {
     emit_fail_static(f, KIND_ZERO_DIVISION, "@.any.msg.zeronegpow", "%ArchxAny", "zeroinitializer");
     f.label(&fok);
     let r = f.t();
-    let _ = writeln!(f.body, "  {r} = call double @llvm.pow.f64(double {da}, double {db})");
+    let _ = writeln!(f.body, "  {r} = call double @pow(double {da}, double {db})");
     if compat {
         let lb = f.t();
         let _ = writeln!(f.body, "  {lb} = bitcast double {da} to i64");
@@ -2858,7 +2858,7 @@ fn emit_op_pow(f: &mut FnBuilder, compat: bool) {
         let expf = f.t();
         let _ = writeln!(f.body, "  {expf} = sitofp i64 %wb1 to double");
         let pr = f.t();
-        let _ = writeln!(f.body, "  {pr} = call double @llvm.pow.f64(double {basef}, double {expf})");
+        let _ = writeln!(f.body, "  {pr} = call double @pow(double {basef}, double {expf})");
         let boxed = emit_box_float(f, &pr);
         f.line(&format!("ret %ArchxAny {boxed}"));
     } else {
@@ -2906,7 +2906,7 @@ fn emit_op_pow(f: &mut FnBuilder, compat: bool) {
         let expf = f.t();
         let _ = writeln!(f.body, "  {expf} = call fastcc double @archx_any_to_f64(%ArchxAny %b)");
         let pr = f.t();
-        let _ = writeln!(f.body, "  {pr} = call double @llvm.pow.f64(double {basef}, double {expf})");
+        let _ = writeln!(f.body, "  {pr} = call double @pow(double {basef}, double {expf})");
         let boxed = emit_box_float(f, &pr);
         f.line(&format!("ret %ArchxAny {boxed}"));
         f.label(&posbig);
