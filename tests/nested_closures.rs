@@ -7,6 +7,24 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+/// E4: on Windows the ASan exe needs clang_rt.asan_dynamic-x86_64.dll from the clang resource
+/// dir, which is not on PATH (without it the loader fails before main: STATUS_DLL_NOT_FOUND,
+/// exit 3221225781). Returns the PATH override for that run only.
+fn win_asan_path() -> Option<(&'static str, std::ffi::OsString)> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let clang = clang_program()?;
+    let resource = Command::new(&clang).arg("-print-resource-dir").output().ok()?;
+    let dir = std::path::Path::new(String::from_utf8_lossy(&resource.stdout).trim())
+        .join("lib")
+        .join("windows");
+    let mut path = dir.into_os_string();
+    path.push(";");
+    path.push(std::env::var_os("PATH").unwrap_or_default());
+    Some(("PATH", path))
+}
+
 static NEXT_DIR: AtomicUsize = AtomicUsize::new(0);
 
 fn archx() -> PathBuf {
@@ -645,6 +663,9 @@ print("ok", acc)
     link.arg(&obj).arg("-o").arg(&exe);
     if !cfg!(windows) {
         link.arg("-lm");
+    } else {
+        // E4: the IR calls `sprintf`; the UCRT exports it only via legacy_stdio_definitions.lib.
+        link.arg("-llegacy_stdio_definitions");
     }
     let linked = link.output().unwrap();
     assert!(
@@ -692,6 +713,9 @@ print("ok", acc)
         link_a.arg("-fsanitize=address").arg(&obj_a).arg("-o").arg(&exe_a);
         if !cfg!(windows) {
             link_a.arg("-lm");
+        } else {
+            // E4: the IR calls `sprintf`; the UCRT exports it only via legacy_stdio_definitions.lib.
+            link_a.arg("-llegacy_stdio_definitions");
         }
         let linked_a = link_a.output().unwrap();
         assert!(
@@ -700,7 +724,8 @@ print("ok", acc)
             norm(&linked_a.stderr)
         );
         let run_a = Command::new(&exe_a)
-            .env("ASAN_OPTIONS", if cfg!(target_os = "macos") {
+            .envs(win_asan_path())
+            .env("ASAN_OPTIONS", if cfg!(any(target_os = "macos", windows)) {
             "detect_leaks=0:halt_on_error=1"
         } else {
             "detect_leaks=1:halt_on_error=1"

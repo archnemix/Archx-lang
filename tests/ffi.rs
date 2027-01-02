@@ -53,7 +53,31 @@ fn exe_path(dir: &Path, stem: &str) -> PathBuf {
 }
 
 fn run_binary(exe: &Path) -> (bool, String, String) {
-    let output = Command::new(exe).output().unwrap();
+    run_binary_with_env(exe, &[])
+}
+
+fn run_binary_with_env(exe: &Path, env: &[(&str, &str)]) -> (bool, String, String) {
+    let mut cmd = Command::new(exe);
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    if cfg!(windows) {
+        // E4: the ASan-instrumented exe needs clang_rt.asan_dynamic-x86_64.dll, which lives in
+        // <resource-dir>/lib/windows and is not on PATH. Without it the loader fails before main
+        // (STATUS_DLL_NOT_FOUND, exit 3221225781). Prepend that directory for this run only.
+        if let Some(clang) = clang_program() {
+            let resource = Command::new(&clang)
+                .arg("-print-resource-dir")
+                .output()
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                .unwrap_or_default();
+            let mut path = Path::new(&resource).join("lib").join("windows").into_os_string();
+            path.push(";");
+            path.push(std::env::var_os("PATH").unwrap_or_default());
+            cmd.env("PATH", path);
+        }
+    }
+    let output = cmd.output().unwrap();
     (
         output.status.success(),
         String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n"),
@@ -173,12 +197,22 @@ fn build_ffi_program(
     if asan {
         link.arg("-fsanitize=address");
     }
-    let linked = link.arg(&main_o).arg(&helper_o).arg("-o").arg(&exe).output().unwrap();
-    assert!(
-        linked.status.success(),
-        "clang failed to link FFI test:\n{}",
-        String::from_utf8_lossy(&linked.stderr)
-    );
+    link.arg(&main_o).arg(&helper_o).arg("-o").arg(&exe);
+    if cfg!(windows) {
+        // E4 (same root cause as tests/exceptions.rs): the IR calls `sprintf`, which the UCRT
+        // exports only via legacy_stdio_definitions.lib; src/toolchain.rs adds it to archx links.
+        link.arg("-llegacy_stdio_definitions");
+    }
+    let linked = link.output().unwrap();
+    if !linked.status.success() {
+        // The MSVC linker writes LNK* diagnostics to stdout, so report both streams.
+        panic!(
+            "clang failed to link FFI test (status {:?}):\nstdout: {}\nstderr: {}",
+            linked.status.code(),
+            String::from_utf8_lossy(&linked.stdout).replace("\r\n", "\n"),
+            String::from_utf8_lossy(&linked.stderr).replace("\r\n", "\n"),
+        );
+    }
     exe
 }
 
@@ -359,22 +393,15 @@ fn extern_c_under_asan_is_clean() {
         return;
     }
     let exe = build_ffi_program(&dir, "ffi_asan", FFI_PROGRAM, FFI_HELPER_C, true);
-    // LeakSanitizer is unsupported on macOS (same gate as tests/exceptions.rs).
-    let leaks: &str = if cfg!(target_os = "macos") {
+    // LeakSanitizer is unsupported on macOS and Windows (same gate as tests/exceptions.rs;
+    // E4 evidence: "AddressSanitizer: detect_leaks is not supported on this platform").
+    let leaks: &str = if cfg!(any(target_os = "macos", windows)) {
         "detect_leaks=0"
     } else {
         "detect_leaks=1"
     };
-    let output = Command::new(&exe)
-        .env("ASAN_OPTIONS", leaks)
-        .output()
-        .unwrap();
-    let out = String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n");
-    let err = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        output.status.success(),
-        "ASan run failed:\nstdout: {out}\nstderr: {err}"
-    );
+    let (ok, out, err) = run_binary_with_env(&exe, &[("ASAN_OPTIONS", leaks)]);
+    assert!(ok, "ASan run failed:\nstdout: {out}\nstderr: {err}");
     assert_eq!(out, FFI_EXPECTED);
     assert!(
         !err.contains("AddressSanitizer") && !err.contains("LeakSanitizer"),
