@@ -72,8 +72,8 @@ TODO/FIXME markers exist anywhere in `src/` or `tests/`.
   runs `53107879968` + `53108784057` — 135 matched / 4 xfail / 0 diverged on
   every version, **TARGET_MET**, all integrity checks true; ratchet floor
   capped at 95.0% in `tests/conformance/baseline.json` (the tool rejects a
-  floor above the target). Windows-local conformance is 134/139 pending
-  `errors.md` E1.
+  floor above the target). Windows-local conformance also passes since the
+  E1 fix (run `53250852981`, 135/4/0).
 
 ## Test & CI infrastructure — built
 

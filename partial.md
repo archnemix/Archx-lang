@@ -99,8 +99,8 @@ decisions, not full redesigns; Windows-local conformance is 134/139 until
     (integrator runs 53107879968 + 53100508563 lineage; closable probes
     035/044/046/056/095 closed by B6 builder, 060/066 by errors builder).
     Floor capped at 95.0% target. Remaining 4 xfails are deliberate contracts
-    (090/091/093/102). Caveat: Windows-local conformance is 134/139 (probe 121
-    subnormal float diverged — see errors.md).
+    (090/091/093/102). Windows-local conformance was 134/139 until the E1
+    probe-121 fix (integrator run `53250852981`: ok, 135/4/0).
   - Done when: fresh matrix shows ≥95% strict on 3.11/3.12/3.13, 0 diverged/xpass.
 - [x] **B7. Docs system restore (Phase 4)** — `Makefile`, `.github/workflows/ci.yml`
   - Exists: generators in `tools/` (`gen_limitations`, `gen_error_codes`,

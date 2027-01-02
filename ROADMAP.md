@@ -31,15 +31,20 @@ Windows-local is 134/139 until `errors.md` E1 is fixed)._
 - [x] **macOS E0100 flake fixed (2027-01-01, run `53088388322`).** Shared stdlib
       cache was written non-atomically (`src/resolve.rs`); now temp-file + rename.
       macOS leg green in the verification run.
-- [ ] **0.6 Windows probe 121 subnormal float repr (new, `errors.md` E1).**
-      `print(5e-324)` prints `0.0` under MSVC CRT; add a subnormal fast-path in
-      float-repr IR (`src/codegen/runtime_py_conv.rs`).
-      _Exit: Windows `conformance_probes_match_cpython` ok (135/4/0); Linux
-      matrix unchanged._
+- [x] **0.6 Windows probe 121 subnormal float repr (`errors.md` E1).**
+      Fixed (exact `2**n` fold + subnormal exact-expansion repr + `nobuiltin`
+      CRT pow); integrator-verified run `53250852981` (Windows conformance
+      `ok` 135/4/0, Linux TARGET_MET).
 - [ ] **0.7 TSan runner self-test flake (`errors.md` E2).** Intermittent
       `SELFTEST: FAIL` with 0 Archx targets run (PASS in `53107879968`, FAIL in
       `53108784057`, same code). Infrastructure unless proven otherwise.
       _Exit: fresh sanitizer step `SELFTEST: PASS` + `STATUS: CLEAN` 11/11._
+
+- [ ] **0.8 Windows ASan exception-unwind link 1120 (`errors.md` E4).**
+      `asan_exception_unwind_is_clean_when_available` fails to link with
+      `-fsanitize=address` on windows-2022 (`tests/exceptions.rs:809`).
+      Capture `-v` link output/unresolved symbols first; fix or evidence-gate.
+      _Exit: test passes on Windows or carries a recorded skip reason._
 
 ## Phase 1 — Complete the partials (`partial.md`, cheapest honest wins first)
 
@@ -89,7 +94,7 @@ the 3.11/3.12/3.13 legs; floor capped at 95.0%._
 ## Phase 3 — Freeze & verify
 
 - [ ] Full CI green on Linux, macOS, Windows (all jobs, including AX-009 verify,
-      Windows graft tests, sanitizer legs). Blocked by 0.6/0.7 above.
+      Windows graft tests, sanitizer legs). Blocked by 0.7/0.8 above.
 - [x] Conformance: CPython 3.11/3.12/3.13 matrix at ≥95% strict (**135/139
       TARGET_MET**, runs `53107879968` + `53108784057`); floor raised to the
       95.0% cap in `tests/conformance/baseline.json`.

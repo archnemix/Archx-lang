@@ -21,25 +21,14 @@ committed `ci/logs/*`, `ci/test-history/v0.9.1/*-test.log`,
   `53107879968`; the latest run stopped at the TSan step before benchmarks).
 - Windows graft tests: **both ok**, LNK1227 count **0** (runs `53107879968`,
   `53108784057`).
-- Windows-local conformance: **134/139, 1 diverged** — probe 121 only (open E1).
-- TSan self-test: PASS/CLEAN in run `53112842987` (full `build-and-test`
-  success), FAIL in `53108784057` — intermittent (open E2,
-  runner/infrastructure).
+- Windows-local conformance: **135 matched / 4 gaps / 0 diverged** —
+  `conformance_probes_match_cpython ... ok` (run `53250852981`). Windows job
+  is red only on E4 below.
+- TSan self-test: PASS/CLEAN in runs `53112842987` and `53250852981`, FAIL in
+  `53108784057` — intermittent (open E2, runner/infrastructure).
 
 ## Open now
 
-- [ ] **E1. Windows subnormal float repr — probe 121 diverges** (new;
-      unmasked when E4 below removed the link failure)
-  - Evidence: fresh `ci/test-history/v0.9.1/windows-test.log` —
-    `conformance_probes_match_cpython ... FAILED`, `134/139 … 1 diverged`;
-    `print(5e-324)` prints `0.0` on Windows CRT, `5e-324` under CPython/Linux.
-  - Cause direction: MSVC CRT flushes subnormal doubles in sprintf/strtod
-    shortest-round-trip repr. Likely fix: subnormal fast-path/exact decimal
-    expansion from IEEE-754 bits in the float-repr IR
-    (`src/codegen/runtime_py_conv.rs`).
-  - Done when: Windows `conformance_probes_match_cpython` is `ok`
-    (135 matched / 4 documented gaps / 0 diverged) **and** the Linux matrix
-    stays 135/139 TARGET_MET with byte-identical non-subnormal output.
 - [ ] **E2. TSan instrumentation self-test intermittently fails on the runner**
   - Evidence: `SELFTEST: FAIL / STATUS: FAIL`, 0 of 11 Archx targets run, in
     runs `53097629501`, `53099999436`, `53100508563`, `53108784057`; PASS/CLEAN
@@ -49,7 +38,20 @@ committed `ci/logs/*`, `ci/test-history/v0.9.1/*-test.log`,
     weaken the gate or attribute it to compiler code without target evidence.
   - Done when: a fresh sanitizer step reports `SELFTEST: PASS` and
     `STATUS: CLEAN` (11/11) in a run that also completes the downstream steps.
-- [ ] **E3. Full-CI-green freeze gate** (release gate, blocked by E1 + E2)
+- [ ] **E4. Windows ASan exception-unwind test fails to link (exit 1120)**
+  - Evidence: fresh `windows-test.log` (run `53250852981`) —
+    `asan_exception_unwind_is_clean_when_available ... FAILED` at
+    `tests/exceptions.rs:809`: `clang: error: linker command failed with
+    exit code 1120` when linking a standalone exception-stress object with
+    `-fsanitize=address` (test harness calls clang directly; no pow involved).
+    Reproduced in the errors builder's runs `53247341605`+. Previously masked
+    because the Windows job died earlier (LNK1227, then probe 121).
+  - Cause: **undiagnosed** — likely MSVC/ASan runtime availability or link
+    flags on the windows-2022 runner (needs a `-v` link capture). Do not
+    guess: capture the exact unresolved symbols first.
+  - Done when: the test links and passes on Windows, or is gated with a
+    recorded, evidence-based skip (like the macOS LeakSanitizer caveat).
+- [ ] **E3. Full-CI-green freeze gate** (release gate, blocked by E2 + E4)
   - Done when: one post-E1 run shows Linux, macOS, and Windows jobs all
     success (tests, AX-004, AX-009, conformance, sanitizers, benchmarks),
     then `ROADMAP.md` Phase 3 can be ticked.
@@ -75,10 +77,20 @@ committed `ci/logs/*`, `ci/test-history/v0.9.1/*-test.log`,
       `7d80f44` on first combined run `53107879968`; warnings log clean on
       re-run `53108784057`.
 
+- [x] **E1 Windows probe-121 subnormal repr (`2.0 ** -1075`)** — integrator
+      verification run `53250852981`: Windows `conformance_probes_match_cpython
+      ... ok` (135/4/0), Linux matrix stays 135/139 TARGET_MET. Fix (surgical
+      port of the errors builder's final state, old-base hunks excluded):
+      exact `2**n` codegen fold (`expr_binary.rs`, underflow edge folds only
+      on Windows so Linux/macOS keep platform CRT `pow`), subnormal
+      exact-expansion printing (`runtime_py_conv.rs`), `@pow` `nounwind
+      nobuiltin` (no clang -O2 APFloat folding of the edge).
 ## Watch / not errors (do not chase)
 
-- **AX-097 hardened variance:** `composite +5.19%` FAIL once vs `OK`/lower on
-  identical code — runner variance while functional equality holds.
+- **AX-097 hardened variance:** `composite +5.53%` FAIL in run
+  `53250852981` vs `OK` (+1.38% worst) in `53112842987` on near-identical
+  code — runner variance while functional equality holds. Do not chase
+  single-run hardened FAILs.
 - **Doc-drift gates restored** by `partial.md` B7 (run `53112842987`, all
   gate steps green); they were absent by design while `docs/` was deleted.
 - **Stale-log trap:** committed logs describe the previous run until
