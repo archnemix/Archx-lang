@@ -35,16 +35,14 @@ Windows-local is 134/139 until `errors.md` E1 is fixed)._
       Fixed (exact `2**n` fold + subnormal exact-expansion repr + `nobuiltin`
       CRT pow); integrator-verified run `53250852981` (Windows conformance
       `ok` 135/4/0, Linux TARGET_MET).
-- [ ] **0.7 TSan runner self-test flake (`errors.md` E2).** Intermittent
-      `SELFTEST: FAIL` with 0 Archx targets run (PASS in `53107879968`, FAIL in
-      `53108784057`, same code). Infrastructure unless proven otherwise.
-      _Exit: fresh sanitizer step `SELFTEST: PASS` + `STATUS: CLEAN` 11/11._
+- [x] **0.7 TSan runner self-test flake (`errors.md` E2).** Harness hardened
+      (`usleep` between probe accesses, `27f9b32`); sanitizer PASS/CLEAN in
+      four consecutive runs incl. final `53269565981`. Closed.
 
-- [ ] **0.8 Windows ASan exception-unwind link 1120 (`errors.md` E4).**
-      `asan_exception_unwind_is_clean_when_available` fails to link with
-      `-fsanitize=address` on windows-2022 (`tests/exceptions.rs:809`).
-      Capture `-v` link output/unresolved symbols first; fix or evidence-gate.
-      _Exit: test passes on Windows or carries a recorded skip reason._
+- [x] **0.8 Windows ASan exception-unwind link 1120 (`errors.md` E4).**
+      Traced 3-layer cause (legacy_stdio_definitions, ASan DLL PATH,
+      detect_leaks) + `__archx_any_loc` single-definition; Windows job fully
+      green in run `53269565981`. Closed.
 
 ## Phase 1 — Complete the partials (`partial.md`, cheapest honest wins first)
 
@@ -93,8 +91,9 @@ the 3.11/3.12/3.13 legs; floor capped at 95.0%._
 
 ## Phase 3 — Freeze & verify
 
-- [ ] Full CI green on Linux, macOS, Windows (all jobs, including AX-009 verify,
-      Windows graft tests, sanitizer legs). Blocked by 0.7/0.8 above.
+- [x] Full CI green on Linux, macOS, Windows (all jobs, including AX-009 verify,
+      Windows graft tests, sanitizer legs) — run `53269565981`, every job
+      success.
 - [x] Conformance: CPython 3.11/3.12/3.13 matrix at ≥95% strict (**135/139
       TARGET_MET**, runs `53107879968` + `53108784057`); floor raised to the
       95.0% cap in `tests/conformance/baseline.json`.

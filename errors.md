@@ -22,43 +22,18 @@ committed `ci/logs/*`, `ci/test-history/v0.9.1/*-test.log`,
 - Windows graft tests: **both ok**, LNK1227 count **0** (runs `53107879968`,
   `53108784057`).
 - Windows-local conformance: **135 matched / 4 gaps / 0 diverged** —
-  `conformance_probes_match_cpython ... ok` (run `53250852981`). Windows job
-  is red only on E4 below.
-- TSan self-test: PASS/CLEAN in runs `53112842987`, `53250852981`, and
-  `53251590190` (with the hardened probe, below), FAIL in `53108784057` —
-  intermittent (open E2). Harness hardened in `27f9b32`: `usleep(100000)`
-  between the probe's two racing accesses (suggested by Claude; still a
-  race — no happens-before edge). One pass does not close E2; it needs
-  several consecutive clean sanitizer steps.
+  `conformance_probes_match_cpython ... ok`; Windows job fully green in
+  final run `53269565981` (0 FAILED in fresh `windows-test.log`).
+- TSan self-test: PASS/CLEAN in the last four sanitizer steps
+  (`53112842987`, `53250852981`, `53251590190`, `53269565981`) after the
+  `27f9b32` harness hardening — E2 closed (see Completed).
 
 ## Open now
 
-- [ ] **E2. TSan instrumentation self-test intermittently fails on the runner**
-  - Evidence: `SELFTEST: FAIL / STATUS: FAIL`, 0 of 11 Archx targets run, in
-    runs `53097629501`, `53099999436`, `53100508563`, `53108784057`; PASS/CLEAN
-    in `53088388322`, `53106696304`, `53107879968`. The self-test compiles a
-    planted probe with the runner clang directly — no Archx target executes.
-  - Treatment: infrastructure flake unless a run proves otherwise. Do not
-    weaken the gate or attribute it to compiler code without target evidence.
-  - Done when: a fresh sanitizer step reports `SELFTEST: PASS` and
-    `STATUS: CLEAN` (11/11) in a run that also completes the downstream steps.
-- [ ] **E4. Windows ASan exception-unwind test fails to link (exit 1120)**
-  - Evidence: fresh `windows-test.log` (run `53250852981`) —
-    `asan_exception_unwind_is_clean_when_available ... FAILED` at
-    `tests/exceptions.rs:809`: `clang: error: linker command failed with
-    exit code 1120` when linking a standalone exception-stress object with
-    `-fsanitize=address` (test harness calls clang directly; no pow involved).
-    Reproduced in the errors builder's runs `53247341605`+. Previously masked
-    because the Windows job died earlier (LNK1227, then probe 121).
-  - Cause: **undiagnosed** — likely MSVC/ASan runtime availability or link
-    flags on the windows-2022 runner (needs a `-v` link capture). Do not
-    guess: capture the exact unresolved symbols first.
-  - Done when: the test links and passes on Windows, or is gated with a
-    recorded, evidence-based skip (like the macOS LeakSanitizer caveat).
-- [ ] **E3. Full-CI-green freeze gate** (release gate, blocked by E2 + E4)
-  - Done when: one post-E1 run shows Linux, macOS, and Windows jobs all
-    success (tests, AX-004, AX-009, conformance, sanitizers, benchmarks),
-    then `ROADMAP.md` Phase 3 can be ticked.
+_None. Every error is fixed and integrator-verified; the full-CI-green
+gate (former E3) passed in run `53269565981` — all 9 jobs success
+(Linux, macOS, Windows, conformance x3 + report, cross-targets,
+sanitizers-arm64, save-ci-records)._
 
 ## Completed — moved out of the open list
 
@@ -89,6 +64,22 @@ committed `ci/logs/*`, `ci/test-history/v0.9.1/*-test.log`,
       on Windows so Linux/macOS keep platform CRT `pow`), subnormal
       exact-expansion printing (`runtime_py_conv.rs`), `@pow` `nounwind
       nobuiltin` (no clang -O2 APFloat folding of the edge).
+- [x] **E2 TSan self-test flake** — harness hardened (`27f9b32`, `usleep`
+      between probe accesses); sanitizer step PASS/CLEAN in runs
+      `53112842987`, `53250852981`, `53251590190`, `53269565981` (consecutive,
+      incl. both hardened-probe runs). Closed 2027-01-01.
+- [x] **E4 Windows ASan link 1120** — three-layer root cause found by tracing
+      (subagent `3b57b31c`): (1) IR `sprintf` needs
+      `-llegacy_stdio_definitions` on Windows links; (2) ASan runtime DLL
+      (`clang_rt.asan_dynamic-x86_64.dll`) not on PATH -> loader died before
+      main, fixed by prepending `<resource-dir>/lib/windows`; (3)
+      `detect_leaks` unsupported on Windows -> `detect_leaks=0` (unwind
+      checks still run). Plus codegen: `__archx_any_loc` single-definition
+      in root module (linkonce_odr COMDAT rejected by MSVC linker).
+      Integrator-verified run `53269565981`: Windows job success, 0 FAILED.
+- [x] **E3 full-CI-green freeze gate** — passed in run `53269565981`
+      (every job success; details in snapshot above).
+
 ## Watch / not errors (do not chase)
 
 - **AX-097 hardened variance:** `composite +5.53%` FAIL in run
