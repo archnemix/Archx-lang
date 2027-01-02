@@ -5830,26 +5830,14 @@ fn augmented_assign_float_promotion_lands_in_the_defining_scope() {
 }
 
 #[test]
-fn augmented_assign_float_promotion_in_a_loop_is_a_clear_error() {
-    // The same promotion inside a loop body cannot be represented (the body is emitted once, so
-    // every iteration would re-read the stale int slot and print the last element, not the sum —
-    // the silent-`0`/`2.5` bug found in review). It is now a compile error naming the fix.
-    let dir = temp_project(
+fn augmented_assign_float_promotion_in_a_loop_promotes_per_iteration() {
+    // A8: `s = 0` before the loop must widen dynamically on the first float `+=`, so every
+    // iteration accumulates into the previous iteration's float value (4.0, not 2.5).
+    let out = build_and_run(
         "review-augassign-loop",
-        &[(
-            "main.archx.lang",
-            "# archx: dialect=compat, version=1\ns = 0\nfor x in [1.5, 2.5]:\n    s += x\nprint(s)\n",
-        )],
+        "# archx: dialect=compat, version=1\ns = 0\nfor x in [1.5, 2.5]:\n    s += x\nprint(s)\n",
     );
-    let out = Command::new(archx())
-        .arg(dir.join("main.archx.lang"))
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(1));
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("E0402"), "{stderr}");
-    assert!(stderr.contains("promote"), "{stderr}");
-    assert!(stderr.contains("0.0"), "{stderr}");
+    assert_eq!(out.trim(), "4.0");
 }
 
 // ---- AX-035: ThinLTO / full LTO link modes -------------------------------------
@@ -7619,4 +7607,109 @@ fn pgo_single_file_roundtrip() {
     let used = Command::new(&use_bin).output().unwrap();
     assert!(used.status.success());
     assert_eq!(used.stdout, trained.stdout);
+}
+
+#[test]
+fn sys_argv_function_api_is_the_documented_contract() {
+    // A9 decision: `std.sys.argv()` is the permanent Archx command-line API; Python's
+    // `sys.argv` list attribute is deliberately not provided. Probe 090-mod_sys_argv
+    // remains xfail [E0402] by design, not by accident.
+    let out = build_and_run(
+        "sys-argv-fn-contract",
+        "# archx: dialect=compat, version=1\nfrom std.sys import argv\nprint(len(argv()) > 0)\n",
+    );
+    assert_eq!(out.trim(), "True");
+}
+
+#[test]
+fn type_repr_bare_names_is_the_documented_contract() {
+    // A10 decision: `type(x)` deliberately prints Archx's bare type name (AX-060), not
+    // CPython's `<class 'int'>`. Probe 102-misc_type remains xfail [C0001] by design.
+    let out = build_and_run(
+        "type-repr-contract",
+        "# archx: dialect=compat, version=1\nprint(type(1), type(1.0), type('s'), type([]), type({}), type(True))\n",
+    );
+    assert_eq!(out.trim(), "int float str list dict bool");
+}
+
+#[test]
+fn ax015_module_dialect_resolves_def_fn_abi_interim_contract() {
+    // B1 decision (formal deferral, AX-015): a full per-keyword semantic split and Any-typed
+    // compat wrapper remain future work; the interim contract is that both `def` and `fn` parse
+    // in either dialect and the module-level `dialect=` directive resolves the ABI.
+    let compat = build_and_run(
+        "ax015-compat-abi",
+        "# archx: dialect=compat, version=1\nfn twice(x: int) -> int:\n    return x * 2\ndef thrice(x: int) -> int:\n    return x * 3\nprint(twice(7))\nprint(thrice(7))\n",
+    );
+    assert_eq!(compat.trim(), "14\n21");
+    let native = build_and_run(
+        "ax015-native-abi",
+        "# archx: dialect=native, version=1\ndef main():\n    x: int = 7\n    print(x * 2)\nmain()\n",
+    );
+    assert_eq!(native.trim(), "14");
+}
+
+#[test]
+fn ax027_compat_integer_arithmetic_i64_boundary_contract() {
+    // B2 decision (formal interim contract, AX-027): `%ArchxBig` exists in the runtime, but compat
+    // `+ - * // %`, unary `-` and `abs` stop at the checked i64 boundary and trap with
+    // "integer overflow" (AX-002) instead of growing to arbitrary precision.
+    let dir = temp_project(
+        "ax027-i64-boundary",
+        &[(
+            "main.archx.lang",
+            "# archx: dialect=compat, version=1\nx = 9223372036854775807\nprint(x + 1)\n",
+        )],
+    );
+    let exe = dir.join("main");
+    let build = Command::new(archx())
+        .arg(dir.join("main.archx.lang"))
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .unwrap();
+    if !build.status.success() {
+        let err = String::from_utf8_lossy(&build.stderr);
+        assert!(err.contains("overflow"), "{err}");
+        return;
+    }
+    let run = Command::new(&exe).output().unwrap();
+    // Native-style trap exits 101 with the message on stdout; compat publishes the pending
+    // OverflowError and exits 1 with the message on stderr. Both reject i64::MAX + 1.
+    let code = run.status.code();
+    assert!(
+        code == Some(101) || code == Some(1),
+        "unexpected exit {code:?}; stdout {:?}, stderr {:?}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(
+        combined.contains("integer overflow"),
+        "expected the i64 boundary error, got {combined:?}"
+    );
+}
+
+#[test]
+fn python_open_and_os_modules_defer_to_std_fs_and_std_sys_contract() {
+    // B6 decision (probes 091/093): the CPython `open()` builtin and `os`/`os.path` module are
+    // not bundled; `std.fs` (file I/O) and `std.sys` (platform) are the permanent Archx standard
+    // library contract. Probes 091-mod_open_file [E0502] and 093-mod_os_path [E0507] stay xfail
+    // by design rather than shipping half-compatible shims.
+    let dir = temp_project(
+        "std-contract-decision",
+        &[(
+            "main.ax.lang",
+            "# archx: dialect=native, version=1\nfrom std.fs import exists\nfrom std.sys import platform\nfn main() -> int:\n    print(exists(\"Cargo.toml\"))\n    print(len(platform()) > 0)\n    return 0\n",
+        )],
+    );
+    let Some((code, out)) = build_and_run_args(&dir, "std_contract", &[]) else {
+        return;
+    };
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out, "true\ntrue\n");
 }

@@ -2,11 +2,7 @@
 source_filename = "loops.archx.lang"
 ; archx.dialect=native version=1 source=directive
 
-@.fmt.str = private unnamed_addr constant [4 x i8] c"%s\0A\00", align 1
 @.fmt.int = private unnamed_addr constant [6 x i8] c"%lld\0A\00", align 1
-@.str.true = private unnamed_addr constant [5 x i8] c"true\00", align 1
-@.str.false = private unnamed_addr constant [6 x i8] c"false\00", align 1
-@.fmt.str.repr = private unnamed_addr constant [3 x i8] c"%s\00", align 1
 
 define internal fastcc i64 @archx_fn_5_loops_6_sum_to(i64 %arg.n) {
 entry:
@@ -45,7 +41,7 @@ overflow.ok.7:
   br label %for.step.4
 for.step.4:
   %t13 = load i64, ptr %for.i.4, align 8
-  %t14 = add nsw i64 %t13, 1
+  %t14 = add nsw i64 %t13, 1 ; archx.proof kind=loop-bound value=%t14 site=loop-step line=8 detail=for-loop step for `i`: positive constant step 1 with i < end and bounded end keeps i + step within i64
   store i64 %t14, ptr %for.i.4, align 8
   br label %for.cond.2
 for.end.5:
@@ -129,7 +125,7 @@ if.merge.16:
   br label %for.step.9
 for.step.9:
   %t27 = load i64, ptr %for.i.17, align 8
-  %t28 = add nsw i64 %t27, 1
+  %t28 = add nsw i64 %t27, 1 ; archx.proof kind=loop-bound value=%t28 site=loop-step line=24 detail=for-loop step for `i`: positive constant step 1 with i < end and bounded end keeps i + step within i64
   store i64 %t28, ptr %for.i.17, align 8
   br label %for.cond.7
 for.end.10:
@@ -154,7 +150,7 @@ for.body.22:
   store i64 %t36, ptr %for.last.j.35, align 8
   %t38 = load i64, ptr %for.last.i.31, align 8
   %t39 = load i64, ptr %for.last.j.35, align 8
-  %t40 = add nsw i64 %t38, %t39
+  %t40 = add nsw i64 %t38, %t39 ; archx.proof kind=no-overflow value=%t40 site=arithmetic line=35 detail=+: [0, 9] + [0, 9] => [0, 18] fits i64
   %t41 = icmp eq i64 %t40, 9
   br i1 %t41, label %if.then.25, label %if.else.26
 if.then.25:
@@ -175,14 +171,14 @@ if.merge.27:
   br label %for.step.23
 for.step.23:
   %t46 = load i64, ptr %for.j.34, align 8
-  %t47 = add nsw i64 %t46, 1
+  %t47 = add nsw i64 %t46, 1 ; archx.proof kind=loop-bound value=%t47 site=loop-step line=34 detail=for-loop step for `j`: positive constant step 1 with i < end and bounded end keeps i + step within i64
   store i64 %t47, ptr %for.j.34, align 8
   br label %for.cond.21
 for.end.24:
   br label %for.step.19
 for.step.19:
   %t48 = load i64, ptr %for.i.30, align 8
-  %t49 = add nsw i64 %t48, 1
+  %t49 = add nsw i64 %t48, 1 ; archx.proof kind=loop-bound value=%t49 site=loop-step line=33 detail=for-loop step for `i`: positive constant step 1 with i < end and bounded end keeps i + step within i64
   store i64 %t49, ptr %for.i.30, align 8
   br label %for.cond.17
 for.end.20:
@@ -205,9 +201,18 @@ declare { i64, i1 } @llvm.sadd.with.overflow.i64(i64, i64) nounwind readnone spe
 declare { i64, i1 } @llvm.ssub.with.overflow.i64(i64, i64) nounwind readnone speculatable
 declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64) nounwind readnone speculatable
 declare void @exit(i32) cold noreturn nounwind
+@__archx_any_loc = thread_local global i64 0, align 8
+
 
 !llvm.module.flags = !{!0, !1, !2, !3}
 !0 = !{i32 1, !"archx.dialect", !"native"}
 !1 = !{i32 1, !"archx.directive_version", !"1"}
 !2 = !{i32 1, !"archx.wrapping", !"false"}
 !3 = !{i32 1, !"archx.safety_optouts", !"none"}
+
+!archx.proofs = !{!4, !5, !6, !7, !8}
+!4 = !{!"function", !"archx_fn_5_loops_6_sum_to", !"value", !"%t14", !"kind", !"loop-bound", !"site", !"loop-step", !"line", !"8", !"detail", !"for-loop step for `i`: positive constant step 1 with i < end and bounded end keeps i + step within i64"}
+!5 = !{!"function", !"main", !"value", !"%t28", !"kind", !"loop-bound", !"site", !"loop-step", !"line", !"24", !"detail", !"for-loop step for `i`: positive constant step 1 with i < end and bounded end keeps i + step within i64"}
+!6 = !{!"function", !"main", !"value", !"%t40", !"kind", !"no-overflow", !"site", !"arithmetic", !"line", !"35", !"detail", !"+: [0, 9] + [0, 9] => [0, 18] fits i64"}
+!7 = !{!"function", !"main", !"value", !"%t47", !"kind", !"loop-bound", !"site", !"loop-step", !"line", !"34", !"detail", !"for-loop step for `j`: positive constant step 1 with i < end and bounded end keeps i + step within i64"}
+!8 = !{!"function", !"main", !"value", !"%t49", !"kind", !"loop-bound", !"site", !"loop-step", !"line", !"33", !"detail", !"for-loop step for `i`: positive constant step 1 with i < end and bounded end keeps i + step within i64"}

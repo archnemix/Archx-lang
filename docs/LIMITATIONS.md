@@ -4,7 +4,7 @@
 
 Every claim here is measured, not remembered. `tests/conformance/` holds 139 programs that are simultaneously legal Python and legal Archx; each is executed by `python3` and compiled by `archx`, and stdout is compared byte for byte (`cargo test --test conformance`).
 
-19 of those 139 programs are known **not** to reproduce CPython yet. Each one is marked `# conformance: xfail [<code>] <reason>` in its own source file, and this document is generated from those markers. The code is the compiler diagnostic the probe triggers (`E####`) or a conformance failure code (`C0001` stdout differs, `C0002` runtime failure).
+4 of those 139 programs are known **not** to reproduce CPython yet. Each one is marked `# conformance: xfail [<code>] <reason>` in its own source file, and this document is generated from those markers. The code is the compiler diagnostic the probe triggers (`E####`) or a conformance failure code (`C0001` stdout differs, `C0002` runtime failure).
 
 A gap is removed from this list only by making the probe pass, which turns it into an *unexpected pass* and fails CI until the marker is deleted. A new gap cannot be added by editing this file: it needs a probe and a reason.
 
@@ -14,25 +14,10 @@ Each probe below documents a measured gap: Archx may reject the program at compi
 
 | Area | Probe | Code | What is missing |
 |---|---|---|---|
-| `func` | `016-func_multiple_return` | `E0402` | `min(seq)`/`max(seq)` accept only `list[int]`/`list[float]`, not a general iterable |
-| `list` | `060-list_append_pop` | `C0001` | arguments to one call are formatted before later ones run, so `print(xs, xs.pop())` shows the post-pop list |
-| `list` | `066-list_index_count` | `E0901` | internal error: `list.index`/`list.count` reject a list that has no storage slot |
-| `misc` | `102-misc_type` | `C0001` | `type(x)` prints the Archx type name (`int`), not CPython's `<class 'int'>` |
-| `misc` | `105-misc_idiom_wordcount` | `E0402` | `sorted()` accepts only lists, not a dict's keys |
-| `mod` | `090-mod_sys_argv` | `E0402` | Python's `sys.argv` list attribute is not the Archx API (`std.sys.argv()` is a function); attribute access resolves to that function value |
-| `mod` | `091-mod_open_file` | `E0502` | the Python `open()` builtin is not implemented; use `std.fs` file APIs |
-| `mod` | `093-mod_os_path` | `E0507` | Python's `os` module is not bundled; use `std.fs`/`std.sys` where available |
-| `mod` | `095-mod_datetime` | `E0507` | Python's `datetime` module is not bundled; `std.time` provides time functions instead |
-| `num` | `035-num_bases` | `E0403` | `int(x, base)` is not implemented |
-| `num` | `040-num_bool_is_int` | `E0401` | `bool` is not a subtype of `int` (`True + 1` is rejected) |
-| `num` | `113-num_augassign_loop_int_promotion` | `E0402` | `+=` with a float right-hand side on an int bound before the loop is a compile error (E0402): the promotion cannot be applied per-iteration, so Archx rejects it and asks for an explicit float binding (`s = 0.0`) |
-| `pass` | `009-pass_and_truthiness` | `E0402` | `if` requires `bool`; Python truthiness (`if 0:`, `bool([])`) is not implemented |
-| `set` | `076-set_ops` | `E0402` | `sorted()` accepts only lists, not sets |
-| `str` | `044-str_methods` | `E0504` | `str.title` is not implemented |
-| `str` | `046-str_replace_find` | `E0504` | `str.count` is not implemented |
-| `str` | `055-str_strip_chars` | `E0403` | `str.strip(chars)` with an argument is not implemented |
-| `str` | `056-str_zfill_rjust` | `E0504` | `str.zfill`/`ljust`/`rjust` are not implemented |
-| `tuple` | `077-tuple_basic` | `E0602` | tuple slicing is not implemented |
+| `misc` | `102-misc_type` | `C0001` | deliberate contract (AX-060): `type(x)` prints the bare Archx type name (`int`), not CPython's `<class 'int'>` |
+| `mod` | `090-mod_sys_argv` | `E0402` | deliberate contract: `std.sys.argv()` is the Archx API; Python's `sys.argv` list attribute is intentionally unsupported |
+| `mod` | `091-mod_open_file` | `E0502` | deliberate contract: `open()` is not bundled; use `std.fs` file APIs |
+| `mod` | `093-mod_os_path` | `E0507` | deliberate contract: `os` is not bundled; use `std.fs`/`std.sys` instead |
 
 ## Divergences that are deliberate
 

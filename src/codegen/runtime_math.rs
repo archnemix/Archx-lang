@@ -50,7 +50,16 @@ impl Codegen {
             let _ = writeln!(out, "declare double @{f}(double) nounwind");
         }
         for f in LIBM_BINARY {
-            let _ = writeln!(out, "declare double @{f}(double, double) nounwind");
+            // `pow` is marked `nobuiltin` so clang at -O2 cannot constant-fold it through
+            // SimplifyLibCalls: the platform CRT `pow` (which CPython itself calls) is the
+            // only implementation whose underflow edge matches CPython on every OS
+            // (MSVC returns the smallest subnormal for `pow(2.0, -1075.0)`, glibc flushes
+            // it to `0.0`), so the call must reach the CRT at runtime.
+            if *f == "pow" {
+                let _ = writeln!(out, "declare double @pow(double, double) nounwind nobuiltin");
+            } else {
+                let _ = writeln!(out, "declare double @{f}(double, double) nounwind");
+            }
         }
         out.push_str("declare double @fma(double, double, double) nounwind\n");
         out.push('\n');

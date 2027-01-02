@@ -6,9 +6,10 @@ target triple = "x86_64-pc-linux-gnu"
 @.fmt.int = private unnamed_addr constant [6 x i8] c"%lld\0A\00", align 1
 @.str.true = private unnamed_addr constant [5 x i8] c"true\00", align 1
 @.str.0 = private unnamed_addr constant [4 x i8] c"big\00", align 4
+@__archx_any_loc = thread_local local_unnamed_addr global i64 0, align 8
 
 ; Function Attrs: nofree nounwind
-define noundef i32 @main(i32 %argc, ptr readnone %argv) local_unnamed_addr #0 {
+define noundef i32 @main(i32 %argc, ptr nocapture readnone %argv) local_unnamed_addr #0 {
 entry:
   %puts = tail call i32 @puts(ptr nonnull dereferenceable(1) @.str.0)
   %t4 = tail call i32 (ptr, ...) @printf(ptr nonnull dereferenceable(1) @.fmt.int, i64 1)
@@ -20,10 +21,10 @@ entry:
 }
 
 ; Function Attrs: nofree nounwind
-declare noundef i32 @printf(ptr noundef readonly, ...) local_unnamed_addr #0
+declare noundef i32 @printf(ptr nocapture noundef readonly, ...) local_unnamed_addr #0
 
 ; Function Attrs: nofree nounwind
-declare noundef i32 @puts(ptr noundef readonly) local_unnamed_addr #0
+declare noundef i32 @puts(ptr nocapture noundef readonly) local_unnamed_addr #0
 
 attributes #0 = { nofree nounwind }
 

@@ -48,6 +48,8 @@ pub(super) enum KeyKind {
     /// A tuple component whose own first field is a tuple; carries the element type so the
     /// field can be loaded as an aggregate before recursing.
     Aggregate(Type),
+    /// Dynamically typed `%ArchxAny` element, compared via `@archx_any_cmp`.
+    Any,
     /// Anything with no comparable first component: `key_before` is always false.
     Opaque,
 }
@@ -57,6 +59,7 @@ impl KeyKind {
         match self {
             KeyKind::Aggregate(ref ty) => static_tuple_size(ty).unwrap_or(8),
             KeyKind::Str | KeyKind::TupleStr => 16,
+            KeyKind::Any => 24,
             KeyKind::Bool => 1,
             _ => 8,
         }
@@ -66,6 +69,7 @@ impl KeyKind {
         match self {
             KeyKind::Aggregate(ty) => ir_type(ty),
             KeyKind::Str | KeyKind::TupleStr => "%ArchxStr".to_string(),
+            KeyKind::Any => "%ArchxAny".to_string(),
             KeyKind::Float => "double".to_string(),
             KeyKind::Bool | KeyKind::Opaque => "i8".to_string(),
             KeyKind::Int | KeyKind::TupleInt => "i64".to_string(),
@@ -84,7 +88,7 @@ impl KeyKind {
 /// True when a tuple/list key can be compared lexicographically by the inline comparator.
 fn is_sortable_aggregate(ty: &Type) -> bool {
     match ty {
-        Type::Int | Type::Float | Type::Bool | Type::Str => true,
+        Type::Int | Type::Float | Type::Bool | Type::Str | Type::Any => true,
         Type::Tuple(items) => items.iter().all(is_sortable_aggregate),
         Type::Array(inner) => is_sortable_aggregate(inner),
         _ => false,
@@ -157,20 +161,41 @@ impl Codegen {
             ));
         }
         let (src_ty, src_vec) = self.eval_expr(&pos_args[0], out)?;
-        let Type::Array(elem_ty) = src_ty.clone() else {
-            return Err(Diagnostic::new(
-                format!("`sorted(...)` expects a list, found `{}`", src_ty.name()),
-                pos_args[0].span,
-            ));
-        };
         let (key, reverse) = parse_sort_kwargs(kw_args, "sorted")?;
-        let copy = self.emit_vec_shallow_copy(&elem_ty, &src_vec, out);
+        // `sorted(dict)` sorts the keys; `sorted(set)` sorts the elements. Both containers
+        // keep their entries in the same dense key plane, so materialising that plane gives a
+        // fresh owned list that the existing sort engine sorts directly. Insertion/plane order
+        // is deterministic and matches CPython's dict insertion order.
+        let (copy, elem_ty, res_ty, owns_copy) = match &src_ty {
+            Type::Array(elem_ty) => (
+                self.emit_vec_shallow_copy(elem_ty, &src_vec, out),
+                elem_ty.clone(),
+                src_ty.clone(),
+                true,
+            ),
+            Type::Dict(k, _) | Type::Set(k) => {
+                let (list_ty, list_val) =
+                    self.emit_extract_dict_plane(k, &src_vec, true, out)?;
+                let Type::Array(elem_ty) = list_ty.clone() else {
+                    unreachable!("emit_extract_dict_plane returns a list")
+                };
+                (list_val, elem_ty, list_ty, false)
+            }
+            other => {
+                return Err(Diagnostic::new(
+                    format!("`sorted(...)` expects a list, dict or set, found `{}`", other.name()),
+                    pos_args[0].span,
+                ))
+            }
+        };
         self.sort_list(&elem_ty, &copy, key, reverse, pos_args[0].span, out)?;
-        self.stmt_temps.push(TempDrop {
-            val: copy.clone(),
-            ty: src_ty.clone(),
-        });
-        Ok((src_ty, copy))
+        if owns_copy {
+            self.stmt_temps.push(TempDrop {
+                val: copy.clone(),
+                ty: res_ty.clone(),
+            });
+        }
+        Ok((res_ty, copy))
     }
 
     /// `xs.sort(key=..., reverse=...)` → sorts the list in place, evaluates to `None`.
@@ -381,6 +406,7 @@ fn keyless_kind(elem_ty: &Type, span: Span) -> Result<KeyKind> {
         Type::Float => KeyKind::Float,
         Type::Bool => KeyKind::Bool,
         Type::Str => KeyKind::Str,
+        Type::Any => KeyKind::Any,
         // Tuples and lists are compared component by component (see `key_before`), so the
         // scalar "key kind" only has to describe the record's leading field.
         Type::Tuple(items) => match items.first() {
@@ -413,6 +439,7 @@ pub(super) fn keyed_kind(key_ty: &Type, span: Span) -> Result<(KeyKind, Option<T
         Type::Float => (KeyKind::Float, None),
         Type::Bool => (KeyKind::Bool, None),
         Type::Str => (KeyKind::Str, None),
+        Type::Any => (KeyKind::Any, None),
         Type::Tuple(_) | Type::Array(_) if is_sortable_aggregate(key_ty) => {
             (KeyKind::Aggregate(key_ty.clone()), Some(key_ty.clone()))
         }

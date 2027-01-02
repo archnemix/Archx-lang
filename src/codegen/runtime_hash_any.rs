@@ -262,11 +262,17 @@ impl Codegen {
     }
 
     pub(super) fn emit_hash_any_runtime_helpers(&self, out: &mut String) {
-        // AX-060: per-call source location for dynamic `any` failures. `linkonce_odr` +
-        // `thread_local` keeps one slot per thread across separately compiled modules without
-        // data races or inter-module symbol collisions.
-        if self.used_any_rt {
-            out.push_str("@__archx_any_loc = linkonce_odr thread_local global i64 0, align 8\n\n");
+        // AX-060: per-call source location for dynamic `any` failures: one thread-local slot per
+        // thread shared by every module. AX-047/LNK1227 (the same fix as the exception slots):
+        // `linkonce_odr` put one COMDAT definition in each object, and the MSVC linker rejects the
+        // conflicting weak definitions on Windows ("conflicting weak extern definition for
+        // '__archx_any_loc'", run 53263239499 json tests). Only the root module defines the slot,
+        // unconditionally (plain `global`); every other module that uses `any` declares it
+        // `external` and resolves to the root's single definition at link time.
+        if self.is_root {
+            out.push_str("@__archx_any_loc = thread_local global i64 0, align 8\n\n");
+        } else if self.used_any_rt {
+            out.push_str("@__archx_any_loc = external thread_local global i64\n\n");
         }
         // Pre-emitted by `collect_helper_references` so the reference scan could see the helpers.
         out.push_str(&self.helper_preamble);
@@ -919,6 +925,9 @@ unhash:
             );
         }
 
+        // B2 interim contract: compat integer arithmetic stops at the checked i64 boundary
+        // (pinned by `ax027_compat_integer_arithmetic_i64_boundary_contract`); the %ArchxBig
+        // comparison arms below are not wired up yet.
         if false && self.referenced_helpers.contains("archx_any_eq") {
             // AX-027: bigint arms are only referenced when the module uses big ints — the
             // `%ArchxBig` type and `@archx_bigint_cmp` exist exactly in that case.
@@ -2067,7 +2076,7 @@ fc_pow:
   %f_pow = icmp eq i64 %op, 6
   br i1 %f_pow, label %fl_pow, label %fc_div
 fl_pow:
-  %fvp = call double @llvm.pow.f64(double %da, double %db)
+  %fvp = call double @pow(double %da, double %db)
   br label %ret_flt
 fc_div:
   %fbz = fcmp oeq double %db, 0.0

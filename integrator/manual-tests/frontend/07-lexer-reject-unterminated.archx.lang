@@ -1,4 +1,0 @@
-# archx: dialect=compat, version=1
-def main():
-    print("abc)
-main()

@@ -33,6 +33,11 @@ impl Codegen {
             &self.enums,
             &self.sigs,
         );
+        if self.is_compat() {
+            for name in super::adaptive_hints::loop_float_promote_vars(&func.body) {
+                self.adaptive_hints.dynamic_vars.insert(name);
+            }
+        }
         let mut mutated =
             collect_mutated_vars(&func.params, &func.body, &self.mutating_method_names);
         for dvar in &self.adaptive_hints.dynamic_vars {

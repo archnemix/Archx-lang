@@ -164,6 +164,9 @@ def main():
     print(1234567890123456.0, 12345678901234567.0, 9999999999999998.0)
     print(0.000123, 0.0000123, -1e-5, -1e-4)
     print(2.2250738585072014e-308, 5e-324, 1.7976931348623157e308)
+    # E1: subnormal repr pin — exact decimal expansion from the IEEE-754 bits (MSVC CRT
+    # flushes subnormals in sprintf/strtod, so the %.*g round-trip cannot spell these).
+    print(5e-324, 1e-323, 1.5e-323, 2e-323, 2.225073858507201e-308, 1e-310, -5e-324, -1.5e-323, -2.225073858507201e-308, 1.234e-320)
     print(12345678901234567890, 1 << 65, (1 << 65) >> 3, -(1 << 65) >> 3)
     print(2 ** 100 + 3 ** 50, 2 ** 100 - 3 ** 50, 2 ** 100 * 3 ** 50)
     print(-(2 ** 100) // 7, -(2 ** 100) % 7, (2 ** 100) // -7, (2 ** 100) % -7)
@@ -294,6 +297,7 @@ inf -inf True
 1234567890123456.0 1.2345678901234568e+16 9999999999999998.0
 0.000123 1.23e-05 -1e-05 -0.0001
 2.2250738585072014e-308 5e-324 1.7976931348623157e+308
+5e-324 1e-323 1.5e-323 2e-323 2.225073858507201e-308 1e-310 -5e-324 -1.5e-323 -2.225073858507201e-308 1.234e-320
 12345678901234567890 36893488147419103232 4611686018427387904 -4611686018427387904
 1267651318126217093349291975625 1267649882330241709644114435127 910043815000214977332758527534256632492715260325658624
 -181092942889747057356671886483 5 -181092942889747057356671886483 -5
@@ -376,9 +380,20 @@ fn compat_numeric_edge_cases_match_cpython() {
         eprintln!("skipping: clang not found");
         return;
     }
+    // E1: `2.0 ** -1075` sits on the platform libm `pow` underflow edge that CPython inherits:
+    // MSVC's CRT returns the smallest subnormal (`5e-324`) on Windows, while glibc/Darwin
+    // libm flush it to `0.0` on Linux/macOS. Pin the transcript to the host CPython's spelling.
+    let compat_expected = if cfg!(windows) {
+        COMPAT_EXPECTED.replace(
+            "1.4142135623730951 2.0 0.125 0.0",
+            "1.4142135623730951 2.0 0.125 5e-324",
+        )
+    } else {
+        COMPAT_EXPECTED.to_string()
+    };
     let run = build_and_run("compat_numbers", COMPAT_SOURCE);
     assert_eq!(run.code, Some(0), "stderr:\n{}", run.stderr);
-    assert_eq!(run.stdout, COMPAT_EXPECTED, "compat numeric transcript drifted");
+    assert_eq!(run.stdout, compat_expected, "compat numeric transcript drifted");
     let cases = run.stdout.lines().count();
     assert!(cases >= 60, "AX-069 needs at least 60 numeric cases, found {cases}");
     if let Some(py) = python_cmd() {
@@ -398,7 +413,7 @@ fn compat_numeric_edge_cases_match_cpython() {
             String::from_utf8_lossy(&out.stderr)
         );
         let pyout = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
-        assert_eq!(pyout, COMPAT_EXPECTED, "pinned compat output must equal CPython");
+        assert_eq!(pyout, compat_expected, "pinned compat output must equal CPython");
         assert_eq!(run.stdout, pyout, "compat stdout must match CPython byte-for-byte");
     }
 }

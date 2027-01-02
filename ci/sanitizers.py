@@ -634,9 +634,13 @@ def selftest_detector(cc: str, profile: Profile, work: Path, log: Log) -> tuple[
     elif profile.name == "tsan":
         source = (
             "#include <pthread.h>\n"
+            "#include <unistd.h>\n"
             "int shared;\n"
             "static void *worker(void *unused) { (void)unused; shared++; return 0; }\n"
-            "int main(void) { pthread_t t; pthread_create(&t, 0, worker, 0); shared++; "
+            "int main(void) { pthread_t t; pthread_create(&t, 0, worker, 0); "
+            # Keep the two accesses apart in time: TSan can miss exactly simultaneous
+            # ones. A sleep adds no happens-before edge, so it is still a race.
+            "usleep(100000); shared++; "
             "pthread_join(t, 0); return 0; }\n"
         )
         expected = "ThreadSanitizer"

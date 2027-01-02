@@ -298,6 +298,10 @@ pub(super) struct Codegen {
     pub(super) sanitizer: Option<crate::sanitizer::Sanitizer>,
     /// Only the root module must define `main`; a dependency is a library.
     pub(super) requires_main: bool,
+    /// True only for the root of the compiled module graph. Shared linkonce state (the exception
+    /// runtime slots) is *defined* here and merely declared `external` in every other module,
+    /// so the linker sees exactly one definition (LNK1227 avoidance on COFF).
+    pub(super) is_root: bool,
     /// The dotted module name (`pkg.tools`) every emitted symbol is qualified with (AX-031):
     /// a function's ABI name is stable across rebuilds and unique across modules, which is what
     /// lets separately compiled objects link without colliding.
@@ -446,8 +450,10 @@ pub(super) struct Codegen {
     pub(super) used_input: bool,
     pub(super) used_str_repeat: bool,
     pub(super) used_str_find: bool,
+    pub(super) used_str_count: bool,
     pub(super) used_str_starts_ends: bool,
     pub(super) used_str_strip: bool,
+    pub(super) used_str_strip_chars: bool,
     pub(super) used_str_case: bool,
     pub(super) used_str_split_ws: bool,
     pub(super) used_str_split_sep: bool,
@@ -536,6 +542,7 @@ pub(super) struct Codegen {
     pub(super) used_str_cp: bool,
     /// AX-028: full Unicode `str.upper`/`str.lower` (tables + runtime).
     pub(super) used_str_ucase: bool,
+    pub(super) used_str_title: bool,
     /// AX-028: compat format-width padding measures code points, not bytes.
     pub(super) used_str_pad_cp: bool,
     /// AX-068: compile-time proof records emitted with IR values/metadata.

@@ -474,52 +474,60 @@ impl Codegen {
                 let r = self.next_tmp();
                 let _ = writeln!(
                     out,
-                    "  {r} = call double @llvm.pow.f64(double {lhs_val}, double {rhs_val})"
+                    "  {r} = call double @pow(double {lhs_val}, double {rhs_val})"
                 );
                 if self.is_compat() {
-                    // AX-069: CPython raises OverflowError when finite operands overflow the
-                    // double range; libm pow returns +-inf instead. inf/nan operands keep their
-                    // IEEE results (inf ** 2 is inf, 2 ** inf is inf).
-                    let lb = self.next_tmp();
-                    let _ = writeln!(out, "  {lb} = bitcast double {lhs_val} to i64");
-                    let la = self.next_tmp();
-                    let _ = writeln!(out, "  {la} = and i64 {lb}, 9223372036854775807");
-                    let lf = self.next_tmp();
-                    let _ = writeln!(out, "  {lf} = icmp ult i64 {la}, 9218868437227405312");
-                    let rb = self.next_tmp();
-                    let _ = writeln!(out, "  {rb} = bitcast double {rhs_val} to i64");
-                    let ra = self.next_tmp();
-                    let _ = writeln!(out, "  {ra} = and i64 {rb}, 9223372036854775807");
-                    let rf = self.next_tmp();
-                    let _ = writeln!(out, "  {rf} = icmp ult i64 {ra}, 9218868437227405312");
-                    let resb = self.next_tmp();
-                    let _ = writeln!(out, "  {resb} = bitcast double {r} to i64");
-                    let resa = self.next_tmp();
-                    let _ = writeln!(out, "  {resa} = and i64 {resb}, 9223372036854775807");
-                    let rinf = self.next_tmp();
-                    let _ = writeln!(
-                        out,
-                        "  {rinf} = icmp eq i64 {resa}, 9218868437227405312"
-                    );
-                    let fin = self.next_tmp();
-                    let _ = writeln!(out, "  {fin} = and i1 {lf}, {rf}");
-                    let bad = self.next_tmp();
-                    let _ = writeln!(out, "  {bad} = and i1 {rinf}, {fin}");
-                    let bad_lbl = self.fresh_label("fpow.ovf");
-                    let ok_lbl = self.fresh_label("fpow.result");
-                    self.emit_cond_br(&bad, &bad_lbl, &ok_lbl, out);
-                    self.start_block(&bad_lbl, out);
-                    self.emit_raise_builtin(
-                        crate::exceptions::OVERFLOW_ERROR,
-                        "Result too large",
-                        out,
-                    );
-                    self.start_block(&ok_lbl, out);
+                    self.emit_float_pow_overflow_check(lhs_val, rhs_val, &r, out);
                 }
                 r
             }
             _ => unreachable!(),
         }
+    }
+
+    /// AX-069: CPython raises OverflowError when finite operands overflow the double range;
+    /// libm pow returns +-inf instead. inf/nan operands keep their IEEE results (inf ** 2 is
+    /// inf, 2 ** inf is inf). Emits the guard after a float pow result `r` computed from
+    /// double operands `lhs_val`/`rhs_val`.
+    pub(super) fn emit_float_pow_overflow_check(
+        &mut self,
+        lhs_val: &str,
+        rhs_val: &str,
+        r: &str,
+        out: &mut String,
+    ) {
+        let lb = self.next_tmp();
+        let _ = writeln!(out, "  {lb} = bitcast double {lhs_val} to i64");
+        let la = self.next_tmp();
+        let _ = writeln!(out, "  {la} = and i64 {lb}, 9223372036854775807");
+        let lf = self.next_tmp();
+        let _ = writeln!(out, "  {lf} = icmp ult i64 {la}, 9218868437227405312");
+        let rb = self.next_tmp();
+        let _ = writeln!(out, "  {rb} = bitcast double {rhs_val} to i64");
+        let ra = self.next_tmp();
+        let _ = writeln!(out, "  {ra} = and i64 {rb}, 9223372036854775807");
+        let rf = self.next_tmp();
+        let _ = writeln!(out, "  {rf} = icmp ult i64 {ra}, 9218868437227405312");
+        let resb = self.next_tmp();
+        let _ = writeln!(out, "  {resb} = bitcast double {r} to i64");
+        let resa = self.next_tmp();
+        let _ = writeln!(out, "  {resa} = and i64 {resb}, 9223372036854775807");
+        let rinf = self.next_tmp();
+        let _ = writeln!(out, "  {rinf} = icmp eq i64 {resa}, 9218868437227405312");
+        let fin = self.next_tmp();
+        let _ = writeln!(out, "  {fin} = and i1 {lf}, {rf}");
+        let bad = self.next_tmp();
+        let _ = writeln!(out, "  {bad} = and i1 {rinf}, {fin}");
+        let bad_lbl = self.fresh_label("fpow.ovf");
+        let ok_lbl = self.fresh_label("fpow.result");
+        self.emit_cond_br(&bad, &bad_lbl, &ok_lbl, out);
+        self.start_block(&bad_lbl, out);
+        self.emit_raise_builtin(
+            crate::exceptions::OVERFLOW_ERROR,
+            "Result too large",
+            out,
+        );
+        self.start_block(&ok_lbl, out);
     }
 
     /// Python `int / int` -> `float` (true division). `sitofp` + `fdiv` is the fast path and is

@@ -16,10 +16,12 @@ impl Codegen {
             || self.used_input
             || self.used_str_repeat
             || self.used_str_strip
+            || self.used_str_strip_chars
             || self.used_str_case
             || self.used_str_split_ws
             || self.used_str_split_sep
             || self.used_str_replace
+            || self.used_str_count
             || self.used_int_to_base_str
             || self.used_str_pad
             || self.used_sprintf_fmt
@@ -132,6 +134,11 @@ impl Codegen {
         if self.needs_str_from_slice() {
             self.used_malloc = true;
             self.used_memcpy = true;
+            self.used_oom_fail = true;
+        }
+        if self.used_str_title {
+            self.used_malloc = true;
+            self.used_free = true;
             self.used_oom_fail = true;
         }
         if self.used_input

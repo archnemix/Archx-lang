@@ -6,7 +6,6 @@ source_filename = "if.archx.lang"
 @.fmt.int = private unnamed_addr constant [6 x i8] c"%lld\0A\00", align 1
 @.str.true = private unnamed_addr constant [5 x i8] c"true\00", align 1
 @.str.false = private unnamed_addr constant [6 x i8] c"false\00", align 1
-@.fmt.str.repr = private unnamed_addr constant [3 x i8] c"%s\00", align 1
 @.str.0 = private unnamed_addr constant [4 x i8] c"big\00", align 4
 @.str.1 = private unnamed_addr constant [6 x i8] c"small\00", align 4
 
@@ -87,6 +86,8 @@ declare { i64, i1 } @llvm.sadd.with.overflow.i64(i64, i64) nounwind readnone spe
 declare { i64, i1 } @llvm.ssub.with.overflow.i64(i64, i64) nounwind readnone speculatable
 declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64) nounwind readnone speculatable
 declare void @exit(i32) cold noreturn nounwind
+@__archx_any_loc = thread_local global i64 0, align 8
+
 
 !llvm.module.flags = !{!0, !1, !2, !3}
 !0 = !{i32 1, !"archx.dialect", !"native"}

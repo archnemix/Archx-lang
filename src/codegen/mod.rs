@@ -149,6 +149,7 @@ pub fn lower_with_source(
         source_name,
         &GraphImports {
             require_main: true,
+            is_root: true,
             ..GraphImports::default()
         },
         visibility,
@@ -203,6 +204,11 @@ pub struct GraphImports {
     /// AX-045: whether this module must define `main`. True for `bin` roots; false for a library
     /// crate root (`lib`/`staticlib`/`cdylib`) and for every dependency module.
     pub require_main: bool,
+    /// Whether this module is the root of the compiled module graph (the `bin` root, the
+    /// single-file program, or the library root). Shared linkonce state (the exception runtime
+    /// slots) is *defined* only here; every other module carries a plain `external` declaration,
+    /// so the linker sees exactly one definition instead of one COMDAT per object (LNK1227).
+    pub is_root: bool,
     /// AX-045: root-module `pub fn` names to export when building a library crate type.
     pub export_names: Vec<String>,
     /// AX-045: emit `dllexport` on the C wrappers (Windows `cdylib` only).
@@ -1321,6 +1327,7 @@ fn lower_module(
         extern_symbols: extern_symbol_seed,
         graph_inits: inits.to_vec(),
         requires_main: require_main,
+        is_root: imports.is_root,
         uses_sys,
         sanitizer,
         module: module.to_string(),
@@ -1424,8 +1431,10 @@ fn lower_module(
         used_input: false,
         used_str_repeat: false,
         used_str_find: false,
+        used_str_count: false,
         used_str_starts_ends: false,
         used_str_strip: false,
+        used_str_strip_chars: false,
         used_str_case: false,
         used_str_split_ws: false,
         used_str_split_sep: false,
@@ -1485,6 +1494,7 @@ fn lower_module(
         used_bigint_narrow_fail: false,
         used_str_cp: false,
         used_str_ucase: false,
+        used_str_title: false,
         used_str_pad_cp: false,
         used_str_classify: false,
         used_cstr_from_str: false,
@@ -1527,6 +1537,19 @@ fn lower_module(
         }
     }
 
+    let loop_promote_vars: std::collections::HashSet<String> =
+        if program.dialect.dialect == crate::dialect::Dialect::Compat {
+            let mut found = std::collections::HashSet::new();
+            for func in &program.funcs {
+                for name in adaptive_hints::loop_float_promote_vars(&func.body) {
+                    found.insert(name);
+                }
+            }
+            found
+        } else {
+            std::collections::HashSet::new()
+        };
+
     let mut bodies = String::new();
     for sdef in &program.structs {
         for m in &sdef.methods {
@@ -1550,6 +1573,13 @@ fn lower_module(
             })
             .map(|ty| if ty == Type::Void { Type::Any } else { ty })
             .unwrap_or(Type::Int);
+        // A8: a module-level `int` promoted inside a loop needs a dynamic slot so each
+        // iteration can widen independently instead of failing at compile time.
+        let ty = if loop_promote_vars.contains(name) {
+            Type::Any
+        } else {
+            ty
+        };
         let sym = format!("@g.{}", sanitize_symbol(name));
         cg.global_slots.insert(name.clone(), (ty, sym));
         if let Some((_, value)) = const_map.get(name) {
@@ -1615,9 +1645,12 @@ fn lower_module(
         || cg.used_input
         || cg.used_str_repeat
         || cg.used_str_find
+        || cg.used_str_count
         || cg.used_str_starts_ends
         || cg.used_str_strip
+        || cg.used_str_strip_chars
         || cg.used_str_case
+        || cg.used_str_title
         || cg.used_str_split_ws
         || cg.used_str_split_sep
         || cg.used_str_replace

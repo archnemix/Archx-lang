@@ -627,10 +627,10 @@ fn exception_ir_uses_pending_slot_not_llvm_eh() {
          f()\n",
     );
     assert!(
-        ir.contains("@__archx_exc_pending = linkonce_odr global ptr null, align 8"),
+        ir.contains("@__archx_exc_pending = global ptr null, align 8"),
         "missing shared pending slot"
     );
-    assert!(ir.contains("@__archx_exc_active = linkonce_odr global ptr null, align 8"));
+    assert!(ir.contains("@__archx_exc_active = global ptr null, align 8"));
     assert!(ir.contains("@archx_exc_new"));
     assert!(ir.contains("@archx_exc_print_uncaught"));
     for forbidden in [
@@ -804,27 +804,89 @@ print(len(fin_return()))
     link.arg(&obj).arg("-o").arg(&exe);
     if !cfg!(windows) {
         link.arg("-lm");
+    } else {
+        // E4 root cause: the IR calls `sprintf`, which the UCRT only exports through
+        // legacy_stdio_definitions.lib (its <stdio.h> version is inline). src/toolchain.rs
+        // adds the same flag to every MSVC-target archx link.
+        link.arg("-llegacy_stdio_definitions");
     }
     let linked = link.output().unwrap();
-    assert!(
-        linked.status.success(),
-        "clang failed to link exception stress test:\n{}",
-        norm(&linked.stderr)
-    );
-    // LeakSanitizer is unsupported on macOS (its runtime aborts on detect_leaks=1);
-    // the unwind-cleanliness checks below still run there.
-    let asan_options = if cfg!(target_os = "macos") {
+    if !linked.status.success() {
+        // E4 diagnostics: the MSVC linker (driven by clang on Windows) writes its LNK* lines
+        // (unresolved externals, missing libraries) to stdout, so capture both streams plus a
+        // `-v` re-run that shows the exact linker invocation.
+        let mut verbose = Command::new(&clang);
+        verbose.arg("-v").arg("-fsanitize=address");
+        verbose.arg(&obj).arg("-o").arg(&exe);
+        if !cfg!(windows) {
+            verbose.arg("-lm");
+        } else {
+            verbose.arg("-llegacy_stdio_definitions");
+        }
+        let vout = verbose.output().unwrap();
+        panic!(
+            "clang failed to link exception stress test (status {:?}):\nstdout: {}\nstderr: {}\n\
+             --- verbose re-run (status {:?}) stdout: {}\n--- verbose stderr: {}",
+            linked.status.code(),
+            norm(&linked.stdout),
+            norm(&linked.stderr),
+            vout.status.code(),
+            norm(&vout.stdout),
+            norm(&vout.stderr),
+        );
+    }
+    // LeakSanitizer is unsupported on macOS (its runtime aborts on detect_leaks=1) and on
+    // Windows (E4 evidence, run 53259361906: "AddressSanitizer: detect_leaks is not supported
+    // on this platform", exit 1). The unwind-cleanliness checks below still run there.
+    let asan_options = if cfg!(any(target_os = "macos", windows)) {
         "detect_leaks=0:halt_on_error=1"
     } else {
         "detect_leaks=1:halt_on_error=1"
     };
-    let run = Command::new(&exe).env("ASAN_OPTIONS", asan_options).output().unwrap();
+    // E4 root cause: on Windows the ASan-instrumented exe links clang_rt.asan_dynamic-x86_64.dll,
+    // which the LLVM installer ships in <resource-dir>/lib/windows and does not put on PATH.
+    // The loader then fails before main with STATUS_DLL_NOT_FOUND (0xC0000135 = exit 3221225781,
+    // run 53258270708), so nothing is printed. Add that directory to PATH for this run only.
+    let mut run_cmd = Command::new(&exe);
+    run_cmd.env("ASAN_OPTIONS", asan_options);
+    if cfg!(windows) {
+        let resource = Command::new(&clang)
+            .arg("-print-resource-dir")
+            .output()
+            .map(|o| norm(&o.stdout).trim().to_string())
+            .unwrap_or_default();
+        let dll_dir = Path::new(&resource).join("lib").join("windows");
+        let mut path = dll_dir.as_os_str().to_owned();
+        path.push(";");
+        path.push(std::env::var_os("PATH").unwrap_or_default());
+        run_cmd.env("PATH", path);
+    }
+    let run = run_cmd.output().unwrap();
     let stdout = norm(&run.stdout);
     let stderr = norm(&run.stderr);
-    assert!(
-        run.status.success(),
-        "exception stress failed under ASan:\nstdout: {stdout}\nstderr: {stderr}"
-    );
+    if !run.status.success() {
+        // E4 diagnostics: an exit with no stdout/stderr usually means the loader rejected the
+        // exe before `main` (e.g. STATUS_DLL_NOT_FOUND 0xC0000135). Record the raw status and
+        // which ASan runtime files the host clang ships next to its resource dir.
+        let resource = Command::new(&clang)
+            .arg("-print-resource-dir")
+            .output()
+            .map(|o| norm(&o.stdout).trim().to_string())
+            .unwrap_or_default();
+        let asan_files: Vec<String> = fs::read_dir(Path::new(&resource).join("lib").join("windows"))
+            .map(|rd| {
+                rd.filter_map(|e| e.ok())
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .filter(|n| n.contains("asan"))
+                    .collect()
+            })
+            .unwrap_or_default();
+        panic!(
+            "exception stress failed under ASan (status {:?}):\nstdout: {stdout}\nstderr: {stderr}\n\
+             resource dir: {resource}\nasan runtime files in lib/windows: {asan_files:?}",
+            run.status
+        );
+    }
     for bad in ["AddressSanitizer", "LeakSanitizer", "ERROR:"] {
         assert!(!stderr.contains(bad), "sanitizer reported `{bad}`:\n{stderr}");
     }

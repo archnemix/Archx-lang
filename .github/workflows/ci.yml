@@ -14,13 +14,12 @@ on:
       - "tests/**"
       - "examples/**"
       - "benchmarks/**"
-      - "docs/GRAMMAR.md"
+      - "docs/**"
       - "tools/grammar_gen.py"
       - "tools/test_grammar.py"
       - "tools/conformance_matrix.py"
       - "tools/test_conformance_matrix.py"
       - "tools/gen_limitations.py"
-      - "docs/AX115_CONFORMANCE_MATRIX.md"
       - "tools/hardened_check.py"
       - "Cargo.toml"
       - "ci/trigger"
@@ -121,14 +120,19 @@ jobs:
         run: |
           python3 tools/sync_readme_benchmarks.py --check
           python3 tools/check_test_count.py
-          python3 tools/gen_limitations.py --check
-          # The code registry is rendered from the compiler itself, so build before checking it.
+
+      - name: Reject a stale error-code registry and dialect matrix (AX-011/AX-016)
+        # The code registry and dialect matrix are rendered from the compiler itself, so build first.
+        run: |
           cargo build --quiet
           python3 tools/gen_error_codes.py --check
           python3 tools/gen_dialect_matrix.py --check
 
       - name: Reject a stale work-order tracker (AX-000)
         run: python3 tools/gen_tracker.py --check
+
+      - name: Reject stale limitations document (AX-008/AX-115)
+        run: python3 tools/gen_limitations.py --check
 
       - name: Reject stale grammar document (AX-113)
         run: |
@@ -441,6 +445,14 @@ jobs:
         run: |
           set -o pipefail
           bash ci/lto_ab.sh 2>&1 | tee ci/logs/lto_ab.log
+
+      - name: Record instrumented PGO A/B measurement (AX-090 / B3)
+        # Informational, not a gate: `benchmarks/run.sh` can abort at the known Suite-2 arrays
+        # mismatch before its PGO A/B, so run the same full_tour PGO pipeline independently and
+        # commit the measured gain via ci/out/pgo-ab.txt even when the benchmark step failed.
+        if: always()
+        run: |
+          bash ci/pgo_measure.sh 2>&1 | tee ci/logs/pgo_ab.log
 
       - name: Stage Linux CI outputs
         if: always()

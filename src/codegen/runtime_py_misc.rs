@@ -215,7 +215,18 @@ sign:
             );
         }
         if self.used_pow_f64 {
-            out.push_str("declare double @llvm.pow.f64(double, double) nounwind readnone speculatable\n");
+            // Call the platform CRT `pow` directly, marked `nobuiltin`. CPython computes
+            // float `**` by calling the C library `pow`, and the platform libm is the only
+            // implementation whose underflow edge matches CPython on every OS: MSVC's CRT
+            // returns the smallest subnormal for `pow(2.0, -1075.0)` (so `2.0 ** -1075`
+            // prints `5e-324` on Windows) while glibc flushes it to `0.0` (matching Linux
+            // CPython). Without `nobuiltin`, clang at -O2 recognises `@pow` as a builtin
+            // libcall and SimplifyLibCalls constant-folds `pow(2.0, -1075.0)` with APFloat
+            // arithmetic to `0.0` at compile time on every target, which diverges from
+            // Windows CPython. The `nobuiltin` function attribute (inherited by every call)
+            // makes `LibCallSimplifier::optimizeCall` bail out immediately, so the call is
+            // emitted verbatim and resolves to the platform CRT `pow` at runtime.
+            out.push_str("declare double @pow(double, double) nounwind nobuiltin\n");
         }
         if self.used_floor_f64 {
             out.push_str("declare double @llvm.floor.f64(double) nounwind readnone speculatable\n");

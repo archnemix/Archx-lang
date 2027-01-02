@@ -7,369 +7,358 @@ source_filename = "structs_regions.archx.lang"
 %ArchxRegion = type { ptr, ptr, ptr, ptr }
 %ArchxStruct_Body = type { i64, i64, i64, i64 }
 
-@.fmt.str = private unnamed_addr constant [4 x i8] c"%s\0A\00", align 1
 @.fmt.int = private unnamed_addr constant [6 x i8] c"%lld\0A\00", align 1
-@.str.true = private unnamed_addr constant [5 x i8] c"true\00", align 1
-@.str.false = private unnamed_addr constant [6 x i8] c"false\00", align 1
-@.fmt.str.repr = private unnamed_addr constant [3 x i8] c"%s\00", align 1
 
 define internal fastcc i64 @archx_fn_15_structs_regions_7_advance(i64 %arg.n, i64 %arg.steps) {
 entry:
-  %for.i.29 = alloca i64, align 8
-  %for.last.i.30 = alloca i64, align 8
-  %for.t.47 = alloca i64, align 8
-  %for.last.t.48 = alloca i64, align 8
-  %for.i.51 = alloca i64, align 8
-  %for.last.i.52 = alloca i64, align 8
-  %for.i.75 = alloca i64, align 8
-  %for.last.i.76 = alloca i64, align 8
-  %var.total.89 = alloca i64, align 8
-  %foreach.idx.90 = alloca i64, align 8
+  %frame.region.4 = alloca %ArchxRegion, align 8
+  store %ArchxRegion zeroinitializer, ptr %frame.region.4, align 8
+  %for.i.30 = alloca i64, align 8
+  %for.last.i.31 = alloca i64, align 8
+  %for.t.48 = alloca i64, align 8
+  %for.last.t.49 = alloca i64, align 8
+  %for.i.52 = alloca i64, align 8
+  %for.last.i.53 = alloca i64, align 8
+  %for.i.76 = alloca i64, align 8
+  %for.last.i.77 = alloca i64, align 8
+  %var.total.90 = alloca i64, align 8
+  %foreach.idx.91 = alloca i64, align 8
   %t0 = icmp ugt i64 %arg.n, 140737488355328
   br i1 %t0, label %repeat.bad.1, label %repeat.ok.0
 repeat.bad.1:
   call void @archx_neg_len_fail(i64 %arg.n)
   unreachable
 repeat.ok.0:
-  %t1 = icmp eq i64 %arg.n, 0
-  %t2 = select i1 %t1, i64 1, i64 %arg.n
-  %t3 = call noalias align 16 ptr @calloc(i64 %t2, i64 8)
-  %t4 = icmp eq ptr %t3, null
-  br i1 %t4, label %calloc.oom.3, label %calloc.ok.2
-calloc.oom.3:
-  call void @archx_oom_fail()
+  %t1 = mul nuw nsw i64 %arg.n, 8 ; archx.proof kind=no-overflow value=%t1 site=allocation line=12 detail=allocation element count is bounded by MAX_ARRAY_LEN (2^47) and constant element size 8 <= 24; product fits i64
+  %t2 = icmp eq i64 %t1, 0
+  %t3 = select i1 %t2, i64 1, i64 %t1
+  %t5 = call fastcc nonnull align 16 ptr @archx_region_alloc(ptr %frame.region.4, i64 %t3)
+  ; archx.proof kind=disjoint value=%t5 site=region-promote line=12 detail=escape analysis proved non-escaping SoA plane `int` does not outlive its frame; the buffer is bump-allocated in the implicit frame region instead of malloc and has no free
+  %t6 = shl nuw nsw i64 %arg.n, 3 ; archx.proof kind=no-overflow value=%t6 site=allocation line=12 detail=fill count is validated by emit_repeat_count_check in [0, MAX_ARRAY_LEN] (2^47); count << 3 fits i64
+  call void @llvm.memset.p0.i64(ptr nonnull align 16 %t5, i8 0, i64 %t6, i1 false)
+  %t7 = mul nuw nsw i64 %arg.n, 8 ; archx.proof kind=no-overflow value=%t7 site=allocation line=12 detail=allocation element count is bounded by MAX_ARRAY_LEN (2^47) and constant element size 8 <= 24; product fits i64
+  %t8 = icmp eq i64 %t7, 0
+  %t9 = select i1 %t8, i64 1, i64 %t7
+  %t10 = call fastcc nonnull align 16 ptr @archx_region_alloc(ptr %frame.region.4, i64 %t9)
+  ; archx.proof kind=disjoint value=%t10 site=region-promote line=12 detail=escape analysis proved non-escaping SoA plane `int` does not outlive its frame; the buffer is bump-allocated in the implicit frame region instead of malloc and has no free
+  %t11 = shl nuw nsw i64 %arg.n, 3 ; archx.proof kind=no-overflow value=%t11 site=allocation line=12 detail=fill count is validated by emit_repeat_count_check in [0, MAX_ARRAY_LEN] (2^47); count << 3 fits i64
+  call void @llvm.memset.p0.i64(ptr nonnull align 16 %t10, i8 0, i64 %t11, i1 false)
+  ; archx.proof kind=disjoint value=%t10 site=alias line=12 detail=SoA plane pointers %t5 and %t10 are results of separate live allocations and cannot overlap
+  %t12 = mul nuw nsw i64 %arg.n, 8 ; archx.proof kind=no-overflow value=%t12 site=allocation line=12 detail=allocation element count is bounded by MAX_ARRAY_LEN (2^47) and constant element size 8 <= 24; product fits i64
+  %t13 = icmp eq i64 %t12, 0
+  %t14 = select i1 %t13, i64 1, i64 %t12
+  %t15 = call fastcc nonnull align 16 ptr @archx_region_alloc(ptr %frame.region.4, i64 %t14)
+  ; archx.proof kind=disjoint value=%t15 site=region-promote line=12 detail=escape analysis proved non-escaping SoA plane `int` does not outlive its frame; the buffer is bump-allocated in the implicit frame region instead of malloc and has no free
+  %t16 = icmp sgt i64 %arg.n, 0
+  br i1 %t16, label %fill.pre.2, label %fill.end.4
+fill.pre.2:
+  br label %fill.body.3
+fill.body.3:
+  %t17 = phi i64 [ 0, %fill.pre.2 ], [ %t18, %fill.body.3 ]
+  %t19 = getelementptr inbounds i64, ptr %t15, i64 %t17
+  store i64 1, ptr %t19, align 8
+  %t18 = add nuw nsw i64 %t17, 1 ; archx.proof kind=loop-bound value=%t18 site=loop-step line=12 detail=fill loop index fi is in [0, %arg.n) and count <= MAX_ARRAY_LEN (2^47); fi + 1 fits i64
+  %t20 = icmp slt i64 %t18, %arg.n
+  br i1 %t20, label %fill.body.3, label %fill.end.4
+fill.end.4:
+  ; archx.proof kind=disjoint value=%t15 site=alias line=12 detail=SoA plane pointers %t10 and %t15 are results of separate live allocations and cannot overlap
+  %t21 = mul nuw nsw i64 %arg.n, 8 ; archx.proof kind=no-overflow value=%t21 site=allocation line=12 detail=allocation element count is bounded by MAX_ARRAY_LEN (2^47) and constant element size 8 <= 24; product fits i64
+  %t22 = icmp eq i64 %t21, 0
+  %t23 = select i1 %t22, i64 1, i64 %t21
+  %t24 = call fastcc nonnull align 16 ptr @archx_region_alloc(ptr %frame.region.4, i64 %t23)
+  ; archx.proof kind=disjoint value=%t24 site=region-promote line=12 detail=escape analysis proved non-escaping SoA plane `int` does not outlive its frame; the buffer is bump-allocated in the implicit frame region instead of malloc and has no free
+  %t25 = icmp sgt i64 %arg.n, 0
+  br i1 %t25, label %fill.pre.5, label %fill.end.7
+fill.pre.5:
+  br label %fill.body.6
+fill.body.6:
+  %t26 = phi i64 [ 0, %fill.pre.5 ], [ %t27, %fill.body.6 ]
+  %t28 = getelementptr inbounds i64, ptr %t24, i64 %t26
+  store i64 2, ptr %t28, align 8
+  %t27 = add nuw nsw i64 %t26, 1 ; archx.proof kind=loop-bound value=%t27 site=loop-step line=12 detail=fill loop index fi is in [0, %arg.n) and count <= MAX_ARRAY_LEN (2^47); fi + 1 fits i64
+  %t29 = icmp slt i64 %t27, %arg.n
+  br i1 %t29, label %fill.body.6, label %fill.end.7
+fill.end.7:
+  ; archx.proof kind=disjoint value=%t24 site=alias line=12 detail=SoA plane pointers %t15 and %t24 are results of separate live allocations and cannot overlap
+  ; archx.proof kind=disjoint value=binding:bodies:12:5 site=region-promote line=12 detail=escape analysis proved binding `bodies` of type `list[Body]` never escapes its frame; its initializer performed 4 implicit frame-region allocation(s) instead of heap malloc/free
+  store i64 0, ptr %for.i.30, align 8
+  store i64 0, ptr %for.last.i.31, align 8
+  br label %for.cond.8
+for.cond.8:
+  %t32 = load i64, ptr %for.i.30, align 8
+  %t33 = icmp slt i64 %t32, %arg.n
+  br i1 %t33, label %for.body.9, label %for.end.11
+for.body.9:
+  store i64 %t32, ptr %for.last.i.31, align 8
+  %t34 = load i64, ptr %for.last.i.31, align 8
+  ; archx.proof kind=loop-bound value=bounds:bodies[i] site=bounds-elided line=14 detail=for-loop induction variable `i` lies in [0, n) and array `bodies` has length `n`
+  %t35 = getelementptr inbounds i64, ptr %t5, i64 %t34
+  %t36 = load i64, ptr %for.last.i.31, align 8
+  %t37 = call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t36, i64 2)
+  %t38 = extractvalue { i64, i1 } %t37, 0
+  %t39 = extractvalue { i64, i1 } %t37, 1
+  br i1 %t39, label %overflow.mul.12, label %overflow.ok.13
+overflow.mul.12:
+  call void @archx_int_overflow_fail()
   unreachable
-calloc.ok.2:
-  %t5 = icmp eq i64 %arg.n, 0
-  %t6 = select i1 %t5, i64 1, i64 %arg.n
-  %t7 = call noalias align 16 ptr @calloc(i64 %t6, i64 8)
-  %t8 = icmp eq ptr %t7, null
-  br i1 %t8, label %calloc.oom.5, label %calloc.ok.4
-calloc.oom.5:
-  call void @archx_oom_fail()
+overflow.ok.13:
+  store i64 %t38, ptr %t35, align 8
+  %t40 = load i64, ptr %for.last.i.31, align 8
+  ; archx.proof kind=loop-bound value=bounds:bodies[i] site=bounds-elided line=15 detail=for-loop induction variable `i` lies in [0, n) and array `bodies` has length `n`
+  %t41 = getelementptr inbounds i64, ptr %t10, i64 %t40
+  %t42 = load i64, ptr %for.last.i.31, align 8
+  %t43 = call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t42, i64 3)
+  %t44 = extractvalue { i64, i1 } %t43, 0
+  %t45 = extractvalue { i64, i1 } %t43, 1
+  br i1 %t45, label %overflow.mul.14, label %overflow.ok.15
+overflow.mul.14:
+  call void @archx_int_overflow_fail()
   unreachable
-calloc.ok.4:
-  %t9 = mul nuw nsw i64 %arg.n, 8
-  %t10 = icmp eq i64 %t9, 0
-  %t11 = select i1 %t10, i64 1, i64 %t9
-  %t12 = call noalias align 16 ptr @malloc(i64 %t11)
-  %t13 = icmp eq ptr %t12, null
-  br i1 %t13, label %alloc.oom.7, label %alloc.ok.6
-alloc.oom.7:
-  call void @archx_oom_fail()
-  unreachable
-alloc.ok.6:
-  %t14 = icmp sgt i64 %arg.n, 0
-  br i1 %t14, label %fill.pre.8, label %fill.end.10
-fill.pre.8:
-  br label %fill.body.9
-fill.body.9:
-  %t15 = phi i64 [ 0, %fill.pre.8 ], [ %t16, %fill.body.9 ]
-  %t17 = getelementptr inbounds i64, ptr %t12, i64 %t15
-  store i64 1, ptr %t17, align 8
-  %t16 = add nuw nsw i64 %t15, 1
-  %t18 = icmp slt i64 %t16, %arg.n
-  br i1 %t18, label %fill.body.9, label %fill.end.10
-fill.end.10:
-  %t19 = mul nuw nsw i64 %arg.n, 8
-  %t20 = icmp eq i64 %t19, 0
-  %t21 = select i1 %t20, i64 1, i64 %t19
-  %t22 = call noalias align 16 ptr @malloc(i64 %t21)
-  %t23 = icmp eq ptr %t22, null
-  br i1 %t23, label %alloc.oom.12, label %alloc.ok.11
-alloc.oom.12:
-  call void @archx_oom_fail()
-  unreachable
-alloc.ok.11:
-  %t24 = icmp sgt i64 %arg.n, 0
-  br i1 %t24, label %fill.pre.13, label %fill.end.15
-fill.pre.13:
-  br label %fill.body.14
-fill.body.14:
-  %t25 = phi i64 [ 0, %fill.pre.13 ], [ %t26, %fill.body.14 ]
-  %t27 = getelementptr inbounds i64, ptr %t22, i64 %t25
-  store i64 2, ptr %t27, align 8
-  %t26 = add nuw nsw i64 %t25, 1
-  %t28 = icmp slt i64 %t26, %arg.n
-  br i1 %t28, label %fill.body.14, label %fill.end.15
-fill.end.15:
-  store i64 0, ptr %for.i.29, align 8
-  store i64 0, ptr %for.last.i.30, align 8
+overflow.ok.15:
+  store i64 %t44, ptr %t41, align 8
+  br label %for.step.10
+for.step.10:
+  %t46 = load i64, ptr %for.i.30, align 8
+  %t47 = add nsw i64 %t46, 1 ; archx.proof kind=loop-bound value=%t47 site=loop-step line=13 detail=for-loop step for `i`: positive constant step 1 with i < end and bounded end keeps i + step within i64
+  store i64 %t47, ptr %for.i.30, align 8
+  br label %for.cond.8
+for.end.11:
+  store i64 0, ptr %for.t.48, align 8
+  store i64 0, ptr %for.last.t.49, align 8
   br label %for.cond.16
 for.cond.16:
-  %t31 = load i64, ptr %for.i.29, align 8
-  %t32 = icmp slt i64 %t31, %arg.n
-  br i1 %t32, label %for.body.17, label %for.end.19
+  %t50 = load i64, ptr %for.t.48, align 8
+  %t51 = icmp slt i64 %t50, %arg.steps
+  br i1 %t51, label %for.body.17, label %for.end.19
 for.body.17:
-  store i64 %t31, ptr %for.last.i.30, align 8
-  %t33 = load i64, ptr %for.last.i.30, align 8
-  %t34 = getelementptr inbounds i64, ptr %t3, i64 %t33
-  %t35 = load i64, ptr %for.last.i.30, align 8
-  %t36 = call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t35, i64 2)
-  %t37 = extractvalue { i64, i1 } %t36, 0
-  %t38 = extractvalue { i64, i1 } %t36, 1
-  br i1 %t38, label %overflow.mul.20, label %overflow.ok.21
-overflow.mul.20:
+  store i64 %t50, ptr %for.last.t.49, align 8
+  store i64 0, ptr %for.i.52, align 8
+  store i64 0, ptr %for.last.i.53, align 8
+  br label %for.cond.20
+for.cond.20:
+  %t54 = load i64, ptr %for.i.52, align 8
+  %t55 = icmp slt i64 %t54, %arg.n
+  br i1 %t55, label %for.body.21, label %for.end.23
+for.body.21:
+  store i64 %t54, ptr %for.last.i.53, align 8
+  %t56 = load i64, ptr %for.last.i.53, align 8
+  ; archx.proof kind=loop-bound value=bounds:bodies[i] site=bounds-elided line=19 detail=for-loop induction variable `i` lies in [0, n) and array `bodies` has length `n`
+  %t57 = getelementptr inbounds i64, ptr %t5, i64 %t56
+  %t58 = load i64, ptr %t57, align 8
+  %t59 = load i64, ptr %for.last.i.53, align 8
+  ; archx.proof kind=loop-bound value=bounds:bodies[i] site=bounds-elided line=19 detail=for-loop induction variable `i` lies in [0, n) and array `bodies` has length `n`
+  %t60 = getelementptr inbounds i64, ptr %t15, i64 %t59
+  %t61 = load i64, ptr %t60, align 8
+  %t62 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t58, i64 %t61)
+  %t63 = extractvalue { i64, i1 } %t62, 0
+  %t64 = extractvalue { i64, i1 } %t62, 1
+  br i1 %t64, label %overflow.add.24, label %overflow.ok.25
+overflow.add.24:
   call void @archx_int_overflow_fail()
   unreachable
-overflow.ok.21:
-  store i64 %t37, ptr %t34, align 8
-  %t39 = load i64, ptr %for.last.i.30, align 8
-  %t40 = getelementptr inbounds i64, ptr %t7, i64 %t39
-  %t41 = load i64, ptr %for.last.i.30, align 8
-  %t42 = call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t41, i64 3)
-  %t43 = extractvalue { i64, i1 } %t42, 0
-  %t44 = extractvalue { i64, i1 } %t42, 1
-  br i1 %t44, label %overflow.mul.22, label %overflow.ok.23
-overflow.mul.22:
+overflow.ok.25:
+  store i64 %t63, ptr %t57, align 8
+  %t65 = load i64, ptr %for.last.i.53, align 8
+  ; archx.proof kind=loop-bound value=bounds:bodies[i] site=bounds-elided line=20 detail=for-loop induction variable `i` lies in [0, n) and array `bodies` has length `n`
+  %t66 = getelementptr inbounds i64, ptr %t10, i64 %t65
+  %t67 = load i64, ptr %t66, align 8
+  %t68 = load i64, ptr %for.last.i.53, align 8
+  ; archx.proof kind=loop-bound value=bounds:bodies[i] site=bounds-elided line=20 detail=for-loop induction variable `i` lies in [0, n) and array `bodies` has length `n`
+  %t69 = getelementptr inbounds i64, ptr %t24, i64 %t68
+  %t70 = load i64, ptr %t69, align 8
+  %t71 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t67, i64 %t70)
+  %t72 = extractvalue { i64, i1 } %t71, 0
+  %t73 = extractvalue { i64, i1 } %t71, 1
+  br i1 %t73, label %overflow.add.26, label %overflow.ok.27
+overflow.add.26:
   call void @archx_int_overflow_fail()
   unreachable
-overflow.ok.23:
-  store i64 %t43, ptr %t40, align 8
-  br label %for.step.18
-for.step.18:
-  %t45 = load i64, ptr %for.i.29, align 8
-  %t46 = add nsw i64 %t45, 1
-  store i64 %t46, ptr %for.i.29, align 8
-  br label %for.cond.16
-for.end.19:
-  store i64 0, ptr %for.t.47, align 8
-  store i64 0, ptr %for.last.t.48, align 8
-  br label %for.cond.24
-for.cond.24:
-  %t49 = load i64, ptr %for.t.47, align 8
-  %t50 = icmp slt i64 %t49, %arg.steps
-  br i1 %t50, label %for.body.25, label %for.end.27
-for.body.25:
-  store i64 %t49, ptr %for.last.t.48, align 8
-  store i64 0, ptr %for.i.51, align 8
-  store i64 0, ptr %for.last.i.52, align 8
+overflow.ok.27:
+  store i64 %t72, ptr %t66, align 8
+  br label %for.step.22
+for.step.22:
+  %t74 = load i64, ptr %for.i.52, align 8
+  %t75 = add nsw i64 %t74, 1 ; archx.proof kind=loop-bound value=%t75 site=loop-step line=18 detail=for-loop step for `i`: positive constant step 1 with i < end and bounded end keeps i + step within i64
+  store i64 %t75, ptr %for.i.52, align 8
+  br label %for.cond.20
+for.end.23:
+  store i64 0, ptr %for.i.76, align 8
+  store i64 0, ptr %for.last.i.77, align 8
   br label %for.cond.28
 for.cond.28:
-  %t53 = load i64, ptr %for.i.51, align 8
-  %t54 = icmp slt i64 %t53, %arg.n
-  br i1 %t54, label %for.body.29, label %for.end.31
+  %t78 = load i64, ptr %for.i.76, align 8
+  %t79 = icmp slt i64 %t78, %arg.n
+  br i1 %t79, label %for.body.29, label %for.end.31
 for.body.29:
-  store i64 %t53, ptr %for.last.i.52, align 8
-  %t55 = load i64, ptr %for.last.i.52, align 8
-  %t56 = getelementptr inbounds i64, ptr %t3, i64 %t55
-  %t57 = load i64, ptr %t56, align 8
-  %t58 = load i64, ptr %for.last.i.52, align 8
-  %t59 = getelementptr inbounds i64, ptr %t12, i64 %t58
-  %t60 = load i64, ptr %t59, align 8
-  %t61 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t57, i64 %t60)
-  %t62 = extractvalue { i64, i1 } %t61, 0
-  %t63 = extractvalue { i64, i1 } %t61, 1
-  br i1 %t63, label %overflow.add.32, label %overflow.ok.33
+  store i64 %t78, ptr %for.last.i.77, align 8
+  %t80 = load i64, ptr %for.last.i.77, align 8
+  ; archx.proof kind=loop-bound value=bounds:bodies[i] site=bounds-elided line=22 detail=for-loop induction variable `i` lies in [0, n) and array `bodies` has length `n`
+  %t81 = getelementptr inbounds i64, ptr %t15, i64 %t80
+  %t82 = load i64, ptr %t81, align 8
+  %t83 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t82, i64 1)
+  %t84 = extractvalue { i64, i1 } %t83, 0
+  %t85 = extractvalue { i64, i1 } %t83, 1
+  br i1 %t85, label %overflow.add.32, label %overflow.ok.33
 overflow.add.32:
   call void @archx_int_overflow_fail()
   unreachable
 overflow.ok.33:
-  store i64 %t62, ptr %t56, align 8
-  %t64 = load i64, ptr %for.last.i.52, align 8
-  %t65 = getelementptr inbounds i64, ptr %t7, i64 %t64
-  %t66 = load i64, ptr %t65, align 8
-  %t67 = load i64, ptr %for.last.i.52, align 8
-  %t68 = getelementptr inbounds i64, ptr %t22, i64 %t67
-  %t69 = load i64, ptr %t68, align 8
-  %t70 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t66, i64 %t69)
-  %t71 = extractvalue { i64, i1 } %t70, 0
-  %t72 = extractvalue { i64, i1 } %t70, 1
-  br i1 %t72, label %overflow.add.34, label %overflow.ok.35
-overflow.add.34:
-  call void @archx_int_overflow_fail()
-  unreachable
-overflow.ok.35:
-  store i64 %t71, ptr %t65, align 8
+  store i64 %t84, ptr %t81, align 8
   br label %for.step.30
 for.step.30:
-  %t73 = load i64, ptr %for.i.51, align 8
-  %t74 = add nsw i64 %t73, 1
-  store i64 %t74, ptr %for.i.51, align 8
+  %t86 = load i64, ptr %for.i.76, align 8
+  %t87 = add nsw i64 %t86, 4 ; archx.proof kind=loop-bound value=%t87 site=loop-step line=21 detail=for-loop step for `i`: positive constant step 4 with i < end and bounded end keeps i + step within i64
+  store i64 %t87, ptr %for.i.76, align 8
   br label %for.cond.28
 for.end.31:
-  store i64 0, ptr %for.i.75, align 8
-  store i64 0, ptr %for.last.i.76, align 8
-  br label %for.cond.36
-for.cond.36:
-  %t77 = load i64, ptr %for.i.75, align 8
-  %t78 = icmp slt i64 %t77, %arg.n
-  br i1 %t78, label %for.body.37, label %for.end.39
-for.body.37:
-  store i64 %t77, ptr %for.last.i.76, align 8
-  %t79 = load i64, ptr %for.last.i.76, align 8
-  %t80 = getelementptr inbounds i64, ptr %t12, i64 %t79
-  %t81 = load i64, ptr %t80, align 8
-  %t82 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t81, i64 1)
-  %t83 = extractvalue { i64, i1 } %t82, 0
-  %t84 = extractvalue { i64, i1 } %t82, 1
-  br i1 %t84, label %overflow.add.40, label %overflow.ok.41
+  br label %for.step.18
+for.step.18:
+  %t88 = load i64, ptr %for.t.48, align 8
+  %t89 = add nsw i64 %t88, 1 ; archx.proof kind=loop-bound value=%t89 site=loop-step line=17 detail=for-loop step for `t`: positive constant step 1 with i < end and bounded end keeps i + step within i64
+  store i64 %t89, ptr %for.t.48, align 8
+  br label %for.cond.16
+for.end.19:
+  store i64 0, ptr %var.total.90, align 8
+  store i64 0, ptr %foreach.idx.91, align 8
+  br label %foreach.cond.34
+foreach.cond.34:
+  %t92 = load i64, ptr %foreach.idx.91, align 8
+  %t93 = icmp slt i64 %t92, %arg.n
+  br i1 %t93, label %foreach.body.35, label %foreach.end.37
+foreach.body.35:
+  %t94 = getelementptr inbounds i64, ptr %t5, i64 %t92
+  %t95 = load i64, ptr %t94, align 8
+  %t96 = insertvalue %ArchxStruct_Body poison, i64 %t95, 0
+  %t97 = getelementptr inbounds i64, ptr %t10, i64 %t92
+  %t98 = load i64, ptr %t97, align 8
+  %t99 = insertvalue %ArchxStruct_Body %t96, i64 %t98, 1
+  %t100 = getelementptr inbounds i64, ptr %t15, i64 %t92
+  %t101 = load i64, ptr %t100, align 8
+  %t102 = insertvalue %ArchxStruct_Body %t99, i64 %t101, 2
+  %t103 = getelementptr inbounds i64, ptr %t24, i64 %t92
+  %t104 = load i64, ptr %t103, align 8
+  %t105 = insertvalue %ArchxStruct_Body %t102, i64 %t104, 3
+  %t106 = load i64, ptr %var.total.90, align 8
+  %t107 = extractvalue %ArchxStruct_Body %t105, 0
+  %t108 = extractvalue %ArchxStruct_Body %t105, 1
+  %t109 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t107, i64 %t108)
+  %t110 = extractvalue { i64, i1 } %t109, 0
+  %t111 = extractvalue { i64, i1 } %t109, 1
+  br i1 %t111, label %overflow.add.38, label %overflow.ok.39
+overflow.add.38:
+  call void @archx_int_overflow_fail()
+  unreachable
+overflow.ok.39:
+  %t112 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t106, i64 %t110)
+  %t113 = extractvalue { i64, i1 } %t112, 0
+  %t114 = extractvalue { i64, i1 } %t112, 1
+  br i1 %t114, label %overflow.add.40, label %overflow.ok.41
 overflow.add.40:
   call void @archx_int_overflow_fail()
   unreachable
 overflow.ok.41:
-  store i64 %t83, ptr %t80, align 8
-  br label %for.step.38
-for.step.38:
-  %t85 = load i64, ptr %for.i.75, align 8
-  %t86 = add nsw i64 %t85, 4
-  store i64 %t86, ptr %for.i.75, align 8
-  br label %for.cond.36
-for.end.39:
-  br label %for.step.26
-for.step.26:
-  %t87 = load i64, ptr %for.t.47, align 8
-  %t88 = add nsw i64 %t87, 1
-  store i64 %t88, ptr %for.t.47, align 8
-  br label %for.cond.24
-for.end.27:
-  store i64 0, ptr %var.total.89, align 8
-  store i64 0, ptr %foreach.idx.90, align 8
-  br label %foreach.cond.42
-foreach.cond.42:
-  %t91 = load i64, ptr %foreach.idx.90, align 8
-  %t92 = icmp slt i64 %t91, %arg.n
-  br i1 %t92, label %foreach.body.43, label %foreach.end.45
-foreach.body.43:
-  %t93 = getelementptr inbounds i64, ptr %t3, i64 %t91
-  %t94 = load i64, ptr %t93, align 8
-  %t95 = insertvalue %ArchxStruct_Body poison, i64 %t94, 0
-  %t96 = getelementptr inbounds i64, ptr %t7, i64 %t91
-  %t97 = load i64, ptr %t96, align 8
-  %t98 = insertvalue %ArchxStruct_Body %t95, i64 %t97, 1
-  %t99 = getelementptr inbounds i64, ptr %t12, i64 %t91
-  %t100 = load i64, ptr %t99, align 8
-  %t101 = insertvalue %ArchxStruct_Body %t98, i64 %t100, 2
-  %t102 = getelementptr inbounds i64, ptr %t22, i64 %t91
-  %t103 = load i64, ptr %t102, align 8
-  %t104 = insertvalue %ArchxStruct_Body %t101, i64 %t103, 3
-  %t105 = load i64, ptr %var.total.89, align 8
-  %t106 = extractvalue %ArchxStruct_Body %t104, 0
-  %t107 = extractvalue %ArchxStruct_Body %t104, 1
-  %t108 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t106, i64 %t107)
-  %t109 = extractvalue { i64, i1 } %t108, 0
-  %t110 = extractvalue { i64, i1 } %t108, 1
-  br i1 %t110, label %overflow.add.46, label %overflow.ok.47
-overflow.add.46:
-  call void @archx_int_overflow_fail()
-  unreachable
-overflow.ok.47:
-  %t111 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t105, i64 %t109)
-  %t112 = extractvalue { i64, i1 } %t111, 0
-  %t113 = extractvalue { i64, i1 } %t111, 1
-  br i1 %t113, label %overflow.add.48, label %overflow.ok.49
-overflow.add.48:
-  call void @archx_int_overflow_fail()
-  unreachable
-overflow.ok.49:
-  store i64 %t112, ptr %var.total.89, align 8
-  br label %foreach.step.44
-foreach.step.44:
-  %t114 = load i64, ptr %foreach.idx.90, align 8
-  %t115 = add nsw i64 %t114, 1
-  store i64 %t115, ptr %foreach.idx.90, align 8
-  br label %foreach.cond.42
-foreach.end.45:
-  %t116 = load i64, ptr %var.total.89, align 8
-  call void @free(ptr %t22)
-  call void @free(ptr %t12)
-  call void @free(ptr %t7)
-  call void @free(ptr %t3)
-  ret i64 %t116
+  store i64 %t113, ptr %var.total.90, align 8
+  br label %foreach.step.36
+foreach.step.36:
+  %t115 = load i64, ptr %foreach.idx.91, align 8
+  %t116 = add nsw i64 %t115, 1 ; archx.proof kind=loop-bound value=%t116 site=loop-step line=25 detail=SoA foreach index is guarded by `index < len` and len <= MAX_ARRAY_LEN (2^47); index + 1 fits i64
+  store i64 %t116, ptr %foreach.idx.91, align 8
+  br label %foreach.cond.34
+foreach.end.37:
+  %t117 = load i64, ptr %var.total.90, align 8
+  %t118 = getelementptr inbounds %ArchxRegion, ptr %frame.region.4, i32 0, i32 2
+  %t119 = load ptr, ptr %t118, align 8
+  call fastcc void @archx_region_release_from(ptr %t119)
+  ret i64 %t117
 }
 
 define internal fastcc %ArchxStr @archx_fn_15_structs_regions_13_format_report(%ArchxStr %arg.label, i64 %arg.score) {
 entry:
   %func.region = alloca %ArchxRegion, align 8
-  %for.i.15 = alloca i64, align 8
-  %for.last.i.16 = alloca i64, align 8
-  %var.tag.25 = alloca %ArchxStr, align 8
-  %bool.result.30 = alloca i1, align 1
+  %stack.vec.0 = alloca [512 x i8], align 16
+  %for.i.10 = alloca i64, align 8
+  %for.last.i.11 = alloca i64, align 8
+  %var.tag.20 = alloca %ArchxStr, align 8
+  %bool.result.25 = alloca i1, align 1
   store %ArchxRegion zeroinitializer, ptr %func.region, align 8
-  %t0 = call { i64, i1 } @llvm.smul.with.overflow.i64(i64 64, i64 8)
-  %t1 = extractvalue { i64, i1 } %t0, 0
-  %t2 = extractvalue { i64, i1 } %t0, 1
-  br i1 %t2, label %mul.oom.0, label %mul.ok.1
-mul.oom.0:
-  call void @archx_oom_fail()
-  unreachable
-mul.ok.1:
-  %t3 = icmp eq i64 %t1, 0
-  %t4 = select i1 %t3, i64 1, i64 %t1
-  %t5 = call fastcc nonnull align 16 ptr @archx_region_alloc(ptr %func.region, i64 %t4)
-  %t6 = sub nsw i64 0, 64
-  %t7 = icmp sgt i64 64, 0
-  br i1 %t7, label %fill.pre.2, label %fill.end.4
-fill.pre.2:
-  br label %fill.body.3
-fill.body.3:
-  %t8 = phi i64 [ 0, %fill.pre.2 ], [ %t9, %fill.body.3 ]
-  %t10 = getelementptr inbounds i64, ptr %t5, i64 %t8
-  store i64 1, ptr %t10, align 8
-  %t9 = add nuw nsw i64 %t8, 1
-  %t11 = icmp slt i64 %t9, 64
-  br i1 %t11, label %fill.body.3, label %fill.end.4
-fill.end.4:
-  %t12 = insertvalue %ArchxVec poison, i64 64, 0
-  %t13 = insertvalue %ArchxVec %t12, i64 %t6, 1
-  %t14 = insertvalue %ArchxVec %t13, ptr %t5, 2
-  store i64 0, ptr %for.i.15, align 8
-  store i64 0, ptr %for.last.i.16, align 8
-  br label %for.cond.5
-for.cond.5:
-  %t17 = load i64, ptr %for.i.15, align 8
-  %t18 = icmp slt i64 %t17, 64
-  br i1 %t18, label %for.body.6, label %for.end.8
-for.body.6:
-  store i64 %t17, ptr %for.last.i.16, align 8
-  %t19 = load i64, ptr %for.last.i.16, align 8
-  %t20 = extractvalue %ArchxVec %t14, 2
-  %t21 = getelementptr inbounds i64, ptr %t20, i64 %t19
-  store i64 %arg.score, ptr %t21, align 8
-  br label %for.step.7
-for.step.7:
-  %t22 = load i64, ptr %for.i.15, align 8
-  %t23 = add nsw i64 %t22, 2
-  store i64 %t23, ptr %for.i.15, align 8
-  br label %for.cond.5
-for.end.8:
-  %t24 = call fastcc %ArchxStr @archx_str_concat(%ArchxStr { i64 8030029675902271495, i64 3830898 }, %ArchxStr %arg.label, ptr %func.region)
-  store %ArchxStr %t24, ptr %var.tag.25, align 8
-  %t26 = extractvalue %ArchxVec %t14, 2
-  %t27 = getelementptr inbounds i64, ptr %t26, i64 0
-  %t28 = load i64, ptr %t27, align 8
-  %t29 = icmp eq i64 %t28, %arg.score
-  store i1 false, ptr %bool.result.30, align 1
-  br i1 %t29, label %bool.rhs.9, label %bool.merge.10
-bool.rhs.9:
-  %t31 = load %ArchxStr, ptr %var.tag.25, align 8
-  %t32 = extractvalue %ArchxStr %t31, 0
-  %t33 = and i64 %t32, 4294967295
-  %t34 = icmp sgt i64 %t33, 7
-  store i1 %t34, ptr %bool.result.30, align 1
-  br label %bool.merge.10
-bool.merge.10:
-  %t35 = load i1, ptr %bool.result.30, align 1
-  br i1 %t35, label %if.then.11, label %if.else.12
-if.then.11:
-  %t36 = load %ArchxStr, ptr %var.tag.25, align 8
-  %t37 = call fastcc %ArchxStr @archx_str_concat(%ArchxStr %t36, %ArchxStr { i64 30240117406826499, i64 0 }, ptr %func.region)
-  %t38 = call fastcc %ArchxStr @archx_str_promote(%ArchxStr %t37)
-  %t39 = load %ArchxStr, ptr %var.tag.25, align 8
-  call fastcc void @archx_str_drop(%ArchxStr %t39)
-  %t40 = getelementptr inbounds %ArchxRegion, ptr %func.region, i32 0, i32 2
-  %t41 = load ptr, ptr %t40, align 8
-  call fastcc void @archx_region_release_from(ptr %t41)
-  ret %ArchxStr %t38
-if.else.12:
-  br label %if.merge.13
-if.merge.13:
-  %t42 = load %ArchxStr, ptr %var.tag.25, align 8
-  call fastcc void @archx_str_drop(%ArchxStr %t42)
+  ; archx.proof kind=range value=repeat_count:64 site=repeat-check-elided line=31 detail=constant repeat count 64 lies in [0, MAX_ARRAY_LEN]
+  %t1 = getelementptr inbounds [512 x i8], ptr %stack.vec.0, i64 0, i64 0
+  ; archx.proof kind=aligned value=%t1 site=stack-promote line=31 detail=non-escaping list[int] with constant count 64 (512 bytes <= 4096) is promoted to an align-16 stack alloca; negative region-marker capacity prevents free/realloc of stack storage
+  %t2 = icmp sgt i64 64, 0
+  br i1 %t2, label %fill.pre.0, label %fill.end.2
+fill.pre.0:
+  br label %fill.body.1
+fill.body.1:
+  %t3 = phi i64 [ 0, %fill.pre.0 ], [ %t4, %fill.body.1 ]
+  %t5 = getelementptr inbounds i64, ptr %t1, i64 %t3
+  store i64 1, ptr %t5, align 8
+  %t4 = add nuw nsw i64 %t3, 1 ; archx.proof kind=loop-bound value=%t4 site=loop-step line=31 detail=fill loop index fi is in [0, 64) and count <= MAX_ARRAY_LEN (2^47); fi + 1 fits i64
+  %t6 = icmp slt i64 %t4, 64
+  br i1 %t6, label %fill.body.1, label %fill.end.2
+fill.end.2:
+  %t7 = insertvalue %ArchxVec poison, i64 64, 0
+  %t8 = insertvalue %ArchxVec %t7, i64 -64, 1
+  %t9 = insertvalue %ArchxVec %t8, ptr %t1, 2
+  store i64 0, ptr %for.i.10, align 8
+  store i64 0, ptr %for.last.i.11, align 8
+  br label %for.cond.3
+for.cond.3:
+  %t12 = load i64, ptr %for.i.10, align 8
+  %t13 = icmp slt i64 %t12, 64
+  br i1 %t13, label %for.body.4, label %for.end.6
+for.body.4:
+  store i64 %t12, ptr %for.last.i.11, align 8
+  %t14 = load i64, ptr %for.last.i.11, align 8
+  ; archx.proof kind=loop-bound value=bounds:scratch[i] site=bounds-elided line=33 detail=for-loop induction variable `i` lies in [0, 64) and the known array length 64 satisfies 64 <= 64
+  %t15 = extractvalue %ArchxVec %t9, 2
+  %t16 = getelementptr inbounds i64, ptr %t15, i64 %t14
+  store i64 %arg.score, ptr %t16, align 8
+  br label %for.step.5
+for.step.5:
+  %t17 = load i64, ptr %for.i.10, align 8
+  %t18 = add nsw i64 %t17, 2 ; archx.proof kind=loop-bound value=%t18 site=loop-step line=32 detail=for-loop step for `i`: positive constant step 2 with i < end and bounded end keeps i + step within i64
+  store i64 %t18, ptr %for.i.10, align 8
+  br label %for.cond.3
+for.end.6:
+  %t19 = call fastcc %ArchxStr @archx_str_concat(%ArchxStr { i64 8030029675902271495, i64 3830898 }, %ArchxStr %arg.label, ptr %func.region)
+  store %ArchxStr %t19, ptr %var.tag.20, align 8
+  ; archx.proof kind=range value=bounds:scratch[0] site=bounds-elided line=35 detail=constant index 0 lies in [0, 64) of known-length array `scratch`
+  %t21 = extractvalue %ArchxVec %t9, 2
+  %t22 = getelementptr inbounds i64, ptr %t21, i64 0
+  %t23 = load i64, ptr %t22, align 8
+  %t24 = icmp eq i64 %t23, %arg.score
+  store i1 false, ptr %bool.result.25, align 1
+  br i1 %t24, label %bool.rhs.7, label %bool.merge.8
+bool.rhs.7:
+  %t26 = load %ArchxStr, ptr %var.tag.20, align 8
+  %t27 = extractvalue %ArchxStr %t26, 0
+  %t28 = and i64 %t27, 4294967295
+  %t29 = icmp sgt i64 %t28, 7
+  store i1 %t29, ptr %bool.result.25, align 1
+  br label %bool.merge.8
+bool.merge.8:
+  %t30 = load i1, ptr %bool.result.25, align 1
+  br i1 %t30, label %if.then.9, label %if.else.10
+if.then.9:
+  %t31 = load %ArchxStr, ptr %var.tag.20, align 8
+  %t32 = call fastcc %ArchxStr @archx_str_concat(%ArchxStr %t31, %ArchxStr { i64 30240117406826499, i64 0 }, ptr %func.region)
+  %t33 = call fastcc %ArchxStr @archx_str_promote(%ArchxStr %t32)
+  ; archx.proof kind=noalias value=%t33 site=return-promote line=36 detail=return of `str` from an active region promotes the value first: region-tagged strings (tag 2) and negative-capacity lists/composites are deep-cloned to fresh heap-owned storage before the region slab is rewound, so the returned value cannot alias the reclaimed region
+  %t34 = load %ArchxStr, ptr %var.tag.20, align 8
+  call fastcc void @archx_str_drop(%ArchxStr %t34)
+  %t35 = getelementptr inbounds %ArchxRegion, ptr %func.region, i32 0, i32 2
+  %t36 = load ptr, ptr %t35, align 8
+  call fastcc void @archx_region_release_from(ptr %t36)
+  ret %ArchxStr %t33
+if.else.10:
+  br label %if.merge.11
+if.merge.11:
+  %t37 = load %ArchxStr, ptr %var.tag.20, align 8
+  call fastcc void @archx_str_drop(%ArchxStr %t37)
   call fastcc void @archx_region_rewind_root(ptr %func.region)
-  %t43 = getelementptr inbounds %ArchxRegion, ptr %func.region, i32 0, i32 2
-  %t44 = load ptr, ptr %t43, align 8
-  call fastcc void @archx_region_release_from(ptr %t44)
+  %t38 = getelementptr inbounds %ArchxRegion, ptr %func.region, i32 0, i32 2
+  %t39 = load ptr, ptr %t38, align 8
+  call fastcc void @archx_region_release_from(ptr %t39)
   ret %ArchxStr { i64 7310026593965965323, i64 28548142444602209 }
 }
 
@@ -397,14 +386,14 @@ done:
   ret void
 }
 
-define private fastcc noalias nonnull align 16 ptr @archx_region_alloc_slow(ptr %reg, i64 %aligned) noinline {
+define private fastcc nonnull align 16 ptr @archx_region_alloc_slow(ptr %reg, i64 %aligned) noinline {
 entry:
   %min_body = icmp slt i64 %aligned, 65536
   %body_sz = select i1 %min_body, i64 65536, i64 %aligned
   %ovf_chk = icmp sgt i64 %body_sz, 9223372036854775791
   br i1 %ovf_chk, label %oom, label %do_malloc
 do_malloc:
-  %tot = add nuw nsw i64 %body_sz, 16
+  %tot = add nuw nsw i64 %body_sz, 16 ; archx.proof kind=range value=%tot site=runtime detail=region allocator overflow guard (body_sz <= i64::MAX - 16) dominates body_sz + 16
   %blk = call noalias align 16 ptr @malloc(i64 %tot)
   %isnull = icmp eq ptr %blk, null
   br i1 %isnull, label %oom, label %ok
@@ -459,7 +448,7 @@ done:
   ret void
 }
 
-define private fastcc noalias nonnull align 16 ptr @archx_region_alloc_fallback(ptr %reg, i64 %aligned) noinline {
+define private fastcc nonnull align 16 ptr @archx_region_alloc_fallback(ptr %reg, i64 %aligned) noinline {
 entry:
   %cur_slot = getelementptr inbounds %ArchxRegion, ptr %reg, i32 0, i32 0
   %end_slot = getelementptr inbounds %ArchxRegion, ptr %reg, i32 0, i32 1
@@ -508,7 +497,7 @@ slow:
   ret ptr %res
 }
 
-define private fastcc noalias nonnull align 16 ptr @archx_region_alloc(ptr %reg, i64 %size) alwaysinline {
+define private fastcc nonnull align 16 ptr @archx_region_alloc(ptr %reg, i64 %size) alwaysinline {
 entry:
   %z = icmp sle i64 %size, 0
   %sz = select i1 %z, i64 16, i64 %size
@@ -518,7 +507,7 @@ oom:
   call void @archx_oom_fail()
   unreachable
 align_ok:
-  %a1 = add nuw nsw i64 %sz, 15
+  %a1 = add nuw nsw i64 %sz, 15 ; archx.proof kind=range value=%a1 site=runtime detail=region allocator overflow guard (sz <= i64::MAX - 15) dominates sz + 15
   %aligned = and i64 %a1, -16
   %cur_slot = getelementptr inbounds %ArchxRegion, ptr %reg, i32 0, i32 0
   %end_slot = getelementptr inbounds %ArchxRegion, ptr %reg, i32 0, i32 1
@@ -661,7 +650,7 @@ byte_loop:
   %ch8 = load i8, ptr %bp, align 1
   %ch32 = zext i8 %ch8 to i32
   %pc = call i32 @putchar(i32 %ch32)
-  %bnext = add nuw nsw i64 %bi, 1
+  %bnext = add nuw nsw i64 %bi, 1 ; archx.proof kind=loop-bound value=%bnext site=runtime detail=string print loop index bi < 32-bit string length len <= 2^32-1; bi + 1 fits i64
   %bmore = icmp ult i64 %bnext, %len
   br i1 %bmore, label %byte_loop, label %chk_nl
 chk_nl:
@@ -714,7 +703,7 @@ ret_a_clone:
   %ac = call fastcc %ArchxStr @archx_str_clone(%ArchxStr %a)
   ret %ArchxStr %ac
 calc_tot:
-  %tot = add nuw nsw i64 %alen, %blen
+  %tot = add nuw nsw i64 %alen, %blen ; archx.proof kind=no-overflow value=%tot site=runtime detail=32-bit masked string lengths <= 2^32-1; alen + blen <= 2^33-2 fits signed i64
   %too_big = icmp sgt i64 %tot, 2147483647
   br i1 %too_big, label %oom, label %mat_a
 oom:
@@ -793,7 +782,7 @@ copy_long:
   call void @llvm.memcpy.p0.p0.i64(ptr nonnull align 1 %dst_b, ptr nonnull align 1 %bptr, i64 %blen, i1 false)
   %pref32 = load i32, ptr %dst, align 16
   %pref64 = zext i32 %pref32 to i64
-  %pref_sh = shl nuw i64 %pref64, 32
+  %pref_sh = shl nuw i64 %pref64, 32 ; archx.proof kind=range value=%pref_sh site=runtime detail=archx_str_concat: zero-extended small prefix/byte shifted left 32 fits u64/i64
   %w0_out = or i64 %tot, %pref_sh
   %ls0 = insertvalue %ArchxStr poison, i64 %w0_out, 0
   %ls1 = insertvalue %ArchxStr %ls0, i64 %w1_out, 1
@@ -829,18 +818,62 @@ entry:
 
 declare i32 @printf(ptr nocapture readonly, ...)
 declare noalias ptr @malloc(i64) nounwind allocsize(0)
-declare noalias ptr @calloc(i64, i64) nounwind allocsize(0, 1)
 declare void @free(ptr) nounwind
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg)
 declare void @llvm.memcpy.p0.p0.i64(ptr noalias nocapture writeonly, ptr noalias nocapture readonly, i64, i1 immarg)
-declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64) nounwind readnone speculatable
 declare { i64, i1 } @llvm.sadd.with.overflow.i64(i64, i64) nounwind readnone speculatable
 declare { i64, i1 } @llvm.ssub.with.overflow.i64(i64, i64) nounwind readnone speculatable
+declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64) nounwind readnone speculatable
 declare ptr @memchr(ptr nocapture, i32, i64) nounwind readonly
 declare i32 @putchar(i32)
 declare void @exit(i32) cold noreturn nounwind
+@__archx_any_loc = thread_local global i64 0, align 8
+
 
 !llvm.module.flags = !{!0, !1, !2, !3}
 !0 = !{i32 1, !"archx.dialect", !"native"}
 !1 = !{i32 1, !"archx.directive_version", !"1"}
 !2 = !{i32 1, !"archx.wrapping", !"false"}
 !3 = !{i32 1, !"archx.safety_optouts", !"none"}
+
+!archx.proofs = !{!4, !5, !6, !7, !8, !9, !10, !11, !12, !13, !14, !15, !16, !17, !18, !19, !20, !21, !22, !23, !24, !25, !26, !27, !28, !29, !30, !31, !32, !33, !34, !35, !36, !37, !38, !39, !40, !41, !42, !43}
+!4 = !{!"function", !"archx_fn_15_structs_regions_7_advance", !"value", !"%t1", !"kind", !"no-overflow", !"site", !"allocation", !"line", !"12", !"detail", !"allocation element count is bounded by MAX_ARRAY_LEN (2^47) and constant element size 8 <= 24; product fits i64"}
+!5 = !{!"function", !"archx_fn_15_structs_regions_7_advance", !"value", !"%t5", !"kind", !"disjoint", !"site", !"region-promote", !"line", !"12", !"detail", !"escape analysis proved non-escaping SoA plane `int` does not outlive its frame; the buffer is bump-allocated in the implicit frame region instead of malloc and has no free"}
+!6 = !{!"function", !"archx_fn_15_structs_regions_7_advance", !"value", !"%t6", !"kind", !"no-overflow", !"site", !"allocation", !"line", !"12", !"detail", !"fill count is validated by emit_repeat_count_check in [0, MAX_ARRAY_LEN] (2^47); count << 3 fits i64"}
+!7 = !{!"function", !"archx_fn_15_structs_regions_7_advance", !"value", !"%t7", !"kind", !"no-overflow", !"site", !"allocation", !"line", !"12", !"detail", !"allocation element count is bounded by MAX_ARRAY_LEN (2^47) and constant element size 8 <= 24; product fits i64"}
+!8 = !{!"function", !"archx_fn_15_structs_regions_7_advance", !"value", !"%t10", !"kind", !"disjoint", !"site", !"region-promote", !"line", !"12", !"detail", !"escape analysis proved non-escaping SoA plane `int` does not outlive its frame; the buffer is bump-allocated in the implicit frame region instead of malloc and has no free"}
+!9 = !{!"function", !"archx_fn_15_structs_regions_7_advance", !"value", !"%t11", !"kind", !"no-overflow", !"site", !"allocation", !"line", !"12", !"detail", !"fill count is validated by emit_repeat_count_check in [0, MAX_ARRAY_LEN] (2^47); count << 3 fits i64"}
+!10 = !{!"function", !"archx_fn_15_structs_regions_7_advance", !"value", !"%t10", !"kind", !"disjoint", !"site", !"alias", !"line", !"12", !"detail", !"SoA plane pointers %t5 and %t10 are results of separate live allocations and cannot overlap"}
+!11 = !{!"function", !"archx_fn_15_structs_regions_7_advance", !"value", !"%t12", !"kind", !"no-overflow", !"site", !"allocation", !"line", !"12", !"detail", !"allocation element count is bounded by MAX_ARRAY_LEN (2^47) and constant element size 8 <= 24; product fits i64"}
+!12 = !{!"function", !"archx_fn_15_structs_regions_7_advance", !"value", !"%t15", !"kind", !"disjoint", !"site", !"region-promote", !"line", !"12", !"detail", !"escape analysis proved non-escaping SoA plane `int` does not outlive its frame; the buffer is bump-allocated in the implicit frame region instead of malloc and has no free"}
+!13 = !{!"function", !"archx_fn_15_structs_regions_7_advance", !"value", !"%t18", !"kind", !"loop-bound", !"site", !"loop-step", !"line", !"12", !"detail", !"fill loop index fi is in [0, %arg.n) and count <= MAX_ARRAY_LEN (2^47); fi + 1 fits i64"}
+!14 = !{!"function", !"archx_fn_15_structs_regions_7_advance", !"value", !"%t15", !"kind", !"disjoint", !"site", !"alias", !"line", !"12", !"detail", !"SoA plane pointers %t10 and %t15 are results of separate live allocations and cannot overlap"}
+!15 = !{!"function", !"archx_fn_15_structs_regions_7_advance", !"value", !"%t21", !"kind", !"no-overflow", !"site", !"allocation", !"line", !"12", !"detail", !"allocation element count is bounded by MAX_ARRAY_LEN (2^47) and constant element size 8 <= 24; product fits i64"}
+!16 = !{!"function", !"archx_fn_15_structs_regions_7_advance", !"value", !"%t24", !"kind", !"disjoint", !"site", !"region-promote", !"line", !"12", !"detail", !"escape analysis proved non-escaping SoA plane `int` does not outlive its frame; the buffer is bump-allocated in the implicit frame region instead of malloc and has no free"}
+!17 = !{!"function", !"archx_fn_15_structs_regions_7_advance", !"value", !"%t27", !"kind", !"loop-bound", !"site", !"loop-step", !"line", !"12", !"detail", !"fill loop index fi is in [0, %arg.n) and count <= MAX_ARRAY_LEN (2^47); fi + 1 fits i64"}
+!18 = !{!"function", !"archx_fn_15_structs_regions_7_advance", !"value", !"%t24", !"kind", !"disjoint", !"site", !"alias", !"line", !"12", !"detail", !"SoA plane pointers %t15 and %t24 are results of separate live allocations and cannot overlap"}
+!19 = !{!"function", !"archx_fn_15_structs_regions_7_advance", !"value", !"binding:bodies:12:5", !"kind", !"disjoint", !"site", !"region-promote", !"line", !"12", !"detail", !"escape analysis proved binding `bodies` of type `list[Body]` never escapes its frame; its initializer performed 4 implicit frame-region allocation(s) instead of heap malloc/free"}
+!20 = !{!"function", !"archx_fn_15_structs_regions_7_advance", !"value", !"bounds:bodies[i]", !"kind", !"loop-bound", !"site", !"bounds-elided", !"line", !"14", !"detail", !"for-loop induction variable `i` lies in [0, n) and array `bodies` has length `n`"}
+!21 = !{!"function", !"archx_fn_15_structs_regions_7_advance", !"value", !"bounds:bodies[i]", !"kind", !"loop-bound", !"site", !"bounds-elided", !"line", !"15", !"detail", !"for-loop induction variable `i` lies in [0, n) and array `bodies` has length `n`"}
+!22 = !{!"function", !"archx_fn_15_structs_regions_7_advance", !"value", !"%t47", !"kind", !"loop-bound", !"site", !"loop-step", !"line", !"13", !"detail", !"for-loop step for `i`: positive constant step 1 with i < end and bounded end keeps i + step within i64"}
+!23 = !{!"function", !"archx_fn_15_structs_regions_7_advance", !"value", !"bounds:bodies[i]", !"kind", !"loop-bound", !"site", !"bounds-elided", !"line", !"19", !"detail", !"for-loop induction variable `i` lies in [0, n) and array `bodies` has length `n`"}
+!24 = !{!"function", !"archx_fn_15_structs_regions_7_advance", !"value", !"bounds:bodies[i]", !"kind", !"loop-bound", !"site", !"bounds-elided", !"line", !"19", !"detail", !"for-loop induction variable `i` lies in [0, n) and array `bodies` has length `n`"}
+!25 = !{!"function", !"archx_fn_15_structs_regions_7_advance", !"value", !"bounds:bodies[i]", !"kind", !"loop-bound", !"site", !"bounds-elided", !"line", !"20", !"detail", !"for-loop induction variable `i` lies in [0, n) and array `bodies` has length `n`"}
+!26 = !{!"function", !"archx_fn_15_structs_regions_7_advance", !"value", !"bounds:bodies[i]", !"kind", !"loop-bound", !"site", !"bounds-elided", !"line", !"20", !"detail", !"for-loop induction variable `i` lies in [0, n) and array `bodies` has length `n`"}
+!27 = !{!"function", !"archx_fn_15_structs_regions_7_advance", !"value", !"%t75", !"kind", !"loop-bound", !"site", !"loop-step", !"line", !"18", !"detail", !"for-loop step for `i`: positive constant step 1 with i < end and bounded end keeps i + step within i64"}
+!28 = !{!"function", !"archx_fn_15_structs_regions_7_advance", !"value", !"bounds:bodies[i]", !"kind", !"loop-bound", !"site", !"bounds-elided", !"line", !"22", !"detail", !"for-loop induction variable `i` lies in [0, n) and array `bodies` has length `n`"}
+!29 = !{!"function", !"archx_fn_15_structs_regions_7_advance", !"value", !"%t87", !"kind", !"loop-bound", !"site", !"loop-step", !"line", !"21", !"detail", !"for-loop step for `i`: positive constant step 4 with i < end and bounded end keeps i + step within i64"}
+!30 = !{!"function", !"archx_fn_15_structs_regions_7_advance", !"value", !"%t89", !"kind", !"loop-bound", !"site", !"loop-step", !"line", !"17", !"detail", !"for-loop step for `t`: positive constant step 1 with i < end and bounded end keeps i + step within i64"}
+!31 = !{!"function", !"archx_fn_15_structs_regions_7_advance", !"value", !"%t116", !"kind", !"loop-bound", !"site", !"loop-step", !"line", !"25", !"detail", !"SoA foreach index is guarded by `index < len` and len <= MAX_ARRAY_LEN (2^47); index + 1 fits i64"}
+!32 = !{!"function", !"archx_fn_15_structs_regions_13_format_report", !"value", !"repeat_count:64", !"kind", !"range", !"site", !"repeat-check-elided", !"line", !"31", !"detail", !"constant repeat count 64 lies in [0, MAX_ARRAY_LEN]"}
+!33 = !{!"function", !"archx_fn_15_structs_regions_13_format_report", !"value", !"%t1", !"kind", !"aligned", !"site", !"stack-promote", !"line", !"31", !"detail", !"non-escaping list[int] with constant count 64 (512 bytes <= 4096) is promoted to an align-16 stack alloca; negative region-marker capacity prevents free/realloc of stack storage"}
+!34 = !{!"function", !"archx_fn_15_structs_regions_13_format_report", !"value", !"%t4", !"kind", !"loop-bound", !"site", !"loop-step", !"line", !"31", !"detail", !"fill loop index fi is in [0, 64) and count <= MAX_ARRAY_LEN (2^47); fi + 1 fits i64"}
+!35 = !{!"function", !"archx_fn_15_structs_regions_13_format_report", !"value", !"bounds:scratch[i]", !"kind", !"loop-bound", !"site", !"bounds-elided", !"line", !"33", !"detail", !"for-loop induction variable `i` lies in [0, 64) and the known array length 64 satisfies 64 <= 64"}
+!36 = !{!"function", !"archx_fn_15_structs_regions_13_format_report", !"value", !"%t18", !"kind", !"loop-bound", !"site", !"loop-step", !"line", !"32", !"detail", !"for-loop step for `i`: positive constant step 2 with i < end and bounded end keeps i + step within i64"}
+!37 = !{!"function", !"archx_fn_15_structs_regions_13_format_report", !"value", !"bounds:scratch[0]", !"kind", !"range", !"site", !"bounds-elided", !"line", !"35", !"detail", !"constant index 0 lies in [0, 64) of known-length array `scratch`"}
+!38 = !{!"function", !"archx_fn_15_structs_regions_13_format_report", !"value", !"%t33", !"kind", !"noalias", !"site", !"return-promote", !"line", !"36", !"detail", !"return of `str` from an active region promotes the value first: region-tagged strings (tag 2) and negative-capacity lists/composites are deep-cloned to fresh heap-owned storage before the region slab is rewound, so the returned value cannot alias the reclaimed region"}
+!39 = !{!"function", !"archx_region_alloc_slow", !"value", !"%tot", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"region allocator overflow guard (body_sz <= i64::MAX - 16) dominates body_sz + 16"}
+!40 = !{!"function", !"archx_region_alloc", !"value", !"%a1", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"region allocator overflow guard (sz <= i64::MAX - 15) dominates sz + 15"}
+!41 = !{!"function", !"archx_str_print", !"value", !"%bnext", !"kind", !"loop-bound", !"site", !"runtime", !"line", !"", !"detail", !"string print loop index bi < 32-bit string length len <= 2^32-1; bi + 1 fits i64"}
+!42 = !{!"function", !"archx_str_concat", !"value", !"%tot", !"kind", !"no-overflow", !"site", !"runtime", !"line", !"", !"detail", !"32-bit masked string lengths <= 2^32-1; alen + blen <= 2^33-2 fits signed i64"}
+!43 = !{!"function", !"archx_str_concat", !"value", !"%pref_sh", !"kind", !"range", !"site", !"runtime", !"line", !"", !"detail", !"archx_str_concat: zero-extended small prefix/byte shifted left 32 fits u64/i64"}

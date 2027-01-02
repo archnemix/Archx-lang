@@ -354,15 +354,28 @@ pub(super) fn run_clang_command(
              cannot apply them, build with `--profile release` instead",
         );
     }
-    let tail = stderr
+    let stderr_tail = stderr
         .lines()
         .rev()
         .find(|line| !line.trim().is_empty())
         .unwrap_or("")
         .trim();
-    if !tail.is_empty() {
-        let short: String = tail.chars().take(240).collect();
+    if !stderr_tail.is_empty() {
+        let short: String = stderr_tail.chars().take(240).collect();
         msg.push_str(&format!(" — clang: {short}"));
+    }
+    // The MSVC linker (driven by clang on Windows) writes its fatal diagnostics (e.g. LNK1227)
+    // to stdout, not stderr. Surface that line too so the real cause is not hidden behind the
+    // generic "clang: error: linker command failed" stderr line.
+    let stdout_tail = stdout
+        .lines()
+        .rev()
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or("")
+        .trim();
+    if !stdout_tail.is_empty() && stdout_tail != stderr_tail {
+        let short: String = stdout_tail.chars().take(240).collect();
+        msg.push_str(&format!(" — clang stdout: {short}"));
     }
     Err(msg)
 }

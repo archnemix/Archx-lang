@@ -1030,6 +1030,7 @@ impl Codegen {
             Type::Str => Some(KeyKind::Str),
             Type::Float => Some(KeyKind::Float),
             Type::Bool => Some(KeyKind::Bool),
+            Type::Any => Some(KeyKind::Any),
             _ => None,
         };
         if let Some(kind) = scalar {
@@ -1205,6 +1206,13 @@ impl Codegen {
             KeyKind::Int | KeyKind::TupleInt => {
                 let _ = writeln!(out, "  {r} = icmp eq i64 {a}, {b}");
             }
+            KeyKind::Any => {
+                self.used_any_rt = true;
+                let _ = writeln!(
+                    out,
+                    "  {r} = call fastcc i1 @archx_any_eq(%ArchxAny {a}, %ArchxAny {b})"
+                );
+            }
             KeyKind::Opaque | KeyKind::Aggregate(_) => {
                 let _ = writeln!(out, "  {r} = and i1 true, false");
             }
@@ -1235,6 +1243,14 @@ impl Codegen {
             KeyKind::Int | KeyKind::TupleInt => {
                 let pred = if asc { "slt" } else { "sgt" };
                 let _ = writeln!(out, "  {r} = icmp {pred} i64 {a}, {b}");
+            }
+            KeyKind::Any => {
+                self.used_any_rt = true;
+                let code = if asc { 0 } else { 1 };
+                let _ = writeln!(
+                    out,
+                    "  {r} = call fastcc i1 @archx_any_cmp(%ArchxAny {a}, %ArchxAny {b}, i64 {code})"
+                );
             }
             KeyKind::Opaque | KeyKind::Aggregate(_) => {
                 let _ = writeln!(out, "  {r} = and i1 true, false");

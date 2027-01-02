@@ -711,7 +711,9 @@ print(f(2, 3))\n";
     assert!(ir.contains("any.spec.ovf"), "overflow must deopt to the generic helper");
     assert!(ir.contains("@archx_any_binop"), "generic semantics helper missing");
     assert!(ir.contains("@archx_any_error_msg"), "formatter helper missing");
-    assert!(ir.contains("@__archx_any_loc = linkonce_odr thread_local global i64 0"), "location slot missing");
+    // E4/LNK1227: the root module defines the shared location slot once (plain thread_local global);
+    // non-root modules only declare it external.
+    assert!(ir.contains("@__archx_any_loc = thread_local global i64 0"), "location slot missing");
     assert!(
         !ir.contains("call void @archx_type_fail"),
         "dynamic failures must not route through the old generic panic"

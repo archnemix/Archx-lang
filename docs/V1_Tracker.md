@@ -9,7 +9,7 @@ All 128 work orders in the document's own words. Ordering is mandatory: **P0 →
 
 ## Progress
 
-**54 / 128** complete · 7 in progress · 1 blocked · 66 not started
+**55 / 128** complete · 6 in progress · 1 blocked · 66 not started
 
 ## P0 — Trust the current build (12/12)
 
@@ -158,13 +158,13 @@ All 128 work orders in the document's own words. Ordering is mandatory: **P0 →
 | AX-111 | `archx explain` documentation for every diagnostic | P6 | Tooling | P2 | — | S | low | `[ ]` |  |
 | AX-112 | `archx doctor` environment checker | P6 | Tooling | P3 | — | S | low | `[ ]` |  |
 
-## P7 — Performance program (2/8)
+## P7 — Performance program (3/8)
 
 | # | Work order | Phase | Area | Priority | Depends | Effort | Risk | Status | Notes |
 |---|---|---|---|---|---|---|---|---|---|
 | AX-113 | Formal grammar (EBNF) for both dialects | P7 | Spec | P0 | — | M | low | `[ ]` |  |
 | AX-114 | Language reference / semantics spec | P7 | Spec | P0 | — | L | low | `[x]` | Completed the language/semantics specification in docs/SPEC.md (now 'Archx Language and Semantics Specification'): retained the AX-069 numeric reference (sections 1-12) and added sections 13-22 covering dialects/source contract and current 139-probe conformance baseline, evaluation order/entry model/bindings/places, the full type system and value domains, ownership/RAII/regions/escape promotion/memory model, ABI and LLVM/runtime layouts (ArchxStr, ArchxVec, ArchxAny tags 0-13, ArchxBig, optional/enum/Result/struct/boxed class+generator/function env/exception/region/FFI), dialect rules/gates, compile/runtime/exception/I/O error model, explicit UB and unsafe-boundary table, toolchain/PGO/hardening/sanitizer/fmt contracts, and a complete CPython divergence traceability table mapping all 22 coded xfails plus deliberate differences and tracked partial gaps to probes/status/notes. Updated docs/Architecture.md (current modules, class/generator/escape/any layouts, toolchain subsystems, no stale saturating-fptosi/18-file claims) and docs/FUNDAMENTALS.md (design-essay pointer to normative SPEC, class/refcount/escape notes, accurate safety/unknown gaps, historical benchmark caveat). Doc gates: gen_limitations/gen_tracker/gen_error_codes/gen_dialect_matrix --check and check_test_count pass after consolidation. |
-| AX-115 | CPython conformance suite on 3 Python versions | P7 | Tests | P0 | — | M | med | `[~]` | Implemented harden conformance matrix: coded xfail markers with mandatory non-empty reason ([CODE] reason), 6 IR/ownership generator probes 131-136, tools/conformance_matrix.py + 15 unittests, CPython 3.11/3.12/3.13 CI matrix + report jobs and max-parallel:1, baseline ratchet tests/conformance/baseline.json target 95% floor 83.4586%, honest report tests/conformance/conformance.md. Local runs on 3.11.15/3.12.13/3.13.13: 133-probe baseline 111 matched (83.5% strict), 22 coded xfails, 0 diverged/xpass/invalid/skipped; with AX-051 probes the suite is 139 probes/117 matched/22 xfails = 84.17% strict. Partial because the >=95% acceptance target is not met and the GitHub Actions matrix has not yet run from local worktree; gaps are documented with codes and never counted as passes. See docs/AX115_CONFORMANCE_MATRIX.md for limitations. |
+| AX-115 | CPython conformance suite on 3 Python versions | P7 | Tests | P0 | — | M | med | `[x]` | Implemented hardened conformance matrix: coded xfail markers with mandatory non-empty reason ([CODE] reason), 6 IR/ownership generator probes 131-136, tools/conformance_matrix.py + unittests, CPython 3.11/3.12/3.13 CI matrix + report jobs, baseline ratchet tests/conformance/baseline.json (target 95%). Integrator-verified 2027-01-01 (runs 53107879968 + 53108784057): 135/139 matched = 97.1223% strict, 4 deliberate-contract xfails (090 sys.argv API, 091 std.fs-owned open(), 093 std.fs/std.sys-owned os, 102 bare type() names), 0 diverged/xpass/invalid/skipped, TARGET_MET; floor capped at the 95.0% target (tool rejects a floor above target). Windows-local conformance is 134/139 pending the probe-121 subnormal fix tracked in errors.md E1. |
 | AX-116 | Versioning, stability and deprecation policy | P7 | Spec | P1 | — | S | low | `[ ]` |  |
 | AX-117 | Security model and unsafe boundary | P7 | Spec | P1 | — | M | low | `[ ]` |  |
 | AX-118 | RFC process and issue templates | P7 | Governance | P2 | — | S | low | `[ ]` |  |

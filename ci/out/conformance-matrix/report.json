@@ -1,15 +1,15 @@
 {
   "baseline": {
-    "minimum_pass_rate_percent": 84.1726,
+    "minimum_pass_rate_percent": 95.0,
     "recorded": {
-      "matched": 117,
+      "matched": 135,
       "probes": 139,
       "python_versions": [
         "3.11",
         "3.12",
         "3.13"
       ],
-      "xfail": 22
+      "xfail": 4
     },
     "target_pass_rate_percent": 95.0
   },
@@ -21,114 +21,34 @@
     "probe_sets_identical": true,
     "reference_output_identical": true,
     "status_and_code_identical": true,
-    "target_met": false
+    "target_met": true
   },
   "code_counts": {
-    "C0001": 2,
-    "E0401": 1,
-    "E0402": 6,
-    "E0403": 2,
+    "C0001": 1,
+    "E0402": 1,
     "E0502": 1,
-    "E0504": 3,
-    "E0507": 2,
-    "E0602": 1,
-    "E0901": 1
+    "E0507": 1
   },
   "documented_gaps": [
     {
       "code": "E0402",
-      "probe": "009-pass_and_truthiness",
-      "reason": "`if` requires `bool`; Python truthiness (`if 0:`, `bool([])`) is not implemented"
-    },
-    {
-      "code": "E0402",
-      "probe": "016-func_multiple_return",
-      "reason": "`min(seq)`/`max(seq)` accept only `list[int]`/`list[float]`, not a general iterable"
-    },
-    {
-      "code": "E0403",
-      "probe": "035-num_bases",
-      "reason": "`int(x, base)` is not implemented"
-    },
-    {
-      "code": "E0401",
-      "probe": "040-num_bool_is_int",
-      "reason": "`bool` is not a subtype of `int` (`True + 1` is rejected)"
-    },
-    {
-      "code": "E0504",
-      "probe": "044-str_methods",
-      "reason": "`str.title` is not implemented"
-    },
-    {
-      "code": "E0504",
-      "probe": "046-str_replace_find",
-      "reason": "`str.count` is not implemented"
-    },
-    {
-      "code": "E0403",
-      "probe": "055-str_strip_chars",
-      "reason": "`str.strip(chars)` with an argument is not implemented"
-    },
-    {
-      "code": "E0504",
-      "probe": "056-str_zfill_rjust",
-      "reason": "`str.zfill`/`ljust`/`rjust` are not implemented"
-    },
-    {
-      "code": "C0001",
-      "probe": "060-list_append_pop",
-      "reason": "arguments to one call are formatted before later ones run, so `print(xs, xs.pop())` shows the post-pop list"
-    },
-    {
-      "code": "E0901",
-      "probe": "066-list_index_count",
-      "reason": "internal error: `list.index`/`list.count` reject a list that has no storage slot"
-    },
-    {
-      "code": "E0402",
-      "probe": "076-set_ops",
-      "reason": "`sorted()` accepts only lists, not sets"
-    },
-    {
-      "code": "E0602",
-      "probe": "077-tuple_basic",
-      "reason": "tuple slicing is not implemented"
-    },
-    {
-      "code": "E0402",
       "probe": "090-mod_sys_argv",
-      "reason": "Python's `sys.argv` list attribute is not the Archx API (`std.sys.argv()` is a function); attribute access resolves to that function value"
+      "reason": "deliberate contract: `std.sys.argv()` is the Archx API; Python's `sys.argv` list attribute is intentionally unsupported"
     },
     {
       "code": "E0502",
       "probe": "091-mod_open_file",
-      "reason": "the Python `open()` builtin is not implemented; use `std.fs` file APIs"
+      "reason": "deliberate contract: `open()` is not bundled; use `std.fs` file APIs"
     },
     {
       "code": "E0507",
       "probe": "093-mod_os_path",
-      "reason": "Python's `os` module is not bundled; use `std.fs`/`std.sys` where available"
-    },
-    {
-      "code": "E0507",
-      "probe": "095-mod_datetime",
-      "reason": "Python's `datetime` module is not bundled; `std.time` provides time functions instead"
+      "reason": "deliberate contract: `os` is not bundled; use `std.fs`/`std.sys` instead"
     },
     {
       "code": "C0001",
       "probe": "102-misc_type",
-      "reason": "`type(x)` prints the Archx type name (`int`), not CPython's `<class 'int'>`"
-    },
-    {
-      "code": "E0402",
-      "probe": "105-misc_idiom_wordcount",
-      "reason": "`sorted()` accepts only lists, not a dict's keys"
-    },
-    {
-      "code": "E0402",
-      "probe": "113-num_augassign_loop_int_promotion",
-      "reason": "`+=` with a float right-hand side on an int bound before the loop is a compile error (E0402): the promotion cannot be applied per-iteration, so Archx rejects it and asks for an explicit float binding (`s = 0.0`)"
+      "reason": "deliberate contract (AX-060): `type(x)` prints the bare Archx type name (`int`), not CPython's `<class 'int'>`"
     }
   ],
   "exit_code": 0,
@@ -140,7 +60,7 @@
     "3.13"
   ],
   "schema": 1,
-  "status": "BELOW_TARGET",
+  "status": "TARGET_MET",
   "target_percent": 95.0,
   "versions": {
     "3.11": {
@@ -151,13 +71,13 @@
       "executable": "/opt/hostedtoolcache/Python/3.11.18/x64/bin/python",
       "implementation": "CPython",
       "invalid": 0,
-      "matched": 120,
-      "pass_rate_percent": 86.330935,
+      "matched": 135,
+      "pass_rate_percent": 97.122302,
       "probes": 139,
       "reproducible_percent": 100.0,
       "skipped": 0,
       "version": "3.11.18",
-      "xfail": 19,
+      "xfail": 4,
       "xpass": 0
     },
     "3.12": {
@@ -168,13 +88,13 @@
       "executable": "/opt/hostedtoolcache/Python/3.12.16/x64/bin/python",
       "implementation": "CPython",
       "invalid": 0,
-      "matched": 120,
-      "pass_rate_percent": 86.330935,
+      "matched": 135,
+      "pass_rate_percent": 97.122302,
       "probes": 139,
       "reproducible_percent": 100.0,
       "skipped": 0,
       "version": "3.12.16",
-      "xfail": 19,
+      "xfail": 4,
       "xpass": 0
     },
     "3.13": {
@@ -185,13 +105,13 @@
       "executable": "/opt/hostedtoolcache/Python/3.13.18/x64/bin/python",
       "implementation": "CPython",
       "invalid": 0,
-      "matched": 120,
-      "pass_rate_percent": 86.330935,
+      "matched": 135,
+      "pass_rate_percent": 97.122302,
       "probes": 139,
       "reproducible_percent": 100.0,
       "skipped": 0,
       "version": "3.13.18",
-      "xfail": 19,
+      "xfail": 4,
       "xpass": 0
     }
   }

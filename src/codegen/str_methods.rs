@@ -142,16 +142,113 @@ impl Codegen {
     ) -> Result<(Type, String)> {
         match method {
 
-            "strip" => {
-                if !args.is_empty() {
-                    return Err(Diagnostic::new("`str.strip()` takes 0 arguments", span));
+            "strip" | "lstrip" | "rstrip" => {
+                if args.len() > 1 {
+                    return Err(Diagnostic::new(
+                        format!("`str.{method}()` takes at most 1 `str` argument"),
+                        span,
+                    ));
                 }
-                self.used_str_strip = true;
+                let mode = match method {
+                    "lstrip" => 1,
+                    "rstrip" => 2,
+                    _ => 0,
+                };
+                let chars_val = if let Some(chars_arg) = args.first() {
+                    let (cty, cval) = self.eval_expr(chars_arg, out)?;
+                    if cty != Type::Str {
+                        return Err(Diagnostic::new(
+                            format!("`str.{method}()` expects `str`, found `{}`", cty.name()),
+                            chars_arg.span,
+                        ));
+                    }
+                    cval
+                } else {
+                    "zeroinitializer".to_string()
+                };
+                self.used_str_strip_chars = true;
                 let reg_arg = self.alloc_region_arg();
                 let res = self.next_tmp();
                 let _ = writeln!(
                     out,
-                    "  {res} = call fastcc %ArchxStr @archx_str_strip(%ArchxStr {s_val}, ptr {reg_arg})"
+                    "  {res} = call fastcc %ArchxStr @archx_str_strip_chars(%ArchxStr {s_val}, %ArchxStr {chars_val}, i64 {mode}, ptr {reg_arg})"
+                );
+                self.stmt_temps.push(TempDrop {
+                    val: res.clone(),
+                    ty: Type::Str,
+                });
+                Ok((Type::Str, res))
+            }
+            "title" => {
+                if !args.is_empty() {
+                    return Err(Diagnostic::new("`str.title()` takes 0 arguments", span));
+                }
+                // Reuse the compat Unicode case tables for the first cased character of each word
+                // (upper) and every later cased character (lower).
+                self.used_str_ucase = true;
+                self.used_str_title = true;
+                let reg_arg = self.alloc_region_arg();
+                let res = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "  {res} = call fastcc %ArchxStr @archx_str_title(%ArchxStr {s_val}, ptr {reg_arg})"
+                );
+                self.stmt_temps.push(TempDrop {
+                    val: res.clone(),
+                    ty: Type::Str,
+                });
+                Ok((Type::Str, res))
+            }
+            "zfill" | "ljust" | "rjust" | "center" => {
+                if args.is_empty() || args.len() > 2 {
+                    return Err(Diagnostic::new(
+                        format!("`str.{method}()` takes at most 2 arguments: 1 `int` width and an optional 1-char `str` fill"),
+                        span,
+                    ));
+                }
+                let (wty, wval) = self.eval_expr(&args[0], out)?;
+                if wty != Type::Int {
+                    return Err(Diagnostic::new(
+                        format!("`str.{method}()` expects `int` width, found `{}`", wty.name()),
+                        args[0].span,
+                    ));
+                }
+                let align = match method {
+                    "ljust" => 0,
+                    "rjust" | "zfill" => 1,
+                    _ => 2,
+                };
+                // `zfill` pads with ASCII '0' (for unsigned strings, equivalent to rjust('0')).
+                let fill_ir = if method == "zfill" {
+                    "48".to_string()
+                } else if let Some(fill_expr) = args.get(1) {
+                    let (fty, fval) = self.eval_expr(fill_expr, out)?;
+                    if fty != Type::Str {
+                        return Err(Diagnostic::new(
+                            format!("`str.{method}()` expects `str` fill, found `{}`", fty.name()),
+                            fill_expr.span,
+                        ));
+                    }
+                    self.used_str_byte_at = true;
+                    let ch = self.next_tmp();
+                    let _ = writeln!(
+                        out,
+                        "  {ch} = call fastcc %ArchxStr @archx_str_byte_at(%ArchxStr {fval}, i64 0)"
+                    );
+                    let cp = self.next_tmp();
+                    let _ = writeln!(out, "  {cp} = call fastcc i64 @archx_str_ord(%ArchxStr {ch})");
+                    let byte = self.next_tmp();
+                    let _ = writeln!(out, "  {byte} = trunc i64 {cp} to i8");
+                    byte
+                } else {
+                    "32".to_string()
+                };
+                self.used_str_pad_cp = true;
+                let reg_arg = self.alloc_region_arg();
+                let res = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "  {res} = call fastcc %ArchxStr @archx_str_pad_cp(%ArchxStr {s_val}, i64 {wval}, i8 {fill_ir}, i64 {align}, ptr {reg_arg})"
                 );
                 self.stmt_temps.push(TempDrop {
                     val: res.clone(),
@@ -242,6 +339,28 @@ impl Codegen {
                     "  {res} = call fastcc i1 @archx_str_classify(%ArchxStr {s_val}, i32 {id}, i1 {kind})"
                 );
                 Ok((Type::Bool, res))
+            }
+            "count" => {
+                if args.len() != 1 {
+                    return Err(Diagnostic::new(
+                        "`str.count()` takes exactly 1 `str` argument",
+                        span,
+                    ));
+                }
+                let (aty, aval) = self.eval_expr(&args[0], out)?;
+                if aty != Type::Str {
+                    return Err(Diagnostic::new(
+                        format!("`str.count()` expects `str`, found `{}`", aty.name()),
+                        args[0].span,
+                    ));
+                }
+                self.used_str_count = true;
+                let res = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "  {res} = call fastcc i64 @archx_str_count(%ArchxStr {s_val}, %ArchxStr {aval})"
+                );
+                Ok((Type::Int, res))
             }
             "find" => {
                 if args.len() != 1 {

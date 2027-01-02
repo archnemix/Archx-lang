@@ -73,6 +73,181 @@ ret_empty:
             );
         }
 
+        if self.used_str_strip_chars {
+            // `str.strip(chars)` / `lstrip(chars)` / `rstrip(chars)`: remove any code point
+            // occurring in `chars` from the selected end(s). UTF-8 is self-synchronising, so
+            // comparing the byte sequence of one whole code point at each boundary is equivalent
+            // to CPython's code-point membership test. With no `chars` argument (empty string),
+            // ASCII whitespace is trimmed, matching the existing `@archx_str_strip` semantics.
+            out.push_str(
+                r#"
+define private fastcc i64 @archx_str_strip_chars_cplen(ptr %p) nounwind {
+entry:
+  %b = load i8, ptr %p, align 1
+  %bu = zext i8 %b to i64
+  %is1 = icmp ult i64 %bu, 128
+  br i1 %is1, label %r1, label %c2
+c2:
+  %is2 = icmp ult i64 %bu, 224
+  br i1 %is2, label %r2, label %c3
+c3:
+  %is3 = icmp ult i64 %bu, 240
+  br i1 %is3, label %r3, label %r4
+r1:
+  ret i64 1
+r2:
+  ret i64 2
+r3:
+  ret i64 3
+r4:
+  ret i64 4
+}
+
+define private fastcc i1 @archx_str_strip_chars_has(ptr %sp, i64 %si, i64 %slen, ptr %cp, i64 %clen) nounwind {
+entry:
+  %sp_i = getelementptr inbounds i8, ptr %sp, i64 %si
+  %empty_chars = icmp eq i64 %clen, 0
+  br i1 %empty_chars, label %ws, label %cps
+ws:
+  %wc = load i8, ptr %sp_i, align 1
+  %ws1 = icmp eq i8 %wc, 32
+  %wcs = sub i8 %wc, 9
+  %ws2 = icmp ult i8 %wcs, 5
+  %wres = or i1 %ws1, %ws2
+  ret i1 %wres
+cps:
+  %snb = call fastcc i64 @archx_str_strip_chars_cplen(ptr %sp_i)
+  %avail = sub i64 %slen, %si
+  br label %cloop
+cloop:
+  %j = phi i64 [ 0, %cps ], [ %j_next, %cnext ]
+  %more = icmp ult i64 %j, %clen
+  br i1 %more, label %ccheck, label %no
+ccheck:
+  %cp_j = getelementptr inbounds i8, ptr %cp, i64 %j
+  %cnb = call fastcc i64 @archx_str_strip_chars_cplen(ptr %cp_j)
+  %fits = icmp ule i64 %cnb, %avail
+  br i1 %fits, label %lfits, label %cnext
+lfits:
+  %same = icmp eq i64 %snb, %cnb
+  br i1 %same, label %bcmp, label %cnext
+bcmp:
+  br label %bloop
+bloop:
+  %k = phi i64 [ 0, %bcmp ], [ %k_next, %bnext ]
+  %done = icmp uge i64 %k, %snb
+  br i1 %done, label %yes, label %bcheck
+bcheck:
+  %ap = getelementptr inbounds i8, ptr %sp_i, i64 %k
+  %bp = getelementptr inbounds i8, ptr %cp_j, i64 %k
+  %av = load i8, ptr %ap, align 1
+  %bv = load i8, ptr %bp, align 1
+  %eq = icmp eq i8 %av, %bv
+  br i1 %eq, label %bnext, label %cnext
+bnext:
+  %k_next = add i64 %k, 1
+  br label %bloop
+cnext:
+  %j_next = add i64 %j, %cnb
+  br label %cloop
+yes:
+  ret i1 true
+no:
+  ret i1 false
+}
+
+define private fastcc %ArchxStr @archx_str_strip_chars(%ArchxStr %s, %ArchxStr %chars, i64 %mode, ptr %reg) {
+entry:
+  %stmp = alloca [16 x i8], align 8
+  %ctmp = alloca [16 x i8], align 8
+  %sw0 = extractvalue %ArchxStr %s, 0
+  %sw1 = extractvalue %ArchxStr %s, 1
+  %slen = and i64 %sw0, 4294967295
+  %sshort = icmp ule i64 %slen, 12
+  br i1 %sshort, label %smat, label %slong
+smat:
+  store i64 %sw0, ptr %stmp, align 8
+  %st8 = getelementptr inbounds i8, ptr %stmp, i64 8
+  store i64 %sw1, ptr %st8, align 8
+  %sb0 = getelementptr inbounds i8, ptr %stmp, i64 4
+  br label %smerged
+slong:
+  %sraw = and i64 %sw1, -4
+  %sb1 = inttoptr i64 %sraw to ptr
+  br label %smerged
+smerged:
+  %sp = phi ptr [ %sb0, %smat ], [ %sb1, %slong ]
+  %cw0 = extractvalue %ArchxStr %chars, 0
+  %cw1 = extractvalue %ArchxStr %chars, 1
+  %clen = and i64 %cw0, 4294967295
+  %cshort = icmp ule i64 %clen, 12
+  br i1 %cshort, label %cmat, label %clong
+cmat:
+  store i64 %cw0, ptr %ctmp, align 8
+  %ct8 = getelementptr inbounds i8, ptr %ctmp, i64 8
+  store i64 %cw1, ptr %ct8, align 8
+  %cb0 = getelementptr inbounds i8, ptr %ctmp, i64 4
+  br label %cmerged
+clong:
+  %craw = and i64 %cw1, -4
+  %cb1 = inttoptr i64 %craw to ptr
+  br label %cmerged
+cmerged:
+  %cp = phi ptr [ %cb0, %cmat ], [ %cb1, %clong ]
+  br label %trim_l
+trim_l:
+  %lo = phi i64 [ 0, %cmerged ], [ %lo_next, %trim_l_ws ]
+  %lmore = icmp ult i64 %lo, %slen
+  br i1 %lmore, label %lcheck_mode, label %ret_empty
+lcheck_mode:
+  %do_l = icmp ne i64 %mode, 2
+  br i1 %do_l, label %lchk, label %lskip
+lchk:
+  %lhas = call fastcc i1 @archx_str_strip_chars_has(ptr %sp, i64 %lo, i64 %slen, ptr %cp, i64 %clen)
+  br i1 %lhas, label %trim_l_ws, label %lskip
+lskip:
+  br label %trim_r
+trim_l_ws:
+  %lptr = getelementptr inbounds i8, ptr %sp, i64 %lo
+  %lnb = call fastcc i64 @archx_str_strip_chars_cplen(ptr %lptr)
+  %lo_next = add i64 %lo, %lnb
+  br label %trim_l
+trim_r:
+  %hi = phi i64 [ %slen, %lskip ], [ %rstart, %trim_r_ws ]
+  %rgt = icmp ugt i64 %hi, %lo
+  br i1 %rgt, label %rcheck_mode, label %ret_empty
+rcheck_mode:
+  %do_r = icmp ne i64 %mode, 1
+  br i1 %do_r, label %rfind, label %rskip
+rfind:
+  %hprev = sub i64 %hi, 1
+  %rptr = getelementptr inbounds i8, ptr %sp, i64 %hprev
+  %rb = load i8, ptr %rptr, align 1
+  %rmask = and i8 %rb, -64
+  %rcont = icmp eq i8 %rmask, -128
+  %rnb = call fastcc i64 @archx_str_strip_chars_cplen(ptr %rptr)
+  %rstart = sub i64 %hi, %rnb
+  br i1 %rcont, label %trim_r_ws, label %rchk
+rchk:
+  %rhas = call fastcc i1 @archx_str_strip_chars_has(ptr %sp, i64 %rstart, i64 %slen, ptr %cp, i64 %clen)
+  br i1 %rhas, label %trim_r_ws, label %rskip
+trim_r_ws:
+  br label %trim_r
+rskip:
+  br label %build
+build:
+  %sp2 = getelementptr inbounds i8, ptr %sp, i64 %lo
+  %nlen = sub i64 %hi, %lo
+  %res = call fastcc %ArchxStr @archx_str_from_slice(ptr nonnull %sp2, i64 %nlen, ptr %reg)
+  ret %ArchxStr %res
+ret_empty:
+  ret %ArchxStr zeroinitializer
+}
+
+"#,
+            );
+        }
+
         if self.used_str_case {
             out.push_str(
                 r#"
@@ -347,6 +522,95 @@ step:
   br i1 %more, label %loop, label %ret_neg1
 ret_neg1:
   ret i64 -1
+}
+
+"#,
+            );
+        }
+
+        if self.used_str_count {
+            // Non-overlapping byte-substring count over valid UTF-8. A needle's lead byte never
+            // matches a continuation byte, so byte-level memcmp finds exactly the code-point
+            // boundaries CPython counts (without needing a code-point index conversion).
+            out.push_str(
+                r#"
+define private fastcc i64 @archx_str_count(%ArchxStr %hay, %ArchxStr %needle) nounwind {
+entry:
+  %atmp = alloca [12 x i8], align 4
+  %btmp = alloca [12 x i8], align 4
+  %hw0 = extractvalue %ArchxStr %hay, 0
+  %nw0 = extractvalue %ArchxStr %needle, 0
+  %hlen = and i64 %hw0, 4294967295
+  %nlen = and i64 %nw0, 4294967295
+  %nz = icmp eq i64 %nlen, 0
+  br i1 %nz, label %ret_empty_count, label %chk_len
+ret_empty_count:
+  %ec = add i64 %hlen, 1
+  ret i64 %ec
+chk_len:
+  %too_long = icmp ugt i64 %nlen, %hlen
+  br i1 %too_long, label %ret_zero, label %mat_a
+ret_zero:
+  ret i64 0
+mat_a:
+  %hw1 = extractvalue %ArchxStr %hay, 1
+  %hshort = icmp ule i64 %hlen, 12
+  br i1 %hshort, label %mat_as, label %mat_al
+mat_as:
+  %hp4 = lshr i64 %hw0, 32
+  %hp32 = trunc i64 %hp4 to i32
+  store i32 %hp32, ptr %atmp, align 4
+  %at4 = getelementptr inbounds i8, ptr %atmp, i64 4
+  store i64 %hw1, ptr %at4, align 4
+  br label %mat_b
+mat_al:
+  %hraw = and i64 %hw1, -4
+  %hlp = inttoptr i64 %hraw to ptr
+  br label %mat_b
+mat_b:
+  %hptr = phi ptr [ %atmp, %mat_as ], [ %hlp, %mat_al ]
+  %nw1 = extractvalue %ArchxStr %needle, 1
+  %nshort = icmp ule i64 %nlen, 12
+  br i1 %nshort, label %mat_bs, label %mat_bl
+mat_bs:
+  %np4 = lshr i64 %nw0, 32
+  %np32 = trunc i64 %np4 to i32
+  store i32 %np32, ptr %btmp, align 4
+  %bt4 = getelementptr inbounds i8, ptr %btmp, i64 4
+  store i64 %nw1, ptr %bt4, align 4
+  br label %loop_pre
+mat_bl:
+  %nraw = and i64 %nw1, -4
+  %nlp = inttoptr i64 %nraw to ptr
+  br label %loop_pre
+loop_pre:
+  %nptr = phi ptr [ %btmp, %mat_bs ], [ %nlp, %mat_bl ]
+  %max_i = sub nuw nsw i64 %hlen, %nlen ; archx.proof kind=loop-bound value=%max_i site=runtime detail=length comparison proves nlen <= hlen <= 2^32-1; loop i <= max_i <= 2^32-1
+  %first_b = load i8, ptr %nptr, align 1
+  br label %loop
+loop:
+  %i = phi i64 [ 0, %loop_pre ], [ %inext, %step ], [ %found_next, %found ]
+  %cnt = phi i64 [ 0, %loop_pre ], [ %cnt, %step ], [ %cnt1, %found ]
+  %in_range = icmp ule i64 %i, %max_i
+  br i1 %in_range, label %body, label %done
+body:
+  %hp = getelementptr inbounds i8, ptr %hptr, i64 %i
+  %hb = load i8, ptr %hp, align 1
+  %b_eq = icmp eq i8 %hb, %first_b
+  br i1 %b_eq, label %do_mc, label %step
+do_mc:
+  %mc = call i32 @memcmp(ptr nonnull %hp, ptr nonnull %nptr, i64 %nlen)
+  %hit = icmp eq i32 %mc, 0
+  br i1 %hit, label %found, label %step
+found:
+  %cnt1 = add i64 %cnt, 1
+  %found_next = add i64 %i, %nlen
+  br label %loop
+step:
+  %inext = add nuw nsw i64 %i, 1 ; archx.proof kind=loop-bound value=%inext site=runtime detail=length comparison proves nlen <= hlen <= 2^32-1; loop i <= max_i <= 2^32-1 and i + 1 fits i64
+  br label %loop
+done:
+  ret i64 %cnt
 }
 
 "#,

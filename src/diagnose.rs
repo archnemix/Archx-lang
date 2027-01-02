@@ -217,6 +217,7 @@ const RULES: &[(&str, &str)] = &[
     ("element type", "E0402"),
     ("cannot index into", "E0602"),
     ("cannot slice", "E0602"),
+    ("tuple slice bounds must be", "E0602"),
     ("slice index", "E0402"),
     ("`del` on a nested element", "E0602"),
     ("`del` target must be", "E0602"),

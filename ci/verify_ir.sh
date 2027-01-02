@@ -41,13 +41,13 @@ verify() {
   if ! "$ARCHX" "$source" --emit-ir > "$ll" 2> "$OUT/$name.err"; then
     echo "FAIL (emit)  $source"
     sed 's/^/    /' "$OUT/$name.err"
-    fail=1
+    fail=$((fail + 1))
     return
   fi
   if ! "$CC" -Wno-override-module -c -o /dev/null "$ll" 2> "$OUT/$name.verify.err"; then
     echo "FAIL (verify) $source"
     sed 's/^/    /' "$OUT/$name.verify.err" | head -20
-    fail=1
+    fail=$((fail + 1))
     return
   fi
   checked=$((checked + 1))
@@ -71,7 +71,7 @@ if [ -d ci/out/runtime-corpus ]; then
     if ! "$CC" -Wno-override-module -c -o /dev/null "$ll" 2> "$OUT/$(basename "$ll").err"; then
       echo "FAIL (verify) $ll"
       sed 's/^/    /' "$OUT/$(basename "$ll").err" | head -20
-      fail=1
+      fail=$((fail + 1))
       continue
     fi
     checked=$((checked + 1))
@@ -79,7 +79,7 @@ if [ -d ci/out/runtime-corpus ]; then
 fi
 if [ "$corpus_checked" -eq 0 ]; then
   echo "FAIL (corpus) no ci/out/runtime-corpus/*.ll - run the unit test every_runtime_feature_lowers_to_ir first"
-  fail=1
+  fail=$((fail + 1))
 fi
 
 # Committed example/benchmark IR artifacts in ci/out must also parse and verify. These are checked
@@ -92,7 +92,7 @@ if [ -d ci/out ]; then
     if ! "$CC" -Wno-override-module -c -o /dev/null "$ll" 2> "$OUT/committed_$(basename "$ll").err"; then
       echo "FAIL (verify committed) $ll"
       sed 's/^/    /' "$OUT/committed_$(basename "$ll").err" | head -20
-      fail=1
+      fail=$((fail + 1))
       continue
     fi
     checked=$((checked + 1))

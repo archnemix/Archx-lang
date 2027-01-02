@@ -50,6 +50,11 @@ impl Codegen {
             &self.enums,
             &self.sigs,
         );
+        if self.is_compat() {
+            for name in super::adaptive_hints::loop_float_promote_vars(&func.body) {
+                self.adaptive_hints.dynamic_vars.insert(name);
+            }
+        }
         let mut mutated =
             collect_mutated_vars(&lowered_params, &func.body, &self.mutating_method_names);
         for dvar in &self.adaptive_hints.dynamic_vars {
@@ -394,7 +399,12 @@ impl Codegen {
             let Some((ty, sym)) = self.global_slots.get(name).cloned() else {
                 continue;
             };
-            let (_, val) = self.eval_expr(value, out)?;
+            let val = if ty == Type::Any {
+                self.eval_owned_for_slot(&Type::Any, value, out)?
+            } else {
+                let (_, val) = self.eval_expr(value, out)?;
+                val
+            };
             let _ = writeln!(
                 out,
                 "  store {} {val}, ptr {sym}, align {}",
