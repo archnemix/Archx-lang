@@ -4,7 +4,7 @@ archx: /home/runner/work/Archx-lang/Archx-lang/target/release/archx
 description: Archx IR UBSan checks: signed/unsigned overflow (nsw/nuw), div/rem by zero and INT_MIN/-1, shift counts, float-to-int casts (Clang's -fsanitize=undefined is frontend-only and a no-op on LLVM IR input)
 flags: opt=-O1 compile=[-fno-omit-frame-pointer -g] link=[] env=(none)
 cc: clang-18
-targets: 11; work: /tmp/archx-sanitizers-6_mzxae0/ubsan
+targets: 11; work: /tmp/archx-sanitizers-y_szy1le/ubsan
 SELFTEST: PASS - planted division-by-zero caught (exit 1)
 == ubsan: examples/arrays.archx.lang ==
    IR: 28 UBSan check calls, 8 helper definitions
@@ -39,5 +39,5 @@ CLEAN: benchmarks/dict_bench.archx.lang (exit 0, 0 findings (checks=88 helpers=1
 == ubsan: benchmarks/dict_dynamic.archx.lang ==
    IR: 176 UBSan check calls, 16 helper definitions
 CLEAN: benchmarks/dict_dynamic.archx.lang (exit 0, 0 findings (checks=176 helpers=16))
-SUMMARY: ubsan: 11/11 targets clean, 0 findings (3.4s)
+SUMMARY: ubsan: 11/11 targets clean, 0 findings (3.1s)
 STATUS: CLEAN
