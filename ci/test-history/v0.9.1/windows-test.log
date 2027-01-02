@@ -1,0 +1,189 @@
+OS: windows-2022
+rustc 1.101.0 (4fe83d837 2026-12-22)
+cargo 1.101.0 (6b5fa4792 2026-12-16)
+clang version 20.1.8
+Target: x86_64-pc-windows-msvc
+Thread model: posix
+InstalledDir: C:\Program Files\LLVM\bin
+--- warning gate ---
+[1m[92m   Compiling[0m archx v0.9.1 (D:\a\Archx-lang\Archx-lang)
+[1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 31.02s
+--- cargo test ---
+[1m[92m   Compiling[0m archx v0.9.1 (D:\a\Archx-lang\Archx-lang)
+[1m[92m    Finished[0m `test` profile [unoptimized + debuginfo] target(s) in 28.54s
+[1m[92m     Running[0m unittests src\main.rs (target\debug\build\archx/a852c301ef526761\out\archx-a852c301ef526761.exe)
+
+running 157 tests
+test check::tests::xml_escaping_keeps_the_document_legal ... ok
+test check::tests::xfail_markers_require_a_reason ... ok
+test check::tests::exit_codes_distinguish_pass_fail_and_cannot_compare ... ok
+test check::tests::only_a_predicted_difference_gets_a_rule_name ... ok
+test codegen::proofs::tests::proof_kind_labels_cover_all_seven_variants ... ok
+test codegen::proofs::tests::audit_accepts_proven_flags_and_emits_metadata ... ok
+test codegen::proofs::tests::audit_rejects_unproven_flags_and_malformed_markers ... ok
+test codegen::prune::tests::keeps_reachable_helpers_and_drops_dead_ones ... ok
+test codegen::tests::ax094_escaping_list_stays_on_heap ... ok
+test codegen::tests::ax094_compat_loop_list_uses_stack_storage ... ok
+test codegen::tests::ax094_stack_promotes_non_escaping_fixed_list ... ok
+test codegen::tests::ax094_region_promotes_dynamic_list_and_string_with_return_proof ... ok
+test codegen::tests::adaptive_engine_specializes_static_dict_without_any_overhead ... ok
+test codegen::tests::bounds_check_emitted_for_unproven_dynamic_index ... ok
+test codegen::tests::compile_time_rejects_constant_oob_and_negative_repeat ... ok
+test codegen::tests::bounded_loop_proofs_are_attached_to_ir_and_metadata ... ok
+test codegen::tests::bounds_checks_elided_for_proven_range_and_sized_arrays ... ok
+test codegen::tests::lowers_hello_world_to_llvm_ir ... ok
+test codegen::tests::lowers_recursion_and_arithmetic_with_fastcc ... ok
+test codegen::tests::lto_hidden_visibility_marks_exported_symbols ... ok
+test codegen::tests::mangled_names_are_module_qualified_stable_and_unambiguous ... ok
+test codegen::tests::monomorphized_definitions_have_canonical_order ... ok
+test codegen::tests::non_exhaustive_enum_match_and_oob_tuple_index_are_rejected ... ok
+test codegen::tests::overflow_assume_never_emits_nsw ... ok
+test codegen::tests::pub_fn_gets_external_linkage_and_a_module_qualified_name ... ok
+test codegen::tests::pythonic_float_soa_range_methods_and_io_lower_cleanly ... ok
+test codegen::tests::region_rejects_escape_to_outer_variable ... ok
+test codegen::tests::safety_opt_out_is_marked_separately_from_proofs ... ok
+test codegen::tests::safety_opt_outs_remove_the_checks_in_that_function_only ... ok
+test codegen::tests::source_filename_names_the_module_and_escapes_safely ... ok
+test codegen::tests::sso_strings_and_soa_structs_lower_cleanly ... ok
+test codegen::tests::the_module_name_qualifies_every_emitted_symbol ... ok
+test codegen::tests::tuples_optionals_enums_and_match_compile_without_any_overhead ... ok
+test diagnose::tests::every_rule_names_a_real_code ... ok
+test diagnose::tests::representative_messages_get_their_area ... ok
+test diagnose::tests::rules_are_ordered_specific_before_general ... ok
+test diagnose::tests::unclassified_messages_stay_unclassified ... ok
+test dialect::tests::a_second_directive_is_rejected ... ok
+test dialect::tests::directive_text_inside_a_triple_quoted_string_is_not_a_second_directive ... ok
+test dialect::tests::field_order_and_spacing_do_not_matter ... ok
+test dialect::tests::malformed_directives_are_errors ... ok
+test dialect::tests::ordinary_comments_are_not_directives ... ok
+test dialect::tests::parses_both_dialects ... ok
+test dialect::tests::the_fix_it_is_only_offered_when_it_is_provably_right ... ok
+test dialect_rules::tests::a_row_that_claims_to_diverge_actually_does ... ok
+test dialect_rules::tests::all_lists_every_rule_exactly_once ... ok
+test dialect_rules::tests::every_rule_is_decided_for_both_dialects ... ok
+test dialect_rules::tests::the_matrix_is_complete_and_enforcement_flags_are_honest ... ok
+test dialect_rules::tests::the_safety_relevant_rules_never_permit_wrapping_in_compat ... ok
+test error_codes::tests::codes_are_unique_and_well_formed ... ok
+test error_codes::tests::codes_round_trip_through_parse ... ok
+test error_codes::tests::error_codes_doc_matches_the_registry ... FAILED
+test codegen::tests::emitted_runtime_helpers_are_all_referenced ... ok
+test error_codes::tests::every_code_has_an_explain_entry ... ok
+test exceptions::tests::hierarchy_masks_follow_parents ... ok
+test exceptions::tests::names_round_trip ... ok
+test error_codes::tests::explain_wraps_long_lines ... ok
+test explain_perf::tests::a_clean_program_produces_no_notes ... ok
+test explain_perf::tests::min_tier_filters_by_cost_and_notes_are_deterministic ... ok
+test explain_perf::tests::no_fix_ever_trades_a_safety_check_for_speed ... ok
+test codegen::tests::adaptive_engine_promotes_mixed_literals_and_rebinding_to_any ... ok
+test explain_perf::tests::the_four_named_constructs_each_get_a_specific_actionable_note ... ok
+test fmt::tests::bracket_continuation_indentation_is_canonical_and_idempotent ... ok
+test fmt::tests::comments_and_blank_lines_are_preserved_canonically ... ok
+test fmt::tests::canonical_spacing_and_four_space_indentation ... ok
+test fmt::tests::comments_inside_blocks_reindent_with_their_block ... ok
+test fmt::tests::crlf_outside_strings_normalizes_but_string_bytes_are_kept ... ok
+test explain_perf::tests::proofs_are_rendered_by_explain_perf ... ok
+test fmt::tests::dialect_marker_line_1_is_byte_for_byte_preserved ... ok
+test fmt::tests::compat_constructs_and_spacing_categories ... ok
+test fmt::tests::multiline_strings_and_fstrings_are_verbatim ... ok
+test fmt::tests::syntax_errors_are_reported_and_not_formatted ... ok
+test fmt::tests::plain_python_without_directive_formats_as_compat ... ok
+test interface::tests::editing_a_body_does_not_change_the_interface ... ok
+test fmt::tests::native_constructs_keep_their_dialect_syntax ... ok
+test interface::tests::editing_a_signature_changes_the_hash ... ok
+test fmt::tests::token_merging_and_cpython_number_attribute_edge_cases ... ok
+test interface::tests::generic_templates_and_layouts_serialize_as_written ... ok
+test interface::tests::literals_render_as_source_spelling ... ok
+test interface::tests::only_pub_definitions_appear ... ok
+test interface::tests::rendering_is_deterministic ... ok
+test lexer::tests::array_elif_and_compound_assign_tokens ... ok
+test lexer::tests::comments_and_blank_lines_are_ignored ... ok
+test interface::tests::runtime_defaults_do_not_corrupt_the_signature_line ... ok
+test lexer::tests::comparison_and_boolean_tokens ... ok
+test lexer::tests::equality_operators ... ok
+test lexer::tests::indents_and_dedents ... ok
+test lexer::tests::leading_dot_floats ... ok
+test lexer::tests::loop_tokens ... ok
+test lexer::tests::python_escape_sequences ... ok
+test lexer::tests::pythonic_keywords_floats_underscores_and_fstrings ... ok
+test lexer::tests::radix_literals ... ok
+test lexer::tests::raw_string_prefixes ... ok
+test lexer::tests::rejects_bad_unindent ... ok
+test lexer::tests::strings_with_both_quote_styles ... ok
+test manifest::tests::dependencies_are_parsed_and_type_checked ... ok
+test manifest::tests::package_libs_are_parsed_and_validated ... ok
+test manifest::tests::parses_a_full_manifest ... ok
+test manifest::tests::syntax_errors_carry_a_span_and_the_manifest_code ... ok
+test manifest::tests::schema_errors_distinguish_unknown_keys_from_wrong_types ... ok
+test parser::tests::ast_nodes_carry_their_origin_tag ... ok
+test parser::tests::ax067_imported_module_gets_its_name_and_prunes_the_main_guard ... ok
+test parser::tests::ax067_root_keeps_its_main_guard_and_script_entry ... ok
+test parser::tests::def_and_fn_are_both_accepted_and_the_dialect_sets_the_abi ... ok
+test parser::tests::compat_rejects_safety_opt_outs ... ok
+test parser::tests::empty_proof_is_rejected ... ok
+test parser::tests::fn_is_a_keyword_and_rejects_expression_position ... ok
+test parser::tests::fn_keyword_defines_a_function_in_both_dialects ... ok
+test parser::tests::methods_accept_decorators_too ... ok
+test parser::tests::opt_out_without_unsafe_marker_is_e0803 ... ok
+test parser::tests::parses_arrays_indexing_and_compound_assign ... ok
+test parser::tests::parses_booleans_and_comparisons ... ok
+test parser::tests::parses_elif_chain ... ok
+test parser::tests::parses_enums_tuples_optionals_match_and_init_class ... ok
+test parser::tests::elif_chains_are_iterative_and_keep_the_nesting_bound ... ok
+test parser::tests::parses_for_and_break_continue ... ok
+test parser::tests::parses_functions_with_params ... ok
+test parser::tests::parses_let_and_arithmetic ... ok
+test parser::tests::parses_if_else ... ok
+test parser::tests::parses_main_and_print ... ok
+test parser::tests::parses_safety_opt_out_decorators ... ok
+test parser::tests::parses_pythonic_def_class_range_enumerate_fstring_and_script ... ok
+test parser::tests::parses_result_propagation_and_compat_exceptions ... ok
+test parser::tests::parses_while_and_assignment ... ok
+test parser::tests::pub_fn_parses_as_a_native_function ... ok
+test parser::tests::parses_structs_regions_step_and_foreach ... ok
+test parser::tests::rejects_deeply_nested_unary_without_stack_overflow ... ok
+test parser::tests::pub_without_fn_is_an_identifier_not_a_modifier ... ok
+test parser::tests::rejects_invalid_assignment_target ... ok
+test parser::tests::rejects_missing_colon ... ok
+test pgo::tests::ir_hash_is_stable_and_hash_sensitive ... ok
+test pgo::tests::manifest_path_is_a_sibling_of_the_profile ... ok
+test pgo::tests::parses_modes_and_rejects_unknown ... ok
+test pgo::tests::sanitises_profile_components ... ok
+test parser::tests::unknown_and_malformed_decorators_are_syntax_errors ... ok
+test registry::tests::manifest_dependency_edit_preserves_other_sections ... ok
+test registry::tests::lockfile_round_trips_deterministically ... ok
+test registry::tests::requirements_match_expected_versions ... ok
+test registry::tests::semver_ordering_handles_prereleases ... ok
+test registry::tests::sha256_matches_known_vectors ... ok
+test resolve::tests::from_import_of_unknown_member_is_e0504 ... ok
+test resolve::tests::from_import_of_private_member_is_e0510_with_the_fix ... ok
+test resolve::tests::duplicate_import_binding_is_e0505 ... ok
+test resolve::tests::missing_module_is_e0507 ... ok
+test resolve::tests::import_cycle_reports_the_full_chain ... ok
+test resolve::tests::packages_resolve_through_init_and_aliases_bind ... ok
+test resolve::tests::private_structs_enums_and_consts_are_not_exported_either ... ok
+test tests::default_output_strips_archx_extensions ... ok
+test resolve::tests::pub_definitions_are_importable ... ok
+test tests::lto_mode_maps_to_the_clang_flags ... ok
+test tests::lto_mode_parses_exactly_the_three_modes ... ok
+test tests::opt_ll_path_replaces_any_executable_extension ... ok
+test toolchain::tests::llvm_bin_dir_is_the_sibling_of_the_resource_dir ... ok
+test toolchain::tests::missing_temp_directory_yields_no_temps ... ok
+test toolchain::tests::precodegen_temp_names_are_recognised ... ok
+test resolve::tests::topological_order_is_deterministic_and_dependencies_first ... ok
+test codegen::tests::every_runtime_feature_lowers_to_ir ... ok
+
+failures:
+
+---- error_codes::tests::error_codes_doc_matches_the_registry stdout ----
+
+thread 'error_codes::tests::error_codes_doc_matches_the_registry' (7436) panicked at src\error_codes.rs:809:14:
+docs/ERROR_CODES.md must exist: Os { code: 3, kind: NotFound, message: "The system cannot find the path specified." }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    error_codes::tests::error_codes_doc_matches_the_registry
+
+test result: FAILED. 156 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+
+[1m[91merror[0m: test failed, to rerun pass `--bin archx`

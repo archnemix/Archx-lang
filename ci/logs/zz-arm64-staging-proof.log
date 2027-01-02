@@ -1,0 +1,8 @@
+arm64 staging proof run=53289186706 attempt=1
+total 24
+drwxr-xr-x 2 runner runner 4096 Jan  2 11:13 .
+drwxr-xr-x 3 runner runner 4096 Jan  2 11:11 ..
+-rw-r--r-- 1 runner runner  157 Jan  2 11:13 build-arm64.log
+-rw-r--r-- 1 runner runner  503 Jan  2 11:13 sanitizers-arm64-run.log
+-rw-r--r-- 1 runner runner  694 Jan  2 11:12 toolchain-arm64.log
+-rw-r--r-- 1 runner runner   46 Jan  2 11:13 zz-arm64-staging-proof.log
