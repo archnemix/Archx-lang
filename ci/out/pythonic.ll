@@ -967,6 +967,8 @@ copy_long:
   ret %ArchxStr %ls1
 }
 
+@archx_sub_c5 = private unnamed_addr constant [770 x i8] [i8 5, i8 2, i8 6, i8 5, i8 6, i8 2, i8 7, i8 4, i8 4, i8 3, i8 3, i8 5, i8 5, i8 6, i8 2, i8 8, i8 1, i8 7, i8 9, i8 1, i8 4, i8 6, i8 0, i8 5, i8 2, i8 8, i8 6, i8 8, i8 3, i8 5, i8 7, i8 8, i8 0, i8 9, i8 2, i8 2, i8 5, i8 6, i8 5, i8 4, i8 4, i8 5, i8 7, i8 6, i8 7, i8 2, i8 4, i8 2, i8 9, i8 7, i8 2, i8 0, i8 9, i8 0, i8 7, i8 3, i8 6, i8 2, i8 0, i8 7, i8 5, i8 0, i8 2, i8 4, i8 6, i8 1, i8 1, i8 4, i8 9, i8 9, i8 0, i8 8, i8 4, i8 6, i8 6, i8 3, i8 9, i8 9, i8 8, i8 9, i8 5, i8 3, i8 3, i8 7, i8 9, i8 8, i8 3, i8 7, i8 3, i8 8, i8 5, i8 5, i8 9, i8 0, i8 5, i8 2, i8 7, i8 6, i8 1, i8 8, i8 3, i8 7, i8 2, i8 6, i8 8, i8 7, i8 3, i8 0, i8 1, i8 5, i8 4, i8 1, i8 0, i8 1, i8 1, i8 9, i8 8, i8 4, i8 0, i8 5, i8 1, i8 3, i8 1, i8 9, i8 9, i8 1, i8 1, i8 5, i8 5, i8 0, i8 6, i8 6, i8 5, i8 2, i8 1, i8 5, i8 8, i8 5, i8 7, i8 1, i8 7, i8 7, i8 7, i8 6, i8 2, i8 7, i8 9, i8 7, i8 1, i8 0, i8 7, i8 4, i8 6, i8 3, i8 3, i8 5, i8 9, i8 9, i8 6, i8 9, i8 6, i8 4, i8 4, i8 3, i8 7, i8 3, i8 0, i8 2, i8 8, i8 7, i8 7, i8 4, i8 8, i8 0, i8 6, i8 5, i8 6, i8 4, i8 7, i8 8, i8 7, i8 4, i8 2, i8 7, i8 2, i8 9, i8 5, i8 7, i8 3, i8 6, i8 7, i8 7, i8 0, i8 3, i8 7, i8 4, i8 2, i8 5, i8 2, i8 8, i8 9, i8 4, i8 0, i8 9, i8 7, i8 4, i8 2, i8 9, i8 2, i8 3, i8 8, i8 1, i8 3, i8 7, i8 7, i8 2, i8 2, i8 4, i8 3, i8 8, i8 7, i8 0, i8 3, i8 5, i8 7, i8 9, i8 0, i8 8, i8 9, i8 6, i8 1, i8 6, i8 0, i8 5, i8 1, i8 1, i8 0, i8 6, i8 0, i8 1, i8 0, i8 6, i8 0, i8 8, i8 6, i8 3, i8 8, i8 5, i8 4, i8 3, i8 9, i8 8, i8 2, i8 8, i8 3, i8 2, i8 9, i8 0, i8 6, i8 3, i8 9, i8 1, i8 3, i8 4, i8 2, i8 3, i8 8, i8 0, i8 2, i8 7, i8 5, i8 3, i8 3, i8 3, i8 5, i8 7, i8 4, i8 4, i8 8, i8 6, i8 2, i8 2, i8 2, i8 3, i8 3, i8 3, i8 0, i8 7, i8 1, i8 9, i8 4, i8 7, i8 0, i8 1, i8 7, i8 0, i8 1, i8 8, i8 6, i8 2, i8 0, i8 9, i8 7, i8 3, i8 9, i8 1, i8 0, i8 2, i8 7, i8 4, i8 3, i8 9, i8 4, i8 6, i8 2, i8 5, i8 3, i8 0, i8 8, i8 4, i8 3, i8 1, i8 0, i8 5, i8 5, i8 1, i8 1, i8 6, i8 8, i8 3, i8 2, i8 5, i8 5, i8 3, i8 9, i8 5, i8 1, i8 0, i8 8, i8 7, i8 6, i8 2, i8 7, i8 4, i8 1, i8 0, i8 9, i8 6, i8 8, i8 7, i8 4, i8 1, i8 7, i8 5, i8 7, i8 4, i8 2, i8 5, i8 4, i8 2, i8 3, i8 3, i8 6, i8 5, i8 6, i8 1, i8 4, i8 0, i8 8, i8 0, i8 9, i8 0, i8 4, i8 9, i8 8, i8 9, i8 1, i8 3, i8 9, i8 1, i8 4, i8 5, i8 9, i8 9, i8 9, i8 9, i8 0, i8 7, i8 9, i8 2, i8 1, i8 0, i8 8, i8 4, i8 7, i8 2, i8 1, i8 1, i8 0, i8 4, i8 4, i8 4, i8 5, i8 6, i8 5, i8 4, i8 5, i8 0, i8 3, i8 9, i8 2, i8 3, i8 5, i8 5, i8 4, i8 2, i8 9, i8 4, i8 1, i8 9, i8 5, i8 1, i8 7, i8 2, i8 5, i8 4, i8 9, i8 1, i8 3, i8 9, i8 4, i8 2, i8 6, i8 0, i8 1, i8 3, i8 0, i8 6, i8 5, i8 9, i8 3, i8 0, i8 7, i8 8, i8 1, i8 8, i8 6, i8 7, i8 6, i8 8, i8 6, i8 6, i8 5, i8 5, i8 8, i8 5, i8 6, i8 6, i8 2, i8 0, i8 1, i8 7, i8 1, i8 1, i8 9, i8 5, i8 5, i8 6, i8 5, i8 8, i8 3, i8 2, i8 6, i8 2, i8 1, i8 4, i8 7, i8 0, i8 8, i8 9, i8 3, i8 5, i8 8, i8 3, i8 5, i8 1, i8 7, i8 1, i8 3, i8 0, i8 0, i8 4, i8 1, i8 5, i8 1, i8 6, i8 9, i8 6, i8 1, i8 3, i8 7, i8 2, i8 7, i8 9, i8 3, i8 3, i8 7, i8 4, i8 2, i8 1, i8 3, i8 7, i8 8, i8 3, i8 4, i8 8, i8 9, i8 4, i8 6, i8 5, i8 3, i8 5, i8 1, i8 9, i8 0, i8 4, i8 7, i8 8, i8 3, i8 6, i8 0, i8 0, i8 0, i8 5, i8 0, i8 3, i8 2, i8 7, i8 0, i8 3, i8 7, i8 8, i8 9, i8 9, i8 6, i8 5, i8 0, i8 6, i8 3, i8 6, i8 8, i8 1, i8 7, i8 8, i8 8, i8 6, i8 3, i8 0, i8 1, i8 2, i8 8, i8 9, i8 8, i8 4, i8 8, i8 7, i8 6, i8 1, i8 7, i8 1, i8 8, i8 5, i8 4, i8 8, i8 7, i8 2, i8 5, i8 4, i8 0, i8 4, i8 1, i8 1, i8 3, i8 0, i8 9, i8 1, i8 3, i8 1, i8 7, i8 0, i8 0, i8 3, i8 6, i8 2, i8 1, i8 8, i8 7, i8 8, i8 1, i8 8, i8 7, i8 0, i8 1, i8 0, i8 6, i8 9, i8 7, i8 4, i8 7, i8 7, i8 8, i8 9, i8 3, i8 6, i8 9, i8 7, i8 9, i8 3, i8 9, i8 5, i8 5, i8 3, i8 0, i8 1, i8 7, i8 6, i8 5, i8 6, i8 6, i8 2, i8 9, i8 0, i8 3, i8 7, i8 7, i8 1, i8 7, i8 5, i8 4, i8 4, i8 5, i8 9, i8 6, i8 4, i8 6, i8 5, i8 6, i8 9, i8 7, i8 9, i8 7, i8 3, i8 2, i8 9, i8 9, i8 5, i8 3, i8 6, i8 1, i8 6, i8 3, i8 6, i8 3, i8 8, i8 9, i8 9, i8 2, i8 5, i8 6, i8 8, i8 1, i8 5, i8 7, i8 8, i8 0, i8 2, i8 0, i8 7, i8 2, i8 7, i8 0, i8 5, i8 5, i8 7, i8 6, i8 0, i8 0, i8 5, i8 2, i8 8, i8 6, i8 5, i8 8, i8 5, i8 5, i8 2, i8 4, i8 4, i8 6, i8 7, i8 4, i8 2, i8 3, i8 4, i8 1, i8 6, i8 2, i8 0, i8 8, i8 9, i8 5, i8 0, i8 5, i8 6, i8 3, i8 2, i8 7, i8 3, i8 1, i8 2, i8 2, i8 8, i8 6, i8 8, i8 2, i8 9, i8 7, i8 8, i8 6, i8 5, i8 6, i8 7, i8 1, i8 4, i8 4, i8 5, i8 6, i8 4, i8 2, i8 1, i8 4, i8 8, i8 5, i8 4, i8 6, i8 5, i8 6, i8 0, i8 4, i8 9, i8 4, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0]
+@archx_sub_bnd = private unnamed_addr constant [751 x i8] [i8 2, i8 1, i8 8, i8 2, i8 3, i8 6, i8 3, i8 2, i8 7, i8 6, i8 6, i8 7, i8 2, i8 3, i8 1, i8 9, i8 5, i8 8, i8 9, i8 0, i8 2, i8 3, i8 5, i8 2, i8 1, i8 4, i8 3, i8 9, i8 6, i8 7, i8 3, i8 4, i8 5, i8 4, i8 1, i8 6, i8 2, i8 8, i8 2, i8 2, i8 7, i8 7, i8 3, i8 8, i8 3, i8 1, i8 2, i8 6, i8 9, i8 3, i8 1, i8 5, i8 4, i8 5, i8 8, i8 1, i8 3, i8 1, i8 5, i8 8, i8 2, i8 0, i8 1, i8 2, i8 8, i8 5, i8 0, i8 7, i8 9, i8 4, i8 0, i8 4, i8 2, i8 3, i8 8, i8 6, i8 9, i8 4, i8 9, i8 9, i8 7, i8 6, i8 6, i8 8, i8 4, i8 9, i8 6, i8 8, i8 1, i8 9, i8 7, i8 7, i8 4, i8 5, i8 2, i8 6, i8 3, i8 8, i8 0, i8 9, i8 6, i8 3, i8 1, i8 3, i8 9, i8 8, i8 1, i8 5, i8 5, i8 2, i8 7, i8 0, i8 5, i8 5, i8 5, i8 4, i8 4, i8 2, i8 5, i8 7, i8 5, i8 6, i8 5, i8 9, i8 9, i8 5, i8 5, i8 7, i8 2, i8 0, i8 3, i8 8, i8 2, i8 6, i8 5, i8 2, i8 9, i8 7, i8 8, i8 5, i8 8, i8 8, i8 3, i8 3, i8 6, i8 8, i8 9, i8 8, i8 0, i8 5, i8 3, i8 2, i8 8, i8 6, i8 6, i8 7, i8 9, i8 4, i8 8, i8 4, i8 3, i8 2, i8 7, i8 6, i8 8, i8 1, i8 0, i8 1, i8 9, i8 8, i8 3, i8 2, i8 4, i8 0, i8 8, i8 2, i8 3, i8 7, i8 3, i8 9, i8 3, i8 2, i8 6, i8 3, i8 6, i8 9, i8 7, i8 8, i8 1, i8 8, i8 8, i8 3, i8 5, i8 6, i8 3, i8 2, i8 6, i8 2, i8 1, i8 9, i8 4, i8 2, i8 5, i8 9, i8 3, i8 2, i8 6, i8 4, i8 6, i8 1, i8 9, i8 5, i8 6, i8 8, i8 3, i8 1, i8 1, i8 7, i8 1, i8 9, i8 3, i8 5, i8 6, i8 7, i8 8, i8 4, i8 0, i8 9, i8 4, i8 8, i8 0, i8 3, i8 5, i8 7, i8 5, i8 0, i8 0, i8 3, i8 5, i8 0, i8 0, i8 3, i8 0, i8 4, i8 8, i8 1, i8 9, i8 2, i8 7, i8 6, i8 4, i8 4, i8 1, i8 9, i8 1, i8 6, i8 4, i8 0, i8 8, i8 6, i8 9, i8 5, i8 1, i8 2, i8 6, i8 1, i8 4, i8 0, i8 6, i8 8, i8 7, i8 6, i8 6, i8 6, i8 7, i8 3, i8 2, i8 2, i8 4, i8 3, i8 1, i8 1, i8 6, i8 6, i8 6, i8 1, i8 5, i8 8, i8 5, i8 4, i8 7, i8 3, i8 5, i8 5, i8 3, i8 5, i8 0, i8 4, i8 3, i8 1, i8 5, i8 9, i8 8, i8 6, i8 9, i8 0, i8 0, i8 6, i8 3, i8 7, i8 6, i8 4, i8 2, i8 3, i8 6, i8 7, i8 1, i8 0, i8 4, i8 7, i8 6, i8 0, i8 5, i8 7, i8 7, i8 5, i8 0, i8 3, i8 9, i8 1, i8 6, i8 7, i8 7, i8 6, i8 9, i8 7, i8 0, i8 0, i8 9, i8 3, i8 3, i8 6, i8 3, i8 7, i8 0, i8 5, i8 4, i8 3, i8 9, i8 3, i8 7, i8 5, i8 8, i8 7, i8 3, i8 2, i8 6, i8 2, i8 2, i8 6, i8 6, i8 1, i8 8, i8 2, i8 8, i8 0, i8 2, i8 0, i8 4, i8 5, i8 4, i8 0, i8 7, i8 4, i8 9, i8 9, i8 5, i8 6, i8 9, i8 0, i8 7, i8 7, i8 9, i8 9, i8 9, i8 4, i8 5, i8 8, i8 4, i8 6, i8 0, i8 0, i8 4, i8 7, i8 3, i8 6, i8 5, i8 0, i8 0, i8 2, i8 2, i8 7, i8 2, i8 8, i8 2, i8 7, i8 2, i8 5, i8 6, i8 4, i8 6, i8 6, i8 7, i8 2, i8 2, i8 6, i8 4, i8 7, i8 5, i8 9, i8 7, i8 5, i8 3, i8 6, i8 2, i8 7, i8 9, i8 5, i8 6, i8 4, i8 2, i8 1, i8 3, i8 5, i8 5, i8 1, i8 0, i8 8, i8 7, i8 9, i8 1, i8 5, i8 3, i8 9, i8 0, i8 4, i8 8, i8 3, i8 3, i8 4, i8 3, i8 8, i8 7, i8 2, i8 9, i8 2, i8 3, i8 3, i8 1, i8 5, i8 5, i8 8, i8 5, i8 5, i8 9, i8 7, i8 2, i8 8, i8 2, i8 9, i8 1, i8 1, i8 3, i8 6, i8 0, i8 7, i8 3, i8 0, i8 9, i8 9, i8 6, i8 2, i8 9, i8 6, i8 7, i8 5, i8 8, i8 5, i8 1, i8 0, i8 0, i8 7, i8 5, i8 7, i8 0, i8 8, i8 4, i8 8, i8 5, i8 6, i8 3, i8 6, i8 8, i8 9, i8 6, i8 6, i8 3, i8 2, i8 6, i8 5, i8 6, i8 3, i8 9, i8 1, i8 2, i8 9, i8 4, i8 2, i8 8, i8 7, i8 6, i8 7, i8 5, i8 4, i8 0, i8 7, i8 3, i8 9, i8 1, i8 3, i8 0, i8 0, i8 5, i8 2, i8 5, i8 1, i8 6, i8 3, i8 5, i8 6, i8 3, i8 9, i8 9, i8 4, i8 8, i8 2, i8 0, i8 8, i8 1, i8 3, i8 9, i8 5, i8 3, i8 4, i8 4, i8 8, i8 1, i8 5, i8 0, i8 1, i8 9, i8 4, i8 4, i8 2, i8 9, i8 3, i8 8, i8 5, i8 8, i8 0, i8 9, i8 2, i8 2, i8 9, i8 3, i8 6, i8 2, i8 2, i8 0, i8 7, i8 5, i8 5, i8 1, i8 5, i8 9, i8 5, i8 6, i8 5, i8 3, i8 0, i8 5, i8 1, i8 3, i8 6, i8 0, i8 9, i8 3, i8 9, i8 0, i8 9, i8 3, i8 5, i8 0, i8 0, i8 8, i8 9, i8 3, i8 7, i8 8, i8 3, i8 9, i8 9, i8 1, i8 8, i8 9, i8 8, i8 9, i8 6, i8 9, i8 7, i8 7, i8 1, i8 5, i8 5, i8 3, i8 8, i8 2, i8 3, i8 3, i8 6, i8 4, i8 5, i8 6, i8 8, i8 8, i8 5, i8 8, i8 2, i8 2, i8 7, i8 7, i8 4, i8 3, i8 2, i8 8, i8 2, i8 8, i8 9, i8 8, i8 9, i8 8, i8 1, i8 6, i8 9, i8 9, i8 7, i8 1, i8 8, i8 0, i8 8, i8 1, i8 8, i8 1, i8 9, i8 9, i8 4, i8 6, i8 2, i8 3, i8 9, i8 5, i8 7, i8 3, i8 4, i8 0, i8 1, i8 5, i8 3, i8 6, i8 3, i8 5, i8 7, i8 7, i8 3, i8 3, i8 0, i8 5, i8 2, i8 1, i8 4, i8 8, i8 2, i8 9, i8 7, i8 2, i8 1, i8 2, i8 2, i8 8, i8 3, i8 2, i8 6, i8 1, i8 7, i8 0, i8 3, i8 1, i8 0, i8 9, i8 9, i8 2, i8 5, i8 2, i8 8, i8 1, i8 6, i8 8, i8 6, i8 0, i8 1, i8 1, i8 4, i8 3, i8 4, i8 6, i8 9, i8 3, i8 4, i8 8, i8 2, i8 8, i8 8, i8 0, i8 2, i8 7, i8 2, i8 3, i8 2, i8 6, i8 0, i8 2, i8 9, i8 2, i8 2, i8 8, i8 2, i8 3, i8 0, i8 7, i8 4, i8 2]
 
 define private fastcc i64 @archx_fmt_float_buf(double %x, ptr %buf) nounwind {
 entry:
@@ -992,7 +994,18 @@ isnan_case:
   ret i64 3
 chk_inf:
   %isinf = icmp eq i64 %ab, 9218868437227405312
-  br i1 %isinf, label %inf_case, label %fmt
+  br i1 %isinf, label %inf_case, label %chk_sub
+chk_sub:
+  ; E1: subnormal fast path. MSVC's CRT flushes subnormal doubles to zero inside
+  ; sprintf/strtod, so the %.*g round-trip search in %fmt can never succeed for a subnormal
+  ; (it degenerates to "0.0"). Detect exponent-field == 0 with a nonzero mantissa and spell
+  ; the exact CPython repr from the IEEE-754 bits with pure integer arithmetic instead.
+  %sub_expf = lshr i64 %ab, 52
+  %sub_mantv = and i64 %ab, 4503599627370495
+  %sub_zexp = icmp eq i64 %sub_expf, 0
+  %sub_zmant = icmp ne i64 %sub_mantv, 0
+  %sub_issub = and i1 %sub_zexp, %sub_zmant
+  br i1 %sub_issub, label %subnormal, label %fmt
 inf_case:
   %neg = icmp slt i64 %bits, 0
   br i1 %neg, label %neg_inf, label %pos_inf
@@ -1018,6 +1031,410 @@ neg_inf:
   %fi4 = getelementptr inbounds i8, ptr %buf, i64 4
   store i8 0, ptr %fi4, align 1
   ret i64 4
+subnormal:
+  ; x = M * 2^-1074 = M * 5^1074 * 10^-1074, so the exact decimal expansion of the subnormal
+  ; is the decimal product N = M * 5^1074 shifted 1074 places. Compute N's digits with
+  ; schoolbook multiplication over the constant digit table @archx_sub_c5, then emit the
+  ; shortest k-significant-digit prefix (k = 1..17, decimal round-half-even) whose decimal
+  ; rounds back to x. The round-trip test |d*10^(D-k) - N| <= (5^1074 - 1)/2 is an exact
+  ; integer comparison against the constant @archx_sub_bnd; a tie is impossible because
+  ; 5^1074 is odd. Subnormal decimal exponents are always < -4, so CPython always spells
+  ; scientific notation `d.ddd...e-E` (E in [307, 324], always 3 digits). No floating
+  ; point, sprintf, or strtod is involved, so the result is identical on every CRT.
+  %sub_M = and i64 %ab, 4503599627370495
+  %sub_dig = alloca [770 x i8], align 8
+  %sub_delta = alloca [770 x i8], align 8
+  %sub_d = alloca [17 x i8], align 8
+  %sub_carry = alloca i64, align 8
+  %sub_i = alloca i64, align 8
+  %sub_D = alloca i64, align 8
+  %sub_E = alloca i64, align 8
+  %sub_k = alloca i64, align 8
+  %sub_j = alloca i64, align 8
+  %sub_lowernz = alloca i1, align 1
+  %sub_carryflag = alloca i1, align 1
+  %sub_hi_nz = alloca i1, align 1
+  %sub_gt = alloca i1, align 1
+  %sub_eq = alloca i1, align 1
+  %sub_outi = alloca i64, align 8
+  ; zero the delta scratch: positions >= dlen are loaded (then masked to zero by the select
+  ; in cbody) but never written on the round-down path, so initialize to avoid reading
+  ; uninitialized stack memory
+  store i64 0, ptr %sub_j, align 8
+  br label %zdelta_loop
+zdelta_loop:
+  %sub_zv = load i64, ptr %sub_j, align 8
+  %sub_zmore = icmp slt i64 %sub_zv, 770
+  br i1 %sub_zmore, label %zdelta_body, label %zdelta_done
+zdelta_body:
+  %sub_zp = getelementptr inbounds i8, ptr %sub_delta, i64 %sub_zv
+  store i8 0, ptr %sub_zp, align 1
+  %sub_zv1 = add i64 %sub_zv, 1
+  store i64 %sub_zv1, ptr %sub_j, align 8
+  br label %zdelta_loop
+zdelta_done:
+  ; N = M * 5^1074, decimal digits least-significant-first (product has at most 766 digits)
+  store i64 0, ptr %sub_carry, align 8
+  store i64 0, ptr %sub_i, align 8
+  br label %mul_loop
+mul_loop:
+  %sub_iv = load i64, ptr %sub_i, align 8
+  %sub_cptr = getelementptr inbounds i8, ptr @archx_sub_c5, i64 %sub_iv
+  %sub_cv = load i8, ptr %sub_cptr, align 1
+  %sub_cvz = zext i8 %sub_cv to i64
+  %sub_v = mul i64 %sub_cvz, %sub_M
+  %sub_carryv = load i64, ptr %sub_carry, align 8
+  %sub_vsum = add i64 %sub_v, %sub_carryv
+  %sub_nd = urem i64 %sub_vsum, 10
+  %sub_nd8 = trunc i64 %sub_nd to i8
+  %sub_dp = getelementptr inbounds i8, ptr %sub_dig, i64 %sub_iv
+  store i8 %sub_nd8, ptr %sub_dp, align 1
+  %sub_cd = udiv i64 %sub_vsum, 10
+  store i64 %sub_cd, ptr %sub_carry, align 8
+  %sub_iv1 = add i64 %sub_iv, 1
+  store i64 %sub_iv1, ptr %sub_i, align 8
+  %sub_iv2 = load i64, ptr %sub_i, align 8
+  %sub_more = icmp slt i64 %sub_iv2, 770
+  br i1 %sub_more, label %mul_loop, label %mul_done
+mul_done:
+  ; D = number of decimal digits of N (N >= 5^1074, so D >= 751)
+  store i64 0, ptr %sub_D, align 8
+  store i64 769, ptr %sub_i, align 8
+  br label %dscan
+dscan:
+  %sub_dv = load i64, ptr %sub_i, align 8
+  %sub_dchk = icmp sge i64 %sub_dv, 0
+  br i1 %sub_dchk, label %dbody, label %ddone
+dbody:
+  %sub_dcp = getelementptr inbounds i8, ptr %sub_dig, i64 %sub_dv
+  %sub_ddig = load i8, ptr %sub_dcp, align 1
+  %sub_dnz = icmp ne i8 %sub_ddig, 0
+  br i1 %sub_dnz, label %dfound, label %dnext
+dfound:
+  %sub_dD = add i64 %sub_dv, 1
+  store i64 %sub_dD, ptr %sub_D, align 8
+  br label %ddone
+dnext:
+  %sub_dv1 = sub i64 %sub_dv, 1
+  store i64 %sub_dv1, ptr %sub_i, align 8
+  br label %dscan
+ddone:
+  %sub_Dv = load i64, ptr %sub_D, align 8
+  %sub_Eval = sub i64 %sub_Dv, 1075
+  store i64 %sub_Eval, ptr %sub_E, align 8
+  ; shortest round-tripping k-significant-digit prefix, k = 1..17
+  store i64 1, ptr %sub_k, align 8
+  br label %kloop
+kloop:
+  %sub_kval = load i64, ptr %sub_k, align 8
+  store i1 false, ptr %sub_carryflag, align 1
+  ; Q = top k digits of N, most-significant-first, into %sub_d
+  store i64 0, ptr %sub_j, align 8
+  br label %qload
+qload:
+  %sub_jv = load i64, ptr %sub_j, align 8
+  %sub_qmore = icmp slt i64 %sub_jv, %sub_kval
+  br i1 %sub_qmore, label %qbody, label %qdone
+qbody:
+  %sub_qsrc = sub i64 %sub_Dv, %sub_jv
+  %sub_qsrc1 = sub i64 %sub_qsrc, 1
+  %sub_qp = getelementptr inbounds i8, ptr %sub_dig, i64 %sub_qsrc1
+  %sub_qch = load i8, ptr %sub_qp, align 1
+  %sub_qdp = getelementptr inbounds i8, ptr %sub_d, i64 %sub_jv
+  store i8 %sub_qch, ptr %sub_qdp, align 1
+  %sub_jv1 = add i64 %sub_jv, 1
+  store i64 %sub_jv1, ptr %sub_j, align 8
+  br label %qload
+qdone:
+  ; round-half-even on the first dropped digit t = dig[D-k-1] and the digits below it
+  %sub_tidx = sub i64 %sub_Dv, %sub_kval
+  %sub_tidx1 = sub i64 %sub_tidx, 1
+  %sub_tp = getelementptr inbounds i8, ptr %sub_dig, i64 %sub_tidx1
+  %sub_t = load i8, ptr %sub_tp, align 1
+  %sub_tgt5 = icmp sgt i8 %sub_t, 5
+  %sub_teq5 = icmp eq i8 %sub_t, 5
+  store i1 false, ptr %sub_lowernz, align 1
+  store i64 0, ptr %sub_j, align 8
+  br label %lowerloop
+lowerloop:
+  %sub_lv = load i64, ptr %sub_j, align 8
+  %sub_lmore = icmp slt i64 %sub_lv, %sub_tidx1
+  br i1 %sub_lmore, label %lbody, label %ldone
+lbody:
+  %sub_lp = getelementptr inbounds i8, ptr %sub_dig, i64 %sub_lv
+  %sub_lch = load i8, ptr %sub_lp, align 1
+  %sub_lnz = icmp ne i8 %sub_lch, 0
+  %sub_old = load i1, ptr %sub_lowernz, align 1
+  %sub_lnew = or i1 %sub_old, %sub_lnz
+  store i1 %sub_lnew, ptr %sub_lowernz, align 1
+  %sub_lv1 = add i64 %sub_lv, 1
+  store i64 %sub_lv1, ptr %sub_j, align 8
+  br label %lowerloop
+ldone:
+  %sub_klast = sub i64 %sub_kval, 1
+  %sub_dlastp = getelementptr inbounds i8, ptr %sub_d, i64 %sub_klast
+  %sub_dlast = load i8, ptr %sub_dlastp, align 1
+  %sub_dodd = and i8 %sub_dlast, 1
+  %sub_doddz = icmp ne i8 %sub_dodd, 0
+  %sub_lnzd = load i1, ptr %sub_lowernz, align 1
+  %sub_lodd = or i1 %sub_lnzd, %sub_doddz
+  %sub_cond5 = and i1 %sub_teq5, %sub_lodd
+  %sub_roundup = or i1 %sub_tgt5, %sub_cond5
+  br i1 %sub_roundup, label %rup, label %rup_done
+rup:
+  ; d = Q + 1, added at the least-significant end, carry propagated toward the front
+  store i64 1, ptr %sub_carry, align 8
+  store i64 %sub_klast, ptr %sub_j, align 8
+  br label %add1loop
+add1loop:
+  %sub_av = load i64, ptr %sub_j, align 8
+  %sub_amore = icmp sge i64 %sub_av, 0
+  br i1 %sub_amore, label %abody, label %adone
+abody:
+  %sub_adp = getelementptr inbounds i8, ptr %sub_d, i64 %sub_av
+  %sub_ad = load i8, ptr %sub_adp, align 1
+  %sub_az = zext i8 %sub_ad to i64
+  %sub_ac = load i64, ptr %sub_carry, align 8
+  %sub_asum = add i64 %sub_az, %sub_ac
+  %sub_adig = urem i64 %sub_asum, 10
+  %sub_adig8 = trunc i64 %sub_adig to i8
+  store i8 %sub_adig8, ptr %sub_adp, align 1
+  %sub_acarry = udiv i64 %sub_asum, 10
+  store i64 %sub_acarry, ptr %sub_carry, align 8
+  %sub_av1 = sub i64 %sub_av, 1
+  store i64 %sub_av1, ptr %sub_j, align 8
+  br label %add1loop
+adone:
+  %sub_cfv = load i64, ptr %sub_carry, align 8
+  %sub_cfnz = icmp ne i64 %sub_cfv, 0
+  store i1 %sub_cfnz, ptr %sub_carryflag, align 1
+  br i1 %sub_cfnz, label %cf_set, label %rup_done
+cf_set:
+  ; Q was all 9s: d = 10^k, spelled as 1 followed by k-1 zeros with exponent + 1
+  store i8 1, ptr %sub_d, align 1
+  store i64 1, ptr %sub_j, align 8
+  br label %cf_zeros
+cf_zeros:
+  %sub_cfzv = load i64, ptr %sub_j, align 8
+  %sub_cfzmore = icmp slt i64 %sub_cfzv, %sub_kval
+  br i1 %sub_cfzmore, label %zbody, label %rup_done
+zbody:
+  %sub_cfzp = getelementptr inbounds i8, ptr %sub_d, i64 %sub_cfzv
+  store i8 0, ptr %sub_cfzp, align 1
+  %sub_cfzv1 = add i64 %sub_cfzv, 1
+  store i64 %sub_cfzv1, ptr %sub_j, align 8
+  br label %cf_zeros
+rup_done:
+  ; |d*10^(D-k) - N| digits, least-significant-first. Round-up: 10^(D-k) - tail (9's
+  ; complement + 1); round-down: the dropped tail itself.
+  br i1 %sub_roundup, label %delta_rup, label %delta_tail
+delta_rup:
+  store i64 0, ptr %sub_j, align 8
+  br label %comp9loop
+comp9loop:
+  %sub_cv2 = load i64, ptr %sub_j, align 8
+  %sub_c9more = icmp slt i64 %sub_cv2, %sub_tidx
+  br i1 %sub_c9more, label %c9body, label %cadd1
+c9body:
+  %sub_cp2 = getelementptr inbounds i8, ptr %sub_dig, i64 %sub_cv2
+  %sub_cch2 = load i8, ptr %sub_cp2, align 1
+  %sub_c9 = sub i8 9, %sub_cch2
+  %sub_cdp2 = getelementptr inbounds i8, ptr %sub_delta, i64 %sub_cv2
+  store i8 %sub_c9, ptr %sub_cdp2, align 1
+  %sub_cv3 = add i64 %sub_cv2, 1
+  store i64 %sub_cv3, ptr %sub_j, align 8
+  br label %comp9loop
+cadd1:
+  store i64 1, ptr %sub_carry, align 8
+  store i64 0, ptr %sub_j, align 8
+  br label %addc1loop
+addc1loop:
+  %sub_av2 = load i64, ptr %sub_j, align 8
+  %sub_amore2 = icmp slt i64 %sub_av2, %sub_tidx
+  br i1 %sub_amore2, label %abody2, label %delta_done
+abody2:
+  %sub_adp2 = getelementptr inbounds i8, ptr %sub_delta, i64 %sub_av2
+  %sub_ad2 = load i8, ptr %sub_adp2, align 1
+  %sub_az2 = zext i8 %sub_ad2 to i64
+  %sub_ac2 = load i64, ptr %sub_carry, align 8
+  %sub_asum2 = add i64 %sub_az2, %sub_ac2
+  %sub_adig2 = urem i64 %sub_asum2, 10
+  %sub_adig82 = trunc i64 %sub_adig2 to i8
+  store i8 %sub_adig82, ptr %sub_adp2, align 1
+  %sub_acarry2 = udiv i64 %sub_asum2, 10
+  store i64 %sub_acarry2, ptr %sub_carry, align 8
+  %sub_av3 = add i64 %sub_av2, 1
+  store i64 %sub_av3, ptr %sub_j, align 8
+  br label %addc1loop
+delta_done:
+  br label %delta_cmp
+delta_tail:
+  br label %delta_cmp
+delta_cmp:
+  ; exact integer comparison of |d*10^(D-k) - N| (length D-k) against (5^1074-1)/2
+  %sub_dlen = sub i64 %sub_Dv, %sub_kval
+  %sub_delta_src = select i1 %sub_roundup, ptr %sub_delta, ptr %sub_dig
+  store i1 false, ptr %sub_hi_nz, align 1
+  %sub_big = icmp sgt i64 %sub_dlen, 751
+  br i1 %sub_big, label %scan_hi, label %cmp_main
+scan_hi:
+  ; digits above index 750 decide outright: any nonzero makes |delta| >= 10^751 > bound
+  %sub_dlen1 = sub i64 %sub_dlen, 1
+  store i64 %sub_dlen1, ptr %sub_j, align 8
+  br label %hiloop
+hiloop:
+  %sub_hv = load i64, ptr %sub_j, align 8
+  %sub_hmore = icmp sge i64 %sub_hv, 751
+  br i1 %sub_hmore, label %hibody, label %cmp_main
+hibody:
+  %sub_hp = getelementptr inbounds i8, ptr %sub_delta_src, i64 %sub_hv
+  %sub_hch = load i8, ptr %sub_hp, align 1
+  %sub_hnz = icmp ne i8 %sub_hch, 0
+  %sub_hold = load i1, ptr %sub_hi_nz, align 1
+  %sub_hnew = or i1 %sub_hold, %sub_hnz
+  store i1 %sub_hnew, ptr %sub_hi_nz, align 1
+  %sub_hv1 = sub i64 %sub_hv, 1
+  store i64 %sub_hv1, ptr %sub_j, align 8
+  br label %hiloop
+cmp_main:
+  %sub_hnzv = load i1, ptr %sub_hi_nz, align 1
+  br i1 %sub_hnzv, label %cmp_gt_done, label %cmp_loop
+cmp_loop:
+  store i64 750, ptr %sub_j, align 8
+  store i1 true, ptr %sub_gt, align 1
+  store i1 true, ptr %sub_eq, align 1
+  br label %cmploop
+cmploop:
+  %sub_cmpc = load i64, ptr %sub_j, align 8
+  %sub_cmore = icmp sge i64 %sub_cmpc, 0
+  br i1 %sub_cmore, label %cbody, label %cmp_done
+cbody:
+  %sub_cp = getelementptr inbounds i8, ptr %sub_delta_src, i64 %sub_cmpc
+  %sub_cch_raw = load i8, ptr %sub_cp, align 1
+  %sub_inrange = icmp slt i64 %sub_cmpc, %sub_dlen
+  %sub_cch = select i1 %sub_inrange, i8 %sub_cch_raw, i8 0
+  %sub_bp = getelementptr inbounds i8, ptr @archx_sub_bnd, i64 %sub_cmpc
+  %sub_bch = load i8, ptr %sub_bp, align 1
+  %sub_cne = icmp ne i8 %sub_cch, %sub_bch
+  br i1 %sub_cne, label %cne_body, label %cnext
+cne_body:
+  %sub_cgt = icmp sgt i8 %sub_cch, %sub_bch
+  store i1 %sub_cgt, ptr %sub_gt, align 1
+  store i1 false, ptr %sub_eq, align 1
+  br label %cmp_done
+cnext:
+  %sub_cmpc1 = sub i64 %sub_cmpc, 1
+  store i64 %sub_cmpc1, ptr %sub_j, align 8
+  br label %cmploop
+cmp_done:
+  ; round-trip iff not (gt and not eq) and not hi_nz
+  %sub_gt_v = load i1, ptr %sub_gt, align 1
+  %sub_eq_v = load i1, ptr %sub_eq, align 1
+  %sub_noteq = xor i1 %sub_eq_v, true
+  %sub_no_rt = and i1 %sub_gt_v, %sub_noteq
+  %sub_no_rt2 = or i1 %sub_no_rt, %sub_hnzv
+  br i1 %sub_no_rt, label %knext, label %emit
+cmp_gt_done:
+  br label %knext
+knext:
+  %sub_kv1 = add i64 %sub_kval, 1
+  store i64 %sub_kv1, ptr %sub_k, align 8
+  %sub_kv2 = load i64, ptr %sub_k, align 8
+  %sub_kmore = icmp sle i64 %sub_kv2, 17
+  br i1 %sub_kmore, label %kloop, label %kfallback
+kfallback:
+  ; the correctly-rounded 17-digit decimal always round-trips, so this is unreachable
+  br label %emit
+emit:
+  %sub_Ekv = load i64, ptr %sub_E, align 8
+  %sub_Ekv1 = add i64 %sub_Ekv, 1
+  %sub_cfv2 = load i1, ptr %sub_carryflag, align 1
+  %sub_Ek = select i1 %sub_cfv2, i64 %sub_Ekv1, i64 %sub_Ekv
+  store i64 0, ptr %sub_outi, align 8
+  %sub_sgn = icmp slt i64 %bits, 0
+  br i1 %sub_sgn, label %em_sign, label %em_digits
+em_sign:
+  %sub_sp = getelementptr inbounds i8, ptr %buf, i64 0
+  store i8 45, ptr %sub_sp, align 1
+  store i64 1, ptr %sub_outi, align 8
+  br label %em_digits
+em_digits:
+  %sub_dp0 = getelementptr inbounds i8, ptr %sub_d, i64 0
+  %sub_d0 = load i8, ptr %sub_dp0, align 1
+  %sub_d0c = add i8 %sub_d0, 48
+  %sub_op0 = load i64, ptr %sub_outi, align 8
+  %sub_opp0 = getelementptr inbounds i8, ptr %buf, i64 %sub_op0
+  store i8 %sub_d0c, ptr %sub_opp0, align 1
+  %sub_opi1 = add i64 %sub_op0, 1
+  store i64 %sub_opi1, ptr %sub_outi, align 8
+  %sub_kgt1 = icmp sgt i64 %sub_kval, 1
+  br i1 %sub_kgt1, label %em_dot, label %em_exp
+em_dot:
+  %sub_opd = load i64, ptr %sub_outi, align 8
+  %sub_dotp = getelementptr inbounds i8, ptr %buf, i64 %sub_opd
+  store i8 46, ptr %sub_dotp, align 1
+  %sub_opi2 = add i64 %sub_opd, 1
+  store i64 %sub_opi2, ptr %sub_outi, align 8
+  store i64 1, ptr %sub_j, align 8
+  br label %em_dloop
+em_dloop:
+  %sub_edv = load i64, ptr %sub_j, align 8
+  %sub_edmore = icmp slt i64 %sub_edv, %sub_kval
+  br i1 %sub_edmore, label %edbody, label %em_exp
+edbody:
+  %sub_edp = getelementptr inbounds i8, ptr %sub_d, i64 %sub_edv
+  %sub_edch = load i8, ptr %sub_edp, align 1
+  %sub_edchc = add i8 %sub_edch, 48
+  %sub_edoi = load i64, ptr %sub_outi, align 8
+  %sub_edop = getelementptr inbounds i8, ptr %buf, i64 %sub_edoi
+  store i8 %sub_edchc, ptr %sub_edop, align 1
+  %sub_edoi1 = add i64 %sub_edoi, 1
+  store i64 %sub_edoi1, ptr %sub_outi, align 8
+  %sub_edv1 = add i64 %sub_edv, 1
+  store i64 %sub_edv1, ptr %sub_j, align 8
+  br label %em_dloop
+em_exp:
+  %sub_ope = load i64, ptr %sub_outi, align 8
+  %sub_ep1 = getelementptr inbounds i8, ptr %buf, i64 %sub_ope
+  store i8 101, ptr %sub_ep1, align 1
+  %sub_ope1 = add i64 %sub_ope, 1
+  store i64 %sub_ope1, ptr %sub_outi, align 8
+  %sub_ope2 = load i64, ptr %sub_outi, align 8
+  %sub_ep2 = getelementptr inbounds i8, ptr %buf, i64 %sub_ope2
+  store i8 45, ptr %sub_ep2, align 1
+  %sub_ope2a = add i64 %sub_ope2, 1
+  store i64 %sub_ope2a, ptr %sub_outi, align 8
+  ; abs(Ek) in [307, 324]: always exactly 3 exponent digits
+  %sub_abE = sub i64 0, %sub_Ek
+  %sub_x1 = udiv i64 %sub_abE, 100
+  %sub_x1c = add i64 %sub_x1, 48
+  %sub_x1t = trunc i64 %sub_x1c to i8
+  %sub_x2 = udiv i64 %sub_abE, 10
+  %sub_x2m = urem i64 %sub_x2, 10
+  %sub_x2c = add i64 %sub_x2m, 48
+  %sub_x2t = trunc i64 %sub_x2c to i8
+  %sub_x3 = urem i64 %sub_abE, 10
+  %sub_x3c = add i64 %sub_x3, 48
+  %sub_x3t = trunc i64 %sub_x3c to i8
+  %sub_ox = load i64, ptr %sub_outi, align 8
+  %sub_oxp = getelementptr inbounds i8, ptr %buf, i64 %sub_ox
+  store i8 %sub_x1t, ptr %sub_oxp, align 1
+  %sub_ox1 = add i64 %sub_ox, 1
+  store i64 %sub_ox1, ptr %sub_outi, align 8
+  %sub_ox2 = load i64, ptr %sub_outi, align 8
+  %sub_oxp2 = getelementptr inbounds i8, ptr %buf, i64 %sub_ox2
+  store i8 %sub_x2t, ptr %sub_oxp2, align 1
+  %sub_ox2a = add i64 %sub_ox2, 1
+  store i64 %sub_ox2a, ptr %sub_outi, align 8
+  %sub_ox3 = load i64, ptr %sub_outi, align 8
+  %sub_oxp3 = getelementptr inbounds i8, ptr %buf, i64 %sub_ox3
+  store i8 %sub_x3t, ptr %sub_oxp3, align 1
+  %sub_ox3a = add i64 %sub_ox3, 1
+  store i64 %sub_ox3a, ptr %sub_outi, align 8
+  %sub_olen = load i64, ptr %sub_outi, align 8
+  %sub_np = getelementptr inbounds i8, ptr %buf, i64 %sub_olen
+  store i8 0, ptr %sub_np, align 1
+  ret i64 %sub_olen
 fmt:
   %tmp = alloca [64 x i8], align 8
   %digs = alloca [32 x i8], align 8

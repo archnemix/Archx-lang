@@ -4,7 +4,7 @@ archx: /home/runner/work/Archx-lang/Archx-lang/target/release/archx
 description: SafeStack: splits safe/unsafe stacks; Archx IR marks every function with the `safestack` attribute so LLVM's pass actually runs on IR
 flags: opt=-O1 compile=[-fsanitize=safe-stack -fno-omit-frame-pointer -g] link=[-fsanitize=safe-stack] env=(none)
 cc: clang-18
-targets: 11; work: /tmp/archx-sanitizers-aunk6i9d/safe-stack
+targets: 11; work: /tmp/archx-sanitizers-82vucgwh/safe-stack
 SELFTEST: PASS - SafeStack pass instrumented the planted escaping alloca and ran clean
 == safe-stack: examples/arrays.archx.lang ==
    IR: `safestack` attribute on 17/17 definitions

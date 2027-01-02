@@ -4,7 +4,7 @@ archx: /home/runner/work/Archx-lang/Archx-lang/target/release/archx
 description: ShadowCallStack (AArch64): return addresses on a shadow stack in x18; Archx IR marks every function `shadowcallstack`. Compiler-rt has no runtime and Linux does not reserve x18, so execution requires the ci/sanitizers.py harness runtime (x18 init + x18-preserving libc call wrappers)
 flags: opt=-O1 compile=[-fsanitize=shadow-call-stack -ffixed-x18 -fno-omit-frame-pointer -g] link=[-fsanitize=shadow-call-stack -ffixed-x18] env=(none)
 cc: clang
-targets: 11; work: /tmp/archx-sanitizers-vlxgh1f6/shadow-call-stack
+targets: 11; work: /tmp/archx-sanitizers-nbg9lh39/shadow-call-stack
 SELFTEST: PASS - ShadowCallStack instrumentation is verified per target via x18 assembly scan
 == shadow-call-stack: examples/arrays.archx.lang ==
    IR: `shadowcallstack` attribute on 17/17 definitions
