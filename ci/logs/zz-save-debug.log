@@ -1,0 +1,10 @@
+save debug run=53279818167 attempt=1
+-- ci-sanitizers-arm64 artifact contents --
+-rw-r--r-- 1 runner runner 157 Jan  2 09:45 /tmp/ci-collected/ci-sanitizers-arm64/build-arm64.log
+-rw-r--r-- 1 runner runner 503 Jan  2 09:45 /tmp/ci-collected/ci-sanitizers-arm64/sanitizers-arm64-run.log
+-rw-r--r-- 1 runner runner 694 Jan  2 09:45 /tmp/ci-collected/ci-sanitizers-arm64/toolchain-arm64.log
+-rw-r--r-- 1 runner runner 418 Jan  2 09:45 /tmp/ci-collected/ci-sanitizers-arm64/zz-arm64-staging-proof.log
+-- md5: artifact vs landed --
+md5sum: ci/logs/hwasan.log: No such file or directory
+f0bc412d38ecc1718e893159ff2d7913  /tmp/ci-collected/ci-sanitizers-arm64/sanitizers-arm64-run.log
+f0bc412d38ecc1718e893159ff2d7913  ci/logs/sanitizers-arm64-run.log
