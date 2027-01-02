@@ -4,7 +4,7 @@ archx: /home/runner/work/Archx-lang/Archx-lang/target/release/archx
 description: ShadowCallStack (AArch64): return addresses on a shadow stack in x18; Archx IR marks every function `shadowcallstack`. Compiler-rt has no runtime and Linux does not reserve x18, so execution requires the ci/sanitizers.py harness runtime (x18 init + x18-preserving libc call wrappers)
 flags: opt=-O1 compile=[-fsanitize=shadow-call-stack -ffixed-x18 -fno-omit-frame-pointer -g] link=[-fsanitize=shadow-call-stack -ffixed-x18] env=(none)
 cc: clang
-targets: 11; work: /tmp/archx-sanitizers-0vj740jy/shadow-call-stack
+targets: 11; work: /tmp/archx-sanitizers-vlxgh1f6/shadow-call-stack
 SELFTEST: PASS - ShadowCallStack instrumentation is verified per target via x18 assembly scan
 == shadow-call-stack: examples/arrays.archx.lang ==
    IR: `shadowcallstack` attribute on 17/17 definitions
@@ -28,7 +28,7 @@ CLEAN: examples/collections_dynamic.archx.lang (exit 0, 0 findings (defines=108 
 CLEAN: examples/enums_matching.archx.lang (exit 0, 0 findings (defines=23 marked=23 x18_instructions=7))
 == shadow-call-stack: examples/comparison/full_tour_pythonic.archx.lang ==
    IR: `shadowcallstack` attribute on 135/135 definitions
-   SCS: 44 x18 save/restore instructions; wrapped 18 external symbols
+   SCS: 44 x18 save/restore instructions; wrapped 19 external symbols
 CLEAN: examples/comparison/full_tour_pythonic.archx.lang (exit 0, 0 findings (defines=135 marked=135 x18_instructions=44))
 == shadow-call-stack: examples/comparison/full_tour_speed.archx.lang ==
    IR: `shadowcallstack` attribute on 74/74 definitions
@@ -50,5 +50,5 @@ CLEAN: benchmarks/dict_bench.archx.lang (exit 0, 0 findings (defines=37 marked=3
    IR: `shadowcallstack` attribute on 85/85 definitions
    SCS: 39 x18 save/restore instructions; wrapped 11 external symbols
 CLEAN: benchmarks/dict_dynamic.archx.lang (exit 0, 0 findings (defines=85 marked=85 x18_instructions=39))
-SUMMARY: shadow-call-stack: 11/11 targets clean, 0 findings (4.7s)
+SUMMARY: shadow-call-stack: 11/11 targets clean, 0 findings (4.9s)
 STATUS: CLEAN
