@@ -24,8 +24,12 @@ committed `ci/logs/*`, `ci/test-history/v0.9.1/*-test.log`,
 - Windows-local conformance: **135 matched / 4 gaps / 0 diverged** —
   `conformance_probes_match_cpython ... ok` (run `53250852981`). Windows job
   is red only on E4 below.
-- TSan self-test: PASS/CLEAN in runs `53112842987` and `53250852981`, FAIL in
-  `53108784057` — intermittent (open E2, runner/infrastructure).
+- TSan self-test: PASS/CLEAN in runs `53112842987`, `53250852981`, and
+  `53251590190` (with the hardened probe, below), FAIL in `53108784057` —
+  intermittent (open E2). Harness hardened in `27f9b32`: `usleep(100000)`
+  between the probe's two racing accesses (suggested by Claude; still a
+  race — no happens-before edge). One pass does not close E2; it needs
+  several consecutive clean sanitizer steps.
 
 ## Open now
 
