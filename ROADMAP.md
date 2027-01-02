@@ -85,11 +85,14 @@ The current compiler (about 109,000 lines, many partial features, and a test sui
 
 Recommendation: **A**, because the existing code's design was built for a different goal and mixing it with the new core would keep the confusion you want to remove.
 
-## 4. Decisions needed from the owner
+## 4. Decisions
 
-1. **Starting point:** A, B, or C (§3).
-2. **Function keyword:** `def`, or another word?
-3. **Variable keyword:** plain `x = 1` with no keyword, or a keyword such as `let`?
+**Decided by the owner (2027-01-02):**
+1. **Starting point:** A — fresh start in place (§3). Execution waits for the research roadmap described in §5.
+2. **Function keyword:** `def`. Keywords follow Python's names where the meaning matches.
+3. **Variables:** plain assignment, `x = 1`, with no declaration keyword.
+
+**Still open (owner to decide, or to be answered by the research roadmap):**
 4. **Bool and numbers:** may `1` and `0` act as booleans in conditions, or are they integers only?
 5. **Typing:** static types checked before running, dynamic types checked while running, or a mix?
 6. **Integer overflow:** trap (stop with an error), wrap around, or grow to any size?
@@ -98,7 +101,8 @@ Recommendation: **A**, because the existing code's design was built for a differ
 
 ## 5. Next steps
 
-1. Owner answers §4 (and confirms the starting point in §3).
-2. Manager updates this roadmap with those answers and marks the stages.
-3. Stage 0 begins, given to one core worker, with the research step first.
-4. PR #5 is updated to match the chosen starting point before any merge.
+1. Owner's research AI produces its roadmap; owner sends it to the manager.
+2. Manager compares it with this roadmap, lists differences, and applies the changes the owner approves.
+3. Open items in §4 are answered in that roadmap.
+4. Stage 0 (fresh start, option A) begins only after step 2 is approved.
+5. PR #5 is updated to match the approved roadmap before any merge.
