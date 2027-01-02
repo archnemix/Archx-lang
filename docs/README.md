@@ -30,8 +30,6 @@ the forward plan is [`Roadmap.md`](Roadmap.md). Generated files are marked *(gen
 - [`Technical.md`](Technical.md) — tech stack and file-by-file inputs/outputs/responsibilities.
 - [`Logic.md`](Logic.md) — call-chain and execution-flow map across CLI, lexer, parser, codegen.
 - [`OPTIMIZATION.md`](OPTIMIZATION.md) — optimization strategy and `-O2` LLVM IR proofs (SoA, `region:`, 16B SSO, planar SIMD `dict`/`set`, zero-heap tuples/`T | None`/`enum`).
-- [`OPTIMIZATION_AB.md`](OPTIMIZATION_AB.md) — A/B optimization measurements referenced by `OPTIMIZATION.md`.
-- [`AUDIT_AND_OPTIMIZATIONS.md`](AUDIT_AND_OPTIMIZATIONS.md) — December 2026 implementation audit and safe LLVM/clang optimization research.
 - [`REPO_AUDIT.md`](REPO_AUDIT.md) — 2026-12-31 whole-repo audit: structure cleanup, claims check, test evidence.
 - [`VERIFICATION.md`](VERIFICATION.md) — dated real-execution verification & speed report (historical runs; provenance corrected 2026-12-31).
 
@@ -48,10 +46,7 @@ the forward plan is [`Roadmap.md`](Roadmap.md). Generated files are marked *(gen
 
 - [`Rules.md`](Rules.md) — **standing rules for every contributor/agent**: structure, testing, CI, and §5 agent working rules (search-before-coding, evidence, no dumps, commit+push). Read first.
 - [`Workaround.md`](Workaround.md) — sandbox/GitHub Actions workaround: repo-committed logs/outputs, trigger file, ≤5 runners, secrets-by-name.
-- [`MULTI_AGENT_WORKFLOW.md`](MULTI_AGENT_WORKFLOW.md) — integrator + 5-builder operating model, branch rules, one-Action rule, and the research→dialect-priority→test→choose method binding every agent.
-- [`BUILDER_PROMPTS.md`](BUILDER_PROMPTS.md) — the five copy-paste builder prompts (B1 PGO · B2 LTO/lld · B3 stack overflow · B4 HWASan/CI logs · B5 conformance batch).
 - [`Secrets.md`](Secrets.md) — registry of GitHub secret **names** (never values) used by workflows.
-- [`REVIEW.md`](REVIEW.md) — review notes and audit dispositions.
 - [`Research.json`](Research.json) — keyed external-research summaries (Rust/C/Python/LLVM comparisons) recorded before implementing features.
 
 ## Feature design notes (AX-*)

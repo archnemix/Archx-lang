@@ -130,8 +130,7 @@ what was tested, and the CI run id or where its logs landed in `ci/`.
 
 - 2026-12-31: Repository commit+push is mandatory after every change (owner has remote-only
   access). No temp dumps in the repo unless absolutely needed and justified in the commit.
-- 2026-12-31 (multi-agent method, full text in `docs/MULTI_AGENT_WORKFLOW.md`, prompts in
-  `docs/BUILDER_PROMPTS.md`): five builder agents on own branches branched from the integrator
+- 2026-12-31 (multi-agent method; its workflow and prompt documents were removed as stale on 2027-01-02): five builder agents on own branches branched from the integrator
   tip (never `main`), each using **exactly one** GitHub Action (the existing CI via
   `ci/trigger`); the integrator agent fixes broken things, optimises start-to-end, and
   integrates builder branches after independent re-testing. For every feature/refinement:

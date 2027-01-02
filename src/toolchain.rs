@@ -54,7 +54,7 @@ pub(super) fn builtin_profile(name: &str, target: target::Target) -> Option<Buil
             hardening: codegen::Hardening::default(),
         }),
         "release" => Some(BuiltinProfile {
-            // -O2 is the measured safe baseline (docs/OPTIMIZATION_AB.md); -O3 and LTO stay
+            // -O2 is the measured safe baseline (measurements in docs/Thinking.md); -O3 and LTO stay
             // explicit opt-ins (`-O3`, `--lto=thin|full`).
             opt_level: "-O2",
             compile_flags: Vec::new(),

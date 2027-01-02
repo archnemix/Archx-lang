@@ -3,8 +3,7 @@
 # Archx Language & Usage Guide (`v0.9.1`)
 
 > For a compact, current-language reference (syntax, types, safety rules, and Python/C/Rust
-> comparison), see [`LANGUAGE.md`](LANGUAGE.md). For the latest audit and safe LLVM optimization
-> research, see [`AUDIT_AND_OPTIMIZATIONS.md`](AUDIT_AND_OPTIMIZATIONS.md).
+> comparison), see [`LANGUAGE.md`](LANGUAGE.md).
 
 Archx gives you **1:1 Pythonic syntax, zero-heap tuples & unpacking, stack-inline `T | None` optionals, algebraic `enum` sum types, exhaustive `match`/`case`, Planar SIMD `dict`/`set`, slicing, smart two-tier adaptive typing (`any`), and standard console I/O** (`def`, `class`, `def __init__`, `enum`, `match`/`case`, `dict`, `set`, `xs[a:b:step]`, `xs[-1]`, `range`, `enumerate`, `f"..."`, `print(..., sep=..., end=...)`, `input()`, `float`, `list[T]`) compiled directly to **native machine code via LLVM IR (`clang -O2`)** with **zero garbage collector**, **transparent AoS-to-SoA SIMD**, **16-byte prefix-SSO strings**, and **scoped `region:` bump arenas**.
 
@@ -111,7 +110,7 @@ identifier.
 
 `-O <0|1|2|3|s>` selects the `clang` optimisation level (default `-O2`). Every level is
 behaviour-preserving: the suite asserts identical stdout across `-O0`…`-O3`, and the bounds/overflow
-checks survive all of them (`docs/OPTIMIZATION_AB.md` records why `-O2` is the default, and why
+checks survive all of them (`-O2` is the default because it was the measured safe baseline; the measurements are recorded in `docs/Thinking.md`, which also explains why
 `-ffast-math` and `-march=native` are not options).
 
 ```sh
