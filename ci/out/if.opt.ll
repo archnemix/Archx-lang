@@ -6,6 +6,7 @@ target triple = "x86_64-pc-linux-gnu"
 @.fmt.int = private unnamed_addr constant [6 x i8] c"%lld\0A\00", align 1
 @.str.true = private unnamed_addr constant [5 x i8] c"true\00", align 1
 @.str.0 = private unnamed_addr constant [4 x i8] c"big\00", align 4
+@__archx_any_loc = thread_local local_unnamed_addr global i64 0, align 8
 
 ; Function Attrs: nofree nounwind
 define noundef i32 @main(i32 %argc, ptr nocapture readnone %argv) local_unnamed_addr #0 {

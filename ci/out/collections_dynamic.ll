@@ -3432,7 +3432,7 @@ declare i32 @snprintf(ptr, i64, ptr, ...) nounwind
 declare double @strtod(ptr nocapture readonly, ptr nocapture writeonly) nounwind
 declare double @pow(double, double) nounwind nobuiltin
 declare double @llvm.floor.f64(double) nounwind readnone speculatable
-@__archx_any_loc = linkonce_odr thread_local global i64 0, align 8
+@__archx_any_loc = thread_local global i64 0, align 8
 
 
 define private fastcc { i64, i64 } @archx_slice_bounds(i64 %len, i64 %start, i1 %has_start, i64 %stop, i1 %has_stop, i64 %step) {

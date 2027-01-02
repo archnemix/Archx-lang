@@ -86,6 +86,8 @@ declare { i64, i1 } @llvm.sadd.with.overflow.i64(i64, i64) nounwind readnone spe
 declare { i64, i1 } @llvm.ssub.with.overflow.i64(i64, i64) nounwind readnone speculatable
 declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64) nounwind readnone speculatable
 declare void @exit(i32) cold noreturn nounwind
+@__archx_any_loc = thread_local global i64 0, align 8
+
 
 !llvm.module.flags = !{!0, !1, !2, !3}
 !0 = !{i32 1, !"archx.dialect", !"native"}

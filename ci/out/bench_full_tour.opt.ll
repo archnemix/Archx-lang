@@ -15,7 +15,7 @@ target triple = "x86_64-pc-linux-gnu"
 @.str.3 = private unnamed_addr constant [16 x i8] c"match_dispatch=\00", align 4
 @.fmt.pstr.nl = private unnamed_addr constant [6 x i8] c"%.*s\0A\00", align 1
 @.fmt.i64s = private unnamed_addr constant [5 x i8] c"%lld\00", align 1
-@__archx_any_loc = linkonce_odr thread_local local_unnamed_addr global i64 0, align 8
+@__archx_any_loc = thread_local local_unnamed_addr global i64 0, align 8
 @.any.msg.36.0 = private unnamed_addr constant [19 x i8] c"unhashable type: '\00", align 1
 @.any.trap.fmt = private unnamed_addr constant [45 x i8] c"archx runtime panic: %s:%lld:%lld: %s: %.*s\0A\00", align 1
 @.any.srcfile = private unnamed_addr constant [27 x i8] c"full_tour_speed.archx.lang\00", align 1

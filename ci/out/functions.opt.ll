@@ -4,6 +4,7 @@ target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:
 target triple = "x86_64-pc-linux-gnu"
 
 @.fmt.int = private unnamed_addr constant [6 x i8] c"%lld\0A\00", align 1
+@__archx_any_loc = thread_local local_unnamed_addr global i64 0, align 8
 
 ; Function Attrs: nofree nounwind
 define noundef i32 @main(i32 %argc, ptr nocapture readnone %argv) local_unnamed_addr #0 {

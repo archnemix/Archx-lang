@@ -4,7 +4,7 @@ archx: /home/runner/work/Archx-lang/Archx-lang/target/release/archx
 description: Control-flow integrity for Archx function values: LLVM !type metadata + llvm.type.test at every indirect call, lowered by LTO with hidden visibility (traps on signature mismatch)
 flags: opt=-O1 compile=[-fsanitize=cfi-icall -fvisibility=hidden -fno-omit-frame-pointer -g] link=[-fsanitize=cfi-icall] env=(none)
 cc: clang-18
-targets: 11; work: /tmp/archx-sanitizers-82vucgwh/cfi
+targets: 11; work: /tmp/archx-sanitizers-6_mzxae0/cfi
 SELFTEST: PASS - CFI positive probe ran clean and mismatched-type probe trapped
 == cfi: examples/arrays.archx.lang ==
    IR: 0 llvm.type.test calls, 0 !type attachments
@@ -50,5 +50,5 @@ CLEAN: benchmarks/dict_bench.archx.lang (exit 0, 0 findings (type_metadata=0 typ
    IR: 1 llvm.type.test calls, 0 !type attachments
    binary CFI marker absent (folded/no indirect call; self-test verifies)
 CLEAN: benchmarks/dict_dynamic.archx.lang (exit 0, 0 findings (type_metadata=0 type_tests=1))
-SUMMARY: cfi: 11/11 targets clean, 0 findings (3.1s)
+SUMMARY: cfi: 11/11 targets clean, 0 findings (3.3s)
 STATUS: CLEAN

@@ -11,6 +11,7 @@ target triple = "x86_64-pc-linux-gnu"
 @.str.0 = private unnamed_addr constant [18 x i8] c"missing_token_xyz\00", align 4
 @.str.1 = private unnamed_addr constant [18 x i8] c"identifier_token_\00", align 4
 @.fmt.i64s = private unnamed_addr constant [5 x i8] c"%lld\00", align 1
+@__archx_any_loc = thread_local local_unnamed_addr global i64 0, align 8
 @str = private unnamed_addr constant [38 x i8] c"archx runtime panic: integer overflow\00", align 1
 @str.1 = private unnamed_addr constant [35 x i8] c"archx runtime panic: out of memory\00", align 1
 @str.2 = private unnamed_addr constant [57 x i8] c"archx runtime panic: KeyError: key not found in dict/set\00", align 1

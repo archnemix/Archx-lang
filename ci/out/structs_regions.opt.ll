@@ -8,6 +8,7 @@ target triple = "x86_64-pc-linux-gnu"
 
 @.fmt.int = private unnamed_addr constant [6 x i8] c"%lld\0A\00", align 1
 @.fmt.pstr.nl = private unnamed_addr constant [6 x i8] c"%.*s\0A\00", align 1
+@__archx_any_loc = thread_local local_unnamed_addr global i64 0, align 8
 @str = private unnamed_addr constant [38 x i8] c"archx runtime panic: integer overflow\00", align 1
 @str.1 = private unnamed_addr constant [35 x i8] c"archx runtime panic: out of memory\00", align 1
 

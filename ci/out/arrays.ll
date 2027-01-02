@@ -997,6 +997,8 @@ declare i32 @memcmp(ptr nocapture, ptr nocapture, i64) nounwind readonly
 declare ptr @memchr(ptr nocapture, i32, i64) nounwind readonly
 declare i32 @putchar(i32)
 declare void @exit(i32) cold noreturn nounwind
+@__archx_any_loc = thread_local global i64 0, align 8
+
 
 !llvm.module.flags = !{!0, !1, !2, !3}
 !0 = !{i32 1, !"archx.dialect", !"native"}

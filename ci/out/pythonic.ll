@@ -2187,6 +2187,8 @@ done:
 declare i32 @sprintf(ptr nocapture writeonly, ptr nocapture readonly, ...) nounwind
 declare i32 @snprintf(ptr, i64, ptr, ...) nounwind
 declare double @strtod(ptr nocapture readonly, ptr nocapture writeonly) nounwind
+@__archx_any_loc = thread_local global i64 0, align 8
+
 
 !llvm.module.flags = !{!0, !1, !2, !3}
 !0 = !{i32 1, !"archx.dialect", !"native"}

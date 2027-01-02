@@ -17,6 +17,8 @@ entry:
 }
 
 declare i32 @printf(ptr nocapture readonly, ...)
+@__archx_any_loc = thread_local global i64 0, align 8
+
 
 !llvm.module.flags = !{!0, !1, !2, !3}
 !0 = !{i32 1, !"archx.dialect", !"native"}
